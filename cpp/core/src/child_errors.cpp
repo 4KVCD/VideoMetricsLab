@@ -13,6 +13,7 @@
 
 #include "vml/film_grain_scoring.h"
 #include "vml/memory_fit.h"
+#include "vml/perceptual.h"
 #include "vml/platform/paths.h"
 #include "vml/size_changes.h"
 
@@ -26,8 +27,10 @@ namespace isolated_parts {
 // the parent (throw_child_error). These keep their type, which the parent's run answers: a video's size changing
 // (VideoSizeChanged: the run is made again), with the video and the new size where they were known; a film grain
 // refusal (FilmGrainRefusal, which the parent's fallbacks pass on rather than trying another route), with whether
-// the app's decoder failed; a pass whose metrics did not fit (MemoryShort), in the GPU's memory or the PC's. Any
-// other error is a std::runtime_error with its text.
+// the app's decoder failed; a pass whose metrics did not fit (MemoryShort), in the GPU's memory or the PC's; a video
+// that ends early (ComparisonCutShortError); and a perceptual pass that failed (PerceptualRunError, as which Vship's
+// errors, derived from it, arrive too), with FFmpeg's last lines. Any other error is a std::runtime_error with its
+// text.
 nlohmann::json child_error_json(const std::exception& error) {
     if (const auto* changed = dynamic_cast<const VideoSizeChanged*>(&error)) {
         nlohmann::json message = {{"error", error.what()}, {"size_changed", true}};
@@ -44,6 +47,12 @@ nlohmann::json child_error_json(const std::exception& error) {
     }
     if (const auto* short_of_memory = dynamic_cast<const MemoryShort*>(&error)) {
         return {{"error", error.what()}, {"memory_short", short_of_memory->gpu()}};
+    }
+    if (dynamic_cast<const ComparisonCutShortError*>(&error) != nullptr) {  // before its base
+        return {{"error", error.what()}, {"cut_short", true}};
+    }
+    if (const auto* failed = dynamic_cast<const PerceptualRunError*>(&error)) {
+        return {{"error", error.what()}, {"stderr_tail", failed->stderr_tail()}};
     }
     return {{"error", error.what()}};
 }
@@ -67,6 +76,12 @@ nlohmann::json child_error_json(const std::exception& error) {
     }
     if (const auto memory = message.find("memory_short"); memory != message.end() && memory->is_boolean()) {
         throw MemoryShort({memory->get<bool>(), text});
+    }
+    if (message.value("cut_short", false)) {
+        throw ComparisonCutShortError(text);
+    }
+    if (const auto tail = message.find("stderr_tail"); tail != message.end() && tail->is_string()) {
+        throw PerceptualRunError(text, tail->get<std::string>());
     }
     throw std::runtime_error(text);
 }

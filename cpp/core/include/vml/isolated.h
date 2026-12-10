@@ -69,7 +69,8 @@ enum class ChildGpu { none, decoder, pass };
 // `on_message` gets each message the child sends while it runs, in order,
 // on this thread. `what` names the work in IsolatedCrashError's message
 // ("libvmaf crashed (exit code 0xC0000005)"). Throws what the child threw,
-// as std::runtime_error with its message; IsolatedCrashError; and
+// as std::runtime_error with its message or, where the parent's run answers
+// its type, as that type (child_errors.cpp); IsolatedCrashError; and
 // Cancelled when `cancel` is set, after asking the child to stop (`gpu`
 // other than none: ChildGpu) or ending it and every program it started.
 // Once the child has answered, or been asked or ended by the Cancel, its

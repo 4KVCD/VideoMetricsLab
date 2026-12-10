@@ -83,14 +83,11 @@ public:
         gpu_started_ = true;
         try {
             gpu_output = run_gpu_alone_if_shared(crops);
-        } catch (const ComparisonCutShortError&) {
-            // A video cut short (one that ends early) is not retried with
-            // stock Vship or on the CPU: it would stop as short, after hours
-            // instead of the GPU's minutes.
-            throw;
         } catch (const std::exception& error) {
             if (ends_the_run(error)) {
-                throw;  // not retried with stock Vship or on the CPU either
+                // Not retried with stock Vship or on the CPU: a video that ends early would stop as short there,
+                // after hours instead of the GPU's minutes.
+                throw;
             }
             if (cancel_.cancelled()) {
                 throw Cancelled();
@@ -119,8 +116,6 @@ private:
         PerceptualTaskOutput output;
         try {
             output = routes_.run_gpu(request_, gpu_, *device_, crops, together_, counted, cancel_);
-        } catch (const ComparisonCutShortError&) {
-            throw;
         } catch (const std::exception& error) {
             if (ends_the_run(error) || cancel_.cancelled() || !retry_alone_on_gpu(cancel_, gpu_, hooks_.on_status)) {
                 throw;
@@ -147,8 +142,6 @@ private:
         PerceptualTaskOutput again;
         try {
             again = routes_.run_gpu(request_, failed, *device_, crops, together_, after, cancel_);
-        } catch (const ComparisonCutShortError&) {
-            throw;
         } catch (const std::exception& error) {
             if (ends_the_run(error) || cancel_.cancelled()) {
                 throw;
@@ -309,8 +302,6 @@ private:
         PerceptualTaskOutput output;
         try {
             output = routes_.run_vship51(request_, keys, *device_, crops, together_, hooks_, cancel_);
-        } catch (const ComparisonCutShortError&) {
-            throw;
         } catch (const std::exception& again) {
             if (ends_the_run(again)) {
                 throw;

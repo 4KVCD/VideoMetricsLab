@@ -1069,22 +1069,15 @@ PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, cons
                                           const ProgressCallback& on_progress,
                                           const StatusCallback& on_status, const CancelToken& cancel) {
     PerceptualTaskOutput output;
-    std::optional<std::string> cut_short;
-    std::optional<PerceptualRunError> failed;
     // The process deals with a failure of vvdec-vulkan's pictures itself (VvdecFeedFailed).
     bool vvdec_used = false;
     try {
         run_isolated(
             "cpu-perceptual", "SSIMULACRA2/Butteraugli", cpu_task_request(request, keys, crops, gpu_feed),
             [&](const nlohmann::json& message) { take_child_report(message, on_progress, on_status, vvdec_used); },
-            cancel, [&](const nlohmann::json& result, const std::filesystem::path& folder) {
-                if (result.contains("cut_short")) {
-                    cut_short = result.at("cut_short").get<std::string>();
-                } else if (result.contains("failed")) {
-                    failed.emplace(result.at("failed").get<std::string>(), result.value("stderr_tail", ""));
-                } else {
-                    output = perceptual_output_from(result, folder);
-                }
+            cancel,
+            [&](const nlohmann::json& result, const std::filesystem::path& folder) {
+                output = perceptual_output_from(result, folder);
             },
             // Asked to stop by a Cancel where it decodes on a GPU
             decodes_on_gpu(gpu_feed, request.source, request.distorted,
@@ -1094,17 +1087,13 @@ PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, cons
     } catch (const IsolatedCrashError& error) {
         logger.error(join(keys, " and ") + " on the CPU failed: " + error.what());
         throw PerceptualRunError(error.what());
+    } catch (const PerceptualRunError&) {
+        throw;  // the process's, with FFmpeg's last lines (ComparisonCutShortError too)
     } catch (const std::runtime_error& error) {
         if (ends_the_run(error)) {
             throw;  // the process's, kept by run_isolated
         }
         throw PerceptualRunError(error.what());  // the process's own error, as its message
-    }
-    if (cut_short) {
-        throw ComparisonCutShortError(*cut_short);
-    }
-    if (failed) {
-        throw *failed;
     }
     return output;
 }
@@ -1174,17 +1163,11 @@ nlohmann::json cpu_perceptual_task(const nlohmann::json& request, const std::fil
                                        .options = pair.options,
                                        .backends = request.at("backends").get<PerceptualBackends>(),
                                        .cvvdp = {}};
-    try {
-        const PerceptualTaskOutput output = score_cpu_task(
-            perceptual, request.at("keys").get<std::vector<std::string>>(), pair.crops,
-            decoding_from(request.at("gpu_feed")), send_child_progress, send_child_status,
-            isolated_stop_token());  // the parent's Cancel: asked where it decodes on a GPU, else ended (ChildGpu)
-        return perceptual_output_json(output, folder);
-    } catch (const ComparisonCutShortError& error) {
-        return {{"cut_short", error.what()}};
-    } catch (const PerceptualRunError& error) {
-        return {{"failed", error.what()}, {"stderr_tail", error.stderr_tail()}};
-    }
+    const PerceptualTaskOutput output = score_cpu_task(
+        perceptual, request.at("keys").get<std::vector<std::string>>(), pair.crops,
+        decoding_from(request.at("gpu_feed")), send_child_progress, send_child_status,
+        isolated_stop_token());  // the parent's Cancel: asked where it decodes on a GPU, else ended (ChildGpu)
+    return perceptual_output_json(output, folder);
 }
 
 }  // namespace vml

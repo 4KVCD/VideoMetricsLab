@@ -950,22 +950,20 @@ PerceptualTaskOutput score_vship_pass(const PerceptualRequest& request, const Pa
             !timestamps_repeat_early(request.environment.ffprobe, request.distorted.path));
 }
 
-// One attempt of run_vship_pass in a process of its own: the pass's output or the video it cut short,
-// `vvdec_used` set where it opened vvdec-vulkan.
-void run_vship_child(const PerceptualRequest& request, const PassPlan& plan, const ProgressCallback& on_progress,
-                     const StatusCallback& on_status, const CancelToken& cancel, bool& vvdec_used,
-                     PerceptualTaskOutput& output, std::optional<std::string>& cut_short) {
+// One attempt of run_vship_pass in a process of its own, `vvdec_used` set where it opened vvdec-vulkan.
+PerceptualTaskOutput run_vship_child(const PerceptualRequest& request, const PassPlan& plan,
+                                     const ProgressCallback& on_progress, const StatusCallback& on_status,
+                                     const CancelToken& cancel, bool& vvdec_used) {
+    PerceptualTaskOutput output;
     run_isolated(
         "vship-pass", "Vship", request_json(request, plan),
         [&](const nlohmann::json& message) { take_child_report(message, on_progress, on_status, vvdec_used); },
-        cancel, [&](const nlohmann::json& result, const std::filesystem::path& folder) {
-            if (result.contains("cut_short")) {
-                cut_short = result.at("cut_short").get<std::string>();
-            } else {
-                output = perceptual_output_from(result, folder);
-            }
+        cancel,
+        [&](const nlohmann::json& result, const std::filesystem::path& folder) {
+            output = perceptual_output_from(result, folder);
         },
         ChildGpu::pass);
+    return output;
 }
 
 }  // namespace
@@ -986,19 +984,17 @@ PerceptualTaskOutput run_vship_pass(const PerceptualRequest& request, const Pass
         }
         return score_vship_pass(request, plan, on_progress, on_status, cancel);
     }
-    PerceptualTaskOutput output;
-    std::optional<std::string> cut_short;
     // A pass that opened vvdec-vulkan and then failed or crashed, where it did not turn vvdec-vulkan off itself, is
     // made once more with it off (the app's VVdeC on the CPU)
     try {
-        again_without_vvdec(
+        return again_without_vvdec(
             [&](bool& vvdec_used) {
-                run_vship_child(request, plan, on_progress, on_status, cancel, vvdec_used, output, cut_short);
+                return run_vship_child(request, plan, on_progress, on_status, cancel, vvdec_used);
             },
             on_status);
     } catch (const std::runtime_error& error) {
         if (ends_the_run(error)) {
-            throw;  // the child's, kept by run_isolated
+            throw;  // the child's, kept by run_isolated: a video cut short among them, so that the CPU does not retry it
         }
         if (dynamic_cast<const IsolatedCrashError*>(&error) != nullptr) {
             logger.error("Vship pass (" + metric_labels(plan.keys, ", ") + ") failed: " + error.what());
@@ -1006,12 +1002,6 @@ PerceptualTaskOutput run_vship_pass(const PerceptualRequest& request, const Pass
         }
         throw VshipUnavailableError(error.what());  // the child's own error, as its message
     }
-    if (cut_short) {
-        // A video cut short keeps its kind, so that it is not retried on the
-        // CPU.
-        throw ComparisonCutShortError(*cut_short);
-    }
-    return output;
 }
 
 }  // namespace vship_parts
@@ -1032,14 +1022,10 @@ nlohmann::json vship_pass_task(const nlohmann::json& request, const std::filesys
     // VideoToolbox's set-up while the pass plans and opens its videos, where its decoder decodes one.
     const std::future<void> apple_warmup = warm_apple_decoder(plan.decoding);
     plan.build = vship_build_from(request.value("vship_build", std::string()));
-    try {
-        const PerceptualTaskOutput output =
-            score_vship_pass(perceptual, plan, send_child_progress, send_child_status,
-                             isolated_stop_token());  // the parent's Cancel asks this process to stop (ChildGpu)
-        return perceptual_output_json(output, folder);
-    } catch (const ComparisonCutShortError& error) {
-        return {{"cut_short", error.what()}};
-    }
+    const PerceptualTaskOutput output =
+        score_vship_pass(perceptual, plan, send_child_progress, send_child_status,
+                         isolated_stop_token());  // the parent's Cancel asks this process to stop (ChildGpu)
+    return perceptual_output_json(output, folder);
 }
 
 }  // namespace vml

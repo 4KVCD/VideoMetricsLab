@@ -6,14 +6,18 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
+#include "isolated_parts.h"
 #include "isolated_test_tasks.h"
 #include "test_scopes.h"
 #include "vml/app_log.h"
@@ -21,6 +25,7 @@
 #include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/memory_fit.h"
+#include "vml/perceptual.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/size_changes.h"
@@ -43,21 +48,11 @@ constexpr IsolatedTask test_tasks[] = {
                                                               << platform::path_text(std::filesystem::current_path());
          return request;
      }},
-    // A FilmGrainRefusal, which comes back as one, with whether decoding failed.
-    {"test-film-grain-refusal",
-     [](const nlohmann::json& request, const std::filesystem::path&) -> nlohmann::json {
-         throw FilmGrainRefusal(request.value("message", ""), request.value("decode_failed", false));
-     }},
     // A VideoSizeChanged with the video and the size in the request, which come back with it.
     {"test-size-changed",
      [](const nlohmann::json& request, const std::filesystem::path&) -> nlohmann::json {
          throw VideoSizeChanged("its size changed", platform::path_from_text(request.at("video").get<std::string>()),
                                 request.at("size").get<std::pair<int, int>>());
-     }},
-    // A MemoryShort in the PC's memory (not the GPU's: false must come back as such, not as no MemoryShort).
-    {"test-memory-short",
-     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
-         throw MemoryShort({false, "the PC's memory is short"});
      }},
     // A real crash, which the process reports before it ends: an access violation on Windows, an abort elsewhere
     // (AddressSanitizer keeps SIGSEGV to itself, not SIGABRT).
@@ -205,20 +200,45 @@ TEST_F(Isolated, VshipsProbeChecksOnlyTheGpuChosen) {
     EXPECT_EQ(device->name, "Spare");
 }
 
-// A FilmGrainRefusal from the child is one here, saying whether the app's decoder began and failed
-// (FailureCause::decode_failed) or declined the video.
-TEST_F(Isolated, AFilmGrainRefusalSaysWhetherDecodingFailed) {
-    {  // false is the default, and goes the same way
-        const bool decode_failed = true;
-        try {
-            run_isolated("test-film-grain-refusal", "the test",
-                         nlohmann::json{{"message", "refused"}, {"decode_failed", decode_failed}}, {}, CancelToken());
-            ADD_FAILURE() << "no refusal";
-        } catch (const FilmGrainRefusal& refusal) {
-            EXPECT_STREQ(refusal.what(), "refused");
-            EXPECT_EQ(refusal.decode_failed(), decode_failed);
-        }
+// What a child's `error` is in its parent: its message's JSON thrown again.
+std::exception_ptr across(const std::exception& error) {
+    try {
+        isolated_parts::throw_child_error(isolated_parts::child_error_json(error));
+    } catch (...) {
+        return std::current_exception();
     }
+}
+
+// `error`, thrown again, as an `Error`; a test failure where it is another type (one derived from it too).
+template <class Error>
+Error exactly(const std::exception_ptr& error) {
+    try {
+        std::rethrow_exception(error);
+    } catch (const Error& found) {
+        EXPECT_EQ(typeid(found), typeid(Error));
+        return found;
+    }
+}
+
+// The errors a parent's run answers by their type keep it, with what they say beside their text.
+TEST_F(Isolated, AnErrorTheRunAnswersByItsTypeKeepsIt) {
+    for (const bool decode_failed : {true, false}) {  // the app's decoder began and failed, or declined the video
+        const auto refusal = exactly<FilmGrainRefusal>(across(FilmGrainRefusal("refused", decode_failed)));
+        EXPECT_STREQ(refusal.what(), "refused");
+        EXPECT_EQ(refusal.decode_failed(), decode_failed);
+    }
+    for (const bool gpu : {true, false}) {  // false must come back as such, not as no MemoryShort
+        EXPECT_EQ(exactly<MemoryShort>(across(MemoryShort({gpu, "memory is short"}))).gpu(), gpu);
+    }
+    const auto failed = exactly<PerceptualRunError>(across(PerceptualRunError("FFmpeg failed", "its last lines")));
+    EXPECT_STREQ(failed.what(), "FFmpeg failed");
+    EXPECT_EQ(failed.stderr_tail(), "its last lines");
+    // Not as its base, which the run would answer by another route
+    EXPECT_STREQ(exactly<ComparisonCutShortError>(across(ComparisonCutShortError("it ends early"))).what(),
+                 "it ends early");
+    // Vship's as its base: run_vship_pass makes it Vship's again
+    EXPECT_STREQ(exactly<PerceptualRunError>(across(VshipUnavailableError("no GPU"))).what(), "no GPU");
+    EXPECT_STREQ(exactly<std::runtime_error>(across(std::logic_error("another"))).what(), "another");
 }
 
 // A video's size changing in the child is one here, with the video and the new size, which the run answers by
@@ -232,17 +252,6 @@ TEST_F(Isolated, AVideoSizeChangeComesBackWithTheVideoAndTheSize) {
         EXPECT_STREQ(changed.what(), "its size changed");
         EXPECT_EQ(changed.video(), std::optional(std::filesystem::path("test.mkv")));
         EXPECT_EQ(changed.new_size(), std::optional(std::pair(1280, 536)));
-    }
-}
-
-// A pass whose metrics did not fit in the PC's memory is a MemoryShort here, of the PC's memory.
-TEST_F(Isolated, AMemoryShortComesBackSayingWhichMemory) {
-    try {
-        run_isolated("test-memory-short", "the test", nlohmann::json::object(), {}, CancelToken());
-        ADD_FAILURE() << "no memory short";
-    } catch (const MemoryShort& short_of_memory) {
-        EXPECT_STREQ(short_of_memory.what(), "the PC's memory is short");
-        EXPECT_FALSE(short_of_memory.gpu());
     }
 }
 

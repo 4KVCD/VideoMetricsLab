@@ -14,6 +14,7 @@
 
 #include "test_scopes.h"
 #include "vml/gpu_decoders.h"
+#include "vml/perceptual.h"
 
 namespace vml {
 namespace {
@@ -83,6 +84,11 @@ TEST(DecodeFallback, APassThatOpenedVvdecVulkanAndFailedRunsOnceMoreWithoutIt) {
     EXPECT_EQ(attempts, 1);
     attempts = 0;
     EXPECT_THROW(again_without_vvdec(attempt(true, 1, std::make_exception_ptr(Cancelled())), on_status), Cancelled);
+    EXPECT_EQ(attempts, 1);
+    attempts = 0;  // a video that ends early does so with any decoder
+    EXPECT_THROW(again_without_vvdec(
+                     attempt(true, 1, std::make_exception_ptr(ComparisonCutShortError("it ends early"))), on_status),
+                 ComparisonCutShortError);
     EXPECT_EQ(attempts, 1);
     EXPECT_FALSE(vvdec_turned_off());
 }

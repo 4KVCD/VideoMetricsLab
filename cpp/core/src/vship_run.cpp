@@ -131,8 +131,6 @@ private:
             output = VshipTask(request_, keys, device_, source_crop_, distorted_crop_, together_, hooks_, cancel_,
                                build_)
                          .run();
-        } catch (const ComparisonCutShortError&) {
-            throw;
         } catch (const VshipPassesFailedError& error) {
             // The others failed too. Each keeps its own reason.
             PerceptualFailures reasons = error.failures();
@@ -258,10 +256,6 @@ private:
             PerceptualTaskOutput output;
             try {
                 output = run_pass(group, progress);
-            } catch (const ComparisonCutShortError&) {
-                // A video that ends early is cut short for every metric: the
-                // file's fault, the same in each pass and on the CPU.
-                throw;
             } catch (const std::exception& error) {
                 if (ends_the_run(error)) {
                     throw;  // the same in every pass and on the CPU

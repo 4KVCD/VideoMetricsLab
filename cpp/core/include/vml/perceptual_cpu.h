@@ -125,8 +125,7 @@ PerceptualTaskOutput run_cpu_perceptual_task(const PerceptualRequest& request, c
 
 // The isolated "cpu-perceptual" task's work (isolated_tasks.cpp): a task scored
 // in the app, in this process, its scores' numbers left in `folder`
-// (perceptual_output_json); a video cut short as {"cut_short": reason}, and
-// a PerceptualRunError as {"failed": message, "stderr_tail": tail}.
+// (perceptual_output_json). Throws as run_cpu_perceptual_task does.
 nlohmann::json cpu_perceptual_task(const nlohmann::json& request, const std::filesystem::path& folder);
 
 }  // namespace vml
