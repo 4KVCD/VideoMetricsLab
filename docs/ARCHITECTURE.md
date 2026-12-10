@@ -31,7 +31,7 @@ how often each file of the shared code branches on the OS (`#if _WIN32`,
 
 The native libraries in `native` (C++ with a C API, built by the
 `scripts/build_*.ps1` into `resources/native`) are loaded when first needed:
-the GPU frame decoders and the software decoder (`native/gpu_frames.h`) and
+the GPU frame decoders and the software decoder (`native/decoder_abi.h`, which both sides include) and
 Video Compare's Direct3D 11 presenter (`d3d11_tonemap.dll`). The bundled
 libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
 `resources/tools`.

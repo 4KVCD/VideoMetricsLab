@@ -3,7 +3,7 @@
 # scripts/build_gpu_frames.ps1 builds Windows' software_frames.dll: the
 # decoder the GPU metrics are given the pictures of a video FFmpeg would
 # decode in software by (native/software_frames.cpp and native/software, with the C API of
-# native/gpu_frames.h), and the only one that adds VVC's H.274 film grain as
+# native/decoder_abi.h), and the only one that adds VVC's H.274 film grain as
 # the video is scored with (VVdeC, the app's FFmpeg's libvvdec). Into
 # resources/native, where the app looks for it (decoder_library.cpp's
 # library_path):

@@ -294,7 +294,8 @@ try {
     if ($selfTest -ne 0) { throw 'The self-test reported a failure (see above)' }
     # A bundled frame decoder built for another version of the app's interface is refused at run time, and the
     # self-test only warns, as it does for a GPU this PC lacks. The decoders' build stamps cannot see a header they
-    # were built against change (native/gpu_frames.h), so this is where a stale one is caught: never packaged.
+    # were built against change (native/decoder_abi.h, native/gpu_frames.h), so this is where a stale one is
+    # caught: never packaged.
     if (Select-String -Path $report -Pattern 'out of date' -SimpleMatch -Quiet) {
         throw 'The self-test found a bundled library out of date (see above): build it again'
     }

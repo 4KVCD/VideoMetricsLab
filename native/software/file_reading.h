@@ -34,12 +34,6 @@ constexpr const char *ffmpeg_program = "ffmpeg.exe";
 constexpr const char *ffmpeg_program = "ffmpeg";
 #endif
 
-// nvf_keyframe_luma's callbacks: whether to stop (nonzero; libavformat's
-// interrupt callback too), and where a picture's luma goes, given its size
-// and pixel format's name (null: the format is left to ffmpeg.exe).
-using StopCall = int (*)(void *);
-using LumaTarget = unsigned char *(*)(void *, int width, int height, const char *pix_fmt);
-
 // The codecs whose keyframes are decoded here, each by the app's decoder of
 // it: FFmpeg's own for those whose previews were checked against
 // ffmpeg.exe's; AV1 by dav1d where it is loaded, as ffmpeg.exe's libdav1d

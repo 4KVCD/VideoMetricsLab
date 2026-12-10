@@ -17,37 +17,6 @@
 #include "software/file_reading.h"
 #include "software/libraries.h"
 
-// One packet as `ffprobe -show_packets` gives it: its times in its
-// stream's time base (AV_NOPTS_VALUE where it has none), its place in the
-// file (-1 where unknown), its size, its flags (AV_PKT_FLAG_KEY, _DISCARD,
-// _CORRUPT, ffprobe's K, D and C), its stream and that stream's time base,
-// and how many pieces of side data it carries (ffprobe lists them).
-// Mirrored by the app (vml::PacketFacts, vml/packet_listing.h).
-struct PacketFacts {
-    long long pts, dts, duration, pos;
-    int size, flags, stream_index, time_base_num, time_base_den, side_data;
-};
-static_assert(sizeof(PacketFacts) == 56, "PacketFacts");
-// Takes a batch of packets; nonzero: stop.
-using PacketSink = int (*)(void *context, const PacketFacts *packets, int count);
-
-// Which packets an ffprobe command lists, its options as nvf_list_packets
-// takes them. Mirrored by the app (vml::PacketQuery, vml/packet_listing.h).
-struct PacketQuery {
-    int size;     // sizeof(PacketQuery), so that a library and app of other builds refuse each other
-    int streams;  // packet_streams_*: no -select_streams, v:0 or V:0
-    int analysed;           // 0: -probesize 32 -analyzeduration 0
-    int export_film_grain;  // -export_side_data film_grain
-    // -read_intervals' one interval, as ffprobe's parse_read_interval
-    // keeps it: a start (microseconds), an end in microseconds or, with
-    // end_is_packets, in packets, which with end_is_offset counts from the
-    // first packet read
-    int has_start, has_end, end_is_offset, end_is_packets;
-    long long start, end;
-};
-static_assert(sizeof(PacketQuery) == 48, "PacketQuery");
-constexpr int packet_streams_all = 0, packet_streams_first_video = 1, packet_streams_first_video_not_picture = 2;
-
 // The video codecs FFmpeg here has both a parser and a decoder for: packets
 // are cut and timed by them, so a codec without them here could be read
 // otherwise than by the user's ffprobe.
@@ -95,10 +64,10 @@ std::vector<char> listed_streams(const AVFormatContext *input, const PacketQuery
         const AVStream *stream = input->streams[i];
         const bool video = stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO;
         const bool picture = (stream->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0;
-        if (query.streams == packet_streams_all) {
+        if (query.streams == PacketStreams::all) {
             listed[i] = 1;
-        } else if (video && (query.streams == packet_streams_first_video ||
-                             (query.streams == packet_streams_first_video_not_picture && !picture))) {
+        } else if (video && (query.streams == PacketStreams::first_video ||
+                             (query.streams == PacketStreams::first_video_not_picture && !picture))) {
             listed[i] = 1;
             break;  // `v:0` / `V:0`: the first
         }
@@ -107,7 +76,7 @@ std::vector<char> listed_streams(const AVFormatContext *input, const PacketQuery
     // the parsers and libavformat's guesses, which may be another FFmpeg's
     // than the user's ffprobe's: after a seek in MPEG-TS, FFmpeg 9.0.2 here
     // gave the first packet half the duration 9.0.1's ffprobe gave it.
-    const bool every = query.streams == packet_streams_all;
+    const bool every = query.streams == PacketStreams::all;
     const bool indexed = strcmp(input->iformat->name, "matroska,webm") == 0 ||
                          strcmp(input->iformat->name, "mov,mp4,m4a,3gp,3g2,mj2") == 0;
     if ((every || query.has_start) && !indexed) {

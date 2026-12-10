@@ -94,11 +94,11 @@ unsigned char* keyframe_target(void* context, int width, int height, const char*
 // What nvf_keyframe_luma's or nvf_frames_luma's status means
 KeyframeLuma keyframe_luma_result(int status) {
     switch (status) {
-    case nvf_frame:
+    case NVF_FRAME:
         return KeyframeLuma::picture;
-    case nvf_end:
+    case NVF_END:
         return KeyframeLuma::none;
-    case nvf_aborted:
+    case NVF_ABORTED:
         return KeyframeLuma::stopped;
     default:
         return KeyframeLuma::refused;
@@ -225,13 +225,13 @@ KeyframeLuma decode_av2_keyframe(const VideoInfo& info, double start, const std:
     int slot = 0;
     long long pts = 0;
     int code = 0;
-    while ((code = library.pop(handle, 100, &slot, &pts)) == nvf_timeout) {
+    while ((code = library.pop(handle, 100, &slot, &pts)) == NVF_TIMEOUT) {
         if (stop()) {
             return KeyframeLuma::stopped;
         }
     }
-    if (code != nvf_frame) {
-        why = code == nvf_end ? "its keyframe gave no picture to show" : decoder.error();
+    if (code != NVF_FRAME) {
+        why = code == NVF_END ? "its keyframe gave no picture to show" : decoder.error();
         return KeyframeLuma::refused;
     }
     decoder.lent(slot);
@@ -272,9 +272,9 @@ PacketsRead software_list_packets(const std::filesystem::path& path, const std::
                               packets_sink, &calls, said.data(), static_cast<int>(said.size()));
     why = buffer_text(said.data(), said.size());
     switch (result) {
-    case nvf_end:
+    case NVF_END:
         return PacketsRead::read;
-    case nvf_aborted:
+    case NVF_ABORTED:
         return PacketsRead::stopped;
     default:
         return PacketsRead::refused;

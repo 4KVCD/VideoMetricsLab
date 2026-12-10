@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 
+#include "decoder_abi.h"
 #include "vml/app_log.h"
 #include "vml/decoder_choice.h"
 #include "vml/gpu_decoders.h"
@@ -18,9 +19,6 @@
 #include "vml/platform/library.h"
 
 namespace vml::frames_parts {
-
-// What the decoder libraries answer (native/gpu_frames.h).
-constexpr int nvf_frame = 1, nvf_end = 0, nvf_aborted = -2, nvf_timeout = 2;
 
 // How long a decoder library may take to close a decoder. It normally takes
 // milliseconds, but AMD's can fail to return: on a Radeon 780M, closing a
@@ -30,39 +28,8 @@ constexpr std::chrono::seconds close_timeout(10);
 // The decoding's log, one for all the files of gpu_frames (its name a constant: no state).
 inline const app_log::Logger logger("vml.gpu_frames");
 
-// The decoder libraries' Params and Info (native/gpu_frames.h), field for
-// field.
-struct NativeParams {
-    int device;
-    int codec;
-    int bit_depth;
-    int width;
-    int height;
-    int crop_x;
-    int crop_y;
-    int crop_w;
-    int crop_h;
-    int shift;
-    int luma_only;
-    int pool;
-    const unsigned char* extradata;
-    int extradata_size;
-    int out_w;
-    int out_h;
-    int scaler;
-    int widen;
-    int cpu_scaling;
-    int handover;
-    int film_grain;
-    int film_grain_kinds;
-    int via_w;
-    int via_h;
-    int rounding;
-};
-// The layout above, and nvf_set_libraries with an AV2 decoder: a library
-// that says another is refused (DecoderLibrary). (A software decoder built
-// for dav2d, given splot, refuses AV2 videos: it finds no dav2d_ functions.)
-constexpr int native_params_version = 6;
+// A decoding as the decoder libraries take it (native/decoder_abi.h).
+using NativeParams = ::Params;
 
 // A function of `library` that some builds of it lack: nullptr where it has
 // none.
@@ -135,72 +102,59 @@ struct DecoderLibrary {
         }
     }
 
+    // The library, and its functions as native/decoder_abi.h declares them: nullptr where it has none.
     platform::DynamicLibrary library;
-    void* (*open)(const NativeParams* params, char* error, int error_size);
-    int (*push)(void* decoder, const unsigned char* data, int size, long long pts);
-    int (*finish)(void* decoder);
-    int (*pop)(void* decoder, int timeout_ms, int* slot, long long* pts);
-    int (*download)(void* decoder, int slot, void* host);
-    int (*copy_luma)(void* decoder, int slot, unsigned long long address, long long pitch);
-    void (*release)(void* decoder, int slot);
-    void (*abort)(void* decoder);
-    void (*close)(void* decoder);
-    int (*error)(void* decoder, char* out, int size);
-    int (*supports)(int device, int codec, int bit_depth, int width, int height, char* error, int error_size);
+    decltype(&::nvf_open) open;
+    decltype(&::nvf_push) push;
+    decltype(&::nvf_finish) finish;
+    decltype(&::nvf_pop) pop;
+    decltype(&::nvf_download) download;
+    decltype(&::nvf_copy_luma) copy_luma;
+    decltype(&::nvf_release) release;
+    decltype(&::nvf_abort) abort;
+    decltype(&::nvf_close) close;
+    decltype(&::nvf_error) error;
+    decltype(&::nvf_supports) supports;
     // NVIDIA's and AMD's, whose pictures can stay on the GPU: GPU memory
     // another API allocated, as memory copy_luma writes into (NVIDIA's
     // through CUDA, AMD's through a Vulkan device of its own, which must be
     // the exporter's GPU and driver); memory of this process page-locked for
     // its copies; a picture's planes copied each to its own place, in this
     // process's memory or in imported GPU memory.
-    int (*import_memory)(void* decoder, void* handle, unsigned long long bytes, int dedicated,
-                         unsigned long long* address, void** memory) = nullptr;
-    int (*import_vulkan)(void* decoder, void* handle, unsigned long long bytes, unsigned memory_type,
-                         const unsigned char* device_uuid, const unsigned char* driver_uuid,
-                         unsigned long long* address, void** memory) = nullptr;
-    void (*unimport)(void* decoder, void* memory) = nullptr;
-    int (*pin)(void* decoder, void* host, unsigned long long bytes) = nullptr;
-    int (*unpin)(void* decoder, void* host) = nullptr;
-    int (*download_planes)(void* decoder, int slot, void* const* planes, const long long* pitches) = nullptr;
-    int (*copy_planes)(void* decoder, int slot, const unsigned long long* addresses, const long long* pitches) = nullptr;
+    decltype(&::nvf_import) import_memory = nullptr;
+    decltype(&::nvf_import_vulkan) import_vulkan = nullptr;
+    decltype(&::nvf_unimport) unimport = nullptr;
+    decltype(&::nvf_pin) pin = nullptr;
+    decltype(&::nvf_unpin) unpin = nullptr;
+    decltype(&::nvf_download_planes) download_planes = nullptr;
+    decltype(&::nvf_copy_planes) copy_planes = nullptr;
     // AMD's: the timeline semaphore its copies signal, and the copies that
     // give the value it reaches once they are done instead of waiting; a
     // slot's picture in place, as a texture (Windows' decoder only).
-    int (*timeline)(void* decoder, void** win32) = nullptr;
-    int (*copy_luma_async)(void* decoder, int slot, unsigned long long address, long long pitch,
-                           unsigned long long* value) = nullptr;
-    int (*copy_planes_async)(void* decoder, int slot, const unsigned long long* addresses, const long long* pitches,
-                             unsigned long long* value) = nullptr;
-    int (*slot_texture)(void* decoder, int slot, void** texture, unsigned* width, unsigned* height, int* x,
-                        int* y) = nullptr;
+    decltype(&::nvf_timeline) timeline = nullptr;
+    decltype(&::nvf_copy_luma_async) copy_luma_async = nullptr;
+    decltype(&::nvf_copy_planes_async) copy_planes_async = nullptr;
+    decltype(&::nvf_slot_texture) slot_texture = nullptr;
     // NVIDIA's: supports, with a no of the decoder's told from a failure to
     // ask it (-1). Not in older builds.
-    int (*supports_or_unknown)(int device, int codec, int bit_depth, int width, int height, char* error,
-                               int error_size) = nullptr;
+    decltype(&::nvf_supports_or_unknown) supports_or_unknown = nullptr;
     // The software decoder's: the libraries it decodes with (their handles),
     // and why it cannot use one of them; a slot's picture in place, in
     // system memory.
-    int (*set_libraries)(void* avutil, void* avcodec, void* dav1d, void* splot) = nullptr;
-    int (*libraries_error)(char* out, int size) = nullptr;
-    int (*slot_planes)(void* decoder, int slot, const void** planes, long long* pitches) = nullptr;
+    decltype(&::nvf_set_libraries) set_libraries = nullptr;
+    decltype(&::nvf_libraries_error) libraries_error = nullptr;
+    decltype(&::nvf_slot_planes) slot_planes = nullptr;
     // Its black-bar keyframe previews (software_keyframe_luma): libavformat
-    // handed over too, and a keyframe's luma decoded. Not in older builds.
-    int (*set_demuxer)(void* avutil, void* avcodec, void* avformat, char* error, int error_size) = nullptr;
-    int (*keyframe_luma)(const char* path, long long start_us, int (*stop)(void*),
-                         unsigned char* (*target)(void*, int, int, const char*), void* context, char* error,
-                         int error_size) = nullptr;
-    // A preview's own frames' lumas (software_frames_luma). Not in older builds.
-    int (*frames_luma)(const char* path, long long start_us, int count, int threads, int (*stop)(void*),
-                       unsigned char* (*target)(void*, int, int, const char*), void* context, char* error,
-                       int error_size) = nullptr;
-    // A video's packets as ffprobe lists them (software_list_packets). Not in
-    // older builds.
-    int (*list_packets)(const char* path, const char* format_name, const PacketQuery* query, int (*stop)(void*),
-                        int (*sink)(void*, const PacketFacts*, int), void* context, char* error,
-                        int error_size) = nullptr;
+    // handed over too, and a keyframe's luma decoded; a preview's own frames'
+    // lumas (software_frames_luma); a video's packets as ffprobe lists them
+    // (software_list_packets). Not in older builds.
+    decltype(&::nvf_set_demuxer) set_demuxer = nullptr;
+    decltype(&::nvf_keyframe_luma) keyframe_luma = nullptr;
+    decltype(&::nvf_frames_luma) frames_luma = nullptr;
+    decltype(&::nvf_list_packets) list_packets = nullptr;
     // Intel's and AMD's, which scale the pictures on the GPU when they can:
     // why they were scaled on the CPU instead.
-    int (*scale_note)(void* decoder, char* out, int size) = nullptr;
+    decltype(&::nvf_scale_note) scale_note = nullptr;
 };
 
 // decoder_library.cpp: text a library wrote into a buffer of ours

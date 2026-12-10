@@ -50,15 +50,15 @@ int depth_of(std::string_view pix_fmt) {
 // (native/scale/scale_filter.h).
 int scaler_number(std::string_view algorithm) {
     if (algorithm == "bilinear") {
-        return 0;
+        return SCALER_BILINEAR;
     }
     if (algorithm == "lanczos") {
-        return 2;
+        return SCALER_LANCZOS;
     }
     if (algorithm == "spline") {
-        return 3;
+        return SCALER_SPLINE;
     }
-    return 1;  // bicubic
+    return SCALER_BICUBIC;
 }
 
 // The scale check's picture, and the sizes it is scaled to: up (the widest)

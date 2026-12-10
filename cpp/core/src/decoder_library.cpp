@@ -124,7 +124,7 @@ const DecoderLibrary& load_decoder(std::string_view backend) {
     // as other ones: one older than the film grain fields would never read
     // them, and add the grain whatever the video is scored with.
     if (const auto version = optional_function<int (*)()>(library->library, "nvf_params_version");
-        version == nullptr || version() != native_params_version) {
+        version == nullptr || version() != NVF_PARAMS_VERSION) {
         throw GpuDecodeUnavailableError("the frame decoder (" + platform::path_text(path.filename()) +
                                         ") is out of date: build it again (scripts/build_gpu_frames.ps1)");
     }

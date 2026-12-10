@@ -11,18 +11,20 @@
 #include <string_view>
 #include <vector>
 
+#include "grain_decoding.h"
 #include "vml/cancel.h"
 #include "vml/video.h"
 
 namespace vml {
 
-// The kinds of film grain a stream describes, as bits of VideoInfo::film_grain.
+// The kinds of film grain a stream describes, as bits of VideoInfo::film_grain: the decoder libraries' too
+// (Params::film_grain_kinds).
 enum FilmGrainKind : unsigned {
-    film_grain_h274 = 1,          // H.274's frequency filtering model (model 0)
-    film_grain_h274_model_1 = 2,  // H.274's auto-regression model
-    film_grain_afgs1 = 4,         // AOM's AFGS1, in a T.35 SEI message
-    film_grain_av1 = 8,           // AV1's own, in its sequence header
-    film_grain_av2 = 16,          // AV2's film grain model (av2_probe.h finds it)
+    film_grain_h274 = GRAIN_H274,                  // H.274's frequency filtering model (model 0)
+    film_grain_h274_model_1 = GRAIN_H274_MODEL_1,  // H.274's auto-regression model
+    film_grain_afgs1 = GRAIN_AFGS1,                // AOM's AFGS1, in a T.35 SEI message
+    film_grain_av1 = GRAIN_AV1,                    // AV1's own, in its sequence header
+    film_grain_av2 = GRAIN_AV2,                    // AV2's film grain model (av2_probe.h finds it)
 };
 
 // The kinds' names, as run files keep them ("h274", "h274 model 1", "afgs1",

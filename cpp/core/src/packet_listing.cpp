@@ -93,7 +93,7 @@ std::optional<PacketQuery> packet_query(const PacketListing& listing) {
         return std::nullopt;
     }
     PacketQuery query;
-    query.streams = static_cast<int>(listing.streams);
+    query.streams = listing.streams;
     query.analysed = listing.analysed ? 1 : 0;
     query.export_film_grain = listing.film_grain_option ? 1 : 0;
     if (listing.read_intervals.empty()) {

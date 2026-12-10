@@ -13,9 +13,8 @@
 
 namespace vml::frames_parts {
 
-// For each codec FFmpeg names: the decoders' number for it (NVIDIA's
-// cudaVideoCodec; for VVC and FFV1, which NVIDIA's decoder does not have,
-// the app's own), the bitstream filters that turn the container's packets
+// For each codec FFmpeg names: the decoders' number for it (native/decoder_abi.h's
+// CODEC_*), the bitstream filters that turn the container's packets
 // into what the decoder's parser reads, and whether the GPUs' decoders are
 // used for it (NVIDIA's would take VP9, but it is untried; MPEG-2 is decoded
 // in software, gpu_decodes_exactly). Apple's decoder takes VP9 as well
@@ -53,14 +52,14 @@ struct Codec {
     bool gpu;
 };
 inline constexpr Codec codecs[] = {
-    {"h264", 4, "h264_mp4toannexb,setts=pts=PTS:dts=N-1000000000", true},
-    {"hevc", 8, "hevc_mp4toannexb,setts=pts=PTS:dts=N-1000000000", true},
-    {"av1", 11, "", true},
-    {"vvc", 100, "vvc_mp4toannexb,setts=pts=PTS:dts=N-1000000000", false},
-    {"vp9", 10, "", false},
-    {"mpeg2video", 1, "dump_extra=freq=keyframe", false},
-    {"ffv1", 101, "", false},
-    {"av2", 102, "", false},  // read by the app's own AV2 reader (av2_stream.h), FFmpeg having no AV2
+    {"h264", CODEC_H264, "h264_mp4toannexb,setts=pts=PTS:dts=N-1000000000", true},
+    {"hevc", CODEC_HEVC, "hevc_mp4toannexb,setts=pts=PTS:dts=N-1000000000", true},
+    {"av1", CODEC_AV1, "", true},
+    {"vvc", CODEC_VVC, "vvc_mp4toannexb,setts=pts=PTS:dts=N-1000000000", false},
+    {"vp9", CODEC_VP9, "", false},
+    {"mpeg2video", CODEC_MPEG2, "dump_extra=freq=keyframe", false},
+    {"ffv1", CODEC_FFV1, "", false},
+    {"av2", CODEC_AV2, "", false},  // read by the app's own AV2 reader (av2_stream.h), FFmpeg having no AV2
 };
 
 // decode_plan.cpp: the codec FFmpeg names so, nullptr for one no decoder here has

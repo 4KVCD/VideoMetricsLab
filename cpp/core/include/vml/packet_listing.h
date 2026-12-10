@@ -13,42 +13,19 @@
 #include <string_view>
 #include <vector>
 
+#include "packet_facts.h"
+
 namespace vml {
 
-// One packet as software_list_packets gives it, as `ffprobe -show_packets`
-// lists it: its times in its stream's time base (no_timestamp where it has
-// none), its place in the file (-1 where unknown), its size, its flags
-// (packet_flag_*: ffprobe's K, D and C), its stream and that stream's time
-// base, and how many pieces of side data it carries (ffprobe lists them)
-// (native/software/packet_listing.h's PacketFacts).
-struct PacketFacts {
-    long long pts = 0, dts = 0, duration = 0, pos = -1;
-    int size = 0, flags = 0, stream_index = 0, time_base_num = 0, time_base_den = 1, side_data = 0;
-};
-static_assert(sizeof(PacketFacts) == 56, "PacketFacts as the software decoder lays it out");
+// The software decoder library's own types (native/packet_facts.h): one packet, the streams listed, and an
+// ffprobe packet listing's options.
+using ::PacketFacts;
+using ::PacketQuery;
+using ::PacketStreams;
+
 inline constexpr long long no_timestamp = INT64_MIN;  // FFmpeg's AV_NOPTS_VALUE
 // FFmpeg's AV_PKT_FLAG_KEY, _CORRUPT and _DISCARD
 inline constexpr int packet_flag_key = 0x1, packet_flag_corrupt = 0x2, packet_flag_discard = 0x4;
-
-// The streams an ffprobe packet listing lists: every stream (no
-// -select_streams), `v:0` (the first video stream) or `V:0` (the first that
-// is not an attached picture such as cover art).
-enum class PacketStreams { all = 0, first_video = 1, first_video_not_picture = 2 };
-
-// An ffprobe packet listing's options as the software decoder takes them
-// (packet_query; native/software/packet_listing.h's
-// PacketQuery): its streams, -probesize 32 -analyzeduration 0 where not
-// `analysed`, -export_side_data film_grain, and its -read_intervals
-// interval as ffprobe keeps it: a start in microseconds, an end in
-// microseconds or (end_is_packets) packets, counted from the first packet
-// read where end_is_offset.
-struct PacketQuery {
-    int size = sizeof(PacketQuery);
-    int streams = 0, analysed = 1, export_film_grain = 1;
-    int has_start = 0, has_end = 0, end_is_offset = 0, end_is_packets = 0;
-    long long start = 0, end = 0;
-};
-static_assert(sizeof(PacketQuery) == 48, "PacketQuery as the software decoder lays it out");
 
 // How software_list_packets went: every packet given; left to ffprobe (why
 // says why); stopped by `stop` or by `sink`.

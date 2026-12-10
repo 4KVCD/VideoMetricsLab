@@ -1,7 +1,7 @@
 // vpl_frames: decodes a video on an Intel GPU with Intel's Video Processing
 // Library (oneVPL) and hands back its pictures cropped and laid out as the
 // GPU metrics read them. It is the Intel counterpart of nvdec_frames.cpp,
-// with the same C API (gpu_frames.h).
+// with the same C API (decoder_abi.h).
 //
 // oneVPL parses the stream itself, as NVIDIA's decoder does: the app feeds
 // it the packets FFmpeg copies out of the container (cpp/core/src/

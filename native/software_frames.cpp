@@ -2,7 +2,7 @@
 // hands back its pictures cropped and laid out as the GPU metrics read them.
 // It is for the videos FFmpeg would decode in software, the counterpart of
 // nvdec_frames.cpp, vpl_frames.cpp and amf_frames.cpp, with the same C API
-// (gpu_frames.h).
+// (decoder_abi.h).
 //
 // Don't pipe these videos to the scoring process from FFmpeg: every picture
 // goes through raw, 25 MB a frame at 4K, and a Windows pipe carries 60-80

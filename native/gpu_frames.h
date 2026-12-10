@@ -1,12 +1,13 @@
-// The C API every frame decoder library of the app's exports
-// (nvdec_frames.dll for NVIDIA, vpl_frames.dll for Intel, amf_frames.dll for
-// AMD, software_frames.dll for what FFmpeg decodes in software), so
-// the app (cpp/core/src/gpu_frames.cpp) drives any of them the same way:
+// What the frame decoder libraries of the app share (nvdec_frames.dll for
+// NVIDIA, vpl_frames.dll for Intel, amf_frames.dll and mf_frames.dll for AMD,
+// vvdecvk_frames.dll for VVC on the GPU, software_frames.dll for what FFmpeg
+// decodes in software). Each exports the C API of decoder_abi.h, so that the
+// app (cpp/core/src/gpu_frames.cpp) drives any of them the same way:
 //
 //   nvf_open(params) -> decoder, nvf_push(packet, pts) ... nvf_finish(),
 //   nvf_pop() -> (slot, pts) in display order, nvf_download(slot, host) or
 //   nvf_copy_luma(slot, device memory), nvf_release(slot), nvf_abort(),
-//   nvf_close(), nvf_error(), nvf_info(), nvf_supports().
+//   nvf_close(), nvf_error(), nvf_supports().
 //
 // And the CPU conversion the Intel and AMD libraries hand a picture over
 // with: their decoders give NV12/P010 in system memory, and the picture
@@ -27,6 +28,7 @@
 #include <emmintrin.h>
 #endif
 
+#include "decoder_abi.h"
 #include "scale/scale_bands.h"
 #include "scale/scale_filter.h"
 
@@ -36,54 +38,6 @@
 #define NVF_API extern "C" __attribute__((visibility("default")))
 #endif
 
-enum Status { NVF_FRAME = 1, NVF_END = 0, NVF_ERROR = -1, NVF_ABORTED = -2, NVF_TIMEOUT = 2 };
-
-// The codecs, by NVIDIA's numbers (cudaVideoCodec), for every library; VVC,
-// FFV1 and AV2, which NVIDIA's decoder does not have, by the app's. The GPU
-// decoders are asked for H.264, HEVC and AV1 only (gpu_frames.py).
-enum Codec {
-    CODEC_MPEG2 = 1, CODEC_H264 = 4, CODEC_HEVC = 8, CODEC_VP9 = 10, CODEC_AV1 = 11, CODEC_VVC = 100, CODEC_FFV1 = 101,
-    CODEC_AV2 = 102
-};
-
-struct Params {
-    int device;          // GPU: CUDA device ordinal (NVIDIA); DirectX's adapter number (AMD: amd_device.h,
-                         // -1 for the first AMD GPU); unused elsewhere
-    int codec;           // Codec
-    int bit_depth;       // 8 or 10: what the stream must have
-    int width, height;   // the displayed size the stream must have
-    int crop_x, crop_y;  // even
-    int crop_w, crop_h;  // the size of the pictures handed back
-    int shift;           // right shift of 16-bit samples: 0 or 6
-    int luma_only;       // only the Y plane is produced
-    int pool;            // pictures decoded ahead
-    const unsigned char *extradata;  // AV1: the sequence header OBUs; FFV1: its configuration (may be null)
-    int extradata_size;
-    int out_w, out_h;    // the crop scaled to this size (0: not scaled)
-    int scaler;          // Scaler (scale_filter.h)
-    int widen;           // 8-bit pictures handed back as 10-bit: 1 shifted, 2 with
-                         // the luma's top bits repeated (full range), as FFmpeg widens
-    int cpu_scaling;     // Intel, AMD: 1 scaled on the CPU even where the GPU can (to
-                         // check one against the other); 2 for the tests: the GPU's
-                         // first picture is spoiled, as a driver's wrong one would be
-    int handover;        // AMD: the pictures stay on the GPU, for nvf_copy_luma,
-                         // nvf_download_planes and nvf_import_vulkan (amf_handover.h); not
-                         // scaled. NVIDIA's always do; unused elsewhere
-    int film_grain;      // the stream's film grain: 1 added, 0 left out, -1 as the decoder adds
-                         // it by itself (the grain not known)
-    int film_grain_kinds;  // what grain the stream describes: GrainKind bits (grain/grain_decoding.h)
-    int via_w, via_h;    // NVIDIA, software_frames: the crop scaled to this size first, then that to out_w x
-                         // out_h, as a resolution test's two scale filters do (0: one step); refused elsewhere
-    int rounding;        // Rounding (scale_filter.h): scaled pictures rounded as the FFmpeg the app runs
-                         // rounds them
-};
-
-// The Params layout and the library calls this library was built with. The
-// app refuses a library of another: it would read the fields given as other
-// ones (one built before the film grain fields would leave them unread). 3:
-// nvf_set_libraries takes dav2d (now splot), and CODEC_AV2. 4: via_w and
-// via_h. 5: c_rounding. 6: rounding (c_rounding, and arm64's).
-#define NVF_PARAMS_VERSION 6
 NVF_API int nvf_params_version() { return NVF_PARAMS_VERSION; }
 
 // `text` into the caller's buffer `out` of `size` bytes (nvf_open's and

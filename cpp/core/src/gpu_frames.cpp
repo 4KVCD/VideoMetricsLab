@@ -315,7 +315,7 @@ std::optional<GpuFrameStream::Picture> GpuFrameStream::next_picture(const Cancel
         int slot = 0;
         long long pts = 0;
         int code = 0;
-        while ((code = state.library->pop(state.handle, 100, &slot, &pts)) == nvf_frame) {
+        while ((code = state.library->pop(state.handle, 100, &slot, &pts)) == NVF_FRAME) {
             if (state.untimed) {
                 // Each picture comes back with its own packet's time, given
                 // in decode order; shown in display order, it is the next due.
@@ -335,10 +335,10 @@ std::optional<GpuFrameStream::Picture> GpuFrameStream::next_picture(const Cancel
             }
             release(slot);
         }
-        if (code == nvf_timeout) {
+        if (code == NVF_TIMEOUT) {
             continue;
         }
-        if (code == nvf_end) {
+        if (code == NVF_END) {
             try {
                 state.checks.check_end();
             } catch (const GpuDecodeFailedError& error) {
@@ -353,7 +353,7 @@ std::optional<GpuFrameStream::Picture> GpuFrameStream::next_picture(const Cancel
                 throw GpuDecodeFailedError(*state.feed_error, state.backend);
             }
         }
-        if (code == nvf_aborted) {
+        if (code == NVF_ABORTED) {
             throw GpuDecodeFailedError("decoding was stopped", state.backend);
         }
         const std::string said = state.error_text();
