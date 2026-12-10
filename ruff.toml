@@ -2,6 +2,9 @@
 #   ruff check scripts cpp/tests
 line-length = 120
 target-version = "py311"
+# golden.py runs on the Mac's Python 3.9 too: 3.10's syntax is refused there,
+# and zip() is not asked for strict= (3.10's).
+per-file-target-version = { "cpp/tests/golden/golden.py" = "py39" }
 
 [lint]
 select = [

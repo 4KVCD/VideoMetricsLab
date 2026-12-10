@@ -57,7 +57,8 @@ or Documents/VideoMetricsLab-golden/clips. Most are cut from videos on the
 maintainer's PC; the synthetic ones ("synthetic" in clips.json, the cases
 marked "synthetic" in cases.json) are made from FFmpeg alone, so that anyone
 can run them: a contributor, or a program checking a change. Run from the
-repository's root:
+repository's root, with Python 3.9 or newer (the Mac's .venv has 3.9) and
+numpy:
 
     .venv\\Scripts\\python.exe cpp\\tests\\golden\\golden.py run --out run1 --app path\\to\\vml-cli.exe
 """
@@ -358,7 +359,7 @@ def json_differences(a, b, digits: int | None, where: str = "") -> list[str]:
     if isinstance(a, list) and isinstance(b, list):
         if len(a) != len(b):
             return [f"{where}: {len(a)} items != {len(b)}"]
-        return [line for i, (x, y) in enumerate(zip(a, b, strict=True))
+        return [line for i, (x, y) in enumerate(zip(a, b))  # of one length, checked above
                 for line in json_differences(x, y, digits, f"{where}[{i}]")]
     numbers = (int, float)
     if isinstance(a, numbers) and isinstance(b, numbers) and not isinstance(a, bool) and not isinstance(b, bool):
@@ -374,7 +375,7 @@ def text_differences(a: str, b: str, what: str) -> list[str]:
         return []
     # Not strict: when one text is a beginning of the other, the loop ends
     # without a difference and the line after it says so.
-    for number, (x, y) in enumerate(zip(a.splitlines(keepends=True), b.splitlines(keepends=True), strict=False), 1):
+    for number, (x, y) in enumerate(zip(a.splitlines(keepends=True), b.splitlines(keepends=True)), 1):
         if x != y:
             return [f"{what}, line {number}: {x!r} != {y!r}"]
     return [f"{what}: one ends sooner ({len(a)} != {len(b)} characters)"]
@@ -631,7 +632,7 @@ def compare_parity(first: Path, second: Path, first_label: str | None, label: st
         print("\n".join(todo))
     if known:
         print(f"{known} by a hardware limit or a decision")
-    stale = [f"  {entry['case']}: {entry['subject']}" for entry, hit in zip(exceptions, used, strict=True) if not hit]
+    stale = [f"  {entry['case']}: {entry['subject']}" for entry, hit in zip(exceptions, used) if not hit]
     if stale:
         print(f"{len(stale)} exceptions for {b['label']} explain nothing now (remove them):")
         print("\n".join(stale))
@@ -639,8 +640,12 @@ def compare_parity(first: Path, second: Path, first_label: str | None, label: st
 
 
 def _read(path: Path) -> str:
-    # newline="": CR LF stays CR LF, so line endings are compared too.
-    return path.read_text(encoding="utf-8", newline="") if path.exists() else ""
+    # newline="": CR LF stays CR LF, so line endings are compared too (open's,
+    # as Path.read_text takes newline= only from Python 3.13).
+    if not path.exists():
+        return ""
+    with open(path, encoding="utf-8", newline="") as file:
+        return file.read()
 
 
 def _json(path: Path):
