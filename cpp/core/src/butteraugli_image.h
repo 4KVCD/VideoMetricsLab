@@ -63,10 +63,10 @@ inline constexpr std::size_t kMaltaMargin = 4;
 
 // The rows of one plane that a stage keeps: row y in slot y % rows. A ring
 // read through a window of consecutive rows (a vertical blur, Malta) keeps a
-// second copy of its first `copied` slots (one less than the window's rows)
-// `rows` slots on, so that every window lies one stride apart from its first
-// row's slot on; a ring of a whole plane (rows = the plane's height) needs
-// no copy.
+// second copy of its first `copied` slots (the window's rows) `rows` slots
+// on, so that every window, and the row after it, lies one stride apart from
+// its first row's slot on (VerticalRows makes two rows at once); a ring of a
+// whole plane (rows = the plane's height) needs no copy.
 struct Ring {
     float* data = nullptr;
     std::size_t stride = 0;  // floats from one slot to the next

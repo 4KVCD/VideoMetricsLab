@@ -248,7 +248,7 @@ Schedule make_schedule(std::size_t ysize, std::size_t half_ysize, bool has_half,
             ring = std::min(std::max(ring, window), s.rows[p]);
             s.ring_rows[level][g] = static_cast<std::size_t>(ring);
             if (kGroupInfo[g].windowed && ring < s.rows[p]) {
-                s.ring_copied[level][g] = static_cast<std::size_t>(window - 1);
+                s.ring_copied[level][g] = static_cast<std::size_t>(window);
             }
         }
     }

@@ -1244,6 +1244,42 @@ HWY_INLINE Vec<D> ConvolveMiddle(D d, const float* first, ptrdiff_t step, const 
   return sum;
 }
 
+// ConvolveMiddle of two rows down a column, the second's first taps one
+// `step` on: `out0` and `out1` get what it gives for `first` and `first +
+// step`. The two share all their taps but two, so each is loaded once.
+template <size_t kHalf, class D, size_t... kPairs>
+HWY_INLINE void ConvolveMiddleTwo(D d, const float* first, ptrdiff_t step, const float* sk,
+                                  std::index_sequence<kPairs...>, float* out0, float* out1) {
+  using V = Vec<D>;
+  V sum00 = Zero(d), sum01 = Zero(d), sum02 = Zero(d), sum03 = Zero(d);
+  V sum10 = Zero(d), sum11 = Zero(d), sum12 = Zero(d), sum13 = Zero(d);
+  V before = Load(d, first);                          // the first row's tap kPair
+  V after = Load(d, first + (2 * kHalf + 1) * step);  // the second row's tap 2 * kHalf - kPair
+  const auto add_pair = [&]<size_t kPair>(std::integral_constant<size_t, kPair>) HWY_ATTR {
+    const V next_before = Load(d, first + (kPair + 1) * step);
+    const V next_after = Load(d, first + (2 * kHalf - kPair) * step);
+    const V weight = Set(d, sk[kPair]);
+    const V pair0 = Mul(Add(before, next_after), weight);
+    const V pair1 = Mul(Add(next_before, after), weight);
+    V& sum0 = kPair % 4 == 0 ? sum00 : kPair % 4 == 1 ? sum01 : kPair % 4 == 2 ? sum02 : sum03;
+    V& sum1 = kPair % 4 == 0 ? sum10 : kPair % 4 == 1 ? sum11 : kPair % 4 == 2 ? sum12 : sum13;
+    sum0 = kPair < 4 ? pair0 : Add(sum0, pair0);
+    sum1 = kPair < 4 ? pair1 : Add(sum1, pair1);
+    before = next_before;
+    after = next_after;
+  };
+  (add_pair(std::integral_constant<size_t, kPairs>()), ...);
+  const V weight = Set(d, sk[kHalf]);
+  V sum0 = Add(Add(Add(Mul(before, weight), sum00), sum01), sum02);
+  V sum1 = Add(Add(Add(Mul(after, weight), sum10), sum11), sum12);
+  if constexpr (kHalf >= 4) {
+    sum0 = Add(sum0, sum03);
+    sum1 = Add(sum1, sum13);
+  }
+  Store(sum0, d, out0);
+  Store(sum1, d, out1);
+}
+
 // The same for one pixel of a row, for the last ones that fill no vector.
 template <size_t kHalf>
 float ConvolveMiddlePixel(const float* first, const float* sk) {
@@ -1353,7 +1389,16 @@ void VerticalRows(const Ring& ring, size_t y0, size_t y1, size_t ysize, const Bl
   const auto step = static_cast<ptrdiff_t>(ring.stride);
   for (size_t x0 = 0; x0 < width; x0 += strip) {
     const size_t x1 = std::min(width, x0 + strip);
-    for (size_t y = middle_y0; y < middle_y1; ++y) {
+    size_t y = middle_y0;
+    for (; y + 2 <= middle_y1; y += 2) {
+      const float* const first = ring.row(y - kHalf);
+      float* const out0 = outs[y - y0];
+      float* const out1 = outs[y + 1 - y0];
+      for (size_t x = x0; x < x1; x += lanes) {
+        ConvolveMiddleTwo<kHalf>(d, first + x, step, kernel.sk, pairs, out0 + x, out1 + x);
+      }
+    }
+    for (; y < middle_y1; ++y) {
       const float* const first = ring.row(y - kHalf);
       float* const out = outs[y - y0];
       for (size_t x = x0; x < x1; x += lanes) {
