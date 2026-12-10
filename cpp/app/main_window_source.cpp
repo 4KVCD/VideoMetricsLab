@@ -47,16 +47,26 @@ void MainWindow::on_browse_source() {
 
 void MainWindow::choose_source(const std::filesystem::path& path) {
     // Read as the new reference (picked, dropped or typed in); the box shows
-    // it once it is read (apply_source_info). A comparison being opened is
-    // of its own reference: another drops what it has still to add.
-    if (opening_list_ && !same_path(path, opening_list_->list.reference)) {
-        opening_list_.reset();
-    }
+    // it once it is read (apply_source_info).
+    drop_opening_list_unless(path);
     waits_->drop();
     source_reading_ = path;
     source_info_label_->setText(app::tr("Reading {name}...", {{"name", name_of(path)}}));
     show_reading(app::tr("Reading reference video..."));
     start_source_probe(path);
+}
+
+void MainWindow::stop_reading_reference() {
+    waits_->drop();
+    ++source_probe_generation_;  // no longer the latest reading (on_source_probed)
+    cancel_read(source_read_);
+    source_reading_.reset();
+}
+
+void MainWindow::drop_opening_list_unless(const std::filesystem::path& reference) {
+    if (opening_list_ && !same_path(reference, opening_list_->list.reference)) {
+        opening_list_.reset();
+    }
 }
 
 QString MainWindow::shown_source_path() const {
@@ -248,12 +258,8 @@ void MainWindow::apply_source_info(const std::filesystem::path& path, const Vide
 }
 
 void MainWindow::clear_reference() {
-    // As the window starts: no reference. A reading under way is dropped as
-    // it ends (its generation is no longer the latest).
-    waits_->drop();
-    ++source_probe_generation_;
-    cancel_read(source_read_);
-    source_reading_.reset();
+    // As the window starts: no reference.
+    stop_reading_reference();
     rows_.clear_reference();
     opening_list_.reset();  // a comparison being opened goes with its reference
     reference_frame_rate_asked_ = false;
@@ -409,17 +415,19 @@ void MainWindow::show_ready() {
 }
 
 void MainWindow::on_source_lane_probed(int generation) {
-    if (generation == source_probe_generation_) {
-        source_reading_.reset();  // also when it stopped without a result
-        remembered_->changed();  // not saved while it was read (RememberedVideos)
-        add_listed_variants();
-        if (!run_active_) {
-            show_ready();
-        }
-        on_table_selection_changed();
-        // Not from inside this slot: a dialog's own event loop could end up back here.
-        QTimer::singleShot(0, this, [this] { ask_new_frame_rates(); });
+    if (generation != source_probe_generation_) {
+        on_lane_probed();  // dropped, but perhaps the last read: what waits for them all goes on
+        return;
     }
+    source_reading_.reset();  // also when it stopped without a result
+    remembered_->changed();  // not saved while it was read (RememberedVideos)
+    add_listed_variants();
+    if (!run_active_) {
+        show_ready();
+    }
+    on_table_selection_changed();
+    // Not from inside this slot: a dialog's own event loop could end up back here.
+    QTimer::singleShot(0, this, [this] { ask_new_frame_rates(); });
 }
 
 }  // namespace vml::app

@@ -186,12 +186,19 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
                                {{"name", name_of(result.distorted)}}))) {
         return;
     }
-    if (!rows_.reference()) {
+    // The reference chosen: one still being read, or the one shown.
+    const std::filesystem::path chosen = source_reading_      ? *source_reading_
+                                         : rows_.reference() ? rows_.reference()->path
+                                                              : std::filesystem::path();
+    if (!chosen.empty() && !same_file(chosen, result.source)) {
+        if (!offer_to_switch_source(result, chosen)) {
+            return;
+        }
+    } else if (source_reading_ || !rows_.reference()) {
         // Nothing to contradict: the run's own reference is taken, so that
         // the window and the result agree about what was compared.
         adopt_source_from_run(result);
-    } else if (!same_file(rows_.reference()->path, result.source) ? !offer_to_switch_source(result)
-                                                                  : !offer_to_take_reference_film_grain(result)) {
+    } else if (!offer_to_take_reference_film_grain(result)) {
         return;
     }
     remove_replaced_row(result.distorted);
@@ -279,7 +286,10 @@ void MainWindow::take_read_details_of_file(const Probed& probed) {
 
 void MainWindow::adopt_source_from_run(const ComparisonResult& result) {
     // Makes the reference a loaded run was measured against the window's, as
-    // choosing it would: the rows are checked against it again.
+    // choosing it would: the rows are checked against it again. One still
+    // being read is not taken after it, which would remove the run's scores.
+    stop_reading_reference();
+    drop_opening_list_unless(result.source);
     forget_recalculations_unless(result.source);
     rows_.set_reference(result.source_info);
     source_edit_->setText(text_of(result.source));
@@ -314,16 +324,16 @@ bool MainWindow::offer_to_take_reference_film_grain(const ComparisonResult& resu
     return true;
 }
 
-bool MainWindow::offer_to_switch_source(const ComparisonResult& result) {
-    // Asks before showing a run measured against another reference, and
-    // whether to go ahead: yes makes the run's reference the window's, the
-    // only way the table and the result mean the same thing.
+bool MainWindow::offer_to_switch_source(const ComparisonResult& result, const std::filesystem::path& chosen) {
+    // Asks before showing a run measured against another reference than the
+    // one chosen, and whether to go ahead: yes makes the run's reference the
+    // window's, the only way the table and the result mean the same thing.
     if (!ask_to_change(
             app::tr("Different reference video"),
             app::tr("This saved run was measured against:\n    {source}\n\nbut the selected reference is:\n    "
                     "{path}\n\nScores from two different references cannot be compared. Switch the reference to "
                     "the one this run used?",
-                    {{"source", text_of(result.source)}, {"path", text_of(rows_.reference()->path)}}))) {
+                    {{"source", text_of(result.source)}, {"path", text_of(chosen)}}))) {
         return false;
     }
     adopt_source_from_run(result);

@@ -375,6 +375,12 @@ private:
     // ------------------------------------------------------------ the source
     void on_browse_source();
     void choose_source(const std::filesystem::path& path);
+    // The reference being read, if any, not waited for any longer, nor by a
+    // run that waits: its answers are not taken.
+    void stop_reading_reference();
+    // A comparison being opened is of its own reference: one other than
+    // `reference` drops what it has still to add.
+    void drop_opening_list_unless(const std::filesystem::path& reference);
     QString shown_source_path() const;
     // A path typed into the reference box read as the reference (Enter, or
     // the box left; `asked`: as Enter, by Calculate metrics). False where it
@@ -692,7 +698,7 @@ private:
     void adopt_source_from_run(const ComparisonResult& result);
     void read_details_of_loaded_run(const ComparisonResult& result);
     void take_read_details_of_file(const Probed& probed);
-    bool offer_to_switch_source(const ComparisonResult& result);
+    bool offer_to_switch_source(const ComparisonResult& result, const std::filesystem::path& chosen);
     bool offer_to_take_reference_film_grain(const ComparisonResult& result);
 
     // -------------------------------- the tab bar's corner, the developers' tools

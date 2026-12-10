@@ -27,6 +27,7 @@
 
 #include "cvvdp_display_dialog.h"
 #include "export_indicator.h"
+#include "label_widgets.h"
 #include "main_window.h"
 #include "options_panel.h"
 #include "table_widgets.h"
@@ -142,6 +143,12 @@ protected:
         }
         return names;
     }
+    static bool listed_with_scores(const std::string& name) {
+        const std::vector<std::string> names = listed();
+        const auto found = std::find(names.begin(), names.end(), name);
+        return found != names.end() &&
+               window_->rows_[static_cast<std::size_t>(found - names.begin())]->completed_run != nullptr;
+    }
     static void select(int row) {
         window_->videos_->table().selectRow(row);
         settle();
@@ -156,9 +163,19 @@ protected:
     // reference; starts a run.
     static void reorder(const std::vector<int>& order) { EXPECT_TRUE(window_->videos_->reorder(order)); }
     static void another_reference(const std::filesystem::path& path) {
+        reference_read(start_reading_reference(path), path);
+    }
+    // A reference's read, its answers the test's: begun (which one it is), and ended.
+    static int start_reading_reference(const std::filesystem::path& path) {
         window_->source_reading_ = path;
-        window_->on_source_probed(window_->source_probe_generation_,
-                                  Probed{QString::fromStdString(path.string()), video(path), {}});
+        window_->show_reading("Reading reference video...");
+        return ++window_->source_probe_generation_;
+    }
+    static void end_other_reads() { window_->read_batches_.clear(); }
+    static QString status() { return window_->status_label_->full_text(); }
+    static void reference_read(int reading, const std::filesystem::path& path) {
+        window_->on_source_probed(reading, Probed{QString::fromStdString(path.string()), video(path), {}});
+        window_->on_source_lane_probed(reading);
         settle();
     }
     static void start_run() {
@@ -404,6 +421,38 @@ TEST_F(WindowAskingTest, ADisplayTypedBeforeARunIsStillSaved) {
     EXPECT_TRUE(said().contains("Saved the CVVDP preset"));
     EXPECT_TRUE(cvvdp_preset_named("Mine", settings().cvvdp_presets_json).has_value());
     EXPECT_TRUE(a->cvvdp.same_as(display));
+}
+
+// A run file imported while a reference is being read: that one, just chosen,
+// is the one the question names, also where the run's own is still shown; and
+// once the run's is taken, the read's end takes neither it nor the scores away.
+TEST_F(WindowAskingTest, AnImportedRunKeepsItsReferenceWhileAnotherIsRead) {
+    const test::Folder folder;
+    QString question;
+    dialogs().ask = [&question](const QString&, const QString& text) {
+        question = text;
+        return true;
+    };
+    const auto import_while_read = [&](const std::string& run_reference, const std::string& being_read) {
+        SCOPED_TRACE(run_reference + " while " + being_read + " is read");
+        const std::string name = std::filesystem::path(run_reference).stem().string();
+        save_run(result_of(run_reference, "C:/clips/" + name + "_imported.mkv"), folder / (name + ".metrics.json"), "");
+        question.clear();
+        const int reading = start_reading_reference(being_read);
+        import_run(folder / (name + ".metrics.json"));
+        end_other_reads();
+        reference_read(reading, being_read);
+        EXPECT_FALSE(status().startsWith("Reading"));
+        EXPECT_EQ(reference(), run_reference);
+        EXPECT_FALSE(reading_a_reference());
+        EXPECT_TRUE(listed_with_scores(name + "_imported"));
+    };
+    import_while_read("C:/clips/one.mkv", "C:/clips/slow.mkv");
+    EXPECT_TRUE(question.contains("slow.mkv"));
+    import_while_read("C:/clips/one.mkv", "C:/clips/slow.mkv");  // one.mkv shown
+    EXPECT_TRUE(question.contains("slow.mkv"));
+    import_while_read("C:/clips/two.mkv", "C:/clips/two.mkv");  // its own: nothing to ask
+    EXPECT_TRUE(question.isEmpty());
 }
 
 // The questions Calculate metrics asks itself: a video unchecked and read
