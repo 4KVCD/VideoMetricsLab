@@ -5159,7 +5159,9 @@ TEST(MetricCache, ARelocatedResolutionTestFollowsItsReference) {
 // Saved Results' reports: a comparison whose files are as scored is healthy;
 // one whose test video was written again since is stale (and its score file
 // of an older format named, its metric missing from the Card as one never
-// scored is); one with both files gone is lost; the same two files saved
+// scored is); one with both files gone is lost (and its two score files that
+// can't be read, one cut short and one with no score in it, named as an older
+// format's is: the rest is still read); the same two files saved
 // under two recipes are each other's duplicates (one of a range: partial). The
 // time to score what is missing comes from the speeds given, and is unknown
 // for a metric with none.
@@ -5190,6 +5192,11 @@ TEST(MetricCache, ReportsTellEachSavedComparisonsHealthAndGaps) {
     const nlohmann::json old_metadata{{"format_version", 1}, {"kind", "frame"}, {"key", "psnr"}, {"provenance", {}}};
     std::ofstream(saved["stale"] / "psnr_0123456789abcdef.npz", std::ios::binary)
         << npz_bytes({{"metadata", npy_text(old_metadata.dump())}});
+    std::ofstream(saved["lost"] / "ssim_0123456789abcdef.npz", std::ios::binary) << "PK cut short";
+    nlohmann::json no_score = old_metadata;
+    no_score["format_version"] = metric_cache_format_version;
+    std::ofstream(saved["lost"] / "psnr_0123456789abcdef.npz", std::ios::binary)
+        << npz_bytes({{"metadata", npy_text(no_score.dump())}});
 
     MachineFacts pc;
     pc.cpu = "Ryzen 5 7500X3D";
@@ -5222,6 +5229,8 @@ TEST(MetricCache, ReportsTellEachSavedComparisonsHealthAndGaps) {
     EXPECT_FALSE(health["stale"]->lost());
     EXPECT_TRUE(health["lost"]->lost());
     EXPECT_EQ(health["stale"]->older_format, std::vector<std::string>{"psnr"});
+    EXPECT_EQ(health["lost"]->older_format, (std::vector<std::string>{"psnr", "ssim"}));
+    EXPECT_EQ(card["lost"]->missing, (std::vector<std::string>{"psnr", "ssim"}));
     EXPECT_EQ(health["twice"]->duplicates, std::vector<std::string>{health["twice (range)"]->id});
     EXPECT_EQ(health["twice (range)"]->duplicates, std::vector<std::string>{health["twice"]->id});
     EXPECT_EQ(health["twice (range)"]->partial, "range 0-30 s");
@@ -5230,7 +5239,7 @@ TEST(MetricCache, ReportsTellEachSavedComparisonsHealthAndGaps) {
     EXPECT_EQ(counts.stale, 1);
     EXPECT_EQ(counts.lost, 1);
     EXPECT_EQ(counts.duplicates, 2);
-    EXPECT_EQ(counts.older_format, 1);
+    EXPECT_EQ(counts.older_format, 2);
 
     // The Card: VMAF's score and worst 1 %; PSNR and SSIM missing (an older format's PSNR too).
     const CardRow& scored = *card["stale"];

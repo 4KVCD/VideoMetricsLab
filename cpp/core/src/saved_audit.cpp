@@ -8,7 +8,6 @@
 
 #include "metric_cache_parts.h"
 #include "saved_context.h"
-#include "saved_score_files.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
@@ -159,8 +158,8 @@ long long pixels_of(const LoadedComparison& loaded) {
 }
 
 // Each score file of `comparison` read once into `reads`, and what each
-// says of how it was made, or of a metric of an older format or that would
-// be calculated again, added to `row`.
+// says of how it was made, or of a metric of an older format (or unreadable)
+// or that would be calculated again, added to `row`.
 void read_score_files(const SavedComparison& comparison, const nlohmann::json& context, HealthRow& row,
                       SavedScoreReads& reads) {
     for (const SavedScoreFile& file : comparison.scores) {
@@ -169,9 +168,9 @@ void read_score_files(const SavedComparison& comparison, const nlohmann::json& c
         }
         SavedScoreFileRead read = read_saved_score_file(file.file, context);
         add_made(row, read.metadata);
-        if (!cache_parts::current_format(read.metadata)) {
+        if (!read.score) {  // of another format, or unreadable: cut short, empty, or with no score in it
             add_once(row.older_format, file.key);
-        } else if (read.score && read.score->outdated) {
+        } else if (read.score->outdated) {
             add_once(row.outdated, file.key);
         }
         reads.emplace(file.file, std::move(read.score));
