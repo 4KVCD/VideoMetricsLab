@@ -116,6 +116,8 @@ protected:
         panel.on_video_status_changed(message);
         return panel.concise_playback_status();
     }
+    // Space, or a click on the video, which play a pair that can play.
+    static void press_play(FrameComparePanel& panel) { panel.on_play_clicked(); }
     // The status line's playback part now.
     static QString playback_status(const FrameComparePanel& panel) { return panel.concise_playback_status(); }
     static const QImage* current_image(const FrameComparePanel& panel) { return panel.current_image(); }
@@ -945,6 +947,33 @@ TEST_F(FramePanelTest, AFailedVideosPathIsShownAsItIs) {
     const QString failed = "Selected video failed: Error opening input file C:/clips/distorted/encode.mkv.";
     EXPECT_EQ(playback_status(*panel, failed).toStdString(), failed.toStdString());
     EXPECT_EQ(panel->advanced_info_text().toStdString(), failed.toStdString());
+}
+
+// Why the pair shown can't be played (its file gone, Space pressed) goes with that pair: it stayed beside the
+// next one, in the frame line and in Advanced info, until Play.
+TEST_F(FramePanelTest, WhyOneVideoCannotPlayIsNotSaidOfAnother) {
+    const auto panel = make_panel("no-ffmpeg-here", PreviewColorMode::unmanaged);  // FFmpeg playback
+    VideoCompareView& view = idle_view(*panel);
+    const test::Folder folder;
+    const FrameComparisonEntry gone = playable(folder, "gone");
+    std::filesystem::remove(gone.comparison.distorted_info.path);
+    panel->set_runs({playable(folder, "there"), gone, unscored("gone too")});
+    panel->show();
+    QCoreApplication::processEvents();
+    view.set_playing(false);  // paused, as leaving it pauses it: its status is the same when it is back
+    const QString line = playback_status(*panel);
+    const QString details = panel->advanced_info_text();
+    for (const int steps : {1, 2}) {  // back to the pair that plays; on to another that can't
+        SCOPED_TRACE(steps);
+        panel->cycle_distorted(1);
+        press_play(*panel);
+        EXPECT_TRUE(panel->advanced_info_text().contains("Video file is missing"))
+            << panel->advanced_info_text().toStdString();
+        panel->cycle_distorted(steps == 1 ? -1 : 1);
+        EXPECT_EQ(panel->advanced_info_text().toStdString(), details.toStdString());
+        EXPECT_EQ(playback_status(*panel).toStdString(), line.toStdString());
+    }
+    panel->cancel();
 }
 
 // Play and Pause keep the status's details in the frame line: with FFmpeg

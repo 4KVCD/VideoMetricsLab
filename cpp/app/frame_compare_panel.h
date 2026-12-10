@@ -529,6 +529,9 @@ private:
     VideoCompareView& ensure_video_view();
     void load_current_video(std::optional<bool> playing = std::nullopt);
     void on_play_clicked();
+    // Why the pair shown can't be played, once Play was asked for (empty: no
+    // longer, another is shown).
+    void say_unplayable(const QString& why);
     void on_video_position_changed(int position_ms);
     void show_video_position();
     void on_video_playing_changed(bool playing);
@@ -605,6 +608,9 @@ private:
     // Playback's status as the view said it, in English.
     QString video_status_;
     QStringList advanced_info_lines_;  // playback's details, translated (on_video_status_changed)
+    // What say_unplayable was given, in English. Apart from the player's
+    // status, which goes on being the pair's it has.
+    QString unplayable_;
     QPointer<TextPanel> advanced_info_panel_;
     // The list stepped through (the one handed over, or one made here for the
     // pair and metric shown) and the stop shown last (none: not yet on one).

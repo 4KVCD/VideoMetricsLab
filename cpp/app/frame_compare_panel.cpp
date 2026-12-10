@@ -837,6 +837,9 @@ void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
         }
     }
     current_index_ = entries_.empty() ? 0 : std::min(current, entries_.size() - 1);
+    if (entries_.empty() || !was_shown(entries_[current_index_])) {
+        say_unplayable({});
+    }
     {
         const QSignalBlocker blocker(video_combo);
         video_combo->clear();
@@ -962,6 +965,7 @@ FrameComparePanel::OpenAt FrameComparePanel::open_at(const std::string& identity
     if (on_screen_) {
         show_chosen_video();
     } else {
+        say_unplayable({});
         update_labels();  // showEvent shows it
         update_enabled_state();
     }
@@ -1485,6 +1489,7 @@ void FrameComparePanel::load_current_video(std::optional<bool> playing) {
         return;
     }
     VideoCompareView& view = ensure_video_view();
+    say_unplayable({});  // it plays: its file is back, say
     // Black bars already known for its files give a cropped copy.
     ensure_auto_crop(entry);
     entry = current_entry();
@@ -1513,6 +1518,16 @@ void FrameComparePanel::load_current_video(std::optional<bool> playing) {
     update_enabled_state();
 }
 
+void FrameComparePanel::say_unplayable(const QString& why) {
+    if (why == unplayable_) {
+        return;
+    }
+    unplayable_ = why;
+    if (advanced_info_panel_ != nullptr) {
+        advanced_info_panel_->set_text(advanced_info_text());
+    }
+}
+
 void FrameComparePanel::on_play_clicked() {
     const FrameComparisonEntry* entry = current_entry();
     if (entry == nullptr) {
@@ -1520,7 +1535,7 @@ void FrameComparePanel::on_play_clicked() {
     }
     VideoCompareView& view = ensure_video_view();
     if (const auto [available, reason] = VideoCompareView::can_play(entry->comparison, found_); !available) {
-        on_video_status_changed(qt_text(reason));
+        say_unplayable(qt_text(reason));
         return;
     }
     const bool play = !view.playback_requested();
@@ -1608,6 +1623,9 @@ void FrameComparePanel::on_video_status_changed(const QString& message) {
 }
 
 QString FrameComparePanel::advanced_info_text() const {
+    if (!unplayable_.isEmpty()) {
+        return tr_message(unplayable_);
+    }
     return advanced_info_lines_.isEmpty() ? app::tr("Playback details will appear here when a video is loaded.")
                                           : advanced_info_lines_.join(QLatin1Char('\n'));
 }
@@ -1707,6 +1725,7 @@ void FrameComparePanel::on_video_selected(int index) {
 
 void FrameComparePanel::show_chosen_video() {
     ++generation_;
+    say_unplayable({});
     apply_last_frame();  // the pair shown counts, whether it plays or not
     update_labels();
     update_enabled_state();  // a pair that plays and one of still frames have other controls
