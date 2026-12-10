@@ -130,11 +130,17 @@ TEST(RawKeyframesTest, OnlyTheBaseLayersPicturesAreCounted) {
 // repeat timestamps.
 TEST(RawKeyframesTest, AContainersPacketsAreCountedAsARawStreamIs) {
     RawKeyframes map("", RawCodec::hevc);
-    // Each NAL unit its type and first payload byte, after a length of two bytes.
+    // Each NAL unit its type and first payload byte, after a length of two
+    // bytes; an end of sequence (36) its header alone.
     const auto unit = [&map](std::int64_t place, const std::vector<std::pair<int, std::uint8_t>>& nals) {
         Bytes packet;
         for (const auto& [type, first_payload_byte] : nals) {
-            packet.insert(packet.end(), {0, 4, static_cast<std::uint8_t>(type << 1), 1, first_payload_byte, 0x55});
+            const auto header = static_cast<std::uint8_t>(type << 1);
+            if (type == 36) {
+                packet.insert(packet.end(), {0, 2, header, 1});
+            } else {
+                packet.insert(packet.end(), {0, 4, header, 1, first_payload_byte, 0x55});
+            }
         }
         map.add_packet(place, packet.data(), packet.size(), 2);
     };
@@ -143,14 +149,17 @@ TEST(RawKeyframesTest, AContainersPacketsAreCountedAsARawStreamIs) {
     unit(300, {{1, 0x80}, {1, 0x00}});               // a trailing picture in two slices
     unit(400, {{35, 0x01}, {21, 0x80}});             // a delimiter, a CRA after 2 shown pictures
     unit(500, {{9, 0x80}});                          // its RASL picture, shown before it: frame 3
-    unit(600, {{1, 0x80}});
+    unit(600, {{1, 0x80}, {36, 0}});                 // the sequence ends
+    unit(700, {{21, 0x80}});                         // so this CRA, after 5 shown pictures,
+    unit(800, {{8, 0x80}});                          // has its RASL picture dropped
+    unit(900, {{1, 0x80}});
     map.finish();
     std::vector<std::pair<std::int64_t, std::int64_t>> found;
     for (const RawKeyframe& key : map.keyframes()) {
         found.emplace_back(key.offset, key.first_output);
     }
     EXPECT_TRUE(map.usable());
-    EXPECT_EQ(found, (std::vector<std::pair<std::int64_t, std::int64_t>>{{100, 0}, {400, 3}}));
+    EXPECT_EQ(found, (std::vector<std::pair<std::int64_t, std::int64_t>>{{100, 0}, {400, 3}, {700, 5}}));
 }
 
 // H.264 in a container: an IDR picture first, then a Blu-ray's kind of

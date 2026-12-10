@@ -107,10 +107,11 @@ void RawKeyframes::add_packet(std::int64_t offset, const std::uint8_t* packet, s
             length = length << 8 | packet[at + byte];
         }
         at += length_bytes;
-        if (length < 3 || at + length > size) {
+        if (length < 2 || at + length > size) {
             break;
         }
-        on_header(offset, packet + at, packet[at + 2]);
+        // An end of sequence or bitstream is its header alone.
+        on_header(offset, packet + at, length > 2 ? packet[at + 2] : 0);
         at += length;
     }
 }
