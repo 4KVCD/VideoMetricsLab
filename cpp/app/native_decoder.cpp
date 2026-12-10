@@ -736,8 +736,14 @@ struct FfmpegNativeVideo::Decoding {
     void flush() {
         if (software) {
             software->flush();
-        } else {
-            avcodec_flush_buffers(codec);
+            return;
+        }
+        avcodec_flush_buffers(codec);
+        // FFmpeg's HEVC decoder keeps the frames it had ready (9.0.2's
+        // hevc_decode_flush leaves output_fifo): the first after a seek was
+        // then one from before it.
+        while (avcodec_receive_frame(codec, frame) >= 0) {
+            av_frame_unref(frame);
         }
     }
     // Lets the frame last received go.
