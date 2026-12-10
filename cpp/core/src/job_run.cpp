@@ -1,0 +1,895 @@
+#include "job_run.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <exception>
+#include <iterator>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "job_parts.h"
+#include "job_result.h"
+#include "scheduler.h"
+#include "task_plan_parts.h"
+#include "vml/append.h"
+#include "vml/cancel.h"
+#include "vml/compared_range.h"
+#include "vml/crop_detect.h"
+#include "vml/device.h"
+#include "vml/ffmpeg_run.h"
+#include "vml/frame_pairing.h"
+#include "vml/geometry.h"
+#include "vml/gpu_cpu_metrics.h"
+#include "vml/metrics.h"
+#include "vml/number_format.h"
+#include "vml/options.h"
+#include "vml/pass_clock.h"
+#include "vml/perceptual.h"
+#include "vml/platform/paths.h"
+#include "vml/python_text.h"
+#include "vml/result_json.h"
+#include "vml/results.h"
+#include "vml/run_errors.h"
+#include "vml/run_events.h"
+#include "vml/run_record.h"
+#include "vml/scored_part.h"
+#include "vml/task_kinds.h"
+#include "vml/task_plan.h"
+#include "vml/time_format.h"
+#include "vml/video.h"
+#include "vml/vmaf_job.h"
+#include "vml/vship.h"
+#include "vml/vship_run.h"
+#include "yuv_scores.h"
+
+namespace vml::job_parts {
+
+bool is_cancel(const std::exception_ptr& error) {
+    try {
+        std::rethrow_exception(error);
+    } catch (const Cancelled&) {
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+namespace {
+
+// Why a saved score is not kept beside a run's new scores (JobRun::saved_scores_fit).
+constexpr const char* saved_with_other_black_bars =
+    "Its saved score was made with other black bars: it is calculated again on the next run.";
+
+// Why a task failed, and the end of the tool's error output.
+std::pair<std::string, std::string> failure_of(const std::exception_ptr& error) {
+    try {
+        std::rethrow_exception(error);
+    } catch (const VmafRunError& failure) {
+        return {failure.what(), failure.stderr_tail()};
+    } catch (const PerceptualRunError& failure) {
+        return {failure.what(), failure.stderr_tail()};
+    } catch (const std::exception& failure) {
+        return {failure.what(), ""};
+    } catch (...) {
+        return {"an unknown error", ""};
+    }
+}
+
+bool has_failure(const PerceptualFailures& failures, const std::string& key) {
+    return vml::failure_of(failures, key) != nullptr;  // perceptual.h's, which failure_of above hides
+}
+
+// A video's format, for the log: "3840x2160 23.976 fps vvc yuv420p10le HDR
+// PQ, 1:45:36".
+std::string media_text(const VideoInfo& info) {
+    const std::string hdr = info.color_transfer == "smpte2084"      ? " HDR PQ"
+                            : info.color_transfer == "arib-std-b67" ? " HDR HLG"
+                                                                    : "";
+    return std::to_string(info.width) + "x" + std::to_string(info.height) + " " + format_fixed(info.fps, 3) +
+           " fps " + info.codec_name + " " + info.pix_fmt + hdr + ", " + format_hms(info.duration);
+}
+
+// The end of the tool's error output, for the log.
+std::string stderr_note(const std::string& tail) { return tail.empty() ? "" : "\nLast output:\n" + tail; }
+
+// How long since `started`, for the log: "0:01:05".
+std::string took_since(std::chrono::steady_clock::time_point started) {
+    return format_hms(std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+}
+
+// A job's tasks as the scheduler runs them (arrange_gpu_tasks), costed at the size compared at where it is known
+// before the run, else the source's.
+std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_together, int gpu_capacity) {
+    std::optional<std::pair<int, int>> size;
+    try {
+        size = planned_size(job.source_info, job.distorted_info, job.options);
+    } catch (const std::exception&) {
+        // Not known before the run (its run says why): the source's size
+    }
+    return arrange_gpu_tasks(job.tasks, gpu_metrics_together, gpu_capacity,
+                             size ? size->first : job.source_info.width, size ? size->second : job.source_info.height);
+}
+
+}  // namespace
+
+JobRun::JobRun(Scheduler& scheduler, std::size_t index, const VmafJob& job)
+    : scheduler_(scheduler),
+      index_(index),
+      job_(job),
+      plan_(arranged_tasks(job, scheduler.gpu_metrics_together, scheduler.gpu_capacity)),
+      cancel_(scheduler.job_cancels.at(index)),
+      options_(job.options),
+      tasks_(plan_.size()) {
+    // Vship's passes come from the plan, and are updated as each starts
+    // (report_pass_start), with any retry after the others.
+    for (std::size_t task = 0; task < tasks_.size(); ++task) {
+        if (plan_[task].kind == TaskKind::perceptual) {
+            tasks_[task].passes =
+                vship_passes(plan_[task].metric_keys, job.options.n_subsample, scheduler.gpu_metrics_together);
+        }
+    }
+}
+
+bool JobRun::vmaf_family_on_gpu(std::size_t task) const {
+    const MetricTask& planned = plan_[task];
+    const std::vector<std::string>& keys = planned.metric_keys;
+    const bool kept_on_cpu = planned.kind != TaskKind::gpu_vmaf && (planned.vmaf_on_cpu || has_vmaf_model_key(keys));
+    return job_.options.vmaf_on_gpu && !kept_on_cpu;
+}
+
+std::string JobRun::task_name(std::size_t task) const {
+    const auto [own, beside] = shown_keys(task);
+    const bool gpu_offered = vmaf_family_on_gpu(task);
+    const bool on_cpu = pool_of(task) == Device::cpu;
+    std::string name = std::string(on_cpu ? "CPU" : "GPU") + " metrics (" +
+                       (on_cpu ? cpu_metrics_text(own, job_.options, gpu_offered) : metric_labels(own)) + ")";
+    if (!beside.empty()) {
+        name += " with CPU metrics (" + cpu_metrics_text(beside, job_.options, gpu_offered) + ") beside them";
+    }
+    return name;
+}
+
+std::string JobRun::describe() const {
+    std::string calculating;
+    for (std::size_t task = 0; task < tasks_.size(); ++task) {
+        calculating += (calculating.empty() ? "" : "; ") + task_name(task);
+    }
+    if (calculating.empty()) {
+        calculating = "nothing (all saved)";
+    }
+    std::string kept;
+    if (job_.cached_result) {  // saved scores are kept only with their saved result, as merged() keeps them
+        // Those the run does not calculate again (a VMAF beside the NEG it
+        // keeps on the CPU, say: plan_tasks).
+        std::vector<std::string> keys = job_.cached_metrics.keys();
+        std::erase_if(keys, [this](const std::string& key) { return task_calculates(key); });
+        kept = metric_labels(keys);
+    }
+    const VmafOptions& options = job_.options;
+    // Frames as the window shows them: the first and the last compared.
+    const std::string range =
+        options.range_unit == RangeUnit::frames
+            ? (options.range_end > 0
+                   ? "frames " + std::to_string(options.range_start) + "-" + std::to_string(options.range_end - 1)
+               : options.range_start > 0 ? "from frame " + std::to_string(options.range_start)
+                                         : "whole videos")
+        : options.range_unit == RangeUnit::milliseconds
+            ? (options.range_end > 0 ? range_time_text(options.range_start) + "-" + range_time_text(options.range_end)
+               : options.range_start > 0 ? "from " + range_time_text(options.range_start)
+                                         : "whole videos")
+        : options.range_end > 0   ? std::to_string(options.range_start) + "-" + std::to_string(options.range_end) + " s"
+        : options.range_start > 0 ? "from " + std::to_string(options.range_start) + " s"
+                                  : "whole videos";
+    const std::string black_bars = options.crop_mode == CropMode::manual
+                                       ? "manual (source " + crop_edges_text(options.manual_source_crop) + ", test " +
+                                             crop_edges_text(options.manual_test_crop) + ")"
+                                       : crop_mode_text(options.crop_mode);
+    const std::string leads =
+        options.has_lead() && !options.resample_test
+            ? ", lead reference " + std::to_string(options.source_lead_frames) + " frames, test " +
+                  std::to_string(options.test_lead_frames) + " frames"
+            : std::string();
+    std::string settings =
+        "black bars " + black_bars + ", range " + range + leads + ", resolution mismatch " +
+        scale_direction_value(options.scale_direction) + " (" + options.scale_algorithm + "), VMAF v0.6.1 model " +
+        options.model_choice + ", VMAF v1 model " + options.model_choice_v1 +
+        (options.switches.on("vmaf_hdr") ? ", HDR VMAF model " + options.model_choice_hdr : "") + ", frame subsample " +
+        std::to_string(options.n_subsample) + ", GPU decode " + (options.gpu_decode ? "on" : "off");
+#ifndef __APPLE__
+    // A Mac decodes with its own media engine, whichever maker is asked.
+    if (options.gpu_decode && !vendor_label(options.gpu_vendor).empty()) {
+        settings += " (" + std::string(vendor_label(options.gpu_vendor)) + ")";
+    }
+#endif
+    for (const auto& [key, backend] : job_.perceptual_backends) {
+        settings += ", " + std::string(metric_definition(key).label) + " on " + ascii_upper(device_text(backend));
+    }
+    settings += ", Vship build " + std::string(vship_build_label(options.vship_build));
+    if (const VshipBuild in_use = vship_build_in_use(options.vship_build); in_use != options.vship_build) {
+        settings += " (" + std::string(vship_build_label(in_use)) + " in use)";
+    }
+    settings += ", CVVDP display " + job_.cvvdp.display.describe() +
+                (job_.cvvdp.resize_to_display ? ", the frames filling it" : "");
+    std::string text = name() + ":\n  test   " + platform::path_text(job_.distorted_info.path) + " (" +
+                       media_text(job_.distorted_info) + ")\n  source " + platform::path_text(job_.source_info.path) +
+                       " (" + media_text(job_.source_info) + ")\n  calculating " + calculating +
+                       (kept.empty() ? "" : "; saved scores kept: " + kept) + "\n  " + settings;
+    if (options.resample_test) {
+        text += "\n  resolution test: " + options.resample_test->label + " (" + options.resample_test->scaler + ")";
+    }
+    return text;
+}
+
+bool JobRun::begin() {
+    const std::lock_guard lock(mutex_);
+    if (begun_) {
+        return claimed_;
+    }
+    begun_ = true;
+    claimed_ = !scheduler_.cancel.cancelled();
+    if (!claimed_) {
+        return false;
+    }
+    options_ = job_.options;
+    began_ = scheduler_.cancel.now();
+    paused_before_ = scheduler_.cancel.paused_seconds();
+    started_utc_ = utc_text(std::chrono::system_clock::now());
+    logger.info(name() + ": started");
+    if (scheduler_.events.job_started) {
+        scheduler_.events.job_started(index_);
+    }
+    if (tasks_.size() > 1) {
+        const std::vector<bool> taken = scheduler_.admitted(index_);
+        for (std::size_t task = 0; task < tasks_.size(); ++task) {
+            if (!taken[task]) {
+                tasks_[task].waiting_for = pool_of(task);
+            }
+        }
+        send_snapshots();
+    }
+    return true;
+}
+
+bool JobRun::finalized() const {
+    const std::lock_guard lock(mutex_);
+    return finalized_;
+}
+
+bool JobRun::has_results() const {
+    const std::lock_guard lock(mutex_);
+    return !pass_outputs_.empty() ||
+           std::any_of(tasks_.begin(), tasks_.end(), [](const TaskState& state) { return state.finished(); });
+}
+
+ComparisonResult JobRun::execute_task(std::size_t task) {
+    VmafOptions options = options_;
+    for (const std::string& key : options_.requested_metrics()) {
+        options.set_metric_enabled(key, contains(plan_[task].metric_keys, key));
+    }
+    for (const std::string& key : plan_[task].metric_keys) {
+        if (metric_definition(key).is_plane()) {
+            options.set_metric_enabled(key, true);  // calculated with its metric, asked for or not (plan_tasks)
+        }
+    }
+    options.vmaf_on_gpu = vmaf_family_on_gpu(task);
+    ComparisonResult result = scheduler_.runner(
+        job_, options,
+        [this, task](long long current, long long total, double fps) { report_progress(task, current, total, fps); },
+        [this, task](const RunStatus& status) { report_status(task, status); }, cancel_);
+    conform(result, job_);
+    return result;
+}
+
+PerceptualTaskOutput JobRun::execute_perceptual(std::size_t task) {
+    if (!scheduler_.perceptual_runner) {
+        throw std::logic_error("no runner for the perceptual metrics");
+    }
+    PerceptualHooks hooks;
+    hooks.on_progress = [this, task](long long current, long long total, double fps) {
+        report_progress(task, current, total, fps);
+    };
+    hooks.on_status = [this, task](const RunStatus& status) { report_status(task, status); };
+    hooks.on_pass_done = [this, task](const PerceptualTaskOutput& output) { report_pass(task, output); };
+    hooks.on_pass = [this, task](int number, int count, const std::vector<std::string>& keys) {
+        report_pass_start(task, number, count, keys);
+    };
+    hooks.on_cpu = [this, task](const std::vector<std::string>& keys) { report_cpu(task, keys); };
+    return scheduler_.perceptual_runner(job_, plan_[task].metric_keys, scheduler_.gpu_metrics_together, hooks,
+                                        cancel_);
+}
+
+void JobRun::report_pass(std::size_t task, const PerceptualTaskOutput& output) {
+    const std::lock_guard lock(mutex_);
+    pass_outputs_.emplace_back(task, output);
+    send_result_so_far();
+}
+
+void JobRun::report_pass_start(std::size_t task, int number, int count, const std::vector<std::string>& keys) {
+    const std::lock_guard lock(mutex_);
+    TaskState& state = tasks_[task];
+    if (!state.passes) {
+        state.passes.emplace();
+    }
+    std::vector<std::vector<std::string>>& passes = *state.passes;
+    if (passes.size() < static_cast<std::size_t>(number)) {
+        passes.resize(static_cast<std::size_t>(number));
+    }
+    passes[static_cast<std::size_t>(number) - 1] = keys;
+    passes.resize(std::min(passes.size(), static_cast<std::size_t>(std::max(count, number))));
+    if (state.pass_clock.is_open() && state.timings.empty() && number == 1) {
+        state.pass_clock.rename(keys);  // the time since the task began is its first pass's
+    } else {
+        close_pass(task, "done");
+        open_pass(task, keys);
+    }
+    state.phase = std::array<long long, 3>{number, count, state.progress ? state.progress->current : 0};
+    if (state.progress) {
+        // The new pass has no speed yet: the last pass's would be shown as
+        // its own, and used for its time left.
+        state.progress->fps = 0.0;
+    }
+    send_snapshots();
+}
+
+void JobRun::report_cpu(std::size_t task, const std::vector<std::string>& keys) {
+    const std::lock_guard lock(mutex_);
+    TaskState& state = tasks_[task];
+    state.cpu_keys = keys;
+    state.phase.reset();
+    state.progress.reset();
+    send_snapshots();
+}
+
+// The scorers report at most a few times a second, so every report is
+// passed on (the Python app's, reporting every few frames, are thinned).
+void JobRun::report_progress(std::size_t task, long long current, long long total, double fps) {
+    const std::lock_guard lock(mutex_);
+    tasks_[task].waiting_for.reset();
+    if (PassClock& clock = tasks_[task].pass_clock; clock.awaits_first_report()) {
+        clock.first_report(scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(), current);
+    }
+    tasks_[task].progress = Counts{current, total, fps};
+    send_snapshots();
+}
+
+void JobRun::report_status(std::size_t task, const RunStatus& status) {
+    if (status.kind == StatusKind::decoding_why) {
+        const std::lock_guard lock(mutex_);
+        tasks_[task].plan_why = status.decoding_why;  // for the results JSON; the run's log says them itself
+        return;
+    }
+    if (status.kind == StatusKind::metrics_on_gpu) {
+        // A CPU scorer started (the scorer logs it): its metrics on the GPU
+        // replace what was said of them, as a pass made again on the CPU after
+        // the GPU failed says none.
+        const auto [metrics, on_gpu] = metrics_on_gpu_from(status.text);
+        const std::lock_guard lock(mutex_);
+        std::vector<std::string>& gpu_keys = tasks_[task].gpu_keys;
+        std::erase_if(gpu_keys, [&metrics](const std::string& key) { return contains(metrics, key); });
+        gpu_keys.insert(gpu_keys.end(), on_gpu.begin(), on_gpu.end());
+        std::vector<std::string>& placed = tasks_[task].placed_keys;
+        std::copy_if(metrics.begin(), metrics.end(), std::back_inserter(placed),
+                     [&placed](const std::string& key) { return !contains(placed, key); });
+        send_snapshots();
+        return;
+    }
+    if (status.kind == StatusKind::app_decoding_refused) {
+        // Taken by the run's process (take_child_status); its text is two paths, for it
+        logger.info(name() + ": its packets repeat timestamps: its later passes are decoded through FFmpeg");
+        return;
+    }
+    if (!status.progress) {
+        logger.info(name() + ": " + status.text);  // its progress, said as it changes, is not: the step was
+    }
+    if (status.kind == StatusKind::gpu_decoder_failed || status.kind == StatusKind::vvdec_used ||
+        status.kind == StatusKind::vvdec_off) {
+        // For the run's process (distrust_failed_decoder, take_child_status), logged above: not a step, though the
+        // task's decoder line changes (shown_decoding)
+        const std::lock_guard lock(mutex_);
+        tasks_[task].on_vvdec_vulkan = status.kind == StatusKind::vvdec_used;
+        send_snapshots();
+        return;
+    }
+    const std::lock_guard lock(mutex_);
+    TaskState& state = tasks_[task];
+    state.step = status;
+    if (status.decoding) {
+        state.decode = status.decoding;
+    }
+    if (status.kind == StatusKind::gpu_retry_alone) {
+        // It starts again, perhaps after waiting for the others: its last progress would read as frozen, then jump
+        // back. With no phase, its first pass counts from 0 (report_pass_start).
+        state.progress.reset();
+        state.phase.reset();
+    }
+    if (tasks_.size() > 1 && status.kind == StatusKind::gpu_wait) {
+        state.waiting_for = Device::gpu;
+    }
+    if (pool_of(task) == Device::gpu && !plan_[task].engine_lane && status.kind == StatusKind::gpu_vmaf_failed) {
+        // The CPU takes over (the app's libvmaf-fast, else FFmpeg's libvmaf), from frame 0.
+        state.cpu_keys = plan_[task].metric_keys;
+        state.progress.reset();
+    }
+    send_snapshots();
+}
+
+bool JobRun::run_task(std::size_t task) {
+    {
+        const std::lock_guard lock(mutex_);
+        tasks_[task].waiting_for.reset();
+        open_pass(task, plan_[task].metric_keys);
+    }
+    const std::string half = task_name(task);
+    logger.info(name() + ": " + half + " started");
+    for (const std::string& note : plan_[task].fallbacks) {
+        report_status(task, {note, StatusKind::gpu_vmaf_failed});
+    }
+    const auto began = std::chrono::steady_clock::now();
+    std::optional<ComparisonResult> output;
+    std::optional<PerceptualTaskOutput> perceptual;
+    std::exception_ptr error;
+    try {
+        if (plan_[task].perceptual()) {
+            perceptual = execute_perceptual(task);
+        } else {
+            output = execute_task(task);
+        }
+    } catch (...) {
+        // The video's other tasks are left to finish, so that one failing
+        // does not lose the others' metrics too.
+        error = std::current_exception();
+    }
+    if (error && is_cancel(error)) {
+        logger.info(name() + ": " + half + " cancelled after " + took_since(began));
+    } else if (error) {
+        const auto [why, tail] = failure_of(error);
+        logger.error(name() + ": " + half + " failed after " + took_since(began) + ": " + why + stderr_note(tail));
+    } else {
+        logger.info(name() + ": " + half + " done in " + took_since(began));
+        if (perceptual) {
+            for (const auto& [key, why] : perceptual->failures) {
+                logger.error(name() + ": " + std::string(metric_definition(key).label) + " failed: " + why);
+            }
+        }
+    }
+    const std::lock_guard lock(mutex_);
+    TaskState& state = tasks_[task];
+    // An FFmpeg or VMAF task's frames are its result's: its last progress report comes before its end
+    close_pass(task, !error ? "done" : is_cancel(error) ? "cancelled" : "failed",
+               output ? std::optional(output->compared_frame_count) : std::nullopt);
+    if (error) {
+        state.error = error;
+        failed_.push_back(task);
+    } else {
+        state.result = std::move(output);
+        state.perceptual = std::move(perceptual);
+        state.waiting_for.reset();
+        if (!state.progress) {
+            state.progress = Counts{1, 1, 0.0};
+        }
+    }
+    if (tasks_.size() > 1) {
+        send_snapshots();  // or the task's part of the line would keep showing its last step
+    }
+    const bool last = ++finished_tasks_ == tasks_.size();
+    if (state.finished() && !last) {
+        // Another task still runs: this one's scores are kept now, not when
+        // the whole video is done.
+        send_result_so_far();
+    }
+    return last;
+}
+
+std::optional<FramesShort> JobRun::check_frame_pairing() {
+    FramesShort short_of;
+    {
+        const std::lock_guard lock(mutex_);
+        if (scheduler_.cancel.cancelled()) {
+            // Nothing checked: a result kept with what had finished, and
+            // saved again, keeps the saved verdict.
+            return job_.cached_result ? job_.cached_result->frames_short : std::nullopt;
+        }
+        const std::optional<ComparisonResult> result = merged();
+        if (!result) {
+            return std::nullopt;
+        }
+        const std::optional<FramesShort> seen =
+            frames_short_of_lengths(*result, compares_to_the_end(options_, job_.source_info, job_.distorted_info),
+                                    options_.n_subsample, options_.source_lead_frames, options_.test_lead_frames);
+        if (!seen) {
+            return std::nullopt;
+        }
+        short_of = *seen;
+        // Counted before, for the same pairs: the counts saved with the scores.
+        if (job_.cached_result) {
+            const std::optional<FramesShort>& saved = job_.cached_result->frames_short;
+            if (saved && !saved->to_count() && saved->scored_pairs == short_of.scored_pairs) {
+                short_of.source_frames = saved->source_frames;
+                short_of.test_frames = saved->test_frames;
+                short_of.counts_refused = saved->counts_refused;  // not read again to be refused again
+                return short_of;  // with the lengths, which a verdict saved before them lacks
+            }
+        }
+    }
+    if (!scheduler_.events.count_frames) {
+        return short_of;
+    }
+    logger.info(name() + ": " + std::to_string(short_of.scored_pairs) + " frame pairs scored where the videos' " +
+                "lengths hold " + std::to_string(short_of.length_frames) + "; counting each video's frames");
+    try {
+        return count_frames_short(short_of, job_.source_info, job_.distorted_info, scheduler_.events.count_frames,
+                                  options_.source_lead_frames, options_.test_lead_frames);
+    } catch (const Cancelled&) {
+        return short_of;
+    }
+}
+
+// The bitrate of the part of the test video the scores are of, where they are
+// of a part (KI-31): the saved result's where it has one for the same frames,
+// else read from its packets.
+std::optional<long long> JobRun::rate_of_the_part() {
+    std::optional<ComparisonResult> result;
+    {
+        const std::lock_guard lock(mutex_);
+        if (scheduler_.cancel.cancelled()) {
+            return job_.cached_result ? job_.cached_result->scored_bit_rate : std::nullopt;
+        }
+        result = merged();
+    }
+    if (!result) {
+        return std::nullopt;
+    }
+    const std::optional<std::pair<long long, long long>> part = scored_test_frames(*result);
+    if (!part) {
+        return std::nullopt;
+    }
+    if (job_.cached_result && job_.cached_result->scored_bit_rate &&
+        scored_test_frames(*job_.cached_result) == part) {
+        return job_.cached_result->scored_bit_rate;
+    }
+    if (!scheduler_.events.part_bit_rate) {
+        return std::nullopt;
+    }
+    try {
+        const std::optional<long long> rate =
+            scheduler_.events.part_bit_rate(job_.distorted_info, part->first, part->second, scheduler_.cancel);
+        if (rate) {
+            logger.info(name() + ": the test video's frames " + std::to_string(part->first) + " to " +
+                        std::to_string(part->second - 1) + ", scored, have " + std::to_string(*rate / 1000) +
+                        " kb/s of video");
+        }
+        return rate;
+    } catch (const std::exception& error) {
+        logger.warning(name() + ": the bitrate of the part scored could not be read: " + error.what());
+        return std::nullopt;
+    }
+}
+
+void JobRun::finish() {
+    const std::optional<FramesShort> frames_short = check_frame_pairing();
+    const std::optional<long long> part_rate = rate_of_the_part();
+    const std::lock_guard lock(mutex_);
+    finalized_ = true;
+    const bool cancelled = scheduler_.cancel.cancelled();
+    const std::vector<std::size_t> failed = failures_to_report(cancelled);
+    const std::optional<PerceptualTaskOutput> perceptual = perceptual_so_far();
+    PerceptualFailures failed_metrics = metric_failures(perceptual);
+    const std::optional<ComparisonResult> result =
+        result_of(cancelled, perceptual.has_value(), frames_short, part_rate);
+    if (result && !cancelled) {
+        add_unmade_yuv_failures(*result, failed, failed_metrics);
+    }
+    // Each metric once, as the events say it.
+    send_facts(result, failures_by_metric(failed_metrics, failed, FailureOrder::metrics_first));
+    release_task_results();
+    report_outcome(result, failed, failed_metrics, cancelled);
+}
+
+std::vector<std::size_t> JobRun::failures_to_report(bool cancelled) const {
+    std::vector<std::size_t> failed;
+    for (const std::size_t task : failed_) {
+        if (!cancelled || !is_cancel(tasks_[task].error)) {
+            failed.push_back(task);
+        }
+    }
+    return failed;
+}
+
+// A metric that failed while the rest of its task finished (CVVDP beside
+// SSIMULACRA2 and Butteraugli, say) is reported like a failed task.
+// So is one that failed in an FFmpeg or GPU task (XPSNR above 8 bits that
+// the app cannot score, say: ComparisonResult::metric_failures).
+PerceptualFailures JobRun::metric_failures(const std::optional<PerceptualTaskOutput>& perceptual) const {
+    PerceptualFailures failed_metrics = perceptual ? perceptual->failures : PerceptualFailures{};
+    for (const TaskState& state : tasks_) {
+        if (state.result) {
+            for (const auto& [key, why] : state.result->metric_failures) {
+                // A plane not asked for: VMAF YUV's U or V fails VMAF YUV,
+                // made from them; another plane's metric reports its own.
+                const std::string name = name_as_asked(key, job_.metric_keys);
+                if (name == key || name == "vmaf_yuv") {
+                    set_failure(failed_metrics, name, why);
+                }
+            }
+        }
+    }
+    if (job_.cached_result && !saved_scores_fit()) {
+        for (const std::string& key : job_.cached_metrics.keys()) {
+            const bool luma_kept_alone =
+                std::any_of(planes_metrics.begin(), planes_metrics.end(),
+                            [&key](const PlanesMetric& metric) { return metric.y == key; }) &&
+                !contains(job_.metric_keys, key);  // for its YUV metric (keep_exact_lumas): that one says it
+            if (!task_calculates(key) && !luma_kept_alone) {
+                set_failure(failed_metrics, key, saved_with_other_black_bars);
+            }
+        }
+        // A YUV metric planned to be made of its saved Y (make_611) is not made either.
+        for (const PlanesMetric& metric : planes_metrics) {
+            const std::string key(metric.key);
+            if (contains(job_.metric_keys, key) && !task_calculates(key)) {
+                set_failure(failed_metrics, key, saved_with_other_black_bars);
+            }
+        }
+    }
+    return failed_metrics;
+}
+
+std::optional<ComparisonResult> JobRun::result_of(bool cancelled, bool perceptual_scored,
+                                                  const std::optional<FramesShort>& frames_short,
+                                                  std::optional<long long> part_rate) const {
+    // Cancelled before any task finished, the video is cancelled, whatever
+    // scores of it are saved.
+    const bool calculated = perceptual_scored || std::any_of(tasks_.begin(), tasks_.end(), [](const TaskState& state) {
+                                return state.result.has_value();
+                            });
+    if (cancelled && !calculated) {
+        return std::nullopt;
+    }
+    std::optional<ComparisonResult> result = merged();
+    if (result) {
+        result->frames_short = frames_short;  // a saved result's own replaced (kept when cancelled)
+        result->scored_bit_rate = part_rate;
+        if (frames_short) {
+            log_pairing(*frames_short);
+        }
+    }
+    return result;
+}
+
+void JobRun::log_pairing(const FramesShort& frames_short) const {
+    if (!frames_short.in_step()) {
+        logger.warning(name() + ": " + frames_short_text(frames_short));
+    } else if (*frames_short.source_frames == *frames_short.test_frames) {
+        logger.info(name() + ": the two videos have the same number of frames (" +
+                    std::to_string(*frames_short.source_frames) + "): their frames are paired in step");
+    } else {
+        logger.info(name() + ": the reference has " + std::to_string(*frames_short.source_frames) +
+                    " frames and the test video " + std::to_string(*frames_short.test_frames) +
+                    ", of different lengths, and the one with fewer lacks no more of its length: their frames "
+                    "are paired in step");
+    }
+}
+
+void JobRun::add_unmade_yuv_failures(const ComparisonResult& result, const std::vector<std::size_t>& failed,
+                                     PerceptualFailures& failed_metrics) const {
+    // VMAF YUV not made, its U and V not failed (finish's failures of them are its own): VMAF failed, or the
+    // three were not scored on the same frames (a saved VMAF of another range, say: make_vmaf_yuv).
+    if (contains(job_.metric_keys, "vmaf_yuv") && !result.has_metric("vmaf_yuv") &&
+        !has_failure(failed_metrics, "vmaf_yuv") && !any_task_failed(failed, [this](const MetricTask& task) {
+            return contains(as_asked(task.metric_keys, job_.metric_keys), "vmaf_yuv");
+        })) {
+        set_failure(failed_metrics, "vmaf_yuv",
+                    result.has_metric("vmaf") ? "it needs VMAF and its U and V scored on the same frames"
+                                              : "it is made from VMAF's score, which failed");
+    }
+    // A YUV metric planned to be made of its saved Y and its U and V (make_611) and not made, nor failed: the
+    // three were not scored on the same frames.
+    for (const PlanesMetric& metric : planes_metrics) {
+        const std::string key(metric.key);
+        if (contains(job_.metric_keys, key) && !result.has_metric(key) && !task_calculates(key) &&
+            !has_failure(failed_metrics, key) && !any_task_failed(failed, [&metric](const MetricTask& task) {
+                return contains(task.metric_keys, metric.u) || contains(task.cpu_beside, metric.u);
+            })) {
+            set_failure(failed_metrics, key, "it needs its saved Y and its U and V scored on the same frames");
+        }
+    }
+}
+
+PerceptualFailures JobRun::failures_by_metric(const PerceptualFailures& failed_metrics,
+                                              const std::vector<std::size_t>& failed, FailureOrder order) const {
+    const bool metrics_first = order == FailureOrder::metrics_first;
+    PerceptualFailures failures = metrics_first ? failed_metrics : PerceptualFailures{};
+    for (const std::size_t task : failed) {
+        const std::string why = failure_of(tasks_[task].error).first;
+        for (const std::string& key : as_asked(plan_[task].metric_keys, job_.metric_keys)) {
+            if (!metrics_first || !has_failure(failed_metrics, key)) {
+                set_failure(failures, key, why);
+            }
+        }
+    }
+    if (!metrics_first) {
+        for (const auto& [key, why] : failed_metrics) {
+            set_failure(failures, key, why);  // in its task's place where it has one
+        }
+    }
+    return failures;
+}
+
+void JobRun::release_task_results() {
+    for (TaskState& state : tasks_) {
+        state.result.reset();
+        state.perceptual.reset();
+    }
+    pass_outputs_.clear();
+}
+
+void JobRun::report_outcome(const std::optional<ComparisonResult>& result, const std::vector<std::size_t>& failed,
+                            const PerceptualFailures& failed_metrics, bool cancelled) const {
+    if (!result) {
+        report_no_result(failed, cancelled);
+        return;
+    }
+    const std::string metrics = metric_labels(as_asked(result->metric_results.keys(), job_.metric_keys));
+    if (!failed.empty() || !failed_metrics.empty()) {
+        report_partial(*result, metrics, failed, failed_metrics);
+        return;
+    }
+    logger.info(name() + " finished: " + metrics);
+    if (scheduler_.events.job_finished) {
+        scheduler_.events.job_finished(index_, *result);
+    }
+}
+
+void JobRun::report_no_result(const std::vector<std::size_t>& failed, bool cancelled) const {
+    const RunEvents& events = scheduler_.events;
+    if (!cancelled && cancel_.cancelled_itself()) {
+        // Stopped alone (JobScheduler::cancel_job): a failure of this
+        // video, not the run's cancel, which goes on.
+        logger.info(name() + ": stopped");
+        if (events.job_failed) {
+            events.job_failed(index_, "Stopped", "", FailureCause::other);
+        }
+        return;
+    }
+    if (cancelled || (!failed.empty() && is_cancel(tasks_[failed.front()].error))) {
+        logger.info(name() + ": cancelled");
+        scheduler_.report_cancelled_once();
+        return;
+    }
+    // The first failed task whose error says its cause by its type, else the first: its error and its
+    // cause (a video cut short fails one task as cut short and another with no frames, in any order).
+    const auto told = std::find_if(failed.begin(), failed.end(), [this](std::size_t task) {
+        return failure_cause(tasks_[task].error) != FailureCause::other;
+    });
+    const std::optional<std::size_t> first =
+        failed.empty() ? std::nullopt : std::optional(told != failed.end() ? *told : failed.front());
+    const auto [message, tail] = !first
+                                     ? std::pair<std::string, std::string>("No executable metric task was planned.", "")
+                                     : failure_of(tasks_[*first].error);
+    logger.error(name() + " failed: " + message + stderr_note(tail));
+    if (events.job_failed) {
+        events.job_failed(index_, message, tail, first ? failure_cause(tasks_[*first].error) : FailureCause::other);
+    }
+}
+
+void JobRun::report_partial(const ComparisonResult& result, const std::string& metrics,
+                            const std::vector<std::size_t>& failed, const PerceptualFailures& failed_metrics) const {
+    std::string message;
+    std::string stderr_tail;
+    for (const std::size_t task : failed) {
+        const auto [why, tail] = failure_of(tasks_[task].error);
+        message += (message.empty() ? "" : "\n") + metric_labels(as_asked(plan_[task].metric_keys, job_.metric_keys)) +
+                   " failed: " + why;
+        if (stderr_tail.empty()) {
+            stderr_tail = tail;
+        }
+    }
+    for (const auto& [key, why] : failed_metrics) {
+        message += (message.empty() ? "" : "\n") + std::string(metric_definition(key).label) + " failed: " + why;
+    }
+    logger.warning(name() + " finished with failed metrics (kept: " + (metrics.empty() ? "none" : metrics) + "):\n" +
+                   message + stderr_note(stderr_tail));
+    if (scheduler_.events.job_partially_failed) {
+        // Each metric once, its last reason (the Python app's dict).
+        scheduler_.events.job_partially_failed(index_, result, message, stderr_tail,
+                                               failures_by_metric(failed_metrics, failed, FailureOrder::tasks_first));
+    }
+}
+
+void JobRun::open_pass(std::size_t task, const std::vector<std::string>& keys) {
+    TaskState& state = tasks_[task];
+    state.pass_clock.open(keys, scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(),
+                          state.progress ? state.progress->current : 0);
+}
+
+void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<long long> frames) {
+    TaskState& state = tasks_[task];
+    std::optional<PassTiming> pass = state.pass_clock.close(scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(),
+                                                            state.progress ? state.progress->current : 0, frames);
+    if (!pass) {
+        return;
+    }
+    pass->task = plan_[task].kind;
+    // Where its scores came from: the CPU once the GPU's VMAF fell back; the GPU for a CPU-route task whose metrics
+    // the GPU calculated all (MS-SSIM, CAMBI or CIEDE2000, as in the engine's pass: gpu_keys)
+    const std::vector<std::string>& keys = pass->metric_keys;
+    const bool all_on_gpu = !keys.empty() && std::all_of(keys.begin(), keys.end(), [&state](const std::string& key) {
+        return contains(state.gpu_keys, key);
+    });
+    const bool gpu_route = pool_of(task) == Device::gpu && !plan_[task].engine_lane && state.cpu_keys.empty();
+    pass->on = gpu_route || all_on_gpu ? Device::gpu : Device::cpu;
+    pass->end = end;
+    pass->decode = shown_decoding(state);
+    pass->decode_why = decode_why(state, pass->decode);
+    state.timings.push_back(std::move(*pass));
+}
+
+void JobRun::send_facts(const std::optional<ComparisonResult>& result, const PerceptualFailures& failed) {
+    if (facts_sent_) {
+        return;
+    }
+    facts_sent_ = true;
+    if (!scheduler_.events.job_facts) {
+        return;
+    }
+    const CancelToken& cancel = scheduler_.cancel;
+    RunFacts facts;
+    facts.settings = VideoSettings{job_.source_info, job_.distorted_info,      begun_ ? options_ : job_.options,
+                                   job_.metric_keys, job_.perceptual_backends, job_.cvvdp};
+    if (claimed_) {
+        facts.started_utc = started_utc_;
+        facts.seconds = cancel.now() - began_;
+        facts.paused_seconds = cancel.paused_seconds() - paused_before_;
+    }
+    for (std::size_t task = 0; task < tasks_.size(); ++task) {
+        close_pass(task, "cancelled");  // (none is open once its task has ended)
+        append(facts.passes, tasks_[task].timings);
+    }
+    const bool cancelled = cancel.cancelled();
+    for (const std::string& key : job_.metric_keys) {
+        MetricOutcome outcome;
+        const auto failure = std::find_if(failed.begin(), failed.end(),
+                                          [&key](const auto& item) { return item.first == key; });
+        if (result && result->has_metric(key)) {
+            // A saved score the run kept, or one it calculated
+            outcome.status = job_.cached_metrics.has(key) && !task_calculates(key) ? metric_saved
+                                                                                  : metric_calculated;
+        } else if (failure != failed.end()) {
+            outcome = {metric_failed, failure->second};
+        } else if (cancelled) {
+            outcome.status = metric_cancelled;
+        } else {
+            outcome = {metric_not_run, "no task was planned to calculate it"};
+        }
+        facts.metrics.emplace_back(key, std::move(outcome));
+    }
+    scheduler_.events.job_facts(index_, facts);
+}
+
+void JobRun::report_stopped() {
+    const std::lock_guard lock(mutex_);
+    send_facts(std::nullopt, {});
+}
+
+void JobRun::send_snapshots() const {
+    if (scheduler_.events.task_progress) {
+        scheduler_.events.task_progress(index_, snapshots());
+    }
+}
+
+void JobRun::send_result_so_far() const {
+    if (finalized_ || !scheduler_.events.result_updated) {
+        return;
+    }
+    if (const std::optional<ComparisonResult> result = merged()) {
+        scheduler_.events.result_updated(index_, *result);
+    }
+}
+
+}  // namespace vml::job_parts

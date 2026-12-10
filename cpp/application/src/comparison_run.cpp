@@ -23,6 +23,7 @@
 #include "vml/frame_pairing.h"
 #include "vml/gpu_frames.h"
 #include "vml/hardware_decoding.h"
+#include "vml/isolated.h"
 #include "vml/metric_cache.h"
 #include "vml/number_format.h"
 #include "vml/perceptual.h"

@@ -1,6 +1,6 @@
 // The CPU or the GPU: where a metric is set to run (PerceptualBackends), where a
 // pass ran (PassTiming::on), what a speed was measured on (SpeedSample), a
-// task's queue and what it waits for (job_runner.h). Written as text only at
+// task's queue and what it waits for (task_plan.h). Written as text only at
 // its boundaries, in the words it has always been written in: "cpu" and "gpu"
 // (the run record, the speed history, the child processes' requests).
 #pragma once

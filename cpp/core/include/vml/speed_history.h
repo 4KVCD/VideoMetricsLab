@@ -85,7 +85,7 @@ SpeedHistory load_speed_history(const std::filesystem::path& file);
 bool record_run_speeds(const RunFacts& facts, const MachineFacts& machine, const std::filesystem::path& file);
 
 // Where `settings` have a new video calculate `key`, as a
-// run plans it (job_runner.h's gpu_checks_for, with the routes
+// run plans it (planned_gpu_checks.h's gpu_checks_for, with the routes
 // Settings::take_default_routes gives a new video and the perceptual metrics'
 // automatic_perceptual_backends): the GPU where its plan asks a GPU (VMAF's
 // Vulkan or CUDA, the Vulkan engine, Vship), else the CPU. Where a pass really

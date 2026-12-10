@@ -2,7 +2,7 @@
 //
 //     CPU metrics 1–4 of 4: VMAF v1, PSNR, SSIM, XPSNR 23.3% (9.8 fps, 0:00:22 remaining)
 //
-// built from snapshots of the video's tasks (job_runner.h): which of its
+// built from snapshots of the video's tasks (task_snapshot.h): which of its
 // metrics are being calculated, where (on the CPU or the GPU) and how far
 // along they are; with its tooltip and its "Decoder: ..." text. A port of
 // vmaf_app/ui/run_line.py. Its words are English, as the command line shows

@@ -27,6 +27,12 @@ add_library(vml_core
     src/stored_secrets.cpp
     src/rate_table.cpp
     src/scored_part.cpp
+    src/job_result.cpp
+    src/job_run.cpp
+    src/planned_gpu_checks.cpp
+    src/task_plan.cpp
+    src/task_snapshot.cpp
+    src/yuv_scores.cpp
     src/cpu_pair_scorer.cpp
     src/crop_boxes.cpp
     src/crop_detect.cpp
