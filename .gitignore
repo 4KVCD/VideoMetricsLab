@@ -13,6 +13,7 @@ gui_stderr.log
 resources/native/*.dll
 resources/native/*.dylib
 resources/native/*.source
+resources/native/*.lock
 # macOS's tools, built by scripts/build_*_macos.sh (the release script runs them)
 resources/tools/libvmaf/libvmaf.dylib
 resources/tools/ffmpeg/*.dylib

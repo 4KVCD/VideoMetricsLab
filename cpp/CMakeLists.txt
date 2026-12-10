@@ -35,6 +35,9 @@ option(VML_BUILD_TESTS "Build the tests" ON)
 # whose programs are not run (windeployqt also fails on them there: "Unable
 # to find dependent libraries", its cause not yet looked into).
 option(VML_DEPLOY_QT "On Windows, put Qt beside the window and its tests after building them (windeployqt)" ON)
+# Off on GitHub (.github/workflows/ci.yml), where the tests that need the
+# libraries skip themselves.
+option(VML_BUILD_NATIVE_LIBRARIES "On Windows, build the libraries of native/ with the app when they are not its source's" ON)
 
 # Visual Studio's generator compiles one file at a time within a project
 # (MSBuild's /m only builds projects side by side). MSBuild's MultiToolTask
@@ -134,4 +137,25 @@ if(VML_BUILD_TESTS)
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
     add_subdirectory(third_party/googletest EXCLUDE_FROM_ALL SYSTEM)
     add_subdirectory(tests)
+endif()
+
+# The libraries the programs load from resources/native, kept those of
+# native/'s source (native_libraries.cmake). Not by clang-cl's build, a
+# compile check whose programs are not run.
+if(WIN32 AND VML_BUILD_NATIVE_LIBRARIES AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    find_program(VML_MINGW_GXX g++ DOC "MinGW-w64's g++, which builds the libraries of native/")
+    if(VML_MINGW_GXX)
+        add_custom_target(vml_native_libraries ALL
+            COMMAND ${CMAKE_COMMAND} "-DGXX=${VML_MINGW_GXX}" -P "${PROJECT_SOURCE_DIR}/native_libraries.cmake"
+            COMMENT "Checking the native libraries"
+            VERBATIM)
+        foreach(program vml-cli VideoMetricsLab vml_tests vml_app_tests)
+            if(TARGET ${program})
+                add_dependencies(${program} vml_native_libraries)
+            endif()
+        endforeach()
+    else()
+        message(WARNING "No g++ (MinGW-w64) on the PATH: the libraries in resources/native are not built, and the app "
+                        "runs with those that are there (docs/BUILD.md).")
+    endif()
 endif()

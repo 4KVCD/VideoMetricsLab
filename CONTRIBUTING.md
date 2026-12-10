@@ -11,13 +11,14 @@ CMake 3.25 or newer, Qt 6.12's MSVC 2022 build with Qt's translations, and
 MinGW-w64's `g++` for the native libraries. From the repository root:
 
 ```powershell
-./scripts/build_gpu_frames.ps1
-./scripts/build_d3d11_tonemap.ps1
 cd cpp
 cmake --preset windows -DCMAKE_PREFIX_PATH=C:/Qt/6.12.0/msvc2022_64
 cmake --build --preset windows-release
 build\windows\app\Release\VideoMetricsLab.exe
 ```
+
+The build makes the native libraries (`resources/native`) too, the first time
+and whenever their source changed.
 
 [cpp/README.md](cpp/README.md) has the rest: the other systems' presets, the
 layout, and how the app is checked. Install FFmpeg 9 or newer with `libvmaf`
@@ -119,7 +120,6 @@ remote for the main one):
 git fetch origin
 git worktree add ..\vml-base (git merge-base HEAD origin/release/v3.1)   # the branch your change is based on
 pushd ..\vml-base
-./scripts/build_gpu_frames.ps1; ./scripts/build_d3d11_tonemap.ps1
 cd cpp; cmake --preset windows -DCMAKE_PREFIX_PATH=C:/Qt/6.12.0/msvc2022_64; cmake --build --preset windows-release
 popd
 .venv\Scripts\python.exe cpp\tests\golden\golden.py clips --synthetic

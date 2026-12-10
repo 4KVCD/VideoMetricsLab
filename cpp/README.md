@@ -227,7 +227,9 @@ longer than 100 ms is not written.
 
 On Windows the app is built with MSVC, and CMake stops at any other
 compiler. The `windows` preset finds MSVC from any shell; another generator,
-such as Ninja, needs a vcvars64 prompt (`docs/BUILD.md`).
+such as Ninja, needs a vcvars64 prompt (`docs/BUILD.md`). MinGW-w64's `g++`,
+on the PATH, builds the native libraries with the app
+(`native_libraries.cmake`).
 
 The Mac's clang gives warnings MSVC does not (a brace list that leaves out a
 field, `-Wmissing-field-initializers`), and its build makes them errors.

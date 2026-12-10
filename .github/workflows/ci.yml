@@ -76,7 +76,8 @@ jobs:
         run: cmake --preset ${{ matrix.configure }}
       - name: Configure (with Qt)
         if: runner.os == 'Windows'
-        run: cmake --preset ${{ matrix.configure }} "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP\Qt"
+        # Without the libraries of native/: the tests that need them skip themselves.
+        run: cmake --preset ${{ matrix.configure }} "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP\Qt" -DVML_BUILD_NATIVE_LIBRARIES=OFF
       - name: Build
         run: cmake --build --preset ${{ matrix.build }}
       - name: Test

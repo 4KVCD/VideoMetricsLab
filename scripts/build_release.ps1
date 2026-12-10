@@ -85,10 +85,8 @@ function Set-ProcessVariable([string]$Name, $Value) {
 if (-not (Get-Command g++ -ErrorAction SilentlyContinue)) {
     throw 'g++ (MinGW-w64) is needed to build the native libraries; see docs/BUILD.md'
 }
-Write-Host '==> Building d3d11_tonemap.dll' -ForegroundColor Cyan
-& (Join-Path $PSScriptRoot 'build_d3d11_tonemap.ps1')
-Write-Host '==> Building the GPU frame decoders' -ForegroundColor Cyan
-& (Join-Path $PSScriptRoot 'build_gpu_frames.ps1')
+Write-Host '==> Building the native libraries' -ForegroundColor Cyan
+Invoke-Program 'Building the native libraries' { cmake -DFORCE=ON -P (Join-Path $cppDirectory 'native_libraries.cmake') }
 
 # 2. The programs, in their Release build.
 Write-Host '==> Building the C++ app' -ForegroundColor Cyan

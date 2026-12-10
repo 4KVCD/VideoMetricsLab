@@ -12,6 +12,8 @@
 # in native/ffnvcodec, native/onevpl, native/amf and native/vulkan are FFmpeg's
 # nv-codec-headers, Intel's oneVPL API, AMD's AMF SDK and Khronos' Vulkan
 # headers (all MIT; amf_frames hands its pictures over to Vulkan on the GPU).
+#
+# The app's build runs it when it is needed (cpp/native_libraries.cmake).
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'tools.ps1')
 $projectDirectory = Split-Path $PSScriptRoot -Parent
@@ -29,12 +31,13 @@ $builds = @(
             Includes = @('-I', (Join-Path $native 'ffmpeg/include')) })
 # The five libraries compile at the same time, one g++ each (a job per library); each one's messages are
 # printed after all have finished, under its name.
+$work = New-BuildFolder
 $jobs = foreach ($build in $builds) {
-    Start-Job -ArgumentList $native, $outputDirectory, $build, $reproducibleLink -ScriptBlock {
-        param($native, $outputDirectory, $build, $reproducibleLink)
+    Start-Job -ArgumentList $native, $work, $build, $reproducibleLink -ScriptBlock {
+        param($native, $work, $build, $reproducibleLink)
         & g++ -std=c++17 -O3 -Wall -Wextra -shared -static -s -I $native @($build.Includes) `
             (Join-Path $native "$($build.Name).cpp") `
-            -o (Join-Path $outputDirectory "$($build.Name).dll") @($build.Libraries) `
+            -o (Join-Path $work "$($build.Name).dll") @($build.Libraries) `
             @reproducibleLink 2>&1 | ForEach-Object { "$_" }
         $LASTEXITCODE  # the job's last output
     }
@@ -47,4 +50,6 @@ foreach ($index in 0..($builds.Count - 1)) {
     $output | Select-Object -SkipLast 1 | ForEach-Object { Write-Host "${name}: $_" }
     if ($output.Count -eq 0 -or $output[-1] -ne 0) { $failed += "$name.dll" }
 }
+if (-not $failed) { foreach ($build in $builds) { Install-Library (Join-Path $work "$($build.Name).dll") $outputDirectory } }
+Remove-Item -LiteralPath $work -Recurse -Force
 if ($failed) { throw "build failed: $($failed -join ', ')" }

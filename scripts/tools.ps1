@@ -130,6 +130,26 @@ function Get-ImportedDlls([string]$File) {
 # would move every absolute address (Windows relocates a DLL anyway).
 $reproducibleLink = @('-Wl,--no-insert-timestamp', '-Wl,--disable-auto-image-base')
 
+# A new folder for what a script builds before it is put in its place.
+function New-BuildFolder {
+    $folder = Join-Path ([IO.Path]::GetTempPath()) "vml-build-$([guid]::NewGuid())"
+    return (New-Item -ItemType Directory -Path $folder).FullName
+}
+
+# Puts a library just built into the folder the app loads it from, unless the
+# same bytes are there. A library some program has loaded cannot be written
+# over, only renamed: it goes aside, and is deleted as soon as no program has
+# it loaded any more, by a later call.
+function Install-Library([string]$Built, [string]$Folder) {
+    $target = Join-Path $Folder (Split-Path $Built -Leaf)
+    $name = [IO.Path]::GetFileNameWithoutExtension($Built)
+    if (-not (Test-Sha256 $target (Get-Sha256 $Built))) {
+        if (Test-Path -LiteralPath $target) { Rename-Item -LiteralPath $target "$name.replaced-$([guid]::NewGuid()).dll" }
+        Copy-Item -LiteralPath $Built -Destination $target
+    }
+    Remove-Item (Join-Path $Folder "$name.replaced-*.dll") -Force -ErrorAction SilentlyContinue
+}
+
 # Whether the file at $Path is there and has the SHA-256 $Sha256.
 function Test-Sha256([string]$Path, [string]$Sha256) {
     return (Test-Path -LiteralPath $Path -PathType Leaf) -and (Get-Sha256 $Path) -eq $Sha256.ToLowerInvariant()

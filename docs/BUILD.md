@@ -134,10 +134,12 @@ The version or commit of each library the scripts build or fetch is in
   shader (`native/d3d11_scale.h`), compiled at run time by Windows' own
   `d3dcompiler_47.dll`. They contain nv-codec-headers', oneVPL's and AMF's
   API definitions (all MIT), whose notices are packaged beside them.
-  Without one, FFmpeg decodes those videos. The build makes the native
-  libraries from the commit's own source every time -- they are not in
-  git, so ones left from another commit would be stale -- and so needs
-  MinGW-w64 g++ on the PATH; it stops without it.
+  Without one, FFmpeg decodes those videos. They are not in git. The app's
+  build on Windows makes them, with `d3d11_tonemap.dll` and
+  `software_frames.dll`, whenever those there are not the source's
+  (`cpp/native_libraries.cmake`, which compares hashes; about 15 seconds),
+  and the package's script always; that one needs MinGW-w64 g++ on the PATH
+  and stops without it.
 - **The GPU VVC decoder** (`resources/native/vvdecvk_frames.dll`): VVC
   decoded on the GPU by vvdec-vulkan (github.com/4KVCD/vvdec-vulkan, release
   v1.2.7), its pictures handed over to the GPU metrics, where Settings' VVC
@@ -145,7 +147,8 @@ The version or commit of each library the scripts build or fetch is in
   vvdec-vulkan by `scripts/build_vvdecvk_frames.ps1 -Source <checkout>
   -Slangc <slangc.exe> -VulkanHeaders <include folder>` (MinGW-w64 g++,
   Slang 2026.10.2, Khronos Vulkan-Headers 3c65a01); not in git. The release
-  needs it (`scripts/build_release.ps1` stops without it).
+  needs it (`scripts/build_release.ps1` stops without it), and the app's build
+  warns of one built from another commit than `scripts/pins.json`'s.
 - **Vship-fast's GPU library** for SSIMULACRA2, Butteraugli and CVVDP,
   `resources/tools/vship/vulkan` (any GPU with a Vulkan driver, NVIDIA, AMD
   and Intel alike): [Vship-fast](https://github.com/4KVCD/Vship-fast), this
