@@ -147,6 +147,7 @@ public:
         NpyArray array;
         bool has_descr = false;
         bool has_shape = false;
+        bool fortran_order = false;
         if (!take('{')) {
             return std::nullopt;
         }
@@ -164,11 +165,10 @@ public:
                 has_descr = true;
             } else if (*key == "fortran_order") {
                 const std::optional<bool> fortran = boolean();
-                // C and Fortran order are the same for the one-dimensional
-                // arrays the app saves; a matrix in Fortran order is not one.
-                if (!fortran || (*fortran && array.shape.size() > 1)) {
+                if (!fortran) {
                     return std::nullopt;
                 }
+                fortran_order = *fortran;
             } else if (*key == "shape") {
                 const std::optional<std::vector<std::size_t>> shape = tuple();
                 if (!shape) {
@@ -184,6 +184,12 @@ public:
             }
         }
         if (!has_descr || !has_shape) {
+            return std::nullopt;
+        }
+        // C and Fortran order are the same for the one-dimensional arrays the
+        // app saves; a matrix in Fortran order is not one. Asked here: numpy
+        // writes fortran_order before shape.
+        if (fortran_order && array.shape.size() > 1) {
             return std::nullopt;
         }
         return array;

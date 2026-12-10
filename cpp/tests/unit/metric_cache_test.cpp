@@ -11,6 +11,7 @@
 #include "vml/metrics.h"
 
 #include <gtest/gtest.h>
+#include <miniz.h>
 #include <sqlite3.h>
 
 #ifdef _WIN32
@@ -4730,6 +4731,29 @@ TEST(Npz, ReadsWhatItWrites) {
     EXPECT_EQ(arrays->at("score").shape, std::vector<std::size_t>{});
     touch(folder / "b.npz", "not a zip");
     EXPECT_FALSE(read_npz(folder / "b.npz").has_value());
+}
+
+// An array numpy saved in Fortran order, its header's keys in numpy's order
+// (fortran_order before shape): refused where it has two dimensions, whose
+// values would be read in the wrong order; one dimension has only one order.
+TEST(Npz, RefusesAMatrixInFortranOrder) {
+    const test::Folder folder;
+    const auto read_array_of = [&folder](const std::string& shape) {
+        std::string npy = "{'descr': '|u1', 'fortran_order': True, 'shape': " + shape + ", }";
+        npy = std::string("\x93NUMPY\x01\x00", 8) + static_cast<char>(npy.size()) + '\0' + npy + "\1\2\3\4\5\6";
+        mz_zip_archive zip{};
+        void* bytes = nullptr;
+        std::size_t size = 0;
+        EXPECT_TRUE(mz_zip_writer_init_heap(&zip, 0, 0));
+        EXPECT_TRUE(mz_zip_writer_add_mem(&zip, "a.npy", npy.data(), npy.size(), MZ_NO_COMPRESSION));
+        EXPECT_TRUE(mz_zip_writer_finalize_heap_archive(&zip, &bytes, &size));
+        touch(folder / "a.npz", std::string(static_cast<const char*>(bytes), size));
+        mz_free(bytes);
+        mz_zip_writer_end(&zip);
+        return read_npz(folder / "a.npz");
+    };
+    EXPECT_TRUE(read_array_of("(6,)"));
+    EXPECT_FALSE(read_array_of("(2, 3)"));
 }
 
 // A video set to Vship Vulkan, HIP or CUDA asks for one saved score; set to Vship-fast, for another.
