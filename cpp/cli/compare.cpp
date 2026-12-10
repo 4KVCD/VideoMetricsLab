@@ -595,8 +595,6 @@ std::optional<int> CompareCommand::refuse_wrong_difference_or_gpu() {
 }
 
 void CompareCommand::take_saved_scores_use() {
-    arguments_.score_summary_columns = settings_.saved_details_columns;  // --score-summary' columns, as the window's
-    arguments_.cvvdp_presets_json = settings_.cvvdp_presets_json;
     saved_ = saved_scores_use(arguments_.profile, settings_);
     // Saved scores read unless asked to calculate again (--recalculate, or
     // the settings' "Reuse a saved result when a video is added again" off);
@@ -840,7 +838,7 @@ void CompareCommand::write_outputs(RunWatch& watch) {
     }
     StillsFfmpeg stills_ffmpeg(tools_.ffmpeg);  // the FFmpeg this run used
     written_ =
-        write_results(arguments_, comparisons_, cancelled_,
+        write_results(arguments_, settings_, comparisons_, cancelled_,
                       arguments_.timeout || arguments_.video_timeout ? std::optional(timed_out_) : std::nullopt, record,
                       profile_json(chosen_, scores_, options_from_settings(arguments_, gpu_from_settings_)), fields_,
                       stills_ffmpeg, *progress_);

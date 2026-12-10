@@ -5,6 +5,8 @@
 
 #include "arguments.h"
 #include "common.h"
+#include "path_arguments.h"
+#include "weak_report.h"
 #include "vml/score_summary.h"
 #include "vml/difference.h"
 #include "vml/export_csv.h"
@@ -430,8 +432,7 @@ namespace {
 // CSV or (`json`) JSON, under a name no other file has. False, and said, when
 // the file cannot be written.
 bool write_frames_of(TestVideo& video, const std::string& name, const std::filesystem::path& folder, bool json,
-                     std::set<std::filesystem::path>& reserved, const std::function<void(const std::string&)>& message,
-                     const std::function<void(const std::string&)>& failed) {
+                     std::set<std::filesystem::path>& reserved, const Reporter& reporter) {
     const char* suffix = json ? frames_json_suffix : ".csv";
     const std::filesystem::path path = unique_output_path(folder, name, suffix, reserved);
     try {
@@ -441,14 +442,14 @@ bool write_frames_of(TestVideo& video, const std::string& name, const std::files
             export_csv(*video.result, path);
         }
     } catch (const std::exception& failure) {
-        failed(video.label() + ": the " + (json ? "per-frame JSON" : "CSV") + " could not be written (" +
+        reporter.failed(video.label() + ": the " + (json ? "per-frame JSON" : "CSV") + " could not be written (" +
                failure.what() + ")");
         return false;
     }
     (json ? video.frames_json_file : video.csv_file) = path;
-    message(video.label() + ": per-frame scores in " + platform::path_text(path));
+    reporter.message(video.label() + ": per-frame scores in " + platform::path_text(path));
     if (const std::optional<std::string> note = name_taken_note(path, name, suffix)) {
-        failed(*note);
+        reporter.failed(*note);
     }
     return true;
 }
@@ -456,12 +457,11 @@ bool write_frames_of(TestVideo& video, const std::string& name, const std::files
 }  // namespace
 
 bool write_csvs(std::vector<TestVideo>& videos, const std::filesystem::path& folder,
-                const std::function<void(const std::string&)>& message,
-                const std::function<void(const std::string&)>& failed, bool json) {
+                const Reporter& reporter, bool json) {
     std::error_code error;
     std::filesystem::create_directories(folder, error);
     if (error) {
-        failed(std::string("The ") + (json ? "per-frame JSON" : "CSV") +
+        reporter.failed(std::string("The ") + (json ? "per-frame JSON" : "CSV") +
                " folder could not be made: " + python_os_error(error, folder));
         return false;
     }
@@ -470,13 +470,12 @@ bool write_csvs(std::vector<TestVideo>& videos, const std::filesystem::path& fol
     for (TestVideo& video : videos) {
         const std::string name = video.file_stem();
         if (video.result) {
-            written = write_frames_of(video, name, folder, json, reserved, message, failed) && written;
+            written = write_frames_of(video, name, folder, json, reserved, reporter) && written;
         }
         for (TestVideo& other : video.other_displays) {
             if (other.result) {
-                written = write_frames_of(other, name + "_" + other.display, folder, json, reserved, message,
-                                          failed) &&
-                          written;
+                written =
+                    write_frames_of(other, name + "_" + other.display, folder, json, reserved, reporter) && written;
             }
         }
     }
@@ -484,20 +483,18 @@ bool write_csvs(std::vector<TestVideo>& videos, const std::filesystem::path& fol
 }
 
 bool write_score_summary(const std::vector<TestVideo>& videos, const std::filesystem::path& reference,
-                         const std::filesystem::path& folder, const CompareArguments& arguments,
-                         const std::function<void(const std::string&)>& message,
-                         const std::function<void(const std::string&)>& failed) {
+                         const std::filesystem::path& folder, const Settings& settings, const Reporter& reporter) {
     std::vector<ScoreSummaryEntry> entries;
     for (const TestVideo& video : videos) {
         if (video.result) {
             entries.push_back({video.label(), video.path, reference,
-                               score_summary(*video.result, arguments.cvvdp_presets_json, video.saved_times),
+                               score_summary(*video.result, settings.cvvdp_presets_json, video.saved_times),
                                video.result->distorted_bitrate, video.result->source_bitrate});
         }
         for (const TestVideo& other : video.other_displays) {
             if (other.result) {
                 entries.push_back({other.label(), other.path, reference,
-                                   score_summary(*other.result, arguments.cvvdp_presets_json),
+                                   score_summary(*other.result, settings.cvvdp_presets_json),
                                    other.result->distorted_bitrate, other.result->source_bitrate});
             }
         }
@@ -508,25 +505,25 @@ bool write_score_summary(const std::vector<TestVideo>& videos, const std::filesy
     std::error_code error;
     std::filesystem::create_directories(folder, error);
     if (error) {
-        failed("The score summary folder could not be made: " + python_os_error(error, folder));
+        reporter.failed("The score summary folder could not be made: " + python_os_error(error, folder));
         return false;
     }
     std::set<std::filesystem::path> reserved;
     const std::string name = platform::path_text(reference.stem());
     const std::filesystem::path json = unique_output_path(folder, name, ".score-summary.json", reserved);
     const std::filesystem::path csv = unique_output_path(folder, name, ".score-summary.csv", reserved);
-    const std::vector<std::string>& columns = arguments.score_summary_columns;
+    const std::vector<std::string>& columns = settings.saved_details_columns;
     bool written = true;
     if (const std::optional<std::string> failure = write_json_file(json, score_summary_json(entries, columns))) {
-        failed("The score summary could not be written: " + *failure);
+        reporter.failed("The score summary could not be written: " + *failure);
         written = false;
     }
     if (const std::optional<std::string> failure = write_bytes_file(csv, score_summary_csv(entries, columns))) {
-        failed("The score summary could not be written: " + *failure);
+        reporter.failed("The score summary could not be written: " + *failure);
         written = false;
     }
     if (written) {
-        message("Score summary in " + platform::path_text(json) + " and " + platform::path_text(csv));
+        reporter.message("Score summary in " + platform::path_text(json) + " and " + platform::path_text(csv));
     }
     return written;
 }
@@ -537,33 +534,30 @@ namespace {
 // under a name no other file has, labelled `name`. False, and said, when the
 // file cannot be written.
 bool write_run_of(TestVideo& video, const std::string& name, const std::filesystem::path& folder,
-                  std::set<std::filesystem::path>& reserved, const std::function<void(const std::string&)>& message,
-                  const std::function<void(const std::string&)>& failed) {
+                  std::set<std::filesystem::path>& reserved, const Reporter& reporter) {
     const std::string suffix(result_suffix);
     const std::filesystem::path path = unique_output_path(folder, name, suffix, reserved);
     try {
         save_run(*video.result, path, name);
     } catch (const std::exception& failure) {
-        failed(video.label() + ": the run file could not be written (" + failure.what() + ")");
+        reporter.failed(video.label() + ": the run file could not be written (" + failure.what() + ")");
         return false;
     }
     video.run_file = path;
-    message(video.label() + ": its result in " + platform::path_text(path));
+    reporter.message(video.label() + ": its result in " + platform::path_text(path));
     if (const std::optional<std::string> note = name_taken_note(path, name, suffix)) {
-        failed(*note);
+        reporter.failed(*note);
     }
     return true;
 }
 
 }  // namespace
 
-bool write_run_files(std::vector<TestVideo>& videos, const std::filesystem::path& folder,
-                     const std::function<void(const std::string&)>& message,
-                     const std::function<void(const std::string&)>& failed) {
+bool write_run_files(std::vector<TestVideo>& videos, const std::filesystem::path& folder, const Reporter& reporter) {
     std::error_code error;
     std::filesystem::create_directories(folder, error);
     if (error) {
-        failed("The run folder could not be made: " + python_os_error(error, folder));
+        reporter.failed("The run folder could not be made: " + python_os_error(error, folder));
         return false;
     }
     bool written = true;
@@ -571,11 +565,11 @@ bool write_run_files(std::vector<TestVideo>& videos, const std::filesystem::path
     for (TestVideo& video : videos) {
         const std::string name = video.file_stem();
         if (video.result) {
-            written = write_run_of(video, name, folder, reserved, message, failed) && written;
+            written = write_run_of(video, name, folder, reserved, reporter) && written;
         }
         for (TestVideo& other : video.other_displays) {
             if (other.result) {
-                written = write_run_of(other, name + "_" + other.display, folder, reserved, message, failed) && written;
+                written = write_run_of(other, name + "_" + other.display, folder, reserved, reporter) && written;
             }
         }
     }
@@ -583,8 +577,7 @@ bool write_run_files(std::vector<TestVideo>& videos, const std::filesystem::path
 }
 
 bool write_difference_csv(const std::vector<TestVideo>& videos, const std::filesystem::path& folder,
-                          const std::function<void(const std::string&)>& message,
-                          const std::function<void(const std::string&)>& failed) {
+                          const Reporter& reporter) {
     if (videos.size() != 2 || !videos[0].result || !videos[1].result) {
         return true;  // nothing to write: the tables say which has no result
     }
@@ -595,12 +588,42 @@ bool write_difference_csv(const std::vector<TestVideo>& videos, const std::files
     const std::string names = videos[0].name() + " minus " + videos[1].name();
     try {
         export_difference_csv(*videos[0].result, *videos[1].result, path);
-        message(names + ": per-frame difference in " + platform::path_text(path));
+        reporter.message(names + ": per-frame difference in " + platform::path_text(path));
         return true;
     } catch (const std::exception& failure) {
-        failed(names + ": the CSV could not be written (" + failure.what() + ")");
+        reporter.failed(names + ": the CSV could not be written (" + failure.what() + ")");
         return false;
     }
+}
+
+std::string output_tables(const OutputArguments& output, const SegmentRules& rules, const VideoInfo& source,
+                          const std::vector<TestVideo>& videos, const std::vector<Summaries>& summaries,
+                          bool cancelled, const std::optional<nlohmann::ordered_json>& difference) {
+    // How many of a video's weak segments are printed; its files and the JSON have them all.
+    constexpr std::size_t shown_segments = 20;
+    std::string tables = results_table(source, videos, summaries, cancelled, difference);
+    if (output.worst) {
+        tables += "\n" + worst_text(videos, static_cast<std::size_t>(*output.worst));
+    }
+    if (!rules.conditions.empty()) {
+        tables += "\n" + segments_text(videos, rules, shown_segments);
+    }
+    return tables;
+}
+
+bool give_results(const OutputArguments& output, const nlohmann::ordered_json& document, const std::string& tables,
+                  const Reporter& reporter) {
+    if (output.json_path == "-") {
+        return write_json_answer(*output.json_path, document);
+    }
+    const bool printed = print_results(tables + "\n");
+    if (output.json_path) {
+        if (!write_json_answer(*output.json_path, document)) {
+            return false;
+        }
+        reporter.message("Results as JSON in " + platform::path_text(python_path(*output.json_path)));
+    }
+    return printed;
 }
 
 }  // namespace vml::cli

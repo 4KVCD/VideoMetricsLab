@@ -66,7 +66,7 @@ void add_worst_table(std::vector<std::string>& lines, const TestVideo& video, co
 
 }  // namespace
 
-SegmentRules segment_rules(const CompareArguments& arguments) {
+SegmentRules segment_rules(const OutputArguments& arguments) {
     SegmentRules rules;
     rules.conditions = arguments.segments;
     rules.all = arguments.segments_all;
@@ -75,19 +75,19 @@ SegmentRules segment_rules(const CompareArguments& arguments) {
     return rules;
 }
 
-std::string segments_source(const CompareArguments& arguments) {
+std::string segments_source(const OutputArguments& arguments) {
     return arguments.segments_preset    ? "preset:" + *arguments.segments_preset
            : arguments.segments_profile ? "profile:" + *arguments.segments_profile
                                         : std::string("saved");
 }
 
-std::string starting_condition_note(const CompareArguments& arguments, const WeakCondition& condition) {
+std::string starting_condition_note(const OutputArguments& arguments, const WeakCondition& condition) {
     return "note: --segments " + segments_source(arguments) + ": weak segments use " + condition.text() +
            ", Worst Frames' default: the profile has no condition on the metrics scored (a condition given after it "
            "takes its place)";
 }
 
-std::vector<std::string> take_saved_segments(CompareArguments& arguments, const Settings& settings,
+std::vector<std::string> take_saved_segments(OutputArguments& arguments, const Settings& settings,
                                              const std::vector<std::string>& asked,
                                              std::optional<WeakCondition>* fallback) {
     const std::string option = "--segments " + segments_source(arguments);
@@ -332,6 +332,9 @@ std::string segments_text(const std::vector<TestVideo>& videos, const SegmentRul
 }
 
 void add_segments_json(Json& document, const std::vector<TestVideo>& videos, const SegmentRules& rules) {
+    if (rules.conditions.empty()) {
+        return;
+    }
     Json& entries = document.at("videos");
     for (std::size_t v = 0; v < videos.size() && v < entries.size(); ++v) {
         if (videos[v].result) {
@@ -346,13 +349,11 @@ void add_segments_json(Json& document, const std::vector<TestVideo>& videos, con
 }
 
 bool write_segment_files(std::vector<TestVideo>& videos, const SegmentRules& rules,
-                         const std::filesystem::path& folder,
-                         const std::function<void(const std::string&)>& message,
-                         const std::function<void(const std::string&)>& failed) {
+                         const std::filesystem::path& folder, const Reporter& reporter) {
     std::error_code error;
     std::filesystem::create_directories(folder, error);
     if (error) {
-        failed("The segments folder could not be made: " + python_os_error(error, folder));
+        reporter.failed("The segments folder could not be made: " + python_os_error(error, folder));
         return false;
     }
     bool written = true;
@@ -373,19 +374,19 @@ bool write_segment_files(std::vector<TestVideo>& videos, const SegmentRules& rul
             }
             write_file_whole(paths[1], file.csv);
         } catch (const std::exception& failure) {
-            failed(video.name() + ": the segment files could not be written (" + failure.what() + ")");
+            reporter.failed(video.name() + ": the segment files could not be written (" + failure.what() + ")");
             written = false;
             continue;
         }
         video.segment_files = paths;
-        message(video.name() + ": its weak segments in " + platform::path_text(paths[0]) + " and .csv");
+        reporter.message(video.name() + ": its weak segments in " + platform::path_text(paths[0]) + " and .csv");
     }
     return written;
 }
 
-std::optional<std::string> write_segments_report(
-    const std::vector<std::pair<const TestVideo*, std::filesystem::path>>& videos, const SegmentRules& rules,
-    const std::filesystem::path& file) {
+bool write_segments_report(const std::vector<std::pair<const TestVideo*, std::filesystem::path>>& videos,
+                           const SegmentRules& rules, const std::filesystem::path& file, const std::string& whose,
+                           const Reporter& reporter) {
     std::vector<SegmentsReportVideo> report;
     for (const auto& [video, reference] : videos) {
         if (video->result) {
@@ -393,15 +394,15 @@ std::optional<std::string> write_segments_report(
                               &*video->result});
         }
     }
-    if (ascii_lower(platform::path_text(file.extension())) == ".csv") {
-        try {
-            write_file_whole(file, segments_report_csv(report, rules));
-        } catch (const std::exception& failure) {
-            return failure.what();
-        }
-        return std::nullopt;
+    const bool csv = ascii_lower(platform::path_text(file.extension())) == ".csv";
+    if (const std::optional<std::string> failure =
+            csv ? write_bytes_file(file, segments_report_csv(report, rules))
+                : write_json_file(file, segments_report_json(report, rules))) {
+        reporter.failed("The weak segments report could not be written: " + *failure);
+        return false;
     }
-    return write_json_file(file, segments_report_json(report, rules));
+    reporter.message("Weak segments of " + whose + " in " + platform::path_text(file));
+    return true;
 }
 
 }  // namespace vml::cli

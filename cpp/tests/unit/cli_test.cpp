@@ -415,13 +415,19 @@ TEST(CommandLine, SegmentsSavedTakesTheWindowsRulesAndReportsEveryVideo) {
     const std::vector<std::pair<const TestVideo*, std::filesystem::path>> report{{&videos[0], "ref.mkv"},
                                                                                {&videos[1], "ref.mkv"}};
     const SegmentRules rules = segment_rules(arguments);
-    ASSERT_EQ(write_segments_report(report, rules, temporary / "r.json"), std::nullopt);
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& text) { said.push_back(text); };
+    const auto written = [&](const std::filesystem::path& file) {
+        return write_segments_report(report, rules, file, "every video", {say, say});
+    };
+    ASSERT_TRUE(written(temporary / "r.json"));
+    EXPECT_EQ(said.back(), "Weak segments of every video in " + platform::path_text(temporary / "r.json"));
     const nlohmann::json json = nlohmann::json::parse(platform::read_file(temporary / "r.json").value_or(""));
     ASSERT_EQ(json["videos"].size(), 1U);
     EXPECT_EQ(json["videos"][0]["name"], "a.mkv");
     EXPECT_EQ(json["videos"][0]["segment_count"], 1);
     EXPECT_EQ(json["combine"], "all");
-    ASSERT_EQ(write_segments_report(report, rules, temporary / "r.CSV"), std::nullopt);
+    ASSERT_TRUE(written(temporary / "r.CSV"));
     EXPECT_TRUE(platform::read_file(temporary / "r.CSV").value_or("").starts_with("\xEF\xBB\xBF"
                                                                                   "video,reference,first_frame,"));
 
@@ -642,7 +648,7 @@ TEST(CommandLine, CsvFilesKeepWhatIsThereAndSayWhereTheyWent) {
     const auto ignore = [](const std::string&) {};
     const auto say = [&said](const std::string& text) { said.push_back(text); };
 
-    ASSERT_TRUE(write_csvs(videos, folder, ignore, say));
+    ASSERT_TRUE(write_csvs(videos, folder, {ignore, say}));
     EXPECT_EQ(said, std::vector<std::string>{"note: a_b.csv is there already, so this is written as a_b_2.csv"});
     std::ifstream kept(folder / "a_b.csv");
     EXPECT_EQ(std::string(std::istreambuf_iterator<char>(kept), {}), "an earlier run's");
@@ -1194,11 +1200,11 @@ TEST(CommandLine, NamesEachVideosFilesAfterTheTemplate) {
     const auto ignore = [](const std::string&) {};
     const auto say = [&said](const std::string& text) { said.push_back(text); };
 
-    ASSERT_TRUE(write_csvs(videos, temporary / "scores", ignore, say));
-    ASSERT_TRUE(write_run_files(videos, temporary / "runs", ignore, say));
+    ASSERT_TRUE(write_csvs(videos, temporary / "scores", {ignore, say}));
+    ASSERT_TRUE(write_run_files(videos, temporary / "runs", {ignore, say}));
     const SegmentRules rules =
         segment_rules(parse_arguments({"compare", "r.mkv", "a.mkv", "--segments", "vmaf<90"}).compare);
-    ASSERT_TRUE(write_segment_files(videos, rules, temporary / "segments", ignore, say));
+    ASSERT_TRUE(write_segment_files(videos, rules, temporary / "segments", {ignore, say}));
 
     EXPECT_EQ(said, std::vector<std::string>{"note: " + stem + ".metrics.json is there already, so this is written as " +
                                              stem + "_2.metrics.json"});

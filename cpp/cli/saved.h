@@ -57,7 +57,7 @@ nlohmann::ordered_json saved_relocate_json(const std::filesystem::path& from, co
 // out, on metrics none of the videos has (`asked`), and the condition a
 // profile with none on them takes. Throws UsageError where compare exits 2
 // with the message (no such preset, or a preset with no condition left).
-void take_saved_segments_of_scores(CompareArguments& output, const Settings& settings,
+void take_saved_segments_of_scores(OutputArguments& output, const Settings& settings,
                                    const std::vector<std::string>& asked,
                                    const std::function<void(const std::string&)>& message);
 

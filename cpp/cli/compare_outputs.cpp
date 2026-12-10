@@ -208,52 +208,46 @@ void name_files(std::vector<TestVideo>& videos, const std::filesystem::path& ref
 
 namespace {
 
-// How many of a video's weak segments --segments prints; its files and the
-// --json have them all.
-constexpr std::size_t shown_segments = 20;
-
 // One comparison's results: its run, CSV and segment files written
 // (`written` false where one could not be), its tables added to `tables`
 // and its JSON returned.
-nlohmann::ordered_json comparison_results(const CompareArguments& arguments, Comparison& comparison, bool cancelled,
-                                          const RunRecord& record, const NameFields& fields,
-                                          StillsFfmpeg& stills_ffmpeg, std::string& tables, bool& written,
-                                          Progress& progress) {
+nlohmann::ordered_json comparison_results(const CompareArguments& arguments, const Settings& settings,
+                                          Comparison& comparison, bool cancelled, const RunRecord& record,
+                                          const NameFields& fields, StillsFfmpeg& stills_ffmpeg, std::string& tables,
+                                          bool& written, const Reporter& reporter) {
     std::vector<TestVideo>& videos = comparison.planner->videos;
     const std::vector<Summaries> summaries = summarize(videos);
     const std::optional<nlohmann::ordered_json> difference =
         arguments.difference ? difference_metrics(videos, summaries) : std::nullopt;
     if (arguments.difference && !difference) {
         const auto missing = std::find_if(videos.begin(), videos.end(), [](const TestVideo& v) { return !v.result; });
-        progress.problem("No difference: " + (missing != videos.end() ? missing->name() : "a video") +
+        reporter.failed("No difference: " + (missing != videos.end() ? missing->name() : "a video") +
                          " has no result.");
     }
-    const auto message = [&progress](const std::string& text) { progress.message(text); };
-    const auto failed = [&progress](const std::string& text) { progress.problem(text); };
     if (arguments.name) {
         name_files(videos, comparison.reference, *arguments.name, fields);
     }
     if (arguments.run_dir) {
-        written = write_run_files(videos, python_path(*arguments.run_dir), message, failed) && written;
+        written = write_run_files(videos, python_path(*arguments.run_dir), reporter) && written;
     }
     if (arguments.frames_json) {
-        written = write_csvs(videos, python_path(*arguments.frames_json), message, failed, true) && written;
+        written = write_csvs(videos, python_path(*arguments.frames_json), reporter, true) && written;
     }
     if (arguments.score_summary) {
-        written = write_score_summary(videos, comparison.reference, python_path(*arguments.score_summary), arguments,
-                                      message, failed) &&
+        written = write_score_summary(videos, comparison.reference, python_path(*arguments.score_summary), settings,
+                                      reporter) &&
                   written;
     }
     if (arguments.csv) {
         const std::filesystem::path folder = python_path(*arguments.csv);
-        written = write_csvs(videos, folder, message, failed) && written;
+        written = write_csvs(videos, folder, reporter) && written;
         if (arguments.difference) {
-            written = write_difference_csv(videos, folder, message, failed) && written;
+            written = write_difference_csv(videos, folder, reporter) && written;
         }
     }
     const SegmentRules rules = segment_rules(arguments);
     if (!rules.conditions.empty() && arguments.segments_dir) {
-        written = write_segment_files(videos, rules, python_path(*arguments.segments_dir), message, failed) && written;
+        written = write_segment_files(videos, rules, python_path(*arguments.segments_dir), reporter) && written;
     }
     // The quality gate (--require, --fail-on-segments): each video's checks,
     // which its JSON and the text after the tables give.
@@ -270,33 +264,25 @@ nlohmann::ordered_json comparison_results(const CompareArguments& arguments, Com
                         failing += (failing.empty() ? "" : ", ") + check.rule;
                     }
                 }
-                progress.message(video.name() + ": quality gate FAILED: " + failing);
+                reporter.message(video.name() + ": quality gate FAILED: " + failing);
             }
         }
     }
     if (arguments.stills) {
         written = write_stills(videos, stills_ffmpeg, arguments.stills_from.value_or("worst"),
                                static_cast<std::size_t>(arguments.stills_count.value_or(5)), rules,
-                               python_path(*arguments.stills), message, failed) &&
+                               python_path(*arguments.stills), reporter) &&
                   written;
     }
     // After the CSV files: it says where each one went.
     nlohmann::ordered_json document =
         results_document(comparison.source, videos, summaries, cancelled, difference, &record);
-    if (!rules.conditions.empty()) {
-        add_segments_json(document, videos, rules);
-    }
+    add_segments_json(document, videos, rules);
     if (arguments.log_file) {
         document["log_file"] = platform::path_text(python_path(*arguments.log_file));
     }
     tables += (tables.empty() ? "" : "\n") +
-              results_table(comparison.source, videos, summaries, cancelled, difference);
-    if (arguments.worst) {
-        tables += "\n" + worst_text(videos, static_cast<std::size_t>(*arguments.worst));
-    }
-    if (!rules.conditions.empty()) {
-        tables += "\n" + segments_text(videos, rules, shown_segments);
-    }
+              output_tables(arguments, rules, comparison.source, videos, summaries, cancelled, difference);
     if (const std::string gates = gate_text(videos); !gates.empty()) {
         tables += "\n" + gates;
     }
@@ -310,10 +296,12 @@ nlohmann::ordered_json comparison_results(const CompareArguments& arguments, Com
 // file and the JSON file asked for (the tables are printed as well then).
 // With --batch, each reference's in turn, and the JSON a list of them. False
 // when a file could not be written.
-bool write_results(const CompareArguments& arguments, const Comparisons& comparisons, bool cancelled,
-                   const std::optional<bool>& timed_out, const RunRecord& record,
+bool write_results(const CompareArguments& arguments, const Settings& settings, const Comparisons& comparisons,
+                   bool cancelled, const std::optional<bool>& timed_out, const RunRecord& record,
                    const nlohmann::ordered_json& profile, const NameFields& fields,
                    StillsFfmpeg& stills_ffmpeg, Progress& progress) {
+    const Reporter reporter{[&progress](const std::string& text) { progress.message(text); },
+                            [&progress](const std::string& text) { progress.problem(text); }};
     bool written = true;
     std::string tables;
     nlohmann::ordered_json batch = nlohmann::ordered_json::array();
@@ -330,8 +318,8 @@ bool write_results(const CompareArguments& arguments, const Comparisons& compari
             }
             continue;
         }
-        document = comparison_results(arguments, *comparison, cancelled, record, fields, stills_ffmpeg, tables,
-                                      written, progress);
+        document = comparison_results(arguments, settings, *comparison, cancelled, record, fields, stills_ffmpeg,
+                                      tables, written, reporter);
         document["profile"] = profile;
         if (timed_out) {
             document["timed_out"] = *timed_out;  // --timeout or --video-timeout given
@@ -354,25 +342,11 @@ bool write_results(const CompareArguments& arguments, const Comparisons& compari
                 }
             }
         }
-        const std::filesystem::path file = python_path(*arguments.segments_report);
-        if (const std::optional<std::string> failure = write_segments_report(videos, segment_rules(arguments), file)) {
-            progress.problem("The weak segments report could not be written: " + *failure);
-            written = false;
-        } else {
-            progress.message("Weak segments of every test video in " + platform::path_text(file));
-        }
+        written = write_segments_report(videos, segment_rules(arguments), python_path(*arguments.segments_report),
+                                        "every test video", reporter) &&
+                  written;
     }
-    if (arguments.json_path == "-") {
-        return write_json_answer(*arguments.json_path, document) && written;
-    }
-    written = print_results(tables + "\n") && written;
-    if (arguments.json_path) {
-        if (!write_json_answer(*arguments.json_path, document)) {
-            return false;
-        }
-        progress.message("Results as JSON in " + platform::path_text(python_path(*arguments.json_path)));
-    }
-    return written;
+    return give_results(arguments, document, tables, reporter) && written;
 }
 
 // --notify: the run as its notification tells it (notify.h): how it ended

@@ -245,8 +245,8 @@ std::vector<InputFile> files_read(const CompareArguments& arguments);
 std::optional<std::string> output_names_a_file_read(const CompareArguments& arguments,
                                                     const Comparisons& comparisons);
 std::vector<std::string> unused_argument_notes(const Comparisons& comparisons);
-bool write_results(const CompareArguments& arguments, const Comparisons& comparisons, bool cancelled,
-                   const std::optional<bool>& timed_out, const RunRecord& record,
+bool write_results(const CompareArguments& arguments, const Settings& settings, const Comparisons& comparisons,
+                   bool cancelled, const std::optional<bool>& timed_out, const RunRecord& record,
                    const nlohmann::ordered_json& profile, const NameFields& fields,
                    StillsFfmpeg& stills_ffmpeg, Progress& progress);
 void notify_of_run(const Settings& settings, const Comparisons& comparisons, bool cancelled, bool every_ok,

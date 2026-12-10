@@ -482,14 +482,14 @@ TEST(Schemas, SavedComparisonsAreNamedAndListed) {
 TEST(Schemas, SavedSegmentsOfScoresAreTakenAsCompareTakesThem) {
     std::vector<std::string> notes;
     const auto message = [&notes](const std::string& text) { notes.push_back(text); };
-    CompareArguments wrong;
+    OutputArguments wrong;
     wrong.segments_saved = true;
     wrong.segments_preset = "no-such-preset";
     EXPECT_THROW(take_saved_segments_of_scores(wrong, Settings{}, {"vmaf"}, message), UsageError);
 
     Settings settings;
     settings.weak_segment_conditions = {"ssimulacra2<70"};
-    CompareArguments output;
+    OutputArguments output;
     output.segments_saved = true;
     take_saved_segments_of_scores(output, settings, {"vmaf"}, message);
     ASSERT_EQ(output.segments.size(), 1U);
@@ -755,7 +755,7 @@ TEST(Schemas, SavedReportsHoldToTheirSchema) {
         parse_arguments({"saved", "audit", "--report", "card", "-m", "vmaf,psnr", "--csv", "out"}).saved;
     EXPECT_EQ(read.action, "audit");
     EXPECT_EQ(read.report, "card");
-    EXPECT_EQ(read.output.metrics, (std::vector<std::string>{"vmaf", "psnr"}));
+    EXPECT_EQ(read.metrics, (std::vector<std::string>{"vmaf", "psnr"}));
     EXPECT_THROW(parse_arguments({"saved", "list", "--report", "card"}), UsageError);
     EXPECT_THROW(parse_arguments({"saved", "audit", "--worst", "5"}), UsageError);
     EXPECT_THROW(parse_arguments({"saved", "audit", "abcdef"}), UsageError);

@@ -121,7 +121,7 @@ std::vector<WeakCondition> weak_conditions(const std::vector<std::string>& parts
 
 // --segments' value: conditions; or "saved", "profile:NAME" or "preset:KEY",
 // with conditions after it, if any, that change it (take_saved_segments).
-void read_segments(const std::string& value, CompareArguments& parsed) {
+void read_segments(const std::string& value, OutputArguments& parsed) {
     std::optional<std::string> source;
     std::vector<std::string> conditions;
     for (const std::string& part : comma_parts(value)) {
@@ -634,7 +634,7 @@ void add_profile_options(Parser& parser, ProfileArguments& profile, bool cache) 
 
 // --segments and the options that shape the segments, and with `files` those
 // that write them, added to `parser`.
-void add_segment_options(Parser& parser, CompareArguments& parsed, bool files) {
+void add_segment_options(Parser& parser, OutputArguments& parsed, bool files) {
     append(parser.actions,
            std::vector{
                option({"--segments"}, [&parsed](const std::string& value) { read_segments(value, parsed); }),
@@ -651,14 +651,14 @@ void add_segment_options(Parser& parser, CompareArguments& parsed, bool files) {
 }
 
 // --stills and the options that pick them, added to `parser`.
-void add_stills_options(Parser& parser, CompareArguments& parsed) {
+void add_stills_options(Parser& parser, OutputArguments& parsed) {
     append(parser.actions, std::vector{text({"--stills"}, parsed.stills),
                                        words({"--stills-from"}, {"worst", "segments"}, parsed.stills_from),
                                        typed({"--stills-count"}, up_to(100), parsed.stills_count)});
 }
 
 // --worst: how many of each metric's worst dips the tables list.
-Action worst_option(CompareArguments& parsed) {
+Action worst_option(OutputArguments& parsed) {
     return typed({"--worst"}, up_to(1000), parsed.worst);
 }
 
@@ -816,8 +816,8 @@ Parser bitrate_parser(BitrateArguments& parsed) {
     return parser;
 }
 
-// The output options of saved show and report, in `parsed`'s own fields.
-void add_saved_output_options(Parser& parser, CompareArguments& parsed) {
+// The output options of saved show and report.
+void add_saved_output_options(Parser& parser, OutputArguments& parsed) {
     append(parser.actions,
            std::vector{
                text({"--json"}, parsed.json_path),
@@ -840,7 +840,7 @@ Parser saved_parser(SavedArguments& parsed) {
         text({"--filter"}, parsed.filter),
         flag({"--dry-run"}, parsed.dry_run),
         words({"--report"}, {"health", "card", "both"}, parsed.report),
-        typed({"-m", "--metrics"}, metric_list, parsed.output.metrics),
+        typed({"-m", "--metrics"}, metric_list, parsed.metrics),
     };
     add_saved_output_options(parser, parsed.output);
     add_profile_options(parser, parsed.profile, false);

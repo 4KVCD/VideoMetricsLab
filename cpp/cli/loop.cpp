@@ -122,7 +122,7 @@ std::string frames_text(const Json& segments, const Json& indexes) {
 }  // namespace
 
 int diff(const SavedArguments& arguments, const Settings& settings) {
-    CompareArguments output = arguments.output;
+    OutputArguments output = arguments.output;
     const std::string& old_item = arguments.items.at(0);
     const std::string& new_item = arguments.items.at(1);
     if (const std::optional<std::string> wrong = output_names_an_item(arguments)) {

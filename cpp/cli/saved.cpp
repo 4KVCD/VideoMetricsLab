@@ -39,14 +39,10 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// How many of a video's weak segments the tables show (compare's too).
-constexpr std::size_t shown_segments = 20;
 // An ID's least prefix: show's (one of 16^6 is enough to tell a few
 // thousand comparisons apart); delete's longer, so a typo deletes nothing.
 constexpr std::size_t show_prefix = 6;
 constexpr std::size_t delete_prefix = 12;
-
-// The saved results' folder: the settings', else the default.
 
 // A path as two are compared: whole, its separators the system's, in the
 // case the system ignores.
@@ -105,19 +101,16 @@ void add_to_groups(std::vector<Group>& groups, TestVideo video) {
 
 // The reports of `groups`, as compare gives them for scores it found saved:
 // the tables on standard output (or the JSON there for --json -), and the
-// files asked for. `read_from` says where the scores came from, in the JSON.
-// False when a file could not be written.
-bool report_groups(SavedArguments arguments, const Settings& settings, std::vector<Group>& groups,
+// files asked for (`output`). `read_from` says where the scores came from, in
+// the JSON. False when a file could not be written.
+bool report_groups(OutputArguments output, const Settings& settings, std::vector<Group>& groups,
                    const std::string& read_from) {
-    CompareArguments& output = arguments.output;
-    output.score_summary_columns = settings.saved_details_columns;  // --score-summary' columns, as the window's
-    output.cvvdp_presets_json = settings.cvvdp_presets_json;
-    const auto message = [&output](const std::string& text) {
-        if (!output.quiet) {
-            print_error(text);
-        }
-    };
-    const auto failed = [](const std::string& text) { print_error(text); };
+    const Reporter reporter{[&output](const std::string& text) {
+                                if (!output.quiet) {
+                                    print_error(text);
+                                }
+                            },
+                            print_error};
     StillsFfmpeg stills_ffmpeg(settings);
     std::vector<std::string> asked;
     for (const Group& group : groups) {
@@ -131,7 +124,7 @@ bool report_groups(SavedArguments arguments, const Settings& settings, std::vect
     }
     asked = in_metric_order(asked);
     if (output.segments_saved) {
-        take_saved_segments_of_scores(output, settings, asked, message);
+        take_saved_segments_of_scores(output, settings, asked, reporter.message);
     }
     if (const std::optional<std::string> refused = segments_refusal(output.segments, asked)) {
         throw UsageError(*refused);
@@ -144,42 +137,34 @@ bool report_groups(SavedArguments arguments, const Settings& settings, std::vect
         std::vector<TestVideo>& videos = group.videos;
         const std::vector<Summaries> summaries = summarize(videos);
         if (output.run_dir) {
-            written = write_run_files(videos, python_path(*output.run_dir), message, failed) && written;
+            written = write_run_files(videos, python_path(*output.run_dir), reporter) && written;
         }
         if (output.csv) {
-            written = write_csvs(videos, python_path(*output.csv), message, failed) && written;
+            written = write_csvs(videos, python_path(*output.csv), reporter) && written;
         }
         if (output.frames_json) {
-            written = write_csvs(videos, python_path(*output.frames_json), message, failed, true) && written;
+            written = write_csvs(videos, python_path(*output.frames_json), reporter, true) && written;
         }
         if (output.score_summary) {
-            written = write_score_summary(videos, group.source.path, python_path(*output.score_summary), output,
-                                          message, failed) &&
+            written = write_score_summary(videos, group.source.path, python_path(*output.score_summary), settings,
+                                          reporter) &&
                       written;
         }
         if (!rules.conditions.empty() && output.segments_dir) {
             written =
-                write_segment_files(videos, rules, python_path(*output.segments_dir), message, failed) && written;
+                write_segment_files(videos, rules, python_path(*output.segments_dir), reporter) && written;
         }
         if (output.stills) {
             written = write_stills(videos, stills_ffmpeg, output.stills_from.value_or("worst"),
                                    static_cast<std::size_t>(output.stills_count.value_or(5)), rules,
-                                   python_path(*output.stills), message, failed) &&
+                                   python_path(*output.stills), reporter) &&
                       written;
         }
         Json document = results_document(group.source, videos, summaries, false);
         document["read_from"] = read_from;
-        if (!rules.conditions.empty()) {
-            add_segments_json(document, videos, rules);
-        }
+        add_segments_json(document, videos, rules);
         batch.push_back(std::move(document));
-        tables += (tables.empty() ? "" : "\n") + results_table(group.source, videos, summaries, false, std::nullopt);
-        if (output.worst) {
-            tables += "\n" + worst_text(videos, static_cast<std::size_t>(*output.worst));
-        }
-        if (!rules.conditions.empty()) {
-            tables += "\n" + segments_text(videos, rules, shown_segments);
-        }
+        tables += (tables.empty() ? "" : "\n") + output_tables(output, rules, group.source, videos, summaries, false);
     }
     if (output.segments_report) {
         std::vector<std::pair<const TestVideo*, std::filesystem::path>> all;
@@ -188,27 +173,12 @@ bool report_groups(SavedArguments arguments, const Settings& settings, std::vect
                 all.emplace_back(&video, group.source.path);
             }
         }
-        const std::filesystem::path file = python_path(*output.segments_report);
-        if (const std::optional<std::string> failure = write_segments_report(all, rules, file)) {
-            failed("The weak segments report could not be written: " + *failure);
-            written = false;
-        } else {
-            message("Weak segments of every video in " + platform::path_text(file));
-        }
+        written = write_segments_report(all, rules, python_path(*output.segments_report), "every video", reporter) &&
+                  written;
     }
     // One reference: its document; several: {"batch": [...]}, as compare --batch writes them.
     const Json document = batch.size() == 1 ? batch.front() : Json{{"batch", batch}};
-    if (output.json_path == "-") {
-        return write_json_answer(*output.json_path, document) && written;
-    }
-    written = print_results(tables + "\n") && written;
-    if (output.json_path) {
-        if (!write_json_answer(*output.json_path, document)) {
-            return false;
-        }
-        message("Results as JSON in " + platform::path_text(python_path(*output.json_path)));
-    }
-    return written;
+    return give_results(output, document, tables, reporter) && written;
 }
 
 std::string metrics_text(const SavedComparison& comparison) {
@@ -224,7 +194,7 @@ std::string metrics_text(const SavedComparison& comparison) {
 
 }  // namespace
 
-void take_saved_segments_of_scores(CompareArguments& output, const Settings& settings,
+void take_saved_segments_of_scores(OutputArguments& output, const Settings& settings,
                                    const std::vector<std::string>& asked,
                                    const std::function<void(const std::string&)>& message) {
     std::optional<WeakCondition> fallback;
@@ -496,7 +466,7 @@ int audit(const SavedArguments& arguments, const Settings& settings, const std::
     const SpeedHistory speeds = load_speed_history(speed_history_file());
     VideosWouldUse would_use = videos_would_use(settings);
     AuditOptions options;
-    options.wanted = arguments.output.metrics.value_or(default_metric_keys(settings));
+    options.wanted = arguments.metrics.value_or(default_metric_keys(settings));
     options.rule = saved_score_rule(settings);
     options.would_use = &would_use;
     options.segments = segment_profile_in_use(settings).rules;
@@ -513,7 +483,7 @@ int audit(const SavedArguments& arguments, const Settings& settings, const std::
         }
     }
     const SavedAudit found = audit_saved(audited, options);
-    const CompareArguments& output = arguments.output;
+    const OutputArguments& output = arguments.output;
     const AuditCounts counts = audit_counts(found);
     bool written = true;
     if (output.json_path == "-") {
@@ -563,7 +533,7 @@ int audit(const SavedArguments& arguments, const Settings& settings, const std::
 }  // namespace
 
 std::optional<std::string> output_names_an_item(const SavedArguments& arguments) {
-    const CompareArguments& output = arguments.output;
+    const OutputArguments& output = arguments.output;
     std::vector<OutputFile> outputs{{"--json", output.json_path}, {"--segments-report", output.segments_report}};
     if (arguments.action == "audit") {
         outputs.emplace_back("--csv", output.csv);  // a file there, else the folder of one
@@ -718,7 +688,7 @@ int saved_show(const SavedArguments& arguments, const Settings& settings, const 
         add_to_groups(groups, std::move(*video));
     }
     if (!groups.empty()) {
-        ok = report_groups(arguments, settings, groups, "saved results") && ok;
+        ok = report_groups(arguments.output, settings, groups, "saved results") && ok;
     }
     return named.missing ? exit_input : ok ? exit_ok : exit_failed;
 }
@@ -772,7 +742,7 @@ int report(const SavedArguments& arguments, const Settings& settings) {
             unread = true;
         }
     }
-    const bool written = groups.empty() || report_groups(arguments, settings, groups, "run files");
+    const bool written = groups.empty() || report_groups(arguments.output, settings, groups, "run files");
     return unread ? exit_input : written ? exit_ok : exit_failed;
 }
 

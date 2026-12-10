@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "report.h"
 #include "test_video.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/settings.h"
@@ -43,7 +44,6 @@ private:
 // made or written (its video gone, FFmpeg's error); the others are made.
 bool write_stills(std::vector<TestVideo>& videos, StillsFfmpeg& stills_ffmpeg, const std::string& from,
                   std::size_t count, const SegmentRules& rules, const std::filesystem::path& folder,
-                  const std::function<void(const std::string&)>& message,
-                  const std::function<void(const std::string&)>& failed);
+                  const Reporter& reporter);
 
 }  // namespace vml::cli

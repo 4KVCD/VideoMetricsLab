@@ -48,8 +48,51 @@ struct ProfileArguments {
     bool no_cache = false;  // --no-cache: saved scores neither read nor saved
 };
 
+// What compare writes and prints of its scores, and saved show and report of
+// scores made before; diff and the saved command's other actions take some of
+// it.
+struct OutputArguments {
+    std::optional<std::string> csv;  // the folder for each video's per-frame scores
+    // --frames-json: the folder for each video's per-frame scores as JSON (<video>.frames.json).
+    std::optional<std::string> frames_json;
+    // --score-summary: the folder for the score summary (score_summary.h), a JSON and a CSV file a reference.
+    std::optional<std::string> score_summary;
+    // --run-dir: the folder for each video's saved run (<name>.metrics.json), as Save analysis results writes it.
+    std::optional<std::string> run_dir;
+    std::optional<std::string> json_path;  // "-" prints the JSON instead of the tables
+    std::optional<int> worst;  // --worst N: each metric's N worst dips, after the tables
+    // --segments: where scores fall past these (weak_frames.h), with the
+    // options that shape the segments; unset ones take SegmentRules' defaults.
+    std::vector<WeakCondition> segments;
+    // --segments saved: the conditions and options saved in the window's
+    // Settings > Weak segments (weak_segment_*), taken once the settings are
+    // read (take_saved_segments); until then `segments` holds the conditions
+    // given after it, which change the profile's.
+    bool segments_saved = false;
+    // --segments profile:NAME: that profile's rather than the one in use
+    // (segments_saved set too).
+    std::optional<std::string> segments_profile;
+    // --segments preset:KEY: that weak segment preset's (segment_presets.h;
+    // segments_saved set too).
+    std::optional<std::string> segments_preset;
+    bool segments_all = false;
+    bool segments_any = false;  // --segments-any: any condition, whatever the profile or preset says
+    std::optional<int> segment_min_frames;
+    std::optional<int> segment_merge_frames;
+    std::optional<std::string> segments_dir;  // the folder for each video's segment files
+    // --segments-report: one file of every test video's segments (JSON, or CSV for a .csv name).
+    std::optional<std::string> segments_report;
+    // --stills: the folder for PNGs of the worst frames (stills.h); --stills-from
+    // "worst" (each metric's worst dips) or "segments" (each weak segment's
+    // worst frame), --stills-count how many dips of each metric, or segments.
+    std::optional<std::string> stills;
+    std::optional<std::string> stills_from;
+    std::optional<int> stills_count;
+    bool quiet = false;
+};
+
 // The compare command's arguments.
-struct CompareArguments {
+struct CompareArguments : OutputArguments {
     ProfileArguments profile;
     std::vector<std::string> command_line;  // every word given, for the results' record
     std::optional<std::string> reference;   // none with --batch or --list
@@ -125,57 +168,16 @@ struct CompareArguments {
     std::optional<bool> frame_counts;  // Settings::check_frame_counts
     bool recalculate = false;
     bool difference = false;  // the first test video minus the second, too
-    std::optional<std::string> csv;
-    // --frames-json: the folder for each video's per-frame scores as JSON (<video>.frames.json).
-    std::optional<std::string> frames_json;
-    // --score-summary: the folder for the score summary (score_summary.h),
-    // a JSON and a CSV file a reference; with the columns and CVVDP's
-    // displays the settings give (filled in by the command, not parsed).
-    std::optional<std::string> score_summary;
-    std::vector<std::string> score_summary_columns;
-    std::string cvvdp_presets_json;
-    std::optional<std::string> json_path;  // "-" prints the JSON instead of the tables
-    std::optional<int> worst;  // --worst N: each metric's N worst dips, after the tables
-    // --segments: where scores fall past these (weak_frames.h), with the
-    // options that shape the segments; unset ones take SegmentRules' defaults.
-    std::vector<WeakCondition> segments;
-    // --segments saved: the conditions and options saved in the window's
-    // Settings > Weak segments (weak_segment_*), taken once the settings are
-    // read (take_saved_segments); until then `segments` holds the conditions
-    // given after it, which change the profile's.
-    bool segments_saved = false;
-    // --segments profile:NAME: that profile's rather than the one in use
-    // (segments_saved set too).
-    std::optional<std::string> segments_profile;
-    // --segments preset:KEY: that weak segment preset's (segment_presets.h;
-    // segments_saved set too).
-    std::optional<std::string> segments_preset;
-    bool segments_all = false;
-    bool segments_any = false;  // --segments-any: any condition, whatever the profile or preset says
-    std::optional<int> segment_min_frames;
-    std::optional<int> segment_merge_frames;
-    std::optional<std::string> segments_dir;  // the folder for each video's segment files
-    // --segments-report: one file of every test video's segments (JSON, or CSV for a .csv name).
-    std::optional<std::string> segments_report;
     // --require: the bars each test video's scores must reach (quality_gates.h), from every --require given.
     std::vector<GateRule> require;
     // --fail-on-segments: a test video with a weak segment (by --segments) fails the quality gate.
     bool fail_on_segments = false;
-    // --stills: the folder for PNGs of the worst frames (stills.h); --stills-from
-    // "worst" (each metric's worst dips) or "segments" (each weak segment's
-    // worst frame), --stills-count how many dips of each metric, or segments.
-    std::optional<std::string> stills;
-    std::optional<std::string> stills_from;
-    std::optional<int> stills_count;
-    // --run-dir: the folder for each video's saved run (<name>.metrics.json), as Save analysis results writes it.
-    std::optional<std::string> run_dir;
     // --log-file: the file the app's log is written to as well, as the window's log (file_names.h's fields in it).
     std::optional<std::string> log_file;
     // --name: the template each test video's files are named after, in place of its file's name (file_names.h).
     std::optional<std::string> name;
     // --notify: the run's notification as it ends, as the app's Settings > Notifications say (notify.h).
     bool notify = false;
-    bool quiet = false;
     bool verbose = false;
     // --progress: "text" (lines for a person) or "jsonl" (Progress::event: a JSON object a line, for a program).
     std::string progress = "text";
@@ -230,16 +232,15 @@ struct InspectArguments {
 
 // The saved command's arguments (list, show or delete the saved results),
 // and the report command's (run files): what to do, its items (IDs, test
-// videos' paths, or run files), and for show and report what to write, in
-// compare's own fields (--json, --csv, --frames-json, --run-dir, --segments
-// and its options, --worst, -q), which compare's reports read.
+// videos' paths, or run files), and what to write.
 struct SavedArguments {
     std::string action;  // "list", "show", "delete", "rebuild", "relocate" or "audit"; "report" for the report command
     std::vector<std::string> items;
     std::optional<std::string> filter;  // list --filter: part of a label, test video's or reference's path
     bool dry_run = false;               // relocate --dry-run: the plan said, nothing rewritten
     std::optional<std::string> report;  // audit --report: "health", "card" or "both" (none: both)
-    CompareArguments output;
+    std::optional<std::vector<std::string>> metrics;  // audit -m: keys, in the registry's order
+    OutputArguments output;
     ProfileArguments profile;  // --settings, --no-settings; saved's --cache-dir
 };
 
