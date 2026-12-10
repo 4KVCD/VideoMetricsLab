@@ -7,11 +7,18 @@
 # (the VMAF models, the translations, the bundled tools), where the programs
 # look for them (packaged_resource_folder() in cpp/core/src/model_select.cpp).
 #
-#     scripts/build_release_macos.sh [--qt QT_FOLDER] [--allow-local-libvmaf]
+#     scripts/build_release_macos.sh [--qt QT_FOLDER] [--allow-local-libvmaf] [--keep-tools] [--tests]
 #
 # --allow-local-libvmaf makes a test package while libvmaf-fast.json names a
 # commit that is not a release: the libvmaf.dylib already built is kept, and
 # where there is none (a fresh checkout, as on CI) the pinned commit is built.
+#
+# --keep-tools (test packages, not releases) keeps each bundled tool built here
+# before from the same script, pins, patches and compiler, its files unchanged
+# since, and builds the others (libvmaf-fast too, if its pin has moved).
+#
+# --tests builds the tests with the programs, in one build that keeps every
+# core busy, and runs them (in a profile of their own) while it packages.
 #
 # QT_FOLDER is Qt's macos folder (such as ~/Qt/6.12.0/macos), for a build
 # folder not yet configured with it. Needs what building the app needs
@@ -22,10 +29,14 @@ set -euo pipefail
 
 qt_folder=""
 allow_local_libvmaf=false
+keep_tools=false
+tests=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --qt) qt_folder="$2"; shift 2 ;;
         --allow-local-libvmaf) allow_local_libvmaf=true; shift ;;
+        --keep-tools) keep_tools=true; shift ;;
+        --tests) tests=true; shift ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -61,24 +72,100 @@ fi
 #    libvmaf.dylib, Video Compare's FFmpeg libraries,
 #    dav1d and splot (a pinned commit: splot has no release yet), and the
 #    software decoder the GPU metrics decode with in the app (not in git).
-if $allow_local_libvmaf && [[ -f "$app_files/tools/libvmaf/libvmaf.dylib" ]]; then
+#    Each is a script of its own that needs none of the others, so they run
+#    at once (splot's compiler keeps one core busy for minutes), each one's
+#    output in a log, shown when it has ended.
+tool_records="$cpp/build/macos-tools"  # by tool: what it was built from and its files' checksums; its log
+mkdir -p "$tool_records"
+
+# The files a tool's script makes (not in git).
+tool_files() {
+    case "$1" in
+        libvmaf_fast) ls "$app_files/tools/libvmaf/libvmaf.dylib" ;;
+        ffmpeg_decoders) ls "$app_files"/tools/ffmpeg/lib{avcodec,avformat,avutil,swresample,swscale}.*.dylib ;;
+        dav1d) ls "$app_files/tools/ffmpeg/libdav1d.dylib" ;;
+        splot) ls "$app_files/tools/ffmpeg/libsplot.dylib" ;;
+        software_frames) ls "$app_files/native/software_frames.dylib" ;;
+        vship) ls "$app_files"/tools/vulkan/{libMoltenVK,libvulkan.1}.dylib "$app_files"/tools/vulkan/MoltenVK_icd.json \
+            "$app_files"/tools/vship/{vulkan,vship51}/libvship.dylib ;;
+        vmaf_vulkan) ls "$app_files/tools/vmaf_vulkan/vmaf_vulkan.dylib" ;;
+    esac
+}
+
+# What a tool was built from (its script, the pins, patches and native code
+# any of them reads, the compilers) and the files it made; nothing where one
+# is missing.
+tool_record() {
+    local files
+    files="$(tool_files "$1" 2> /dev/null)" || return 0
+    {
+        clang --version
+        if [[ "$1" == splot ]]; then rustc --version; fi
+        cat "$project/scripts/build_$1_macos.sh" "$app_files/tools/libvmaf/libvmaf-fast.json"
+        find "$project/scripts/patches" "$project/native" -type f | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum
+        tr '\n' '\0' <<< "$files" | xargs -0 shasum
+    } 2>&1 | shasum | cut -d' ' -f1
+}
+
+build_tool() {
+    rm -f "$tool_records/$1"
+    "$project/scripts/build_$1_macos.sh" > "$tool_records/$1.log" 2>&1 || return 1
+    tool_record "$1" > "$tool_records/$1"
+}
+
+tools=() tool_steps=() tool_jobs=()
+start_tool() {  # its name (scripts/build_NAME_macos.sh) and its step's title
+    if $keep_tools && [[ -s "$tool_records/$1" && "$(cat "$tool_records/$1")" == "$(tool_record "$1")" ]]; then
+        step "Keeping $2"
+        return
+    fi
+    set -m  # a process group of its own, so that all of it can be ended
+    build_tool "$1" &
+    set +m
+    tools+=("$1") tool_steps+=("$2") tool_jobs+=($!)
+}
+
+# Waits for the tools given (or all), shows their logs and ends the script
+# (and the others' builds) at the first that failed.
+finish_tools() {
+    local i
+    for ((i = 0; i < ${#tools[@]}; ++i)); do
+        if [[ -z "${tool_jobs[$i]}" ]] || { [[ $# -gt 0 ]] && [[ " $* " != *" ${tools[$i]} "* ]]; }; then
+            continue
+        fi
+        local status=0
+        wait "${tool_jobs[$i]}" || status=$?
+        tool_jobs[$i]=""
+        step "Built ${tool_steps[$i]}"
+        sed 's/^/    /' "$tool_records/${tools[$i]}.log"
+        if [[ $status -ne 0 ]]; then
+            echo "scripts/build_${tools[$i]}_macos.sh failed (see above)" >&2
+            exit 1
+        fi
+    done
+}
+# Ends the builds still running, with the compilers they started.
+end_tools() {
+    local job
+    for job in ${tool_jobs[@]+"${tool_jobs[@]}"}; do
+        if [[ -n "$job" ]]; then kill -- "-$job" 2> /dev/null || true; fi
+    done
+}
+trap end_tools EXIT
+
+step "Building the bundled tools"
+if $allow_local_libvmaf && [[ -f "$app_files/tools/libvmaf/libvmaf.dylib" ]] && ! $keep_tools; then
     step "Keeping the local libvmaf-fast build"
 else
-    step "Building libvmaf-fast"
-    "$project/scripts/build_libvmaf_fast_macos.sh" | sed 's/^/    /'
+    start_tool libvmaf_fast "libvmaf-fast"
 fi
-step "Building FFmpeg's libraries for Video Compare"
-"$project/scripts/build_ffmpeg_decoders_macos.sh" | sed 's/^/    /'
-step "Building dav1d"
-"$project/scripts/build_dav1d_macos.sh" | sed 's/^/    /'
-step "Building splot"
-"$project/scripts/build_splot_macos.sh" | sed 's/^/    /'
-step "Building the software decoder for the GPU metrics"
-"$project/scripts/build_software_frames_macos.sh" | sed 's/^/    /'
-step "Building Vulkan (the loader and MoltenVK) and Vship for the GPU metrics"
-"$project/scripts/build_vship_macos.sh" | sed 's/^/    /'
-step "Building libvmaf-fast's Vulkan engine for VMAF on the GPU"
-"$project/scripts/build_vmaf_vulkan_macos.sh" | sed 's/^/    /'
+start_tool ffmpeg_decoders "FFmpeg's libraries for Video Compare"
+start_tool dav1d "dav1d"
+start_tool splot "splot"
+start_tool software_frames "the software decoder for the GPU metrics"
+start_tool vship "Vulkan (the loader and MoltenVK) and Vship for the GPU metrics"
+start_tool vmaf_vulkan "libvmaf-fast's Vulkan engine for VMAF on the GPU"
+finish_tools ffmpeg_decoders  # the app links them
 
 # 2. The programs, in their Release build.
 step "Building the C++ app"
@@ -86,13 +173,24 @@ configure=(--preset macos)
 if [[ -n "$qt_folder" ]]; then
     configure+=("-DCMAKE_PREFIX_PATH=$qt_folder")
 fi
-(cd "$cpp" && cmake "${configure[@]}" > /dev/null && cmake --build --preset macos-release --target VideoMetricsLab vml-cli) \
+targets=(--target VideoMetricsLab vml-cli)
+if $tests; then
+    targets=(--target all)
+fi
+(cd "$cpp" && cmake "${configure[@]}" > /dev/null && cmake --build --preset macos-release "${targets[@]}") \
     | sed 's/^/    /'
 build="$cpp/build/macos"
 built_app="$build/app/Release/VideoMetricsLab.app"
 if [[ ! -d "$built_app" ]]; then
     echo "CMake built no window: it did not find Qt. Name its folder with --qt" >&2
     exit 1
+fi
+finish_tools
+if $tests; then
+    test_profile="$(mktemp -d "${TMPDIR:-/tmp}/vml-tests-XXXXXX")"
+    (cd "$cpp" && HOME="$test_profile" VML_HOME="$test_profile/vml" QT_QPA_PLATFORM=offscreen \
+        ctest --preset macos-release -j "$(sysctl -n hw.ncpu)") > "$tool_records/tests.log" 2>&1 &
+    test_job=$!
 fi
 # Qt6_DIR is <Qt>/lib/cmake/Qt6.
 qt_dir="$(sed -n 's/^Qt6_DIR:[A-Z]*=//p' "$build/CMakeCache.txt" | head -1)"
@@ -241,7 +339,7 @@ echo "    codesign --verify --deep --strict: valid"
 #    system's folders and FFmpeg's.
 step "Self-test"
 profile="$(mktemp -d "${TMPDIR:-/tmp}/vml-self-test-XXXXXX")"
-trap 'rm -rf "$profile"' EXIT
+trap 'rm -rf "$profile" ${test_profile:+"$test_profile"}' EXIT  # (the tools' builds have all ended)
 clean_env=(env -i HOME="$profile" PATH="/usr/bin:/bin:/usr/sbin:/sbin:$(dirname "$ffmpeg")" TMPDIR="${TMPDIR:-/tmp}")
 status=0
 "${clean_env[@]}" "$contents/MacOS/VideoMetricsLab" --self-test --quiet > /dev/null 2>&1 || status=$?
@@ -269,6 +367,18 @@ step "Packaging"
 zip="$output_root/VideoMetricsLab-macos-arm64.zip"
 rm -f "$zip"
 ditto -c -k --keepParent "$app" "$zip"
+
+if $tests; then
+    step "Tests"
+    test_status=0
+    wait "$test_job" || test_status=$?
+    rm -rf "$test_profile"
+    sed 's/^/    /' "$tool_records/tests.log"
+    if [[ $test_status -ne 0 ]]; then
+        echo "The tests reported a failure (see above)" >&2
+        exit 1
+    fi
+fi
 
 echo
 printf '\033[32mBuilt %s bundle, %s zip\033[0m\n' "$(du -sh "$app" | cut -f1)" "$(du -h "$zip" | cut -f1)"
