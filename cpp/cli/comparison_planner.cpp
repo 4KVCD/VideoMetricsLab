@@ -532,7 +532,7 @@ void ComparisonPlanner::plan_entry(const ComparisonEntry& entry, const VideoInfo
         video.note(codes::sdr_display, *note);
     }
     std::optional<ComparisonEntry> aligned;
-    const bool aligning = arguments_.align.empty() ? settings_.align_by_content : arguments_.align == "on";
+    const bool aligning = arguments_.align.value_or(settings_.align_by_content);
     // Leads given in frames (--source-lead, --test-lead) say how the two line up: no check. A lead given as a
     // time says roughly where: checked around it, whatever the lengths and --align, as asked.
     const bool near = entry.options.lead_center(source_.fps).has_value();
@@ -572,8 +572,7 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
     request.saved_folder = cache_folder_;
     request.read_saved = read_alignment_;
     request.save = save_;
-    request.whole_reads =
-        arguments_.align_whole_video ? *arguments_.align_whole_video == "on" : settings_.align_whole_video;
+    request.whole_reads = arguments_.align_whole_video.value_or(settings_.align_whole_video);
     request.center = entry.options.lead_center(source_.fps);
     request.gpu_decode = entry.options.gpu_decode;
     request.gpu_vendor = entry.options.gpu_vendor;
@@ -848,7 +847,7 @@ std::vector<std::string> ComparisonPlanner::unused_argument_notes() const {
     if (arguments_.scale_to == "both" && !scale_paired_) {
         notes.emplace_back("--scale-to both compared no video twice: every test video is the reference's size.");
     }
-    if (arguments_.vvc_decoder == "gpu" && vvc_used_ && !decoder_available(vvdec_decoder)) {
+    if (arguments_.vvc_decoder == Device::gpu && vvc_used_ && !decoder_available(vvdec_decoder)) {
         notes.emplace_back("--vvc-decoder gpu is not used: this package has no vvdec-vulkan, so VVC is decoded on the "
                            "CPU.");
     }

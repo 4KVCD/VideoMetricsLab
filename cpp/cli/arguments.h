@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "argument_parser.h"
+#include "vml/device.h"
 #include "vml/encoding_loop.h"
 #include "vml/option_values.h"
 #include "vml/quality_gates.h"
@@ -67,13 +68,12 @@ struct CompareArguments {
     std::string model = "auto";
     std::string model_v1 = "auto";   // a word of v1_model_choices (model_select.h)
     std::string model_hdr = "auto";  // a word of hdr_model_choices
-    std::string black_bars = "auto";  // a word of crop_mode_choices but "manual"
-    // --align: "on" ("auto" is read as it), a pair whose lengths alone differ is lined up by content
-    // first (pair_alignment.h), its common length compared where it lines up from the start; "off";
-    // empty, not given: Settings' align_by_content.
-    std::string align;
-    // --align-whole-video: "on" or "off" (Settings::align_whole_video, PairAlignmentRequest::whole_reads).
-    std::optional<std::string> align_whole_video;
+    CropMode black_bars = CropMode::automatic;  // never manual, which a crop given makes
+    // --align: a pair whose lengths alone differ is lined up by content first (pair_alignment.h), its
+    // common length compared where it lines up from the start; not given: Settings' align_by_content.
+    std::optional<bool> align;
+    // --align-whole-video (Settings::align_whole_video, PairAlignmentRequest::whole_reads).
+    std::optional<bool> align_whole_video;
     // Crops entered by hand (--source-crop, --test-crop): either one makes the run's black bars
     // CropMode::manual.
     std::optional<CropEdges> source_crop;
@@ -106,26 +106,23 @@ struct CompareArguments {
     bool cvvdp_fill = false;  // CvvdpSettings::resize_to_display
     int subsample = 1;
     std::optional<int> threads;
-    std::optional<std::string> vmaf_on;
-    // --cambi-on, --ciede2000-on, --ms-ssim-on: "gpu" or "cpu"
-    std::optional<std::string> cambi_on;
-    std::optional<std::string> ciede2000_on;
-    std::optional<std::string> ms_ssim_on;
-    std::optional<std::string> vship;       // a build's vship_build_value ("vship-fast", "vship", ...)
-    std::optional<std::string> vship_pass;  // "one" or "each" (RunRequest::gpu_metrics_together)
-    std::optional<std::string> more_gpu_at_once;  // "on" or "off" (Settings::more_gpu_metrics_at_once)
+    std::optional<Device> vmaf_on;
+    std::optional<Device> cambi_on;
+    std::optional<Device> ciede2000_on;
+    std::optional<Device> ms_ssim_on;
+    std::optional<std::string> vship;      // a build's vship_build_value ("vship-fast", "vship", ...)
+    bool vship_one_pass = false;           // --vship-pass one (RunRequest::gpu_metrics_together)
+    std::optional<bool> more_gpu_at_once;  // Settings::more_gpu_metrics_at_once
     bool cpu = false;
     bool no_gpu_decode = false;
     std::optional<std::string> gpu_decode;  // "auto", or the maker: "nvidia", "intel" or "amd"
-    std::optional<std::string> vvc_decoder;  // "gpu" or "cpu" (Settings::vvc_decode_on_gpu)
-    std::optional<std::string> test_remuxes;  // "on" or "off" (Settings::recognise_test_remuxes)
-    // "on" or "off": each file's bitrate read for the reports' statistics (on when not given)
-    std::optional<std::string> bitrate_stats;
+    std::optional<Device> vvc_decoder;   // Settings::vvc_decode_on_gpu
+    std::optional<bool> test_remuxes;    // Settings::recognise_test_remuxes
+    bool bitrate_stats = true;           // each file's bitrate read for the reports' statistics
     // --gpu: the GPU to score on, by name (gpu_choice.h); "auto" for a discrete one first (Settings::gpu)
     std::optional<std::string> gpu;
     std::optional<int> parallel;  // --parallel, no longer used: compare says it is ignored
-    // "on" or "off", check and skip read as them (Settings::check_frame_counts)
-    std::optional<std::string> frame_counts;
+    std::optional<bool> frame_counts;  // Settings::check_frame_counts
     bool recalculate = false;
     bool difference = false;  // the first test video minus the second, too
     std::optional<std::string> csv;
@@ -269,8 +266,8 @@ struct AlignArguments {
     ProfileArguments profile;
     std::string reference;
     std::string test;
-    std::string black_bars = "auto";       // a word of crop_mode_choices but "manual"
-    std::optional<std::string> whole_video;  // --align-whole-video: "on" or "off" (Settings::align_whole_video)
+    CropMode black_bars = CropMode::automatic;  // never manual
+    std::optional<bool> whole_video;            // --align-whole-video (Settings::align_whole_video)
     // --source-lead, --test-lead: where the test starts, in frames or roughly as a time: the search's centre
     // (PairAlignmentRequest::center).
     std::optional<long long> source_lead;
@@ -289,12 +286,12 @@ struct StillsArguments {
     std::vector<std::string> at;           // --at's values, each a list of times
     std::optional<std::string> at_file;    // a text file of times
     std::string out;                       // the folder the stills go in
-    std::string align = "on";              // on or off (auto, the word it took before, is read as on)
-    std::optional<std::string> whole_video;  // --align-whole-video: "on" or "off" (Settings::align_whole_video)
+    bool align = true;                     // whatever the settings say
+    std::optional<bool> whole_video;       // --align-whole-video (Settings::align_whole_video)
     std::optional<long long> source_lead;  // given: no alignment check
     std::optional<long long> test_lead;
     std::string size = "compared";   // compared or native
-    std::string black_bars = "auto";  // a word of crop_mode_choices but "manual"
+    CropMode black_bars = CropMode::automatic;  // never manual
     bool quiet = false;
 };
 

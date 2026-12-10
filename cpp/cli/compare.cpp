@@ -484,8 +484,7 @@ int CompareCommand::run() {
         std::async(std::launch::async, [tool_paths = tool_paths_] { return check_found_tools(tool_paths); });
     // A remuxed or moved reference, and a remuxed test video with
     // --test-remuxes on (or Settings'), keep their saved scores.
-    session_.recognise_test_remuxes(arguments_.test_remuxes ? *arguments_.test_remuxes == "on"
-                                                            : settings_.recognise_test_remuxes);
+    session_.recognise_test_remuxes(arguments_.test_remuxes.value_or(settings_.recognise_test_remuxes));
     session_.use_tools(tool_paths_.ffmpeg, tool_paths_.ffprobe);
     if (const std::optional<int> code = refuse_wrong_arguments()) {
         return *code;
@@ -761,13 +760,11 @@ void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks) {
         check.wait();
     }
     RunRequest request;
-    request.gpu_metrics_together = arguments_.vship_pass == "one";
-    request.more_gpu_metrics_at_once =
-        arguments_.more_gpu_at_once ? *arguments_.more_gpu_at_once == "on" : settings_.more_gpu_metrics_at_once;
+    request.gpu_metrics_together = arguments_.vship_one_pass;
+    request.more_gpu_metrics_at_once = arguments_.more_gpu_at_once.value_or(settings_.more_gpu_metrics_at_once);
     // A video with fewer frame pairs scored than its length holds has its
     // files' frames counted (frame_pairing.h); whole files read only when asked.
-    request.read_whole_files =
-        arguments_.frame_counts ? *arguments_.frame_counts == "on" : settings_.check_frame_counts;
+    request.read_whole_files = arguments_.frame_counts.value_or(settings_.check_frame_counts);
     // A part scored is rated by its own bitrate (KI-31): the test video's packets, saved as the saved
     // scores are (bitrate's own saved packets read where saved ones are).
     request.saved_bitrate_folder = saved_.save ? saved_.folder : std::filesystem::path();
@@ -835,7 +832,7 @@ void CompareCommand::write_outputs(RunWatch& watch) {
     // The files' bitrate statistics, for the reports that write them: after the run's record, as the run's own
     // time is the scores'.
     // Ctrl+C, the input's end or --timeout stop it, the run left as it ended.
-    if (!cancelled_ && arguments_.bitrate_stats.value_or("on") == "on" &&
+    if (!cancelled_ && arguments_.bitrate_stats &&
         (arguments_.json_path || arguments_.score_summary || arguments_.run_dir)) {
         watch.reading_bitrate();
         read_bitrate_stats(comparisons_, tools_.ffprobe.path, saved_, *progress_, cancel_);

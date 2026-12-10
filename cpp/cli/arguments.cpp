@@ -14,6 +14,7 @@
 #include "rules.h"
 #include "vml/append.h"
 #include "vml/crop_detect.h"
+#include "vml/device.h"
 #include "vml/ffprobe.h"
 #include "vml/gpu_decoders.h"
 #include "vml/metrics.h"
@@ -408,6 +409,10 @@ std::vector<std::string> and_word(std::vector<std::string> words, std::string_vi
     return words;
 }
 
+// Words, each with the value it stands for.
+template <class Value>
+using WordValues = std::vector<std::pair<std::string, Value>>;
+
 // The command line's words of a list of choices, in its order.
 template <class Value, std::size_t count>
 std::vector<std::string> words_of(const std::array<Choice<Value>, count>& choices) {
@@ -425,14 +430,6 @@ std::vector<std::string> model_words(const std::vector<ModelChoice>& choices) {
     for (const ModelChoice& model : choices) {
         words.push_back(model.word);
     }
-    return words;
-}
-
-// --black-bars' words: every crop mode's but manual, which a crop given
-// (--source-crop, --test-crop) makes.
-std::vector<std::string> black_bars_words() {
-    std::vector<std::string> words = words_of(crop_mode_choices);
-    std::erase(words, choice_of(crop_mode_choices, CropMode::manual)->word);
     return words;
 }
 
@@ -502,9 +499,6 @@ Action texts(std::vector<std::string> names, std::vector<std::string>& field) {
     return action;
 }
 
-template <class Value>
-using WordValues = std::vector<std::pair<std::string, Value>>;
-
 // An option that takes one of the words of `taken`, and keeps the value the
 // word stands for. `old`: words it took before, still taken and named nowhere.
 template <class Value, class Field>
@@ -539,14 +533,25 @@ Action words(std::vector<std::string> names, const std::vector<std::string>& cho
 
 // A setting's on or off.
 template <class Field>
-Action on_off(std::vector<std::string> names, Field& field, const WordValues<std::string>& old = {}) {
-    return words(std::move(names), WordValues<std::string>{{"on", "on"}, {"off", "off"}}, field, old);
+Action on_off(std::vector<std::string> names, Field& field, const WordValues<bool>& old = {}) {
+    return words(std::move(names), WordValues<bool>{{"on", true}, {"off", false}}, field, old);
 }
 
 // Where a metric is calculated, or VVC decoded.
-template <class Field>
-Action gpu_or_cpu(std::vector<std::string> names, Field& field) {
-    return words(std::move(names), std::vector<std::string>{"gpu", "cpu"}, field);
+Action gpu_or_cpu(std::vector<std::string> names, std::optional<Device>& field) {
+    return words(std::move(names), WordValues<Device>{{"gpu", Device::gpu}, {"cpu", Device::cpu}}, field);
+}
+
+// How black bars are handled: every way but manual, which a crop given
+// (--source-crop, --test-crop) makes.
+Action black_bars_option(CropMode& field) {
+    WordValues<CropMode> taken;
+    for (const Choice<CropMode>& mode : crop_mode_choices) {
+        if (mode.value != CropMode::manual) {
+            taken.emplace_back(mode.word, mode.value);
+        }
+    }
+    return words({"--black-bars"}, taken, field);
 }
 
 Action flag(std::vector<std::string> names, bool& field) {
@@ -692,7 +697,7 @@ Parser compare_parser(CompareArguments& parsed) {
         text({"--model"}, parsed.model),
         words({"--model-v1"}, model_words(v1_model_choices()), parsed.model_v1),
         words({"--model-hdr"}, model_words(hdr_model_choices()), parsed.model_hdr),
-        words({"--black-bars"}, black_bars_words(), parsed.black_bars),
+        black_bars_option(parsed.black_bars),
         option({"--source-crop"},
                [&parsed](const std::string& value) {
                    parsed.source_crop = crop_edges("--source-crop", value, parsed.notes);
@@ -708,7 +713,7 @@ Parser compare_parser(CompareArguments& parsed) {
                }),
         words({"--scale-to"}, and_word(words_of(scale_direction_choices), scale_both_word), parsed.scale_to),
         words({"--scaler"}, std::vector<std::string>(scalers.begin(), scalers.end()), parsed.scaler),
-        on_off({"--align"}, parsed.align, {{"auto", "on"}}),
+        on_off({"--align"}, parsed.align, {{"auto", true}}),
         on_off({"--align-whole-video"}, parsed.align_whole_video),
         typed({"--duration"}, duration_ms, parsed.duration_ms),
         typed({"--range"}, time_range_ms, parsed.range_ms),
@@ -734,7 +739,7 @@ Parser compare_parser(CompareArguments& parsed) {
         gpu_or_cpu({"--ciede2000-on"}, parsed.ciede2000_on),
         gpu_or_cpu({"--ms-ssim-on"}, parsed.ms_ssim_on),
         words({"--vship"}, vship_words(), parsed.vship),
-        words({"--vship-pass"}, {"one", "each"}, parsed.vship_pass),
+        words({"--vship-pass"}, WordValues<bool>{{"one", true}, {"each", false}}, parsed.vship_one_pass),
         on_off({"--more-gpu-at-once"}, parsed.more_gpu_at_once),
         flag({"--cpu"}, parsed.cpu),
         flag({"--no-gpu-decode"}, parsed.no_gpu_decode),
@@ -746,7 +751,7 @@ Parser compare_parser(CompareArguments& parsed) {
             parallel.hidden = true;
             return parallel;
         }(),
-        on_off({"--frame-counts"}, parsed.frame_counts, {{"check", "on"}, {"skip", "off"}}),
+        on_off({"--frame-counts"}, parsed.frame_counts, {{"check", true}, {"skip", false}}),
         flag({"--recalculate"}, parsed.recalculate),
         on_off({"--test-remuxes"}, parsed.test_remuxes),
         on_off({"--bitrate-stats"}, parsed.bitrate_stats),
@@ -936,7 +941,7 @@ Parser align_parser(AlignArguments& parsed) {
     parser.actions = {
         positional_text("REFERENCE", parsed.reference),
         positional_text("TEST", parsed.test),
-        words({"--black-bars"}, black_bars_words(), parsed.black_bars),
+        black_bars_option(parsed.black_bars),
         on_off({"--align-whole-video"}, parsed.whole_video),
         option({"--source-lead"},
                [&parsed](const std::string& value) { lead_value(value, parsed.source_lead, parsed.source_lead_near); }),
@@ -957,12 +962,12 @@ Parser stills_parser(StillsArguments& parsed) {
         texts({"--at"}, parsed.at),
         text({"--at-file"}, parsed.at_file),
         required(text({"--out"}, parsed.out)),
-        on_off({"--align"}, parsed.align, {{"auto", "on"}}),
+        on_off({"--align"}, parsed.align, {{"auto", true}}),
         on_off({"--align-whole-video"}, parsed.whole_video),
         typed({"--source-lead"}, lead_frames, parsed.source_lead),
         typed({"--test-lead"}, lead_frames, parsed.test_lead),
         words({"--size"}, {"compared", "native"}, parsed.size),
-        words({"--black-bars"}, black_bars_words(), parsed.black_bars),
+        black_bars_option(parsed.black_bars),
         flag({"-q", "--quiet"}, parsed.quiet),
     };
     parser.one_required.push_back({"--at", "--at-file"});

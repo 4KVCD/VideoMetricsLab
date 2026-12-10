@@ -693,7 +693,7 @@ TEST(Schemas, AlignmentsHoldToTheirSchemas) {
     test.duration = 77;
     PairAlignment found{alignment, true, ComparedRange{0, 1848, RangeUnit::frames}, alignment_message(alignment),
                         Leads{}};
-    const nlohmann::ordered_json lined_up = align_document(reference, test, "auto", found);
+    const nlohmann::ordered_json lined_up = align_document(reference, test, CropMode::automatic, found);
     EXPECT_EQ(lined_up["common_range_frames"], nlohmann::ordered_json::array({0, 1848}));
     EXPECT_EQ(lined_up["alignment"]["from_saved"], true);
     EXPECT_EQ(schema_errors("align", lined_up), std::vector<std::string>{});
@@ -702,7 +702,7 @@ TEST(Schemas, AlignmentsHoldToTheirSchemas) {
     alignment.drift_between = std::pair(672LL, 1272LL);
     alignment.common_frames = 0;
     const nlohmann::ordered_json drift =
-        align_document(reference, test, "none", PairAlignment{alignment, false, std::nullopt, "", Leads{}});
+        align_document(reference, test, CropMode::none, PairAlignment{alignment, false, std::nullopt, "", Leads{}});
     EXPECT_TRUE(drift["common_range_frames"].is_null());
     EXPECT_EQ(schema_errors("align", drift), std::vector<std::string>{});
 

@@ -21,7 +21,7 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen);
 // The command's --json document (docs/schemas/align.schema.json): the two
 // videos, the black bars, the range compared and each video's lead where they
 // line up (from the start or at an offset), and the alignment, with whether it was read from the saved results.
-nlohmann::ordered_json align_document(const VideoInfo& reference, const VideoInfo& test, const std::string& black_bars,
+nlohmann::ordered_json align_document(const VideoInfo& reference, const VideoInfo& test, CropMode black_bars,
                                       const PairAlignment& found);
 
 // The alignment as the command prints it: what was found, what compare

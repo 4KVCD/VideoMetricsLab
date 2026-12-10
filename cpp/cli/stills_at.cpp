@@ -102,13 +102,9 @@ int stills_at(const StillsArguments& arguments, const ChosenSettings& chosen) {
     request.ffprobe = ffprobe.path;
     request.reference = absolute_path(python_path(arguments.reference));
     request.test = absolute_path(python_path(arguments.test));
-    for (const Choice<CropMode>& choice : crop_mode_choices) {
-        if (choice.word == arguments.black_bars) {
-            request.crops = choice.value;
-        }
-    }
-    request.align = arguments.align == "on";
-    request.whole_reads = arguments.whole_video ? *arguments.whole_video == "on" : settings.align_whole_video;
+    request.crops = arguments.black_bars;
+    request.align = arguments.align;
+    request.whole_reads = arguments.whole_video.value_or(settings.align_whole_video);
     request.source_lead = arguments.source_lead;
     request.test_lead = arguments.test_lead;
     const SavedScoresUse saved = saved_scores_use(arguments.profile, settings);

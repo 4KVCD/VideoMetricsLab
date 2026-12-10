@@ -37,14 +37,14 @@ Json video_json(const std::filesystem::path& path, const VideoInfo& info) {
 
 }  // namespace
 
-nlohmann::ordered_json align_document(const VideoInfo& reference, const VideoInfo& test, const std::string& black_bars,
+nlohmann::ordered_json align_document(const VideoInfo& reference, const VideoInfo& test, CropMode black_bars,
                                       const PairAlignment& found) {
     Json alignment = alignment_json(found.alignment);
     alignment["from_saved"] = found.from_saved;
     Json document = document_head(align_format);
     document.update(Json{{"reference", video_json(reference.path, reference)},
                          {"test", video_json(test.path, test)},
-                         {"black_bars", black_bars},
+                         {"black_bars", choice_of(crop_mode_choices, black_bars)->word},
                          {"common_range_frames",
                           found.common ? Json::array({found.common->start, found.common->end}) : Json(nullptr)},
                          {"lead_frames", found.common ? Json{{"source", found.leads.source}, {"test", found.leads.test}}
@@ -204,17 +204,13 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     request.ffprobe = ffprobe.path;
     request.reference = reference;
     request.test = test;
-    for (const Choice<CropMode>& choice : crop_mode_choices) {
-        if (choice.word == arguments.black_bars) {
-            request.crops = CropChoice(choice.value);
-        }
-    }
+    request.crops = CropChoice(arguments.black_bars);
     request.scale_algorithm = std::string(default_scaler);
     const SavedScoresUse saved = saved_scores_use(arguments.profile, settings);
     request.saved_folder = saved.folder;
     request.read_saved = saved.read;
     request.save = saved.save;
-    request.whole_reads = arguments.whole_video ? *arguments.whole_video == "on" : settings.align_whole_video;
+    request.whole_reads = arguments.whole_video.value_or(settings.align_whole_video);
     request.gpu_decode = settings.default_gpu_decode;
     const double fps = reference.fps > 0 ? reference.fps : test.fps;
     // A lead of 0 frames is no place: the search near the start, as without one.

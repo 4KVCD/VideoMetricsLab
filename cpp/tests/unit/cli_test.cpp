@@ -70,6 +70,8 @@ Json values_of(const Arguments& parsed) {
     const auto either = [](const auto& value) { return value ? Json(*value) : Json(nullptr); };
     // A time as the reference holds it: whole seconds, else seconds with their fraction.
     const auto seconds = [](long long ms) { return ms % 1000 == 0 ? Json(ms / 1000) : Json(ms / 1000.0); };
+    // The words of the options kept as what they stand for.
+    const auto device = [](const std::optional<Device>& on) { return on ? Json(*on) : Json(nullptr); };
     const auto path = [](const std::optional<std::string>& text) {
         return text ? Json(platform::path_text(python_path(*text))) : Json(nullptr);
     };
@@ -80,7 +82,7 @@ Json values_of(const Arguments& parsed) {
         {"metrics", either(a.metrics)},
         {"model", a.model},
         {"model_v1", a.model_v1},
-        {"black_bars", a.black_bars},
+        {"black_bars", choice_of(crop_mode_choices, a.black_bars)->word},
         {"scale_to", a.scale_to},
         {"scaler", a.scaler},
         {"duration", a.duration_ms ? seconds(*a.duration_ms) : Json(nullptr)},
@@ -94,13 +96,13 @@ Json values_of(const Arguments& parsed) {
         {"cvvdp_fill", a.cvvdp_fill},
         {"subsample", a.subsample},
         {"threads", either(a.threads)},
-        {"vmaf_on", either(a.vmaf_on)},
+        {"vmaf_on", device(a.vmaf_on)},
         {"vship", either(a.vship)},
-        {"vship_pass", either(a.vship_pass)},
+        {"vship_pass", a.vship_one_pass ? Json("one") : Json(nullptr)},
         {"cpu", a.cpu},
         {"no_gpu_decode", a.no_gpu_decode},
         {"gpu_decode", either(a.gpu_decode)},
-        {"vvc_decoder", either(a.vvc_decoder)},
+        {"vvc_decoder", device(a.vvc_decoder)},
         {"parallel", either(a.parallel)},
         {"recalculate", a.recalculate},
         {"difference", a.difference},
@@ -114,11 +116,13 @@ Json values_of(const Arguments& parsed) {
     }
     // The command line's own too, so only where given.
     for (const auto& [name, value] : {std::pair{"cambi_on", &a.cambi_on}, std::pair{"ciede2000_on", &a.ciede2000_on},
-                                      std::pair{"ms_ssim_on", &a.ms_ssim_on},
-                                      std::pair{"more_gpu_at_once", &a.more_gpu_at_once}}) {
+                                      std::pair{"ms_ssim_on", &a.ms_ssim_on}}) {
         if (*value) {
             values[name] = **value;
         }
+    }
+    if (a.more_gpu_at_once) {
+        values["more_gpu_at_once"] = *a.more_gpu_at_once ? "on" : "off";
     }
     return values;
 }
@@ -167,7 +171,7 @@ TEST(CommandLine, ReadsArgumentsAsThePythonApp) {
 
 // --more-gpu-at-once takes on|off, and left out is the setting's; --vship-pass left out is each, not a setting.
 TEST(CommandLine, MoreGpuAtOnceTakesOnOffOrTheSetting) {
-    EXPECT_EQ(parse_arguments({"compare", "r.mkv", "a.mkv", "--more-gpu-at-once", "on"}).compare.more_gpu_at_once, "on");
+    EXPECT_EQ(parse_arguments({"compare", "r.mkv", "a.mkv", "--more-gpu-at-once", "on"}).compare.more_gpu_at_once, true);
     EXPECT_THROW(parse_arguments({"compare", "r.mkv", "a.mkv", "--more-gpu-at-once", "yes"}), UsageError);
     const std::vector<std::string> taken =
         options_from_settings(parse_arguments({"compare", "r.mkv", "a.mkv"}).compare, false);
@@ -198,15 +202,16 @@ TEST(CommandLine, ReadingVideosOptionsTakeOnOffAndTheirOldWords) {
         words.insert(words.end(), extra);
         return parse_arguments(words).compare;
     };
-    EXPECT_EQ(parsed({"--align", "auto"}).align, "on");
-    EXPECT_EQ(parsed({"--align", "off"}).align, "off");
-    EXPECT_EQ(parsed({"--frame-counts", "check"}).frame_counts, "on");
-    EXPECT_EQ(parsed({"--frame-counts", "skip"}).frame_counts, "off");
-    EXPECT_EQ(parsed({"--frame-counts", "on"}).frame_counts, "on");
-    EXPECT_EQ(parsed({"--align-whole-video", "off"}).align_whole_video, "off");
-    EXPECT_FALSE(parsed({}).align_whole_video);
+    EXPECT_EQ(parsed({"--align", "auto"}).align, true);
+    EXPECT_EQ(parsed({"--align", "off"}).align, false);
+    EXPECT_FALSE(parsed({}).align.has_value());
+    EXPECT_EQ(parsed({"--frame-counts", "check"}).frame_counts, true);
+    EXPECT_EQ(parsed({"--frame-counts", "skip"}).frame_counts, false);
+    EXPECT_EQ(parsed({"--frame-counts", "on"}).frame_counts, true);
+    EXPECT_EQ(parsed({"--align-whole-video", "off"}).align_whole_video, false);
+    EXPECT_FALSE(parsed({}).align_whole_video.has_value());
     EXPECT_THROW(parsed({"--align-whole-video", "auto"}), UsageError);
-    EXPECT_EQ(parse_arguments({"align", "r.mkv", "t.mkv", "--align-whole-video", "off"}).align.whole_video, "off");
+    EXPECT_EQ(parse_arguments({"align", "r.mkv", "t.mkv", "--align-whole-video", "off"}).align.whole_video, false);
     // A lead in frames is exact; with a colon or a decimal point it's a time, roughly where.
     EXPECT_EQ(parsed({"--source-lead", "11509"}).source_lead, 11509);
     EXPECT_FALSE(parsed({"--source-lead", "11509"}).source_lead_near);
@@ -724,7 +729,7 @@ TEST(CommandLine, OptionsTakeThePlaceOfTheAppsSettings) {
     CompareArguments arguments;
     EXPECT_FALSE(row_options(arguments, settings, {"vmaf"}).gpu_decode);
     EXPECT_FALSE(row_options(arguments, settings, {"vmaf"}).vvc_on_gpu);
-    arguments.vvc_decoder = "gpu";
+    arguments.vvc_decoder = Device::gpu;
     EXPECT_TRUE(row_options(arguments, settings, {"vmaf"}).vvc_on_gpu);
     EXPECT_EQ(film_grain_choice(arguments, settings), false);
     arguments.gpu_decode = "intel";
@@ -743,6 +748,42 @@ TEST(CommandLine, OptionsTakeThePlaceOfTheAppsSettings) {
     EXPECT_TRUE(cvvdp_displays(arguments, settings).front().second.resize_to_display);
     EXPECT_TRUE(display_for({}, VideoInfo{}, true).second.resize_to_display);
     EXPECT_FALSE(display_for({}, VideoInfo{}, false).second.resize_to_display);
+}
+
+// An option given holds whatever its setting says, on as off; one not given
+// leaves it to the setting, and the results' profile says so.
+TEST(CommandLine, AnOptionNotGivenIsNotOff) {
+    const auto parsed = [](const std::vector<std::string>& given) {
+        std::vector<std::string> words{"compare", "r.mkv", "a.mkv"};
+        words.insert(words.end(), given.begin(), given.end());
+        return parse_arguments(words).compare;
+    };
+    for (const bool setting : {true, false}) {
+        Settings settings;
+        settings.default_vmaf_on_gpu = settings.vvc_decode_on_gpu = setting;
+        const auto options = [&](const std::vector<std::string>& given) {
+            return row_options(parsed(given), settings, {"vmaf"});
+        };
+        EXPECT_EQ(options({}).vmaf_on_gpu, setting);
+        EXPECT_EQ(options({}).vvc_on_gpu, setting);
+        EXPECT_TRUE(options({"--vmaf-on", "gpu"}).vmaf_on_gpu);
+        EXPECT_FALSE(options({"--vmaf-on", "cpu"}).vmaf_on_gpu);
+        EXPECT_TRUE(options({"--vvc-decoder", "gpu"}).vvc_on_gpu);
+        EXPECT_FALSE(options({"--vvc-decoder", "cpu"}).vvc_on_gpu);
+        // CAMBI, as CIEDE2000 and MS-SSIM: its own option, else where VMAF is asked to be.
+        EXPECT_FALSE(options({"--cpu"}).cambi_on_gpu);
+        EXPECT_TRUE(options({"--cpu", "--cambi-on", "gpu"}).cambi_on_gpu);
+        EXPECT_FALSE(options({"--vmaf-on", "gpu", "--cambi-on", "cpu"}).cambi_on_gpu);
+    }
+    for (const std::string option :
+         {"--align", "--align-whole-video", "--more-gpu-at-once", "--frame-counts", "--test-remuxes"}) {
+        const auto left_to_settings = [&](const std::vector<std::string>& given) {
+            return std::ranges::count(options_from_settings(parsed(given), false), option) == 1;
+        };
+        EXPECT_TRUE(left_to_settings({})) << option;
+        EXPECT_FALSE(left_to_settings({option, "on"})) << option;
+        EXPECT_FALSE(left_to_settings({option, "off"})) << option;
+    }
 }
 
 // --gpu-decode naming a maker whose GPU this PC lacks is refused where
@@ -1719,9 +1760,9 @@ TEST(CommandLine, StillsTakesTimesAFolderAndHowToLineUp) {
     EXPECT_EQ(parsed.stills.at_file, "times.txt");
     EXPECT_EQ(parsed.stills.out, "stills");
     EXPECT_EQ(parsed.stills.size, "native");
-    EXPECT_EQ(parsed.stills.align, "off");
-    EXPECT_EQ(parsed.stills.whole_video, "off");
-    EXPECT_EQ(parse_arguments({"stills", "a", "b", "--at", "1", "--out", "x", "--align", "auto"}).stills.align, "on");
+    EXPECT_FALSE(parsed.stills.align);
+    EXPECT_EQ(parsed.stills.whole_video, false);
+    EXPECT_EQ(parse_arguments({"stills", "a", "b", "--at", "1", "--out", "x", "--align", "auto"}).stills.align, true);
     EXPECT_EQ(parsed.stills.test_lead, 24);
     EXPECT_FALSE(parsed.stills.source_lead);
     EXPECT_TRUE(parsed.stills.profile.no_settings);

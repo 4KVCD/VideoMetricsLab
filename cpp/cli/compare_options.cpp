@@ -23,18 +23,16 @@ namespace {
 
 // Where the command says VMAF is calculated: --vmaf-on, else --cpu; nothing
 // when it says nothing.
-std::optional<std::string> vmaf_where(const CompareArguments& arguments) {
+std::optional<Device> vmaf_where(const CompareArguments& arguments) {
     if (arguments.vmaf_on) {
         return arguments.vmaf_on;
     }
-    return arguments.cpu ? std::optional<std::string>("cpu") : std::nullopt;
+    return arguments.cpu ? std::optional(Device::cpu) : std::nullopt;
 }
 
-// Whether CAMBI, CIEDE2000 or MS-SSIM is calculated on the GPU: as `own` says (--cambi-on...), else as the command
-// says VMAF is (vmaf_where), else as the app's Settings (`setting`).
-bool route_on_gpu(const std::optional<std::string>& own, const CompareArguments& arguments, bool setting) {
-    const std::optional<std::string> where = own ? own : vmaf_where(arguments);
-    return where ? *where == "gpu" : setting;
+// Whether it is the GPU that does something: as `asked` says, else as the app's Settings (`setting`).
+bool on_gpu(const std::optional<Device>& asked, bool setting) {
+    return asked ? *asked == Device::gpu : setting;
 }
 
 // The range compared (an end of 0: to the end): --frames', --range's, or
@@ -89,17 +87,19 @@ std::optional<bool> film_grain_choice(const CompareArguments& arguments, const S
 
 VmafOptions row_options(const CompareArguments& arguments, const Settings& settings,
                         const std::vector<std::string>& metric_keys) {
-    const std::optional<std::string> vmaf_on = vmaf_where(arguments);
+    const std::optional<Device> vmaf_on = vmaf_where(arguments);
     VmafOptions options;
     settings.take_default_routes(options);  // as the window's new videos; each flag given overrides its route
     // --gpu-decode turns GPU decoding on, whatever Settings say.
     options.gpu_decode = arguments.gpu_decode || (options.gpu_decode && !arguments.no_gpu_decode);
     options.gpu_vendor = gpu_vendor_for(options.gpu_decode, gpu_maker(arguments.gpu_decode));
-    options.vvc_on_gpu = arguments.vvc_decoder ? *arguments.vvc_decoder == "gpu" : settings.vvc_decode_on_gpu;
-    options.vmaf_on_gpu = vmaf_on ? *vmaf_on == "gpu" : options.vmaf_on_gpu;
-    options.cambi_on_gpu = route_on_gpu(arguments.cambi_on, arguments, options.cambi_on_gpu);
-    options.ciede2000_on_gpu = route_on_gpu(arguments.ciede2000_on, arguments, options.ciede2000_on_gpu);
-    options.ms_ssim_on_gpu = route_on_gpu(arguments.ms_ssim_on, arguments, options.ms_ssim_on_gpu);
+    options.vvc_on_gpu = on_gpu(arguments.vvc_decoder, settings.vvc_decode_on_gpu);
+    options.vmaf_on_gpu = on_gpu(vmaf_on, options.vmaf_on_gpu);
+    // CAMBI, CIEDE2000 and MS-SSIM where their own option says, else where the command says VMAF is
+    options.cambi_on_gpu = on_gpu(arguments.cambi_on ? arguments.cambi_on : vmaf_on, options.cambi_on_gpu);
+    options.ciede2000_on_gpu =
+        on_gpu(arguments.ciede2000_on ? arguments.ciede2000_on : vmaf_on, options.ciede2000_on_gpu);
+    options.ms_ssim_on_gpu = on_gpu(arguments.ms_ssim_on ? arguments.ms_ssim_on : vmaf_on, options.ms_ssim_on_gpu);
     if (arguments.vship) {
         options.vship_build = vship_build_from(*arguments.vship);
     }
@@ -113,11 +113,7 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
         }
     }
     options.set_compared_range(range_of(arguments));
-    for (const Choice<CropMode>& mode : crop_mode_choices) {
-        if (mode.word == arguments.black_bars) {
-            options.crop_mode = mode.value;
-        }
-    }
+    options.crop_mode = arguments.black_bars;
     options.leads = Leads{arguments.source_lead.value_or(0), arguments.test_lead.value_or(0)};
     options.source_lead_near = arguments.source_lead_near.value_or(0.0);
     options.test_lead_near = arguments.test_lead_near.value_or(0.0);
@@ -324,7 +320,7 @@ std::vector<std::string> options_from_settings(const CompareArguments& arguments
     left_out(arguments.vvc_decoder || arguments.no_gpu_decode, "--vvc-decoder");
     left_out(!gpu_from_settings, "--gpu");
     left_out(arguments.frame_counts.has_value(), "--frame-counts");
-    left_out(!arguments.align.empty(), "--align");
+    left_out(arguments.align.has_value(), "--align");
     left_out(arguments.align_whole_video.has_value(), "--align-whole-video");
     left_out(arguments.test_remuxes.has_value(), "--test-remuxes");
     left_out(arguments.profile.cache_dir || arguments.profile.no_cache, "--cache-dir");
