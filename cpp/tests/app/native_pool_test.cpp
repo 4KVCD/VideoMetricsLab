@@ -187,12 +187,10 @@ protected:
         return view_->native_pool_.get();
     }
 
-    static std::map<long long, NativeFramePtr>& frames(NativePool& pool, const std::string& key) {
-        return pool.frames_[key];
+    static std::map<long long, NativeFramePtr>& frames(NativePool& pool, int index) {
+        return pool.videos_.at(index).frames;
     }
-    static std::map<long long, NativeFramePtr>& source_frames(NativePool& pool) {
-        return pool.frames_[pool.source_key_];
-    }
+    static std::map<long long, NativeFramePtr>& source_frames(NativePool& pool) { return pool.source().frames; }
     static bool choose_pair(NativePool& pool, long long target) { return pool.choose_pair(target); }
     static PairedFrameWidget* surface(const NativePool& pool) { return pool.surface_; }
     static NativePool* pool_of(const VideoCompareView& view) { return view.native_pool_.get(); }
@@ -210,11 +208,11 @@ protected:
     }
     static void set_buffering(NativePool& pool, bool buffering) { pool.buffering_ = buffering; }
     // The test video at `index` has no more frames than those queued.
-    static void end_video(NativePool& pool, int index) { pool.eos_.insert(pool.distorted_key(index)); }
+    static void end_video(NativePool& pool, int index) { pool.videos_.at(index).ended = true; }
     static void native_tick(VideoCompareView& view) { view.native_tick(); }
     static const PlaybackStatus& last_status(const VideoCompareView& view) { return view.last_status_.value(); }
-    static std::map<std::string, std::optional<std::array<float, 16>>>& shadings(NativePool& pool) {
-        return pool.shadings_;
+    static const std::optional<std::array<float, 16>>& shading(const NativePool& pool, int index) {
+        return pool.videos_.at(index).shading;
     }
     // Until the decoders the view stopped have.
     static void wait_for_stopped(const VideoCompareView& view) {
@@ -267,13 +265,13 @@ TEST_F(NativePoolTest, AFastSourceNeverAdvancesPastTheTestVideosFrame) {
     pool_ = make_pool(1);
     const NativeFramePtr s10 = frame(), s11 = frame(), s12 = frame(), d10 = frame(), d11 = frame();
     source_frames(*pool_) = {{10, s10}, {11, s11}, {12, s12}};
-    frames(*pool_, "d:0") = {{10, d10}};
+    frames(*pool_, 0) = {{10, d10}};
     ASSERT_TRUE(choose_pair(*pool_, 12));
     EXPECT_EQ(shown_frame(*pool_), 10);
     EXPECT_EQ(pair(*pool_), std::pair(s10, d10));
     ASSERT_EQ(presented_.size(), 1U);
     EXPECT_EQ(presented_.back().frame, d10);
-    frames(*pool_, "d:0")[11] = d11;
+    frames(*pool_, 0)[11] = d11;
     ASSERT_TRUE(choose_pair(*pool_, 12));
     EXPECT_EQ(shown_frame(*pool_), 11);
     EXPECT_EQ(pair(*pool_), std::pair(s11, d11));
@@ -303,8 +301,8 @@ TEST_F(NativePoolTest, TheEndIsSaidAsPlaybackEnded) {
 TEST_F(NativePoolTest, AnotherTestVideoChosenAtTheEndOfAShortOneHasNotEnded) {
     pool_ = make_pool(2, true);
     source_frames(*pool_) = {{10, frame()}, {11, frame()}, {12, frame()}};
-    frames(*pool_, "d:0") = {{10, frame()}};
-    frames(*pool_, "d:1") = {{10, frame()}, {11, frame()}, {12, frame()}};
+    frames(*pool_, 0) = {{10, frame()}};
+    frames(*pool_, 1) = {{10, frame()}, {11, frame()}, {12, frame()}};
     end_video(*pool_, 0);
     native_tick(*view_);
     ASSERT_TRUE(view_->shown_video_ended());
@@ -372,9 +370,9 @@ TEST_F(NativePoolTest, SwitchingShowsTheSameFrameOfTheOtherTestVideo) {
     pool_ = make_pool(2);
     const NativeFramePtr s10 = frame(), d10 = frame(), other10 = frame();
     source_frames(*pool_) = {{10, s10}};
-    frames(*pool_, "d:0") = {{10, d10}};
+    frames(*pool_, 0) = {{10, d10}};
     ASSERT_TRUE(choose_pair(*pool_, 10));
-    frames(*pool_, "d:1") = {{10, other10}};
+    frames(*pool_, 1) = {{10, other10}};
     pool_->sync(1);
     EXPECT_EQ(pair(*pool_), std::pair(s10, other10));
     pool_->show_source(true);
@@ -396,7 +394,7 @@ TEST_F(NativePoolTest, ASurfaceShowsOnlyAfterTheViewIsDrawn) {
     ASSERT_NE(shown, nullptr);
     const NativeFramePtr s10 = frame(), d10 = frame();
     source_frames(*pool_) = {{10, s10}};
-    frames(*pool_, "d:0") = {{10, d10}};
+    frames(*pool_, 0) = {{10, d10}};
     ASSERT_TRUE(choose_pair(*pool_, 10));
     // The view's paint, then the turn after it (events only; DwmFlush on
     // Windows waits for the compositor's next pass, under a refresh).
@@ -432,12 +430,12 @@ TEST_F(NativePoolTest, BlackBarsFoundKeepTheDecodersAndDrawTheNewCrop) {
     pool_ = make_pool(2);
     const NativeFramePtr s10 = frame(), d10 = frame(), other10 = frame();
     source_frames(*pool_) = {{10, s10}};
-    frames(*pool_, "d:0") = {{10, d10}};
+    frames(*pool_, 0) = {{10, d10}};
     ASSERT_TRUE(choose_pair(*pool_, 10));
     pool_->sync(0);  // a pair shown: the other test video's decoder starts too
     const std::size_t made = videos_.size();
     ASSERT_EQ(made, 3U);
-    frames(*pool_, "d:1") = {{10, other10}};
+    frames(*pool_, 1) = {{10, other10}};
 
     std::vector<FrameComparison> cropped = series_;
     cropped[0].source_crop = cropped[0].distorted_crop = CropBox{16, 8, 0, 2};
@@ -462,10 +460,10 @@ TEST_F(NativePoolTest, ATestVideoRemovedKeepsThePairShownPlaying) {
     pool_ = make_pool(2);
     const NativeFramePtr s10 = frame(), d10 = frame(), other10 = frame();
     source_frames(*pool_) = {{10, s10}};
-    frames(*pool_, "d:0") = {{10, d10}};
+    frames(*pool_, 0) = {{10, d10}};
     ASSERT_TRUE(choose_pair(*pool_, 10));
     pool_->sync(0);  // a pair shown: the other test video's decoder starts too
-    frames(*pool_, "d:1") = {{10, other10}};
+    frames(*pool_, 1) = {{10, other10}};
     ASSERT_TRUE(view_->load(series_[1], 400, false, {}, series_, true));  // the second test video shown
     ASSERT_EQ(presented_.back().frame, other10);
     const std::size_t made = videos_.size();
@@ -475,7 +473,7 @@ TEST_F(NativePoolTest, ATestVideoRemovedKeepsThePairShownPlaying) {
     EXPECT_EQ(videos_.size(), made) << "the decoders were started again";
     EXPECT_EQ(pool_->decoders(), 2U) << "the removed video's decoder still runs";
     EXPECT_EQ(presented_.back().frame, other10);
-    EXPECT_EQ(frames(*pool_, "d:0").at(10), other10);
+    EXPECT_EQ(frames(*pool_, 0).at(10), other10);
 }
 
 // A source played scaled down to a smaller test video (source_native off) is
@@ -526,7 +524,7 @@ TEST_F(NativePoolTest, AZoomedFrameIsPresentedWithThePartInView) {
     zoom_.factor = 2.0;  // the 16 x 12 frame at 32 x 24, centred in 20 x 10
     const NativeFramePtr s10 = frame(), d10 = frame();
     source_frames(*pool_) = {{10, s10}};
-    frames(*pool_, "d:0") = {{10, d10}};
+    frames(*pool_, 0) = {{10, d10}};
     ASSERT_TRUE(choose_pair(*pool_, 12));
     ASSERT_EQ(presented_.size(), 1U);
     EXPECT_EQ(presented_.back().frame, d10);
@@ -539,7 +537,7 @@ TEST_F(NativePoolTest, AZoomedFrameIsPresentedWithThePartInView) {
     EXPECT_EQ(presented_.back().shading, distorted_shading_);
     // The smaller test video, zoomed as before: the same part, in its pixels.
     zoom_.factor = 2.0;
-    frames(*pool_, "d:1") = {{10, frame(8, 6)}};
+    frames(*pool_, 1) = {{10, frame(8, 6)}};
     pool_->sync(1);
     EXPECT_EQ(presented_.back().placement.source, (std::array<int, 4>{2, 2, 5, 2}));
     EXPECT_EQ(presented_.back().placement.target, (std::array<int, 4>{0, 0, 20, 10}));
@@ -547,8 +545,7 @@ TEST_F(NativePoolTest, AZoomedFrameIsPresentedWithThePartInView) {
     // shown), its shading stays.
     view_->set_decoded_videos(1);
     pool_->sync(1);
-    ASSERT_TRUE(shadings(*pool_).contains("d:0")) << "the shading went with the decoder";
-    EXPECT_EQ(shadings(*pool_).at("d:0"), distorted_shading_);
+    EXPECT_EQ(shading(*pool_, 0), distorted_shading_) << "the shading went with the decoder";
 }
 
 // Behind its soundtrack for a moment (the window's thread held up, the
@@ -561,7 +558,7 @@ TEST_F(NativePoolTest, AStalledDecoderStopsTheSoundAndWaitsBeforePlayingOn) {
     play_on_the_clock(*pool_, now_);
     const auto f = [](int) { return frame(); };
     std::map<long long, NativeFramePtr>& source = source_frames(*pool_);
-    std::map<long long, NativeFramePtr>& test = frames(*pool_, "d:0");
+    std::map<long long, NativeFramePtr>& test = frames(*pool_, 0);
     source = {{10, f(10)}, {11, f(11)}, {12, f(12)}};
     test = {{10, f(10)}};
     pool_->poll();  // frame 13 due, 10 the newest pair
@@ -676,7 +673,7 @@ TEST_F(NativePoolTest, ASoundWhosePrerollTimedOutIsTriedAgain) {
 TEST_F(NativePoolTest, AJumpSeeksThePairShownFirstAndTheOtherTestVideosOnceItIsShown) {
     pool_ = make_pool(3);
     source_frames(*pool_) = {{10, frame()}};
-    frames(*pool_, "d:0") = {{10, frame()}};
+    frames(*pool_, 0) = {{10, frame()}};
     ASSERT_TRUE(choose_pair(*pool_, 10));
     pool_->poll();  // the other test videos start once a pair is shown
     ASSERT_EQ(videos_.size(), 4U);

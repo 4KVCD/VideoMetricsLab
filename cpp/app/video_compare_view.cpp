@@ -940,7 +940,7 @@ void VideoCompareView::native_status() {
     } else {
         playback::Native status = pool.status();
         status.playing = wanted_playing_;
-        status.streams = {static_cast<int>(pool.decoders()), decoder_limit()};
+        status.streams = {pool.decoders(), decoder_limit()};
 #ifdef _WIN32
         status.player = QStringLiteral("FFmpeg D3D11");
 #else

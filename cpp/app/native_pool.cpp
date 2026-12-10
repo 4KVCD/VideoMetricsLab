@@ -266,32 +266,19 @@ void NativePool::sync(int selected) {
     // One source decoder for every pair whose frames it makes alike: at their
     // own size (each pair's crop is the presenter's), or scaled down, cropped
     // first, which only pairs with that crop and size share.
-    source_key_ = "s:" + platform::path_text(source_recipe_.source_info.path);
-    if (const std::optional<Size> scaled = source_scaled_size(source_recipe_)) {
-        const std::optional<CropBox>& crop = source_recipe_.source_crop;
-        source_key_ += "|" +
-                       (crop ? std::to_string(crop->w) + "," + std::to_string(crop->h) + "," +
-                                   std::to_string(crop->x) + "," + std::to_string(crop->y)
-                             : std::string("none")) +
-                       "|" + std::to_string(scaled->first) + "x" + std::to_string(scaled->second);
-    }
+    source_key_ = source_key(source_recipe_, source_scaled_size(source_recipe_));
     desired_.clear();
-    desired_.push_back({source_key_, {source_recipe_, FrameSide::source}});
+    desired_.push_back({source_key_, source_recipe_, FrameSide::source});
     for (const int index : neighbour_indices(static_cast<int>(series_.size()), selected, view_.decoded_videos_)) {
-        desired_.push_back({distorted_key(index), {series_[static_cast<std::size_t>(index)], FrameSide::distorted}});
+        desired_.push_back({index, series_[static_cast<std::size_t>(index)], FrameSide::distorted});
     }
-    for (auto entry = entries_.begin(); entry != entries_.end();) {
-        const bool wanted = std::any_of(desired_.begin(), desired_.end(),
-                                        [&entry](const auto& item) { return item.first == entry->first; });
-        if (wanted) {
-            ++entry;
-            continue;
+    for (auto& [key, video] : videos_) {
+        if (video.decoder != nullptr && std::ranges::find(desired_, key, &WantedVideo::key) == desired_.end()) {
+            stop_video(video);
         }
-        retire_video(entry->second);
-        frames_.erase(entry->first);
-        eos_.erase(entry->first);
-        held_back_.erase(entry->first);
-        entry = entries_.erase(entry);
+    }
+    for (const WantedVideo& wanted : desired_) {
+        videos_.try_emplace(wanted.key);
     }
     // A test video decoded beside the one shown, chosen now, can be far
     // behind it: a decoder slower than playback (4K VVC on the CPU) stops
@@ -299,19 +286,14 @@ void NativePool::sync(int selected) {
     // come. Decoded on from there, it would hold playback up for as long as
     // it had been away; sought to the frame shown, it starts as a new
     // decoder does.
-    const std::string chosen = distorted_key(selected_);
-    if (const auto entry = entries_.find(chosen); entry != entries_.end() && held_back_.erase(chosen) > 0) {
-        frames_[chosen].clear();  // chosen before its seek was made: made now
-        eos_.erase(chosen);
-        seek_to_position(*entry->second);
-    } else if (entry != entries_.end() && !entry->second->seeking()) {
-        std::map<long long, NativeFramePtr>& queue = frames_[chosen];
-        if (!queue.empty() && queue.rbegin()->first < frame_ - static_cast<long long>(fps_ / 2)) {
-            queue.clear();
-            eos_.erase(chosen);
-            // One frame early, as seek() does.
-            entry->second->seek(std::max(0, position_ - static_cast<int>(round_even(1000 / fps_))));
-        }
+    PlayedVideo& chosen = shown_test();
+    const auto far_behind = [&] {
+        return !chosen.decoder->seeking() && !chosen.frames.empty() &&
+               chosen.frames.rbegin()->first < frame_ - static_cast<long long>(fps_ / 2);
+    };
+    // Held back: chosen before its seek was made, so made now.
+    if (chosen.decoder != nullptr && (chosen.held_back || far_behind())) {
+        seek_to_position(chosen);
     }
     launch_missing();
     choose_pair(frame_);
@@ -319,7 +301,7 @@ void NativePool::sync(int selected) {
 
 void NativePool::set_series(std::vector<FrameComparison> series, int selected,
                             const std::vector<std::optional<int>>& previous) {
-    const std::string source_before = source_key_;
+    const VideoKey source_before = source_key_;
     renumber_test_videos(previous);
     series_ = std::move(series);
     sync(selected);
@@ -339,57 +321,25 @@ void NativePool::set_series(std::vector<FrameComparison> series, int selected,
 }
 
 void NativePool::renumber_test_videos(const std::vector<std::optional<int>>& previous) {
-    // The test videos' decoders are kept by their place in the series
-    // (distorted_key): each kept one moves to its new place, with its frames
-    // and what is known of it; the others stop. Into new maps, as a video
-    // can move to a place another one still holds.
-    std::map<std::string, std::string> moved;  // old key -> new key
+    // Into a new map, as a video can move to a place another one still holds.
+    std::map<VideoKey, PlayedVideo> kept;
     for (std::size_t index = 0; index < previous.size(); ++index) {
-        if (previous[index]) {
-            moved[distorted_key(*previous[index])] = distorted_key(static_cast<int>(index));
+        if (!previous[index]) {
+            continue;
+        }
+        if (auto moved = videos_.extract(*previous[index])) {
+            moved.key() = static_cast<int>(index);
+            kept.insert(std::move(moved));
         }
     }
-    // A test video's new key, or none if it is no longer played; any other
-    // key (the source's) stays.
-    const auto new_key = [&moved](const std::string& key) -> std::optional<std::string> {
-        if (!key.starts_with("d:")) {
-            return key;
-        }
-        const auto found = moved.find(key);
-        return found == moved.end() ? std::nullopt : std::optional(found->second);
-    };
-    const auto renumbered = [&new_key](auto& keyed) {
-        std::remove_reference_t<decltype(keyed)> kept;
-        for (auto& [key, value] : keyed) {
-            if (const std::optional<std::string> key_now = new_key(key)) {
-                kept.emplace(*key_now, std::move(value));
-            }
-        }
-        keyed = std::move(kept);
-    };
-    for (const auto& [key, video] : entries_) {
-        if (!new_key(key)) {
-            retire_video(video);
+    for (auto& [key, video] : videos_) {
+        if (std::holds_alternative<std::string>(key)) {
+            kept.emplace(key, std::move(video));  // the source's
+        } else if (video.decoder != nullptr) {
+            retire_video(video.decoder);
         }
     }
-    renumbered(entries_);
-    renumbered(frames_);
-    renumbered(shadings_);
-    renumbered(decodings_);
-    std::set<std::string> ended;
-    for (const std::string& key : eos_) {
-        if (const std::optional<std::string> key_now = new_key(key)) {
-            ended.insert(*key_now);
-        }
-    }
-    eos_ = std::move(ended);
-    std::set<std::string> held;
-    for (const std::string& key : held_back_) {
-        if (const std::optional<std::string> key_now = new_key(key)) {
-            held.insert(*key_now);
-        }
-    }
-    held_back_ = std::move(held);
+    videos_ = std::move(kept);
     // The pair on screen, at its new place; gone with its test video, the
     // pair wanted is waited for (the frame drawn last stays until then).
     if (pair_index_) {
@@ -406,7 +356,7 @@ void NativePool::renumber_test_videos(const std::vector<std::optional<int>>& pre
 
 void NativePool::launch_missing() {
     // Decoders still stopping count too.
-    int occupied = static_cast<int>(entries_.size());
+    int occupied = decoders();
     for (QThread* worker : view_.retired_) {
         occupied += worker->isRunning() ? 1 : 0;
     }
@@ -415,29 +365,38 @@ void NativePool::launch_missing() {
     // the first pair comes later (132 ms against 120-124 ms, for a 4K source
     // and three test videos). They start once it is shown (poll).
     const bool pair_shown = pair_.has_value();
-    for (const auto& [key, wanted] : desired_) {
-        if (entries_.contains(key) || occupied >= view_.decoder_limit() || closed_) {
+    for (const auto& [key, comparison, side] : desired_) {
+        PlayedVideo& video = videos_.at(key);
+        if (video.decoder != nullptr || occupied >= view_.decoder_limit() || closed_) {
             continue;
         }
-        if (!pair_shown && key != source_key_ && key != distorted_key(selected_)) {
+        if (!pair_shown && key != source_key_ && key != VideoKey(selected_)) {
             continue;
         }
-        NativeVideo* player = parts_.make_video(wanted.first, wanted.second, colors_,
-                                                std::max(0, position_ - static_cast<int>(round_even(1000 / fps_))),
-                                                &view_);
-        entries_[key] = player;
-        shadings_[key] = player->shading();
-        frames_[key];
-        player->start();
+        video.decoder = parts_.make_video(comparison, side, colors_,
+                                          std::max(0, position_ - static_cast<int>(round_even(1000 / fps_))), &view_);
+        video.shading = video.decoder->shading();
+        video.decoder->start();
         ++occupied;
     }
 }
 
+int NativePool::decoders() const {
+    return static_cast<int>(
+        std::ranges::count_if(videos_, [](const auto& entry) { return entry.second.decoder != nullptr; }));
+}
+
+void NativePool::stop_video(PlayedVideo& video) {
+    retire_video(std::exchange(video.decoder, nullptr));
+    video.frames.clear();
+    video.ended = video.held_back = false;
+}
+
 bool NativePool::choose_pair(long long target) {
-    const std::map<long long, NativeFramePtr>& source = frames_[source_key_];
-    const std::map<long long, NativeFramePtr>& distorted = frames_[distorted_key(selected_)];
+    const std::map<long long, NativeFramePtr>& reference = source().frames;
+    const std::map<long long, NativeFramePtr>& distorted = shown_test().frames;
     std::optional<long long> frame;
-    for (const auto& [number, picture] : source) {
+    for (const auto& [number, picture] : reference) {
         if (number <= target && distorted.contains(number)) {
             frame = number;  // the newest, the map being in order
         }
@@ -448,7 +407,7 @@ bool NativePool::choose_pair(long long target) {
     const bool changed = *frame != frame_ || pair_index_ != selected_ || !pair_;
     frame_ = *frame;
     position_ = static_cast<int>(round_even(static_cast<double>(*frame) * 1000 / fps_));
-    pair_ = std::pair(source.at(*frame), distorted.at(*frame));
+    pair_ = std::pair(reference.at(*frame), distorted.at(*frame));
     pair_index_ = selected_;
     if (changed) {
         present(showing_source_);
@@ -458,11 +417,10 @@ bool NativePool::choose_pair(long long target) {
 
 void NativePool::present(bool source) {
     const NativeFramePtr& frame = source ? pair_->first : pair_->second;
-    const std::string key = source ? source_key_ : distorted_key(*pair_index_);
-    const auto shading = shadings_.find(key);
+    const PlayedVideo& video = videos_.at(source ? source_key_ : VideoKey(*pair_index_));
     const FrameComparison& comparison = source ? source_recipe_ : series_[static_cast<std::size_t>(*pair_index_)];
     output_->present(frame, view_.native_placement(*frame, comparison, source ? FrameSide::source : FrameSide::distorted),
-                     shading != shadings_.end() ? shading->second : std::nullopt);
+                     video.shading);
 }
 
 void NativePool::place() {
@@ -508,20 +466,18 @@ void NativePool::seek(int position_ms) {
     // it: with three 30 s HEVC clips and their reference, a jump to a worst
     // frame took nearly twice as long. Their frames are not taken
     // meanwhile, so their decoders stop once their queues are full.
-    const std::string chosen = distorted_key(selected_);
-    for (const auto& [key, player] : entries_) {
-        std::map<long long, NativeFramePtr>& queue = frames_[key];
-        if (queue.contains(target)) {
-            held_back_.erase(key);
+    for (auto& [key, video] : videos_) {
+        if (video.decoder == nullptr) {
             continue;
         }
-        queue.clear();
-        eos_.erase(key);
-        if (key == source_key_ || key == chosen) {
-            held_back_.erase(key);
-            seek_to_position(*player);
+        if (video.frames.contains(target)) {
+            video.held_back = false;
+        } else if (key == source_key_ || key == VideoKey(selected_)) {
+            seek_to_position(video);
         } else {
-            held_back_.insert(key);
+            video.frames.clear();
+            video.ended = false;
+            video.held_back = true;
         }
     }
     shown_ = choose_pair(target);
@@ -531,18 +487,18 @@ void NativePool::seek(int position_ms) {
     }
 }
 
-void NativePool::seek_to_position(NativeVideo& player) {
+void NativePool::seek_to_position(PlayedVideo& video) {
+    video.frames.clear();
+    video.ended = video.held_back = false;
     // One frame early: rounding a fractional frame time to milliseconds must
     // not seek just beyond the frame wanted.
-    player.seek(std::max(0, position_ - static_cast<int>(round_even(1000 / fps_))));
+    video.decoder->seek(std::max(0, position_ - static_cast<int>(round_even(1000 / fps_))));
 }
 
 void NativePool::seek_held_back() {
-    for (const std::string& key : std::exchange(held_back_, {})) {
-        if (const auto entry = entries_.find(key); entry != entries_.end()) {
-            frames_[key].clear();
-            eos_.erase(key);
-            seek_to_position(*entry->second);
+    for (auto& [key, video] : videos_) {
+        if (video.held_back) {
+            seek_to_position(video);
         }
     }
 }
@@ -595,9 +551,9 @@ int NativePool::poll() {
         }
     }
     const long long reach = shown_reach();
-    for (const auto& [key, player] : entries_) {
-        if (!held_back_.contains(key)) {  // their frames are from before the seek
-            take_frames(key, *player, target, reach);
+    for (auto& [key, video] : videos_) {
+        if (video.decoder != nullptr && !video.held_back) {  // held back: its frames are from before the seek
+            take_frames(video, key == source_key_, target, reach);
         }
     }
     // The work above can take time with a newly selected decoder, so the
@@ -613,7 +569,7 @@ int NativePool::poll() {
     clock_ms_ = clock_ms;
     clock_at_ = polled_at;
     const bool matched = shown_ = choose_pair(target);
-    if (matched && !held_back_.empty()) {
+    if (matched) {
         seek_held_back();
     }
     keep_up(matched, target);
@@ -625,22 +581,22 @@ int NativePool::poll() {
 // (take_frames).
 long long NativePool::shown_reach() const {
     long long reach = std::numeric_limits<long long>::max();
-    for (const std::string& key : {source_key_, distorted_key(selected_)}) {
-        const auto queue = frames_.find(key);
-        reach = std::min(reach, queue == frames_.end() || queue->second.empty() ? frame_ : queue->second.rbegin()->first);
+    for (const PlayedVideo* video : shown_videos()) {
+        reach = std::min(reach, video->frames.empty() ? frame_ : video->frames.rbegin()->first);
     }
     return reach;
 }
 
-// Takes `player`'s news (an error, how it decodes, its end) and its frames, as
-// far as its queue (`key`'s) keeps them, while the frame due is `target`
-// and both videos shown have come to `reach`.
-void NativePool::take_frames(const std::string& key, NativeVideo& player, long long target, long long reach) {
+// Takes `video`'s news (an error, how it decodes, its end) and its frames, as
+// far as they are kept, while the frame due is `target` and both videos
+// shown have come to `reach`.
+void NativePool::take_frames(PlayedVideo& video, bool is_source, long long target, long long reach) {
+    NativeVideo& player = *video.decoder;
     const NativeUpdate update = player.poll();
     if (update.error) {
         throw std::runtime_error(update.error->toStdString());
     }
-    if (key == source_key_) {
+    if (is_source) {
         // The soundtrack's clock counts from the source's first frame
         // too, known from its first frame, before the sound starts.
         if (const std::optional<int> first_ms = player.first_frame_ms();
@@ -649,12 +605,10 @@ void NativePool::take_frames(const std::string& key, NativeVideo& player, long l
         }
     }
     if (update.decoding) {
-        decodings_[key] = *update.decoding;
+        video.decoding = update.decoding;
     }
-    if (update.ended) {
-        eos_.insert(key);
-    }
-    std::map<long long, NativeFramePtr>& queue = frames_[key];
+    video.ended = video.ended || update.ended;
+    std::map<long long, NativeFramePtr>& queue = video.frames;
     // Keep two frames before the one shown (while playing, before the one
     // about to be shown), for instant S and arrow-key swaps; the pair
     // shown holds its own. While playing, the floor counts from the
@@ -739,16 +693,9 @@ void NativePool::log_sound(const std::string& state, bool sought) {
 }
 
 bool NativePool::ended() const {
-    for (const std::string& key : {source_key_, distorted_key(selected_)}) {
-        if (!eos_.contains(key)) {
-            continue;
-        }
-        const auto queue = frames_.find(key);
-        if (queue == frames_.end() || queue->second.empty() || queue->second.rbegin()->first <= frame_) {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::any_of(shown_videos(), [this](const PlayedVideo* video) {
+        return video->ended && (video->frames.empty() || video->frames.rbegin()->first <= frame_);
+    });
 }
 
 void NativePool::stop_sound_at_end() {
@@ -776,17 +723,14 @@ std::optional<int> NativePool::next_tick_ms() const {
 }
 
 playback::Native NativePool::status() const {
-    const auto decoding_of = [this](const std::string& key) -> std::optional<playback::NativeDecoding> {
-        const auto found = decodings_.find(key);
-        return found != decodings_.end() ? std::optional(found->second) : std::nullopt;
-    };
+    const auto [reference, test] = shown_videos();
     playback::Native status;
     // Paused on the pair on screen is not buffering, even after a seek.
     status.locked = shown_ && !(buffering_ && playing_);
     status.presenter = NativePresentation::name();
     status.no_sound = audio_->failed();
-    status.source = decoding_of(source_key_);
-    status.test = decoding_of(distorted_key(selected_));
+    status.source = reference->decoding;
+    status.test = test->decoding;
     return status;
 }
 
@@ -805,11 +749,12 @@ void NativePool::stop() {
         return;
     }
     closed_ = true;
-    for (const auto& [key, player] : entries_) {
-        retire_video(player);
+    for (const auto& [key, video] : videos_) {
+        if (video.decoder != nullptr) {
+            retire_video(video.decoder);
+        }
     }
-    entries_.clear();
-    frames_.clear();
+    videos_.clear();
     pair_.reset();
     PairedFrameWidget* surface = surface_;
     if (audio_) {

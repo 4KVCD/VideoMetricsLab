@@ -16,7 +16,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,6 +24,7 @@
 #include "native_decoder.h"
 #include "native_presentation.h"
 #include "native_soundtrack.h"
+#include "played_video.h"
 #include "vml/frame_extract.h"
 
 namespace vml::app {
@@ -146,30 +146,50 @@ public:
     // video it was about when another was chosen.
     bool ended() const;
     bool paired_on_selected() const { return pair_ && pair_index_ == selected_; }
-    std::size_t decoders() const { return entries_.size(); }
+    int decoders() const;
 
 private:
     friend class NativePoolTest;
 
+    // What is known of one video played.
+    struct PlayedVideo {
+        NativeVideo* decoder = nullptr;  // nothing: not decoded now
+        std::map<long long, NativeFramePtr> frames;
+        bool ended = false;  // its decoder has given its last frame
+        // A test video not shown whose seek waits until the pair shown is there (seek): sought with it, they took
+        // the GPU's decoder from it, and every jump waited for all of them.
+        bool held_back = false;
+        // Kept when its decoder goes, so that a test video chosen again
+        // before its decoder is back is not shown unshaded, and its status
+        // says how it is decoded.
+        std::optional<std::array<float, 16>> shading;
+        std::optional<playback::NativeDecoding> decoding;
+    };
+
     void launch_missing();
-    // set_series' first step: the test videos' decoders and frames moved to
-    // their places in the new series (`previous`), the others stopped.
+    // set_series' first step: the test videos moved to their places in the
+    // new series (`previous`), the others stopped.
     void renumber_test_videos(const std::vector<std::optional<int>>& previous);
     // poll's steps.
     long long shown_reach() const;
-    void take_frames(const std::string& key, NativeVideo& player, long long target, long long reach);
+    void take_frames(PlayedVideo& video, bool is_source, long long target, long long reach);
     void keep_up(bool matched, long long target);
     void stop_sound_at_end();
     bool choose_pair(long long target);
     void present(bool source);
     // Seeks the test videos not shown, held back by seek(), to the frame shown.
     void seek_held_back();
-    // Seeks one decoder to where playback is (one frame early, as seek() does).
-    void seek_to_position(NativeVideo& player);
+    // Seeks one video to where playback is; its frames from before go.
+    void seek_to_position(PlayedVideo& video);
+    // Stops decoding one video.
+    void stop_video(PlayedVideo& video);
     // Stops a decoder (counted against the limit while stopping), or the
     // presenter or the sound, on a thread of its own.
     void retire_video(NativeVideo* video);
-    std::string distorted_key(int index) const { return "d:" + std::to_string(index); }
+    PlayedVideo& source() { return videos_.at(source_key_); }
+    PlayedVideo& shown_test() { return videos_.at(selected_); }
+    // The two videos shown.
+    std::array<const PlayedVideo*, 2> shown_videos() const { return {&videos_.at(source_key_), &videos_.at(selected_)}; }
 
     VideoCompareView& view_;
     std::vector<FrameComparison> series_;
@@ -191,18 +211,11 @@ private:
     std::optional<double> clock_ms_;
     double clock_at_ = 0;
     bool showing_source_ = false;
-    std::string source_key_;
+    VideoKey source_key_;
     FrameComparison source_recipe_;
-    std::vector<std::pair<std::string, std::pair<FrameComparison, FrameSide>>> desired_;
-    std::map<std::string, NativeVideo*> entries_;
-    std::map<std::string, std::map<long long, NativeFramePtr>> frames_;
-    std::set<std::string> eos_;
-    // The test videos not shown whose seek waits until the pair shown is there (seek): sought with it, they took
-    // the GPU's decoder from it, and every jump waited for all of them.
-    std::set<std::string> held_back_;
-    // Each video's shading, kept when its decoder goes, so that a test video
-    // chosen again before its decoder is back is not shown unshaded.
-    std::map<std::string, std::optional<std::array<float, 16>>> shadings_;
+    std::vector<WantedVideo> desired_;  // the source first
+    // Every video decoded since the series came, and those wanted.
+    std::map<VideoKey, PlayedVideo> videos_;
     std::optional<std::pair<NativeFramePtr, NativeFramePtr>> pair_;
     std::optional<int> pair_index_;
     double anchor_ = 0;
@@ -218,8 +231,6 @@ private:
     bool sound_sought_ = false;
     void log_sound(const std::string& state, bool sought = false);
     double audio_deadline_ = 0;
-    // How each video is decoded, kept when its decoder goes.
-    std::map<std::string, playback::NativeDecoding> decodings_;
     PairedFrameWidget* surface_ = nullptr;
     std::unique_ptr<NativeOutput> output_;
     std::unique_ptr<Soundtrack> audio_;
