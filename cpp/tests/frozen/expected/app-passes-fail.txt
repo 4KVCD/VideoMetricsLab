@@ -500,7 +500,7 @@ HDR VMAF of SDR
     = vmaf: ffmpeg/libvmaf, ffmpeg 9.0.2, cpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
     = vmaf_hdr failed: HDR VMAF scores PQ (HDR10) video only: the source's transfer is bt709.
 an odd size
-    planned: ffmpeg: vmaf psnr; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy
+    planned: ffmpeg: vmaf psnr; VMAF on the CPU; heavy | ffmpeg on the engine: ciede2000; planned for the GPU: ciede2000
     cpu-metrics, but for:
         distorted.width = 1919
         options.compute_ciede2000 = true

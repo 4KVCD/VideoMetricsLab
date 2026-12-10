@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "reference.h"
+#include "vml/chroma_vmaf.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/libvmaf_cpu.h"
 #include "vml/pair_scorer.h"
@@ -361,31 +362,34 @@ TEST(Libvmaf, CambiWithItsOptionsAndCiedeOfIdenticalPicturesAreScored) {
     }
 }
 
-// CIEDE2000 and MS-SSIM YUV go to the GPU unless the size is odd (the
-// engine's chroma planes are larger than libvmaf's), MS-SSIM at any size
-// unless MS-SSIM YUV stays on the CPU (which calculates its luma anyway),
-// CAMBI unless its test video is scored at another size or bit depth (options
-// the GPU does not take); PQ goes.
+// CIEDE2000, MS-SSIM and MS-SSIM YUV go to the GPU, CAMBI unless its test
+// video is scored at another size or bit depth (options the GPU does not
+// take); PQ goes.
 TEST(Libvmaf, OnlyTheCpuMetricsTheGpuCalculatesAsLibvmafGoToIt) {
     using Options = std::vector<std::pair<std::string, std::string>>;
     using Keys = std::vector<std::string>;
     const Keys metrics{"psnr", "ciede2000", "ms_ssim", "cambi"};
-    EXPECT_EQ(gpu_metrics_of(metrics, false, Options{{"eotf", "pq"}}), (Keys{"ciede2000", "cambi", "ms_ssim"}));
-    EXPECT_EQ(gpu_metrics_of(metrics, true, {}), (Keys{"cambi", "ms_ssim"}));
-    EXPECT_EQ(gpu_metrics_of(metrics, false, Options{{"enc_bitdepth", "8"}}), (Keys{"ciede2000", "ms_ssim"}));
-    EXPECT_EQ(gpu_metrics_of(metrics, false, Options{{"enc_height", "1080"}, {"enc_width", "1920"}}),
+    EXPECT_EQ(gpu_metrics_of(metrics, Options{{"eotf", "pq"}}), (Keys{"ciede2000", "cambi", "ms_ssim"}));
+    EXPECT_EQ(gpu_metrics_of(metrics, Options{{"enc_bitdepth", "8"}}), (Keys{"ciede2000", "ms_ssim"}));
+    EXPECT_EQ(gpu_metrics_of(metrics, Options{{"enc_height", "1080"}, {"enc_width", "1920"}}),
               (Keys{"ciede2000", "ms_ssim"}));
     const Keys yuv{"psnr", "ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_u"};
-    EXPECT_EQ(gpu_metrics_of(yuv, false, {}), (Keys{"ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_u"}));
-    EXPECT_TRUE(gpu_metrics_of(yuv, true, {}).empty());
-    EXPECT_TRUE(gpu_metrics_of({"psnr", "ssim", "psnr_hvs"}, false, {}).empty());
+    EXPECT_EQ(gpu_metrics_of(yuv, {}), (Keys{"ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_u"}));
+    EXPECT_TRUE(gpu_metrics_of({"psnr", "ssim", "psnr_hvs"}, {}).empty());
     // Those set to the CPU stay there, MS-SSIM's keys together (kept_on_cpu_of).
     VmafOptions options;
     options.cambi_on_gpu = false;
-    EXPECT_EQ(gpu_metrics_of(metrics, false, {}, kept_on_cpu_of(metrics, options)), (Keys{"ciede2000", "ms_ssim"}));
+    EXPECT_EQ(gpu_metrics_of(metrics, {}, kept_on_cpu_of(metrics, options)), (Keys{"ciede2000", "ms_ssim"}));
     options.ms_ssim_on_gpu = false;
     EXPECT_EQ(kept_on_cpu_of(yuv, options), (Keys{"ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_u"}));
-    EXPECT_TRUE(gpu_metrics_of(yuv, false, {}, kept_on_cpu_of(yuv, options)).empty());
+    EXPECT_TRUE(gpu_metrics_of(yuv, {}, kept_on_cpu_of(yuv, options)).empty());
+}
+
+TEST(Libvmaf, TheGpuScoresChromaVmafOfUpToTenBitsWithABuiltInModel) {
+    EXPECT_TRUE(chroma_vmaf_fits_gpu(8, "version=vmaf_v0.6.1"));
+    EXPECT_TRUE(chroma_vmaf_fits_gpu(10, "version=vmaf_4k_v0.6.1"));
+    EXPECT_FALSE(chroma_vmaf_fits_gpu(12, "version=vmaf_v0.6.1"));
+    EXPECT_FALSE(chroma_vmaf_fits_gpu(8, "path=vmaf_v0.6.1.json"));
 }
 
 // The pool holds a pair per busy libvmaf thread plus one: 8 threads for light

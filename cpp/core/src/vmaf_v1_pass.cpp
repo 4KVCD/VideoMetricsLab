@@ -221,10 +221,10 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
     GpuFrameStream& reference = streams.reference();
     TransportFacts opened = opened_pair(asked, stream_choice, test, reference, request.decoders.second);
     // The CPU's metrics and HDR VMAF, which read the same frames. Where the
-    // decoders and Vulkan share memory (below), HDR VMAF's GPU takes the
-    // pictures from the decoders too, if it converts them (HdrScorer's
-    // `shared`); the GPU's scorers then do as well. After the streams, so
-    // that it goes before them: it holds on to the decoders' memory.
+    // decoders and Vulkan share memory (below), those of them on the GPU take
+    // the pictures from the decoders too (BesideScorer's `shared`); the GPU's
+    // scorers then do as well. After the streams, so that it goes before
+    // them: it holds on to the decoders' memory.
     std::optional<BesideScorer> beside;
     start_beside(beside, plan, n_subsample, opened.may_share ? &test : nullptr);
     opened.beside_takes_decoded = beside && beside->takes_decoded();
@@ -265,8 +265,8 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
         make_scorers<LibvmafError>(choice, make, [](const std::string& line) { logger.info(line); });
     const bool on_gpu = stays_on_gpu(transport);
     const std::optional<VulkanScorer::HostSide> mixed = cpu_written_side(transport);
-    if (!on_gpu && beside && beside->reads_whole_frames() && beside->takes_decoded()) {
-        // HDR VMAF took the decoders' pictures, the GPU's scorers could not: both read them in system memory.
+    if (!on_gpu && beside && beside->takes_shared()) {
+        // A scorer beside took the decoders' pictures, the GPU's scorers could not: all read them in system memory.
         beside.reset();
         start_beside(beside, plan, n_subsample);
     }
@@ -314,7 +314,7 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
             }
             if (on_gpu) {
                 // The CPU's metrics read a download of the luma the GPU's
-                // scorers copy where it is; HDR VMAF's GPU copies the
+                // scorers copy where it is; those beside on the GPU copy the
                 // pictures too.
                 const auto add_to_scorer = [&] { scorer->add_decoded(reference, reference_slot, test, test_slot); };
                 if (beside) {

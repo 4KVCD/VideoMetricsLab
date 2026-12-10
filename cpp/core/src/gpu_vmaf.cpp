@@ -125,20 +125,13 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
         throw VmafVulkanError("no GPU that Vulkan can calculate VMAF on");
     }
     TransportFacts opened = opened_pair(asked, stream_choice, test, reference, request.decoders.second);
-    // The metrics beside. Where the decoders and Vulkan share memory (below), HDR VMAF's GPU takes the pictures
-    // from the decoders too, if it converts them (HdrScorer's `shared`); the pass's scorer then does as well.
-    // After the streams, so that it goes before them: it gives back the memory NVIDIA's decoder page-locked for
-    // it, and the decoders' memory it imported.
-    // VMAF YUV's U and V are copied on the GPU from the decoders' memory too, where both copy their planes there
-    // (NVIDIA's and AMD's, where they hand over): the CPU then downloads no chroma for them. Not
-    // beside HDR VMAF, whose pairs may go through system memory (HostPairs); without it every pair goes to the metrics
-    // beside through add_decoded.
-    std::optional<ChromaFromDecoders> chroma_from_decoders;
-    if (opened.may_share && !hdr_beside && test.copies_planes() && reference.copies_planes()) {
-        chroma_from_decoders = ChromaFromDecoders{&test, plan.device};
-    }
+    // The metrics beside. Where the decoders and Vulkan share memory (below), their scorers on the GPU take the
+    // pictures from the decoders too: HDR VMAF's, if it converts them (the pass's scorer then does as well), or
+    // without it the CPU scorer's (CIEDE2000, CAMBI, MS-SSIM, VMAF YUV's U and V), whose pairs all go to
+    // add_decoded. After the streams, so that it goes before them: it gives back the memory NVIDIA's decoder
+    // page-locked for it, and the decoders' memory it imported.
     std::optional<BesideScorer> beside;
-    start_beside(beside, plan, n_subsample, opened.may_share ? &test : nullptr, chroma_from_decoders);
+    start_beside(beside, plan, n_subsample, opened.may_share ? &test : nullptr);
     opened.beside_takes_decoded = beside && beside->takes_decoded();
     request.cancel.throw_if_cancelled();  // before the engine opens, as above
     // Declared after the streams so that it goes first: it holds on to the
@@ -182,8 +175,8 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
     // other's the CPU writes.
     const bool shared = stays_on_gpu(transport);
     const std::optional<VulkanScorer::HostSide> mixed = cpu_written_side(transport);
-    if (!shared && hdr_beside && beside->takes_decoded()) {
-        // HDR VMAF took the decoders' pictures, the pass's scorer could not: both read them in system memory.
+    if (!shared && beside && beside->takes_shared()) {
+        // A scorer beside took the decoders' pictures, the pass's could not: both read them in system memory.
         beside.reset();
         start_beside(beside, plan, n_subsample);
     }

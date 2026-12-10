@@ -103,6 +103,13 @@ struct VulkanEngine {
     // In a shared context, of the decoders' planes, as CIEDE2000.
     int (*v1_ms_ssim)(VulkanContext* context, int planes);
     int (*v1_ms_ssim_scores)(VulkanContext* context, double* out, unsigned frames, int plane);
+    // VMAF's features of planes (`planes`: 1 Y, 2 Cb, 4 Cr), each scored as a
+    // luma plane, from submit_v1 or a shared context's shared_chroma, every
+    // pair given (its motion reads the frame before); and a pair's features of
+    // one plane (0 Y, 1 Cb, 2 Cr), as `features` gives the luma's. nullptr in
+    // an engine without them.
+    int (*v1_vmaf)(VulkanContext* context, unsigned planes);
+    int (*v1_vmaf_features)(VulkanContext* context, int plane, unsigned index, double* out);
     int (*submit_v1)(VulkanContext* context, const std::uint8_t* const* planes, const std::ptrdiff_t* strides,
                      int score);
     int (*chroma_staging)(VulkanContext* context, std::uint8_t** planes, std::uint32_t* stride);
@@ -183,9 +190,12 @@ inline int vulkan_context_flags(bool shared, bool split) {
     return (in_flight << 8) | (shared ? vulkan_shared_flag : 0) | (split ? vulkan_split_flag : 0);
 }
 
-// Flag bits 16 to 18: a VMAF v1 context without motion, VIF and ADM, for
-// CAMBI or CIEDE2000 alone (no previous frame and no ADM images are kept).
+// Flag bits 16 to 18: a VMAF v1 context without the luma's motion, VIF and ADM,
+// for the metrics GpuMetricsScorer starts in it (none of those images are kept).
 inline constexpr int vulkan_no_vmaf_features_flags = 7 << 16;
+// With them, for metrics of the chroma planes alone (VMAF YUV's U and V): the
+// luma planes get no memory and are not read. An engine without it keeps both.
+inline constexpr int vulkan_chroma_only_flag = 1 << 4;
 
 // Throws VmafVulkanError saying that `what` failed, with the engine's
 // message, when `error` is one of the engine's errors (negative).
@@ -294,6 +304,10 @@ struct VulkanFeatures {
     std::array<std::vector<double>, vulkan_feature_count> columns;
 };
 
+// VMAF's scores of the frames `measured`, to 6 decimals, by the model libvmaf
+// has built in as `version` ("vmaf_v0.6.1", or a NEG one).
+std::vector<double> vmaf_scores(const std::string& version, const VulkanFeatures& measured);
+
 // Calculates VMAF's features with Vulkan for frame pairs given in order:
 // 4:2:0 frames with luma and chroma planes, packed as FFmpeg's rawvideo
 // writes them, at `bit_depth` bits (16-bit little-endian samples above 8
@@ -343,12 +357,6 @@ public:
     // (waits_on), else 0 once the plane is there.
     void add_shared(const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& reference,
                     const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& distorted);
-
-    // The two halves of add_shared, for a caller that copies the planes of several scorers at once (ChromaVmaf):
-    // where the next pair's planes go, once a slot is free; and that pair given to the engine. `copied`: as what
-    // add_shared's functions return, 0 once the planes are there.
-    SharedSlots::Next next_shared() { return shared_->next(); }
-    void commit_shared(std::uint64_t copied);
 
     // As add_shared, for a pair of which one video alone is copied on the GPU, by the decoder given as `shared`; the
     // other's pictures (the `host` side's) come from the CPU. `write` writes that side's luma plane, packed, into

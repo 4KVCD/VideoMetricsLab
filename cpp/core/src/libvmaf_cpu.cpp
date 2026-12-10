@@ -40,6 +40,16 @@ using Value = CpuFeature::Value;
 using enum CpuMetricsCost;
 using enum ExtractorStart;
 
+// The planes of a picture of libvmaf's (no chroma in one of the luma alone).
+FramePlanes planes_of(const VmafPicture& picture) {
+    FramePlanes planes{};
+    for (std::size_t plane = 0; plane < planes.size(); ++plane) {
+        planes[plane] = {static_cast<const std::uint8_t*>(picture.data[plane]),
+                         static_cast<std::ptrdiff_t>(picture.stride[plane])};
+    }
+    return planes;
+}
+
 // `scorer`'s `error` after it started, as GpuMetricsFailed: score_plan then
 // calculates its metrics in libvmaf instead.
 GpuMetricsFailed gpu_failed(const GpuMetricsScorer& scorer, const std::exception& error) {
@@ -255,7 +265,7 @@ std::vector<Extractor> extractors_for(const std::vector<std::string>& requested,
     for (const std::string& key : requested) {
         const CpuFeature* const feature = cpu_feature(key);
         if (feature == nullptr || feature->extractor.empty()) {
-            continue;  // a VMAF model's, or VMAF YUV's U or V (ChromaVmaf)
+            continue;  // a VMAF model's, or VMAF YUV's U or V
         }
         const bool started = std::ranges::any_of(
             extractors, [feature](const Extractor& extractor) { return extractor.name == feature->extractor; });
@@ -421,30 +431,27 @@ std::string cpu_library_build() { return "libvmaf-fast " + libvmaf_fast_version(
 
 CpuScorer::CpuScorer(int width, int height, int bit_depth, std::vector<std::string> metrics, int n_subsample,
                      const CpuPart& how, const std::vector<std::pair<std::string, std::string>>& vmaf_models,
-                     GpuFrameStream* shared_decoder, std::optional<ChromaFromDecoders> chroma_from_decoders)
+                     GpuFrameStream* shared_decoder)
     : library_(libvmaf()), metrics_(std::move(metrics)), step_(static_cast<unsigned>(std::max(1, n_subsample))) {
     const int threads = std::max(0, how.threads);
-    // VMAF YUV's U and V first: whether the pictures need their planes.
-    std::vector<std::string> chroma_vmaf;
-    std::vector<std::string> others;
-    std::partition_copy(metrics_.begin(), metrics_.end(), std::back_inserter(chroma_vmaf), std::back_inserter(others),
-                        [](const std::string& key) { return is_chroma_vmaf(key); });
-    if (!chroma_vmaf.empty()) {
-        chroma_vmaf_ = std::make_unique<ChromaVmaf>(width, height, bit_depth, how.vmaf_model, chroma_vmaf,
-                                                    n_subsample, threads, how.vmaf_on_vulkan ? how.gpu : std::nullopt,
-                                                    chroma_from_decoders);
-    }
-    // The GPU's CIEDE2000 and MS-SSIM YUV read the chroma too (from the pictures, unless start_gpu's scorer takes
-    // the decoders' pictures).
-    chroma_ = cpu_metrics_read_chroma(others) || (chroma_vmaf_ && !chroma_vmaf_->takes_decoded());
     odd_ = width % 2 != 0 || height % 2 != 0;
     sample_ = bytes_per_sample(bit_depth);
     packed_ = PackedFrame(width, height, bit_depth);
     frame_bytes_ = packed_.bytes();
     const ExtractorOptions cambi_with = cambi_options(how.cambi, width, height, bit_depth);
     start_gpu(width, height, bit_depth, how, cambi_with, shared_decoder);
+    // VMAF YUV's U and V where the GPU does not take them: contexts of their own, not extractors of this one's.
+    std::vector<std::string> chroma_vmaf;
+    std::ranges::copy_if(libvmaf_metrics_, std::back_inserter(chroma_vmaf), is_chroma_vmaf);
+    if (!chroma_vmaf.empty()) {
+        chroma_vmaf_ = std::make_unique<ChromaVmaf>(width, height, bit_depth, how.vmaf_model, chroma_vmaf, n_subsample,
+                                                    threads);
+        std::erase_if(libvmaf_metrics_, is_chroma_vmaf);
+    }
+    // What reads the pictures: the GPU's metrics too, unless they take the decoders'.
+    chroma_ = chroma_vmaf_ || cpu_metrics_read_chroma(libvmaf_metrics_) ||
+              (gpu_ && !gpu_->takes_shared() && cpu_metrics_read_chroma(gpu_->metrics()));
     decoded_bytes_ = chroma_ ? frame_bytes_ : static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * sample_;
-    std::erase_if(libvmaf_metrics_, [](const std::string& key) { return is_chroma_vmaf(key); });
     const CpuThreads split = cpu_threads(width, height, bit_depth, threads, libvmaf_metrics_, chroma_);
     const int pairs = split.pairs;
     const VmafConfiguration configuration{VMAF_LOG_LEVEL_ERROR, split.frame_threads, step_, 0, 0};
@@ -493,40 +500,33 @@ CpuScorer::CpuScorer(int width, int height, int bit_depth, std::vector<std::stri
 CpuScorer::~CpuScorer() { release(); }
 
 std::vector<std::string> CpuScorer::gpu_metrics() const {
-    std::vector<std::string> on_gpu = gpu_ ? gpu_->metrics() : std::vector<std::string>{};
-    if (chroma_vmaf_) {
-        const std::vector<std::string> chroma = chroma_vmaf_->keys_on_gpu();
-        on_gpu.insert(on_gpu.end(), chroma.begin(), chroma.end());
-    }
-    return on_gpu;
+    return gpu_ ? gpu_->metrics() : std::vector<std::string>{};
 }
+
+bool CpuScorer::takes_shared() const { return gpu_ && gpu_->takes_shared(); }
 
 void CpuScorer::start_gpu(int width, int height, int bit_depth, const CpuPart& how, const ExtractorOptions& cambi_with,
                           GpuFrameStream* shared_decoder) {
     libvmaf_metrics_ = metrics_;
-    const std::vector<std::string> wanted =
-        how.gpu ? gpu_metrics_of(metrics_, odd_, cambi_with, how.kept_on_cpu) : std::vector<std::string>{};
+    if (!how.gpu) {
+        return;
+    }
+    std::vector<std::string> wanted = gpu_metrics_of(metrics_, cambi_with, how.kept_on_cpu);
+    if (how.vmaf_on_vulkan && chroma_vmaf_fits_gpu(bit_depth, how.vmaf_model)) {
+        std::ranges::copy_if(metrics_, std::back_inserter(wanted), is_chroma_vmaf);
+    }
     if (wanted.empty()) {
         return;
     }
-    // The decoders' pictures on the GPU only where nothing but the GPU reads the pairs: no picture is downloaded.
-    // (chroma_ then comes from the GPU's CIEDE2000 or MS-SSIM YUV alone, whose chroma the scorer may take from the
-    // decoders too.)
-    const bool gpu_alone = !chroma_vmaf_ && wanted.size() == metrics_.size();
     try {
-        // It takes the decoders' pictures only where it starts every metric: none is left to libvmaf, which would
-        // read the pictures.
-        gpu_ = std::make_unique<GpuMetricsScorer>(width, height, bit_depth, *how.gpu, wanted, cambi_with,
-                                                  gpu_alone ? shared_decoder : nullptr);
+        gpu_ = std::make_unique<GpuMetricsScorer>(width, height, bit_depth, *how.gpu, wanted, static_cast<int>(step_),
+                                                  cambi_with, how.vmaf_model, shared_decoder);
     } catch (const LibvmafError& error) {  // VmafVulkanError among them
         logger.warning(metric_labels(wanted, " and ") + " are calculated on the CPU: " + error.what());
         return;
     }
     for (const std::string& key : gpu_->metrics()) {
         std::erase(libvmaf_metrics_, key);
-    }
-    if (gpu_->takes_shared()) {
-        chroma_ = false;  // no picture is filled: its pool and the thread split need no chroma
     }
     logger.info(metric_labels(gpu_->metrics(), " and ") + " on the GPU");
 }
@@ -556,29 +556,31 @@ void CpuScorer::release() {
 }
 
 void CpuScorer::score(PooledPair& pair) {
-    // Every pair: VMAF's motion reads the frame before. From the decoders' memory, add_decoded gave them.
-    if (chroma_vmaf_ && !chroma_vmaf_->takes_decoded()) {
-        try {
-            chroma_vmaf_->add(pair.reference, pair.distorted);  // copies the planes before it returns
-        } catch (const std::exception& error) {
-            if (const std::vector<std::string> on_gpu = chroma_vmaf_->keys_on_gpu(); !on_gpu.empty()) {
-                throw GpuMetricsFailed(metric_labels(on_gpu, " and ") + " on the GPU failed: " + error.what());
-            }
-            throw;
-        }
+    // Each copies the planes it reads before it returns. U and V take every pair (VMAF's motion reads the frame
+    // before); the GPU's scorer is given every one too, and reads those it needs.
+    if (chroma_vmaf_) {
+        chroma_vmaf_->add(pair.reference, pair.distorted);
     }
-    if (gpu_ && count_ % step_ == 0) {  // only the pairs scored go to the GPU
-        try {
-            gpu_->add(pair.reference, pair.distorted);  // copies the planes before it returns
-        } catch (const std::exception& error) {
-            throw gpu_failed(*gpu_, error);
-        }
+    if (gpu_ && !gpu_->takes_shared()) {  // else add_decoded gave it the pair
+        give_gpu([&] { gpu_->add(planes_of(pair.reference), planes_of(pair.distorted)); });
     }
     if (!libvmaf_metrics_.empty()) {
         pair.score(count_);
     }
     ++count_;
 }
+
+void CpuScorer::give_gpu(const std::function<void()>& give) {
+    try {
+        give();
+    } catch (const GpuDecodeFailedError&) {
+        throw;  // the decoder's, which the run answers as it does any (not a GPU metric's)
+    } catch (const std::exception& error) {
+        throw gpu_failed(*gpu_, error);
+    }
+}
+
+bool CpuScorer::gpu_alone() const { return gpu_ && !chroma_vmaf_ && libvmaf_metrics_.empty(); }
 
 void CpuScorer::fill(VmafPicture& picture, const FramePlanes& frame) const {
     if (chroma_) {
@@ -613,18 +615,12 @@ void CpuScorer::add(std::span<const std::uint8_t> reference, std::span<const std
 }
 
 void CpuScorer::add_planes(const FramePlanes& reference, const FramePlanes& distorted) {
-    if (chroma_vmaf_ && chroma_vmaf_->takes_decoded()) {
-        throw std::logic_error("VMAF YUV's planes are copied from the decoders: the pairs go to add_decoded");
+    if (takes_shared()) {
+        throw std::logic_error("the GPU's metrics take the decoders' pictures: the pairs go to add_decoded");
     }
-    if (luma_to_gpu_alone()) {
-        // The engine copies the two luma planes from where they are, as it would from libvmaf's picture.
-        if (count_ % step_ == 0) {
-            try {
-                gpu_->add_luma(reference[0], distorted[0]);
-            } catch (const std::exception& error) {
-                throw gpu_failed(*gpu_, error);
-            }
-        }
+    if (gpu_alone()) {
+        // The engine copies the planes from where they are, as it would from libvmaf's picture.
+        give_gpu([&] { gpu_->add(reference, distorted); });
         ++count_;
         return;
     }
@@ -640,39 +636,26 @@ void CpuScorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFr
 
 void CpuScorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot,
                             const std::function<void(Plane, Plane)>& also) {
-    if (gpu_ && gpu_->takes_shared()) {
-        if (also) {
-            throw std::logic_error("the luma planes for another scorer from a GPU scorer that downloads none");
-        }
-        add_decoded_luma(reference, reference_slot, test, test_slot);
-        return;
+    const bool shared = takes_shared();
+    if (shared) {
+        give_gpu([&] { gpu_->add_shared(reference, reference_slot, test, test_slot); });
     }
-    if (chroma_vmaf_ && chroma_vmaf_->takes_decoded()) {
-        try {
-            chroma_vmaf_->add_decoded(reference, reference_slot, test, test_slot);
-        } catch (const GpuDecodeFailedError&) {
-            throw;  // the decoder's, which the run answers as it does any (not a GPU metric's)
-        } catch (const std::exception& error) {
-            throw GpuMetricsFailed(metric_labels(chroma_vmaf_->keys_on_gpu(), " and ") +
-                                   " on the GPU failed: " + error.what());
-        }
-        if (libvmaf_metrics_.empty() && !gpu_ && !also) {
-            ++count_;  // nothing else reads the pair: no picture downloaded
-            return;
-        }
-    }
-    if (!also && luma_to_gpu_alone() && !gpu_decoder(reference.backend()).cuda_copies &&
-        !gpu_decoder(test.backend()).cuda_copies) {
-        add_decoded_luma(reference, reference_slot, test, test_slot);
+    const bool only_gpu_reads = !also && gpu_alone();
+    if (only_gpu_reads && (shared || give_gpu_alone(reference, reference_slot, test, test_slot))) {
+        ++count_;
         return;
     }
     PooledPair pair(library_, context_);
-    if (!also && reads_only_test_picture()) {
-        // At 4K the source's download was about half of the time this
-        // thread spent on a pair, for a picture nothing reads.
-        download(pair.distorted, test, test_slot, 1);
-    } else {
+    // At 4K a picture's download was about half of the time this thread spent on a pair.
+    // As little as the GPU's metrics read, where nothing else does.
+    const bool reads_reference = !only_gpu_reads || gpu_->reads_reference();
+    const bool reads_test = !only_gpu_reads || gpu_->scores_next();
+    if (reads_reference && reads_test) {
         download_both(pair.reference, reference, reference_slot, pair.distorted, test, test_slot);
+    } else if (reads_reference) {
+        download(pair.reference, reference, reference_slot, 0);
+    } else {
+        download(pair.distorted, test, test_slot, 1);
     }
     if (also) {
         const auto plane = [](const VmafPicture& picture) {
@@ -684,53 +667,39 @@ void CpuScorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFr
     score(pair);
 }
 
-bool CpuScorer::luma_to_gpu_alone() const {
-    return gpu_ && gpu_->takes_luma_alone() && libvmaf_metrics_.empty() && !chroma_vmaf_ && !chroma_;
-}
-
-void CpuScorer::add_decoded_luma(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test,
-                                 int test_slot) {
-    if (count_ % step_ != 0) {
-        ++count_;  // a pair not scored: nothing reads it
-        return;
+bool CpuScorer::give_gpu_alone(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot) {
+    if (!gpu_->reads_next()) {
+        give_gpu([&] { gpu_->add({}, {}); });
+        return true;
     }
-    try {
-        if (gpu_->takes_shared()) {
-            // The decoders copy them on the GPU into the engine's memory.
-            gpu_->add_shared(reference, reference_slot, test, test_slot);
-        } else if (reference.gives_planes() && test.gives_planes()) {
-            // The engine copies both from where the software decoder holds them.
-            gpu_->add_luma(reference.slot_planes(reference_slot)[0], test.slot_planes(test_slot)[0]);
+    if (reference.gives_planes() && test.gives_planes()) {
+        // The engine copies them from where the software decoder holds them.
+        give_gpu([&] { gpu_->add(reference.slot_planes(reference_slot), test.slot_planes(test_slot)); });
+        return true;
+    }
+    // NVIDIA's decoder writes into libvmaf's pictures instead, which download() page-locks for it.
+    const auto pins = [](const GpuFrameStream& stream) { return gpu_decoder(stream.backend()).cuda_copies; };
+    if (!gpu_->takes_luma_alone() || pins(reference) || pins(test)) {
+        return false;
+    }
+    // Each luma plane written once, into the engine's memory, by the decoders in download_both's order.
+    const Plane packed = packed_.luma(nullptr);
+    const auto row_bytes = static_cast<std::size_t>(packed.stride);
+    const auto write = [&](GpuFrameStream& stream, int slot, std::uint8_t* plane) {
+        if (stream.gives_planes()) {
+            copy_strided_rows(stream.slot_planes(slot)[0], row_bytes, decoded_bytes_ / row_bytes, plane);
         } else {
-            // Each luma plane written once, into the engine's memory, by the decoders in download_both's order.
-            const Plane packed = packed_.luma(nullptr);
-            const auto row_bytes = static_cast<std::size_t>(packed.stride);
-            const auto write = [&](GpuFrameStream& stream, int slot, std::uint8_t* plane) {
-                if (stream.gives_planes()) {
-                    copy_strided_rows(stream.slot_planes(slot)[0], row_bytes, decoded_bytes_ / row_bytes, plane);
-                } else {
-                    stream.download(slot, plane);
-                }
-            };
-            gpu_->add_decoded([&](std::uint8_t* reference_plane, std::uint8_t* test_plane) {
-                take_both(
-                    reference, test, [&] { write(reference, reference_slot, reference_plane); },
-                    [&] { write(test, test_slot, test_plane); });
-            });
+            stream.download(slot, plane);
         }
-    } catch (const GpuDecodeFailedError&) {
-        throw;  // the decoder's, which the run answers as it does any (not a GPU metric's)
-    } catch (const std::exception& error) {
-        throw gpu_failed(*gpu_, error);
-    }
-    ++count_;
-}
-
-bool CpuScorer::reads_only_test_picture() const {
-    // VMAF YUV's chroma scorer reads the source's planes from the picture
-    // unless it took them from the decoders itself.
-    const bool chroma_vmaf_reads = chroma_vmaf_ && !chroma_vmaf_->takes_decoded();
-    return gpu_ && !gpu_->reads_reference() && libvmaf_metrics_.empty() && !chroma_vmaf_reads;
+    };
+    give_gpu([&] {
+        gpu_->add_decoded([&](std::uint8_t* reference_plane, std::uint8_t* test_plane) {
+            take_both(
+                reference, test, [&] { write(reference, reference_slot, reference_plane); },
+                [&] { write(test, test_slot, test_plane); });
+        });
+    });
+    return true;
 }
 
 void CpuScorer::download_both(VmafPicture& reference_picture, GpuFrameStream& reference, int reference_slot,
@@ -808,28 +777,14 @@ PairScores CpuScorer::finish() {
     if (!libvmaf_metrics_.empty()) {
         check_libvmaf(library_.read_pictures(context_, nullptr, nullptr, 0), "Finishing");
     }
-    // The GPU's values, one for each pair scored (every step_-th frame).
+    // The GPU's values, and U's and V's of the CPU: one for each pair scored (every step_-th frame).
     std::map<std::string, std::vector<double>> on_gpu;
     if (gpu_) {
-        try {
-            on_gpu = gpu_->finish();
-        } catch (const std::exception& error) {
-            throw gpu_failed(*gpu_, error);
-        }
+        give_gpu([&] { on_gpu = gpu_->finish(); });
     }
-    // VMAF YUV's U and V, wherever they were scored: one value for each pair scored, as the GPU's.
     std::map<std::string, std::vector<double>> chroma_vmaf;
     if (chroma_vmaf_) {
-        const std::vector<std::string> chroma_on_gpu = chroma_vmaf_->keys_on_gpu();
-        try {
-            chroma_vmaf = chroma_vmaf_->finish();
-        } catch (const std::exception& error) {
-            if (chroma_on_gpu.empty()) {
-                throw;
-            }
-            throw GpuMetricsFailed(metric_labels(chroma_on_gpu, " and ") + " on the GPU failed: " + error.what());
-        }
-        result.features_on_gpu.insert(result.features_on_gpu.end(), chroma_on_gpu.begin(), chroma_on_gpu.end());
+        chroma_vmaf = chroma_vmaf_->finish();
     }
     for (unsigned frame = 0; frame < count_; frame += step_) {
         result.frames.push_back(frame);
@@ -850,18 +805,18 @@ PairScores CpuScorer::finish() {
             continue;
         }
         const CpuFeature& feature = *cpu_feature(metric);
+        const bool metric_on_gpu = gpu_ && has(gpu_->metrics(), metric);
+        if (metric_on_gpu) {
+            result.features_on_gpu.push_back(metric);
+        }
         if (feature.value == Value::chroma_vmaf) {
-            std::vector<double>& column = chroma_vmaf.at(metric);
+            std::vector<double>& column = (metric_on_gpu ? on_gpu : chroma_vmaf).at(metric);
             if (column.size() != result.frames.size()) {
                 throw LibvmafError(metric + " has " + std::to_string(column.size()) + " scores for " +
                                    std::to_string(result.frames.size()) + " frames");
             }
             result.by_metric.emplace_back(metric, std::move(column));  // to 6 decimals already
             continue;
-        }
-        const bool metric_on_gpu = gpu_ && has(gpu_->metrics(), metric);
-        if (metric_on_gpu) {
-            result.features_on_gpu.push_back(metric);
         }
         const auto read = [&](std::string_view feature_name, unsigned frame) {
             if (metric_on_gpu) {

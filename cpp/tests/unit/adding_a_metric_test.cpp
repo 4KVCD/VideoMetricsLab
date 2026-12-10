@@ -138,12 +138,8 @@ void expect_scored(const Metric& metric) {
            "place in column_keys (core/src/ffmpeg_run_parts.h)");
     expect(metric, gpu_task_cost(metric.vship, {metric.key}, 3840, 2160, false).weight > 0, metric.gpu,
            "measured GPU time and memory in metric_costs (core/src/gpu_share.cpp)");
-    expect(metric, has(gpu_metrics_of({metric.key}, false, {}), metric.key), metric.engine,
+    expect(metric, has(gpu_metrics_of({metric.key}, {}), metric.key), metric.engine,
            "place in gpu_metrics_of (core/src/gpu_cpu_metrics.cpp, whose GpuMetricsScorer starts and reads it)");
-    if (metric.engine && has(gpu_metrics_of({metric.key}, false, {}), metric.key)) {
-        EXPECT_EQ(has(gpu_metrics_of({metric.key}, true, {}), metric.key), !metric.entry.reads_chroma)
-            << metric.key << ": the engine takes the chroma of even sizes only (gpu_metrics_of)";
-    }
     expect(metric, metric.entry.route_choice != RouteChoice::vmaf, metric.engine,
            "GPU/CPU choice of its own (.route_choice in its entry, metric_gpu_routes in vml/options.h)");
 }

@@ -23,12 +23,13 @@ namespace vml {
 // `n_subsample`th pair, as the pass's own scorers do.
 class BesideScorer : public PairScorer {
 public:
-    // `shared` is HDR VMAF's (HdrScorer), `chroma_from_decoders` VMAF YUV's
-    // (CpuScorer's, for a pass that gives every pair to add_decoded). Throws
+    // `shared`: the test video's decoder, where it shares its GPU memory with
+    // the source's, for a pass that gives every pair to add_decoded. HDR
+    // VMAF's GPU takes the decoders' pictures there (HdrScorer), or without
+    // HDR VMAF the CPU scorer's metrics on the GPU do (CpuScorer). Throws
     // LibvmafError, and std::invalid_argument for a size HDR VMAF's model
     // refuses.
-    BesideScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream* shared = nullptr,
-                 std::optional<ChromaFromDecoders> chroma_from_decoders = std::nullopt);
+    BesideScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream* shared = nullptr);
     ~BesideScorer() override;
     BesideScorer(const BesideScorer&) = delete;
     BesideScorer& operator=(const BesideScorer&) = delete;
@@ -37,15 +38,16 @@ public:
     void add(std::span<const std::uint8_t> reference, std::span<const std::uint8_t> distorted) override;
     void add_planes(const FramePlanes& reference, const FramePlanes& distorted) override;
 
-    // Whether it scores HDR VMAF, which reads whole pictures (its colour
-    // conversion takes the chroma).
-    bool reads_whole_frames() const { return hdr_ != nullptr; }
-
     // Whether add_decoded may be given the pairs: no HDR VMAF, or one that
     // takes them from the decoders on the GPU (HdrScorer::takes_decoded). A
     // pass otherwise gives them in system memory (HostPairs, or FFmpeg's
     // pipes).
     bool takes_decoded() const { return !hdr_ || hdr_->takes_decoded(); }
+
+    // Whether a scorer of its takes the pairs from the decoders' memory on the
+    // GPU (`shared`): they are then given only to add_decoded. A pass that
+    // gives them in system memory after all makes it again without `shared`.
+    bool takes_shared() const { return (cpu_ && cpu_->takes_shared()) || (hdr_ && hdr_->takes_decoded()); }
 
     // CpuScorer::add_decoded and HdrScorer::add_decoded.
     void add_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot);
@@ -77,10 +79,9 @@ private:
 
 // The scorer of a plan's metrics beside its own (GpuPlan::beside), made in
 // `scorer` where the plan has any (and logged, with the pass it joins), with
-// BesideScorer's `shared` and `chroma_from_decoders`. Throws as BesideScorer
-// does.
+// BesideScorer's `shared`. Throws as BesideScorer does.
 void start_beside(std::optional<BesideScorer>& scorer, const GpuPlan& plan, int n_subsample,
-                  GpuFrameStream* shared = nullptr, std::optional<ChromaFromDecoders> chroma_from_decoders = std::nullopt);
+                  GpuFrameStream* shared = nullptr);
 
 // The pass's `scores` with those of the metrics scored beside them (if any)
 // added after theirs. Throws LibvmafError when the two were not scored for

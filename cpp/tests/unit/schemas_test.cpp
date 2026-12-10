@@ -339,10 +339,8 @@ TEST(Schemas, DevicesSaysWhatTheVulkanEngineTakes) {
         EXPECT_EQ(json["metrics"]["psnr_hvs"]["on"], "cpu");
         const std::vector<std::string> lines = device_lines(found);
         const std::string on_the_engine =
-            "HDR VMAF, MS-SSIM (CPU at an odd size where MS-SSIM YUV is calculated too), "
-            "MS-SSIM YUV (CPU at an odd size), CAMBI (CPU with some of its options), CIEDE2000 (CPU at an odd size), "
-            "VMAF YUV (its U and V on the CPU above 10 bits, with a model file, or where half the width or height is "
-            "odd): GPU (Vulkan, GPU 1)";
+            "HDR VMAF, MS-SSIM, MS-SSIM YUV, CAMBI (CPU with some of its options), CIEDE2000, "
+            "VMAF YUV (its U and V on the CPU above 10 bits or with a model file): GPU (Vulkan, GPU 1)";
         EXPECT_EQ(std::ranges::count(lines, on_the_engine), api == GpuApi::vulkan ? 1 : 0);
     }
 }

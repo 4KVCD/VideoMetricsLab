@@ -45,8 +45,7 @@ void append_scores(PairScores& scores, PairScores&& more, const std::string& wha
 
 }  // namespace
 
-BesideScorer::BesideScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream* shared,
-                           std::optional<ChromaFromDecoders> chroma_from_decoders) {
+BesideScorer::BesideScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream* shared) {
     std::vector<std::string> cpu_metrics;
     bool hdr = false;
     for (const std::string& key : plan.beside) {
@@ -57,9 +56,10 @@ BesideScorer::BesideScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream*
         }
     }
     if (!cpu_metrics.empty()) {
-        // Without models: VMAF is the pass's own metric, never one beside it.
+        // Without models: VMAF is the pass's own metric, never one beside it. In system memory beside HDR VMAF, whose
+        // pairs may go that way (HostPairs).
         cpu_.emplace(plan.width, plan.height, plan.bit_depth, cpu_metrics, n_subsample, plan.cpu,
-                     std::vector<std::pair<std::string, std::string>>{}, nullptr, chroma_from_decoders);
+                     std::vector<std::pair<std::string, std::string>>{}, hdr ? nullptr : shared);
     }
     if (hdr) {
         hdr_ = std::make_unique<HdrScorer>(plan.width, plan.height, plan.bit_depth, plan.hdr, n_subsample, shared);
@@ -143,11 +143,11 @@ PairScores BesideScorer::finish() {
 }
 
 void start_beside(std::optional<BesideScorer>& scorer, const GpuPlan& plan, int n_subsample,
-                  GpuFrameStream* shared, std::optional<ChromaFromDecoders> chroma_from_decoders) {
+                  GpuFrameStream* shared) {
     if (plan.beside.empty()) {
         return;
     }
-    scorer.emplace(plan, n_subsample, shared, chroma_from_decoders);
+    scorer.emplace(plan, n_subsample, shared);
     if (const CpuScorer* cpu = scorer->cpu(); cpu != nullptr && plan.on_gpu_metrics) {
         plan.on_gpu_metrics(cpu->metric_keys(), cpu->gpu_metrics());
     }

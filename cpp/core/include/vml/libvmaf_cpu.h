@@ -54,7 +54,7 @@ enum class ExtractorStart { with_defaults, with_options };
 // (6 Y + Cb + Cr) / 8 of its extractor's luma feature and its two chroma
 // features, rounded once; PSNR YUV (avg. MSE) weighs the planes' squared
 // errors 6:1:1 instead, from the same three PSNR features. VMAF YUV's U and V
-// are the run's VMAF model applied to a chroma plane (ChromaVmaf), not a
+// are the run's VMAF model applied to a chroma plane (chroma_vmaf.h), not a
 // libvmaf extractor's feature. CIEDE2000 is shown
 // as the mean colour difference ΔE00 of the frame's pixels (0: identical),
 // from libvmaf's 45 - 20 log10(mean ΔE00), which is +infinity for identical
@@ -67,7 +67,7 @@ struct CpuFeature {
         // PSNR (feature, cb and cr): the planes share one peak.
         planes_611_mse,
         delta_e,      // 10^((45 - feature) / 20)
-        chroma_vmaf,  // ChromaVmaf's score of the plane
+        chroma_vmaf,  // the plane's VMAF (ChromaVmaf, or GpuMetricsScorer on the GPU)
     };
     std::string_view key;  // the app's metric key: "psnr", "ssim", "cambi", "ciede2000", ...
     std::string_view extractor;
@@ -153,8 +153,7 @@ std::map<std::string, std::string> cpu_metrics_unfit(const std::vector<std::stri
 std::string cpu_library_build();
 
 // Told, as a CPU scorer starts, which of its `metrics` the GPU calculates
-// (`on_gpu`: CIEDE2000, CAMBI and MS-SSIM where it can, gpu_metrics_of; empty where
-// none), for the run line (StatusKind::metrics_on_gpu).
+// (`on_gpu`: GpuMetricsScorer's; empty where none), for the run line (StatusKind::metrics_on_gpu).
 using GpuMetricsReport =
     std::function<void(const std::vector<std::string>& metrics, const std::vector<std::string>& on_gpu)>;
 
@@ -195,15 +194,12 @@ public:
     // `vmaf_models`: the model= value of each VMAF model among `metrics` (is_vmaf_model_key), by its key, as
     // GpuPlan::models holds them (other entries are not read); each is loaded into the one libvmaf context under its
     // key's name, as FFmpeg's libvmaf filter names them. `shared_decoder`: the test video's decoder, which shares its
-    // GPU memory with the source's, given where the pairs come only to add_decoded and nothing else imports the
-    // decoders' memory; where the GPU alone scores the pairs, from their luma alone (MS-SSIM, CAMBI), it copies them
-    // on the GPU into the engine's memory (GpuMetricsScorer's `shared`). With `chroma_from_decoders`, VMAF YUV's U
-    // and V on the GPU are copied there from the decoders where it can (ChromaVmaf's add_decoded), so that the
-    // pictures add_decoded downloads need no chroma for them. Throws LibvmafError.
+    // GPU memory with the source's: the planes the GPU's metrics read are then copied there on the GPU from the
+    // decoders' pictures where they can be (takes_shared), and the pairs given only to add_decoded. Throws
+    // LibvmafError.
     CpuScorer(int width, int height, int bit_depth, std::vector<std::string> metrics, int n_subsample = 1,
               const CpuPart& how = {}, const std::vector<std::pair<std::string, std::string>>& vmaf_models = {},
-              GpuFrameStream* shared_decoder = nullptr,
-              std::optional<ChromaFromDecoders> chroma_from_decoders = std::nullopt);
+              GpuFrameStream* shared_decoder = nullptr);
     ~CpuScorer() override;
     CpuScorer(const CpuScorer&) = delete;
     CpuScorer& operator=(const CpuScorer&) = delete;
@@ -224,15 +220,11 @@ public:
     // samples; 64 with chroma), and otherwise into a buffer that is then
     // copied in, as NVIDIA's are for an odd size with chroma. Where the decoders allow (downloads_at_once), or one of the
     // two is copied from where the software decoder holds it, the two come
-    // at the same time, the source's on a thread of the scorer's. VMAF YUV's
-    // U and V copied on the GPU from the decoders' memory (ChromaVmaf::
-    // takes_decoded) are copied first; with nothing else to score (and no
-    // `also` below), no picture is downloaded. Only these pairs may then be given (add and
-    // add_planes throw std::logic_error). Where the GPU alone reads a pair, and only its two luma planes
-    // (luma_to_gpu_alone), and neither decoder is NVIDIA's, no picture is taken: the decoders write the luma planes
-    // straight into the engine's memory (the software decoder's copied from where it holds them), which halves the
-    // copies on this thread. Where the engine shares its memory with the decoders (GpuMetricsScorer::takes_shared),
-    // they copy the luma planes there on the GPU, and nothing goes through system memory.
+    // at the same time, the source's on a thread of the scorer's. Of a pair that only the GPU reads, no more is taken
+    // than its metrics read: no picture where the decoders copied the planes on the GPU (takes_shared), and none into
+    // libvmaf's picture where the software decoder holds both, which the engine copies from there, or where the GPU
+    // reads the two luma planes alone and neither decoder is NVIDIA's, which then write them straight into the
+    // engine's memory (one copy less on this thread).
     void add_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot);
 
     // add_decoded, giving `also` the pair's two luma planes (the source's,
@@ -252,28 +244,31 @@ public:
     const std::vector<std::string>& metric_keys() const { return metrics_; }
     std::vector<std::string> gpu_metrics() const;
 
+    // Whether the GPU's metrics take the pairs from the decoders' memory (`shared_decoder`): they are then given only
+    // to add_decoded (add and add_planes throw std::logic_error).
+    bool takes_shared() const;
+
 private:
-    // Starts CIEDE2000, CAMBI and MS-SSIM on GPU `gpu` where it can (gpu_), and sets
-    // libvmaf_metrics_. `cambi_with`: CAMBI's libvmaf options. `shared_decoder`, `kept_on_cpu`: the constructor's.
+    // Starts the metrics the GPU can calculate there (gpu_), and sets libvmaf_metrics_ to the others. `cambi_with`:
+    // CAMBI's libvmaf options. `shared_decoder`: the constructor's.
     void start_gpu(int width, int height, int bit_depth, const CpuPart& how,
                    const std::vector<std::pair<std::string, std::string>>& cambi_with, GpuFrameStream* shared_decoder);
     void score(PooledPair& pair);
+    // A pair given to the GPU's scorer by `give`, whose failure is a GPU metric's (GpuMetricsFailed) unless a
+    // decoder's.
+    void give_gpu(const std::function<void()>& give);
+    // Whether only the GPU's scorer reads a pair: libvmaf's pictures are then skipped where they can be.
+    bool gpu_alone() const;
     void download(VmafPicture& picture, GpuFrameStream& stream, int slot, std::size_t which);
-    // Whether nothing but the GPU's CAMBI reads a pair, which reads only the
-    // test picture: add_decoded then downloads the test picture alone.
-    bool reads_only_test_picture() const;
     // Both pictures of a pair, at the same time where add_decoded says.
     void download_both(VmafPicture& reference_picture, GpuFrameStream& reference, int reference_slot,
                        VmafPicture& distorted_picture, GpuFrameStream& test, int test_slot);
     // Runs the two streams' takes, at the same time or one after the other, as add_decoded says.
     void take_both(const GpuFrameStream& reference, const GpuFrameStream& test,
                    const std::function<void()>& take_reference, const std::function<void()>& take_test);
-    // Whether the GPU alone reads a pair, from its two luma planes (MS-SSIM, with CAMBI or not): libvmaf's pictures
-    // are then skipped (add_planes gives it the planes, add_decoded_luma the decoders' downloads).
-    bool luma_to_gpu_alone() const;
-    // add_decoded where luma_to_gpu_alone, or the engine takes the decoders' pictures (GpuMetricsScorer::
-    // takes_shared): the luma planes go straight into the engine's memory.
-    void add_decoded_luma(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot);
+    // A pair the GPU alone reads, given to its scorer without libvmaf's pictures (add_decoded's comment); false, and
+    // nothing given, where it goes through them.
+    bool give_gpu_alone(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot);
     // Copies the planes the pictures hold into the picture.
     void fill(VmafPicture& picture, const FramePlanes& frame) const;
     // Whether the picture's planes lie as those of a packed frame, so that a
@@ -284,15 +279,15 @@ private:
     const Libvmaf& library_;
     std::vector<std::string> metrics_;
     std::vector<std::string> libvmaf_metrics_;  // those of metrics_ libvmaf calculates; the GPU the others
-    std::unique_ptr<GpuMetricsScorer> gpu_;     // CIEDE2000, CAMBI and MS-SSIM on the GPU, or nullptr
-    std::unique_ptr<ChromaVmaf> chroma_vmaf_;   // VMAF YUV's U and V, or nullptr
+    std::unique_ptr<GpuMetricsScorer> gpu_;     // the metrics on the GPU, or nullptr
+    std::unique_ptr<ChromaVmaf> chroma_vmaf_;   // VMAF YUV's U and V on the CPU, or nullptr
     // The VMAF models among libvmaf_metrics_, by key, loaded into context_.
     std::vector<std::pair<std::string, VmafModel*>> models_;
     std::string cambi_feature_;  // CAMBI's score's name, which libvmaf builds from its options
     unsigned step_ = 1;
     unsigned count_ = 0;
     VmafContext* context_ = nullptr;
-    bool chroma_ = false;  // the pictures hold the chroma planes too (a 6:1:1 metric)
+    bool chroma_ = false;  // the pictures hold the chroma planes too (a metric that reads them from there)
     bool odd_ = false;     // an odd width or height
     std::size_t sample_ = 1;
     PackedFrame packed_;            // the frames given, planes packed

@@ -123,6 +123,8 @@ VulkanEngine::VulkanEngine(const std::filesystem::path& path)
       v1_ciede_scores(optional_function<decltype(v1_ciede_scores)>(library, "vv_v1_ciede_scores")),
       v1_ms_ssim(optional_function<decltype(v1_ms_ssim)>(library, "vv_v1_ms_ssim")),
       v1_ms_ssim_scores(optional_function<decltype(v1_ms_ssim_scores)>(library, "vv_v1_ms_ssim_scores")),
+      v1_vmaf(optional_function<decltype(v1_vmaf)>(library, "vv_v1_vmaf")),
+      v1_vmaf_features(optional_function<decltype(v1_vmaf_features)>(library, "vv_v1_vmaf_features")),
       submit_v1(optional_function<decltype(submit_v1)>(library, "vv_submit_v1")),
       chroma_staging(optional_function<decltype(chroma_staging)>(library, "vv_chroma_staging")),
       shared_chroma(optional_function<decltype(shared_chroma)>(library, "vv_shared_chroma")),
@@ -419,16 +421,12 @@ void VulkanScorer::add_decoded(const std::function<void(std::uint8_t*)>& referen
 
 void VulkanScorer::add_shared(const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& reference,
                               const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& distorted) {
-    const SharedSlots::Next next = next_shared();
+    const SharedSlots::Next next = shared_->next();
     // Only one decoder's copies are waited for on the GPU (waits_on): at most one value is not 0.
     std::uint64_t copied = reference(next.reference, next.pitch);
     if (scores_next()) {
         copied = std::max(copied, distorted(next.distorted, next.pitch));
     }
-    commit_shared(copied);
-}
-
-void VulkanScorer::commit_shared(std::uint64_t copied) {
     if (copied != 0) {
         check_vulkan(engine_, engine_.commit_after(context_, copied), "Scoring frame " + std::to_string(count_));
     }
@@ -519,6 +517,14 @@ std::vector<std::uint64_t> VulkanScorer::sums(unsigned frame) const {
     return out;
 }
 
+std::vector<double> vmaf_scores(const std::string& version, const VulkanFeatures& measured) {
+    std::vector<FeatureValues> given;
+    for (const auto& [feature, column] : model_features(is_neg_model(version))) {
+        given.emplace_back(feature, measured.columns[column]);
+    }
+    return predict_scores(version, measured.frames, given);
+}
+
 PairScores VulkanScorer::finish() {
     PairScores result;
     if (count_ == 0) {
@@ -529,11 +535,7 @@ PairScores VulkanScorer::finish() {
     }
     VulkanFeatures measured = features();
     for (const auto& [name, version] : models_) {
-        std::vector<FeatureValues> given;
-        for (const auto& [feature, column] : model_features(is_neg_model(version))) {
-            given.emplace_back(feature, measured.columns[column]);
-        }
-        result.by_metric.emplace_back(name, predict_scores(version, measured.frames, given));
+        result.by_metric.emplace_back(name, vmaf_scores(version, measured));
     }
     result.frames = std::move(measured.frames);
     return result;

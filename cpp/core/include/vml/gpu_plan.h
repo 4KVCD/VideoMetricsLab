@@ -116,9 +116,9 @@ PassKind pass_kind(const GpuPlan& plan);
 inline bool pass_may_hand_over(const GpuPlan& plan) { return plan.beside.empty(); }
 
 // The same for the VMAF passes (score_decoded, score_decoded_v1), which may also hand over beside metrics that take
-// the decoders' pictures on the GPU themselves: VMAF YUV's U and V (ChromaVmaf copies them from the decoders' memory,
-// ChromaFromDecoders) and HDR VMAF (HdrScorer converts them there, `shared`). Where those cannot, they download
-// them from the same decoders' pictures. Not beside any other metric (pass_may_hand_over). It matters for AMD's
+// the decoders' pictures on the GPU themselves: VMAF YUV's U and V (GpuMetricsScorer copies them from the decoders'
+// memory) and HDR VMAF (HdrScorer converts them there). Where those cannot, they download them from the same
+// decoders' pictures. Not beside any other metric (pass_may_hand_over). It matters for AMD's
 // decoder only: NVIDIA's and vvdec-vulkan's always hand over, the others never.
 bool pass_may_hand_over_beside(const GpuPlan& plan);
 

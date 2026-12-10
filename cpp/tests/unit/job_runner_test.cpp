@@ -1947,16 +1947,14 @@ TEST(JobRunner, EnginesMetricsAreAGpuPassOfTheirOwn) {
          plan_tasks({source, test, options, asked, {}, {}, false, GpuAnswers{EnginePlace{}, true, std::nullopt}})) {
         EXPECT_FALSE(task.engine_lane);
     }
-    // An odd size: CAMBI alone goes.
+    // An odd size goes as an even one, the metrics of the chroma too.
     source.width = test.width = 1919;
-    const Keys odd{"psnr", "ms_ssim", "ms_ssim_yuv", "cambi", "ciede2000"};
-    const Keys kept{"psnr", "ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_y", "ms_ssim_yuv_u", "ms_ssim_yuv_v", "ciede2000"};
-    EXPECT_EQ(shape(plan_tasks_of(source, test, options, odd, {}, {})),
-              (Shape{{in_registry_order(kept), false}, {{"cambi"}, true}}));
+    EXPECT_EQ(shape(plan_tasks_of(source, test, options, asked, {}, {})),
+              (Shape{{{"psnr"}, false}, {in_registry_order({"ms_ssim", "cambi", "ciede2000"}), true}}));
 }
 
 // A metric set to the GPU that the engine will not take, known before the run (CAMBI of an 8-bit encode of a 10-bit
-// source: its enc_bitdepth; CIEDE2000 at an odd size), stays with the CPU-only metrics and makes their task heavy,
+// source: its enc_bitdepth), stays with the CPU-only metrics and makes their task heavy,
 // as when it is set to the CPU: libvmaf calculates it on the CPU, and in the engine's lane it would hold the GPU.
 TEST(JobRunner, AMetricTheEngineRefusesIsAHeavyCpuMetric) {
     VideoInfo source = full_hd("reference.mkv", "yuv420p10le");
@@ -1978,10 +1976,6 @@ TEST(JobRunner, AMetricTheEngineRefusesIsAHeavyCpuMetric) {
     test.pix_fmt = "yuv420p";
     EXPECT_EQ(shape(plan_tasks_of(source, test, options, asked, {}, {})),
               (Shape{{{"psnr", "cambi"}, false, true}, {{"ciede2000"}, true, false}}));
-    source.width = test.width = 1919;
-    source.pix_fmt = test.pix_fmt;
-    EXPECT_EQ(shape(plan_tasks_of(source, test, options, asked, {}, {})),
-              (Shape{{{"psnr", "ciede2000"}, false, true}, {{"cambi"}, true, false}}));
 }
 
 // The engine's pass waits in the GPU's queue: it runs on the GPU's lane, after VMAF's pass and never beside it, and

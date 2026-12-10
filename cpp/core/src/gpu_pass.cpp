@@ -391,7 +391,7 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
         return score_plan_as_planned(run, options, plan, on_progress, on_status);
     } catch (const GpuMetricsFailed& error) {
         // Here, in the process that scores, so that the caller's fallbacks (vvdec-vulkan turned off, FFmpeg's
-        // filters, which cannot score the app's own metrics) are not taken for a failure of these two alone.
+        // filters, which cannot score the app's own metrics) are not taken for a failure of these alone.
         logger.warning(std::string(error.what()) + "; the pass is made again with them on the CPU");
         if (on_status) {
             on_status({.text = std::string(error.what()) + "; calculating them on the CPU\xE2\x80\xA6",

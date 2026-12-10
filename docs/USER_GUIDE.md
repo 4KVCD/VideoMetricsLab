@@ -829,9 +829,8 @@ plane, and each frame's (6 x Y + U + V) / 8 of the three scores. Its Y is
 the VMAF score itself, so showing VMAF YUV calculates VMAF too (its column
 is shown with it). Only the app calculates the U and V, with its
 libvmaf-fast, from the same pictures as the run's other metrics: on the GPU
-where VMAF runs on the app's Vulkan engine, else on the CPU (a custom model,
-videos above 10 bits and chroma planes of an odd size also go to the CPU).
-Each chroma plane has a
+where VMAF runs on the app's Vulkan engine, else on the CPU (a custom model
+and videos above 10 bits also go to the CPU). Each chroma plane has a
 quarter of the luma's pixels, so the two add about half of VMAF's own work.
 It needs pictures of at least 64x64 (chroma planes of 32x32); a smaller one
 fails VMAF YUV alone, with the reason.

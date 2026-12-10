@@ -75,8 +75,8 @@ namespace {
 // and MS-SSIM where `options` set them to the GPU, VMAF YUV's U and V and HDR VMAF's features where VMAF's place
 // for the task is the GPU (`vmaf_on_vulkan`), each only where the engine scores VMAF here (`engine`: or its
 // check has not answered yet). `chroma_on_gpu`: the engine takes the U and V too. `engine_refused`: those of
-// CAMBI, CIEDE2000 and MS-SSIM set to the GPU that the engine will not take (gpu_metrics_of: CIEDE2000 at an odd
-// size, CAMBI of an encode of fewer bits or scaled up), which libvmaf calculates on the CPU.
+// CAMBI, CIEDE2000 and MS-SSIM set to the GPU that the engine will not take (gpu_metrics_of: CAMBI of an encode of
+// fewer bits or scaled up), which libvmaf calculates on the CPU.
 struct TaskRoutes {
     const VmafOptions& options;
     bool engine = false;
@@ -217,10 +217,10 @@ namespace {
 // What plan_tasks decides once, for its steps.
 struct PlanContext {
     int depth = 8;  // the bit depth the videos are compared at
-    // The size compared at, where VMAF's family or VMAF YUV's U and V are calculated and it is known before the run.
+    // The size compared at, where VMAF's family is calculated and it is known before the run.
     std::optional<std::pair<int, int>> size;
     bool engine = true;         // the Vulkan engine scores here, or its check has not answered yet
-    bool chroma_on_gpu = true;  // VMAF YUV's U and V fit the engine at `size` (or the size is not known)
+    bool chroma_on_gpu = true;  // the engine takes VMAF YUV's U and V (chroma_vmaf_fits_gpu)
 };
 
 // The metrics to calculate, in the registry's order: those asked for that have no saved score, with their
@@ -262,14 +262,11 @@ std::vector<std::string> keys_to_calculate(const PlanInputs& inputs) {
 PlanContext context_of(const PlanInputs& inputs, const std::vector<std::string>& keys) {
     PlanContext context;
     context.depth = bit_depth(analysis_pix_fmt({inputs.source.pix_fmt, inputs.test.pix_fmt}));
-    if (has_vmaf_model_key(keys) || std::any_of(keys.begin(), keys.end(), is_chroma_vmaf)) {
+    if (has_vmaf_model_key(keys)) {
         context.size = planned_size(inputs.source, inputs.test, inputs.options);
     }
     context.engine = !inputs.gpu.engine || inputs.gpu.engine->on_engine;
-    // A size not known before the run is taken for one whose U and V the engine takes (the black bars cut leave
-    // an even size).
-    context.chroma_on_gpu = !context.size || chroma_vmaf_fits_gpu(context.size->first, context.size->second,
-                                                                  context.depth, inputs.options.model);
+    context.chroma_on_gpu = chroma_vmaf_fits_gpu(context.depth, inputs.options.model);
     return context;
 }
 
@@ -329,10 +326,10 @@ std::pair<MetricTask, MetricTask> place_vmaf_family(const PlanInputs& inputs, co
 // CIEDE2000, CAMBI, MS-SSIM and MS-SSIM YUV set to the GPU, where the Vulkan engine takes them, make a GPU pass
 // of their own (MetricTask::engine_lane), in the GPU's queue: on the GPU beside VMAF's or Vship's tasks only
 // where their weights and memory fit one pass (gpu_share.h), and the CPU-only metrics do not wait for them.
-// Each pass decodes the videos itself. Those it cannot take as
-// known before the run (gpu_metrics_of: CIEDE2000 and MS-SSIM YUV at an odd size, CAMBI with options it does not
-// take, planned_cambi_options) stay with the CPU-only metrics, counted as heavy there (engine_refused): in the
-// lane libvmaf would calculate them on the CPU while holding the GPU's queue. With VMAF on the CPU too: in its
+// Each pass decodes the videos itself. One it cannot take as
+// known before the run (gpu_metrics_of: CAMBI with options it does not take, planned_cambi_options) stays with the
+// CPU-only metrics, counted as heavy there (engine_refused): in the lane libvmaf would calculate it on the CPU
+// while holding the GPU's queue. With VMAF on the CPU too: in its
 // task, in the CPU's queue, they would be on the GPU beside another video's or Vship's pass.
 // Returns the engine's task, its metrics taken from FFmpeg's, and the metrics the engine refused.
 std::pair<MetricTask, std::vector<std::string>> take_engine_lane(const PlanInputs& inputs, const PlanContext& context,
@@ -349,9 +346,8 @@ std::pair<MetricTask, std::vector<std::string>> take_engine_lane(const PlanInput
         if (!candidates.empty()) {
             const std::optional<std::pair<int, int>> at =
                 context.size ? context.size : planned_size(inputs.source, inputs.test, options);
-            const bool odd = at && (at->first % 2 != 0 || at->second % 2 != 0);
             const std::vector<std::string> taken = gpu_metrics_of(
-                candidates, odd, planned_cambi_options(inputs.source, inputs.test, options, at, context.depth));
+                candidates, planned_cambi_options(inputs.source, inputs.test, options, at, context.depth));
             for (const std::string& key : candidates) {  // in the registry's order
                 if (contains(taken, key)) {
                     engines.metric_keys.push_back(key);
@@ -412,7 +408,7 @@ HeavyTasks split_heavy(std::vector<std::string>& task_keys, const TaskRoutes& ro
 }
 
 // VMAF YUV's U and V among `task_keys` are sent to the GPU (MetricTask::gpu_planned) where the engine scores
-// them (heavy_cpu_unit's routes: VMAF's place is the engine, at a size it takes).
+// them (heavy_cpu_unit's routes: VMAF's place is the engine, with a model and at a depth it takes).
 void plan_chroma(MetricTask& task, const std::vector<std::string>& task_keys, bool vmaf_on_vulkan, bool chroma_on_gpu) {
     for (const char* key : {vmaf_u_key, vmaf_v_key}) {
         if (vmaf_on_vulkan && chroma_on_gpu && contains(task_keys, key)) {

@@ -43,21 +43,13 @@ bool on_the_engine(const DeviceFindings& found, std::string_view key) {
     return found.vmaf.backend == GpuApi::vulkan && follows_vulkan_engine(key);
 }
 
-// What the Vulkan engine leaves to the CPU of a metric it calculates; empty for nothing. Whether it takes odd sizes is
-// asked where a run asks it (gpu_metrics_of).
+// What the Vulkan engine leaves to the CPU of a metric it calculates (gpu_metrics_of); empty for nothing.
 std::string engine_exception(const MetricDefinition& metric) {
-    const std::string key(metric.key);
-    if (key == "cambi") {
+    if (metric.key == "cambi") {
         return "CPU with some of its options";
     }
-    if (key == "vmaf_yuv") {  // chroma_vmaf_fits_gpu
-        return "its U and V on the CPU above 10 bits, with a model file, or where half the width or height is odd";
-    }
-    if (engine_takes_cpu_metric(key) && gpu_metrics_of({key}, true, {}).empty()) {
-        return "CPU at an odd size";
-    }
-    if (key == "ms_ssim" && gpu_metrics_of({"ms_ssim", "ms_ssim_yuv"}, true, {}).empty()) {
-        return "CPU at an odd size where MS-SSIM YUV is calculated too";
+    if (metric.key == "vmaf_yuv") {  // chroma_vmaf_fits_gpu
+        return "its U and V on the CPU above 10 bits or with a model file";
     }
     return "";
 }
