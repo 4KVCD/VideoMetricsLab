@@ -38,6 +38,7 @@ add_library(vml_app STATIC
     frame_compare_panel.cpp
     frame_controls.cpp
     graph_bundle.cpp
+    graph_lines.cpp
     graph_panel.cpp
     i18n.cpp
     key_bindings.cpp

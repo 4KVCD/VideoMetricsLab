@@ -15,11 +15,9 @@
 #include <QWidget>
 
 #include <filesystem>
-#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -28,6 +26,7 @@
 
 #include "export_image.h"
 #include "export_indicator.h"
+#include "graph_lines.h"
 #include "label_widgets.h"
 #include "series_colors.h"
 #include "quick_save.h"
@@ -104,37 +103,6 @@ std::filesystem::path color_path(const ComparisonResult& result);
 
 // The label the window shows for the line (SeriesEntry::shown, else its label).
 inline const QString& shown_label(const SeriesEntry& entry) { return entry.shown.isEmpty() ? entry.label : entry.shown; }
-
-// One run's line on one metric's page: its statistics and points (the
-// result's own arrays, or ones made for the line, which `owner` keeps).
-struct MetricCurve {
-    ScoreStats stats;
-    std::span<const float> values;
-    std::span<const int> frames;
-    std::span<const double> times;
-    std::shared_ptr<const void> owner;
-    QString label;
-    bool visible = true;
-    // A per-second line (CVVDP): each second's start; each point is drawn at
-    // the middle of its second. Empty for a per-frame line.
-    std::vector<double> starts;
-    // The run's other metrics with any score, in the app's order, for the
-    // readout after the "|": with the same frame numbers as this line (the
-    // usual case, read by index) or not (a subsampled one, by frame), or a
-    // per-second one (CVVDP), read as the second the frame is in: `frames`
-    // are the seconds' first frames, and `seconds_end` the frame after the
-    // last second (its start and a typical second's length: a ranged run's
-    // seconds can end before its frames do).
-    struct Other {
-        const MetricDefinition* metric = nullptr;
-        std::span<const int> frames;
-        std::span<const float> values;
-        bool same_frames = false;
-        bool by_second = false;
-        int seconds_end = std::numeric_limits<int>::max();
-    };
-    std::vector<Other> others;
-};
 
 // How the readout over the graph is shown (Settings > Appearance > Readout:
 // Settings' graph_readout, graph_readout_corner and graph_readout_flip).
@@ -286,8 +254,6 @@ private:
     QString wrapped(const QString& text) const;
     QString readout_row(const QString& prefix, std::optional<double> value,
                         const std::map<std::string, std::optional<double>>& others) const;
-    static std::map<std::string, std::optional<double>> other_values(const MetricCurve& curve, int frame,
-                                                                      std::size_t index);
     QString readout_missing_frame(const QString& label, int frame) const;
     // The readout's text: its first line (the time or frame), then a line
     // for each of `videos` videos, then any others (the Δ line).
