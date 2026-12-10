@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "score_validity.h"
 #include "vml/analysis_request.h"
 #include "vml/geometry.h"
 #include "vml/metric_cache.h"
@@ -51,8 +52,14 @@ bool context_resolution_test(const nlohmann::json& context);
 // The two videos' colour tags as a comparison's context.json has them.
 std::vector<ColourTags> context_colour_tags(const nlohmann::json& context);
 
+// What the rules on its scores ask of a comparison's pair, from its context.json
+// (anything but an object: none is known). Asked once its videos' profiles are
+// filled in (with_profiles_read_now): H.264 of no known profile counts as maybe
+// lossless.
+PairFacts pair_facts(const nlohmann::json& context);
+
 // The size a comparison's frames are compared at, from its context.json.
-std::optional<Size> compared_size(const std::filesystem::path& directory);
+std::optional<Size> compared_size(const nlohmann::json& context);
 
 // Fills in a context.json's missing video profiles from `recipe`'s, as the
 // videos are read now (in memory only). A comparison saved before 2.3 has

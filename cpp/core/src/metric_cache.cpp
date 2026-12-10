@@ -129,12 +129,17 @@ std::optional<std::string> vmaf_model_ran(const nlohmann::json& request, const n
     return std::nullopt;
 }
 
+// The size a folder's comparison is compared at (compared_size), by which Auto
+// picks VMAF's model: asked only where a saved score's answer needs it.
+using ComparedSize = std::function<std::optional<Size>()>;
+
 // Saved VMAF scores of the same comparison under another request that were
 // calculated with the same model, best match first: for a request on Auto,
 // any other Auto score, or a score of the model Auto picks here; for an
 // explicit model, an Auto score that certainly ran it.
 std::vector<std::pair<std::filesystem::path, MetricRequestSpec>> vmaf_equivalents(const std::filesystem::path& directory,
-                                                                                  const MetricRequestSpec& spec) {
+                                                                                  const MetricRequestSpec& spec,
+                                                                                  const ComparedSize& compared) {
     const nlohmann::json wanted = spec.identity();
     const nlohmann::json& parameters = wanted["parameters"];
     const nlohmann::json choice = parameters.value("model_choice", nlohmann::json());
@@ -168,7 +173,7 @@ std::vector<std::pair<std::filesystem::path, MetricRequestSpec>> vmaf_equivalent
                 if (choice == std::string(auto_model_choice)) {
                     if (!auto_model) {
                         auto_model.emplace();
-                        if (const std::optional<Size> size = compared_size(directory)) {
+                        if (const std::optional<Size> size = compared()) {
                             *auto_model = model_for_resolution(size->first, size->second);
                         }
                     }
@@ -205,7 +210,8 @@ bool is_v1_choice(const nlohmann::json& choice) {
 // "vmaf", with a bundled v1 model as the model choice. They answer a VMAF v1
 // request for that model, or one on Auto when it is the model Auto picks.
 std::vector<std::pair<std::filesystem::path, MetricRequestSpec>> old_v1_scores(const std::filesystem::path& directory,
-                                                                               const MetricRequestSpec& spec) {
+                                                                               const MetricRequestSpec& spec,
+                                                                               const ComparedSize& compared) {
     const nlohmann::json wanted = spec.identity();
     const nlohmann::json choice = wanted["parameters"].value("model_choice", nlohmann::json());
     const nlohmann::json rest = without(wanted, {"key", "parameters"});
@@ -228,7 +234,7 @@ std::vector<std::pair<std::filesystem::path, MetricRequestSpec>> old_v1_scores(c
             if (choice == std::string(auto_model_choice)) {
                 if (!auto_model) {
                     auto_model.emplace();
-                    if (const std::optional<Size> size = compared_size(directory)) {
+                    if (const std::optional<Size> size = compared()) {
                         *auto_model = v1_model_for_resolution(size->first, size->second);
                     }
                 }
@@ -301,9 +307,7 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
         return {};
     }
     with_profiles_read_now(context, recipe);
-    const std::vector<ColourTags> infos = context_colour_tags(context);
-    const bool resolution_test = context_resolution_test(context);
-    const DecodingMarks marks = decoding_marks(context);
+    const PairFacts pair = pair_facts(context);
     std::vector<std::pair<nlohmann::json, double>> found;
     for (const std::filesystem::path& path : paths) {
         try {
@@ -314,7 +318,7 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
             const auto& [metadata, arrays] = *score;
             const nlohmann::json request = metadata.value("request", nlohmann::json::object());
             const nlohmann::json request_rest = without(request, {"parameters"});
-            if (!current_format(metadata) || !decoded_as_now(metadata, marks) ||
+            if (!current_format(metadata) || !decoded_as_now(metadata, pair.marks) ||
                 metadata.value("key", nlohmann::json()) != spec.key ||
                 metadata.value("kind", nlohmann::json()) != "sequence" ||
                 request_rest != rest ||
@@ -324,7 +328,7 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
             const nlohmann::json made = metadata.value("provenance", nlohmann::json());
             if (made.is_object()) {
                 const std::optional<MetricProvenance> provenance = provenance_from(made);
-                if (!provenance || stale_score(*provenance, infos, resolution_test) ||
+                if (!provenance || stale_score(*provenance, pair) ||
                     (ranged && !provenance->parameters.contains("range_frames"))) {
                     continue;
                 }
@@ -347,18 +351,15 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
     return found;
 }
 
-std::optional<LoadedMetric> load_metric(const std::filesystem::path& directory, const MetricRequestSpec& spec,
-                                        Device backend, const nlohmann::json& context) {
-    const std::vector<ColourTags> infos = context_colour_tags(context);
-    const DecodingMarks marks = decoding_marks(context);
-    const bool resolution_test = context_resolution_test(context);
-    const auto stale = [&infos, resolution_test](const LoadedMetric& metric) {
-        return stale_score(provenance_of(metric), infos, resolution_test);
-    };
+std::optional<LoadedMetric> load_metric(const SavedFolder& folder, const MetricRequestSpec& spec, Device backend) {
+    const std::filesystem::path& directory = folder.directory;
+    const DecodingMarks& marks = folder.pair.marks;
+    const auto stale = [&folder](const LoadedMetric& metric) { return stale_score(provenance_of(metric), folder.pair); };
+    const ComparedSize compared = [&folder] { return compared_size(folder.context); };
     if (saved_as(spec.key) != spec.key) {
         // A YUV metric's Y: the plain metric's score, from its file, or from
         // the Y's own file of before (own_metric_path).
-        std::optional<LoadedMetric> result = load_metric(directory, saved_spec(spec), backend, context);
+        std::optional<LoadedMetric> result = load_metric(folder, saved_spec(spec), backend);
         if (!result) {
             result = load_metric_file(own_metric_path(directory, spec), spec, marks);
             return result && !stale(*result) ? result : std::nullopt;
@@ -383,7 +384,7 @@ std::optional<LoadedMetric> load_metric(const std::filesystem::path& directory, 
         return std::nullopt;
     }
     if (!result && spec.key == "vmaf" && spec.backend_id == "ffmpeg") {
-        for (const auto& [path, concrete] : vmaf_equivalents(directory, spec)) {
+        for (const auto& [path, concrete] : vmaf_equivalents(directory, spec, compared)) {
             result = load_metric_file(path, concrete, marks);
             if (result) {
                 break;
@@ -391,7 +392,7 @@ std::optional<LoadedMetric> load_metric(const std::filesystem::path& directory, 
         }
     }
     if (!result && spec.key == "vmaf_v1" && spec.backend_id == "ffmpeg") {
-        for (const auto& [path, concrete] : old_v1_scores(directory, spec)) {
+        for (const auto& [path, concrete] : old_v1_scores(directory, spec, compared)) {
             std::optional<LoadedMetric> old = load_metric_file(path, concrete, marks);
             if (old && std::holds_alternative<FrameMetricResult>(*old)) {
                 FrameMetricResult v1 = std::get<FrameMetricResult>(std::move(*old));
@@ -528,7 +529,7 @@ std::filesystem::path own_directory(const std::filesystem::path& base, const std
             }
         }
     }
-    if (const std::optional<OtherRecipeFolder> kept = folder_under_another_scaler(base, source, distorted, recipe)) {
+    if (const std::optional<SavedFolder> kept = folder_under_another_scaler(base, source, distorted, recipe)) {
         return kept->directory;
     }
     return recipe_directory(base, source, distorted, recipe);
@@ -670,6 +671,9 @@ int clear_metrics(const std::filesystem::path& base, const std::filesystem::path
         return 0;  // not moved now: another algorithm's scores, none of this comparison's to clear
     }
     FolderEdit edit(directory);
+    const ComparedSize compared = [&directory] {
+        return compared_size(read_json(directory / "context.json").value_or(nlohmann::json()));
+    };
     int removed = 0;
     const auto remove = [&removed](const std::filesystem::path& path) {
         std::error_code error;
@@ -688,11 +692,11 @@ int clear_metrics(const std::filesystem::path& base, const std::filesystem::path
         // and with its own file of before (own_metric_path).
         const MetricRequestSpec saved = saved_spec(spec);
         if (saved.key == "vmaf" && saved.backend_id == "ffmpeg") {
-            for (const auto& [path, concrete] : vmaf_equivalents(directory, saved)) {
+            for (const auto& [path, concrete] : vmaf_equivalents(directory, saved, compared)) {
                 remove(path);
             }
         } else if (saved.key == "vmaf_v1" && saved.backend_id == "ffmpeg") {
-            for (const auto& [path, concrete] : old_v1_scores(directory, saved)) {
+            for (const auto& [path, concrete] : old_v1_scores(directory, saved, compared)) {
                 remove(path);
             }
         }

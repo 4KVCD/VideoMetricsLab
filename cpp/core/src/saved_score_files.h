@@ -56,6 +56,16 @@ std::optional<std::pair<nlohmann::json, std::map<std::string, NpyArray>>> read_s
 std::optional<LoadedMetric> load_metric_file(const std::filesystem::path& path, const MetricRequestSpec& spec,
                                              const DecodingMarks& marks);
 
+// A score file read once for Saved Results' reports (saved_audit.h): its
+// metadata whatever its format (null where the file can't be read), and its
+// score as read_saved_score gives it, what the comparison's context.json says of
+// its pair given (`pair`, worked out once for all its files).
+struct SavedScoreFileRead {
+    nlohmann::json metadata;
+    std::optional<SavedScore> score;
+};
+SavedScoreFileRead read_saved_score_file(const std::filesystem::path& file, const PairFacts& pair);
+
 // The comparison's score files of one metric, by name.
 std::vector<std::filesystem::path> score_files(const std::filesystem::path& directory, const std::string& key);
 

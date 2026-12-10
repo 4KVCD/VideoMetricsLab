@@ -155,26 +155,29 @@ std::vector<ColourTags> context_colour_tags(const nlohmann::json& context) {
     return infos;
 }
 
+PairFacts pair_facts(const nlohmann::json& context) {
+    return {context_colour_tags(context), decoding_marks(context), context_resolution_test(context)};
+}
+
 // The size this comparison's frames are compared at, worked out from the
 // sizes and black bars in its context.json, as the run works it out. Auto
 // picks VMAF's model by it.
-std::optional<Size> compared_size(const std::filesystem::path& directory) {
+std::optional<Size> compared_size(const nlohmann::json& context) {
     try {
-        const std::optional<nlohmann::json> context = read_json(directory / "context.json");
-        if (!context || !context->is_object()) {
+        if (!context.is_object()) {
             return std::nullopt;
         }
-        const VideoInfo source = video_info_from_dict(context->at("source_info"));
-        if (python_truthy(context->value("resample_target", nlohmann::json()))) {
+        const VideoInfo source = video_info_from_dict(context.at("source_info"));
+        if (python_truthy(context.value("resample_target", nlohmann::json()))) {
             // A resolution test compares at the source's own (cropped) size:
             // the downscale is undone before the comparison.
             return resample_analysis_dimensions(source,
-                                                crop_from_dict(context->value("source_crop", nlohmann::json())));
+                                                crop_from_dict(context.value("source_crop", nlohmann::json())));
         }
-        const VideoInfo distorted = video_info_from_dict(context->at("distorted_info"));
-        return compared_dimensions(source, distorted, saved_scale_direction(*context, std::nullopt),
-                                   crop_from_dict(context->value("source_crop", nlohmann::json())),
-                                   crop_from_dict(context->value("distorted_crop", nlohmann::json())));
+        const VideoInfo distorted = video_info_from_dict(context.at("distorted_info"));
+        return compared_dimensions(source, distorted, saved_scale_direction(context, std::nullopt),
+                                   crop_from_dict(context.value("source_crop", nlohmann::json())),
+                                   crop_from_dict(context.value("distorted_crop", nlohmann::json())));
     } catch (const nlohmann::json::exception&) {
         return std::nullopt;
     } catch (const std::invalid_argument&) {

@@ -136,7 +136,7 @@ ReadComparison read_comparison(const std::filesystem::path& folder, std::filesys
     std::error_code error;
     if (!identity && context && context->is_object() &&
         !std::filesystem::exists(folder / "identity.json", error) && !error) {
-        if (const auto saved = saved_comparison(*context)) {
+        if (const auto saved = comparison_of(*context)) {
             saved_source = platform::path_text(saved->first.source);
             saved_distorted = platform::path_text(saved->first.distorted);
         }

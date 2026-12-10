@@ -161,11 +161,12 @@ long long pixels_of(const LoadedComparison& loaded) {
 // or that would be calculated again, added to `row`.
 void read_score_files(const SavedComparison& comparison, const nlohmann::json& context, HealthRow& row,
                       SavedScoreReads& reads) {
+    const cache_parts::PairFacts pair = cache_parts::pair_facts(context);
     for (const SavedScoreFile& file : comparison.scores) {
         if (reads.contains(file.file)) {
             continue;  // a YUV metric's Y, listed under two keys
         }
-        SavedScoreFileRead read = read_saved_score_file(file.file, context);
+        cache_parts::SavedScoreFileRead read = cache_parts::read_saved_score_file(file.file, pair);
         add_made(row, read.metadata);
         if (!read.score) {  // of another format, or unreadable: cut short, empty, or with no score in it
             add_once(row.older_format, file.key);
@@ -352,7 +353,7 @@ SavedAudit audit_saved(const std::vector<SavedComparison>& list, const AuditOpti
         bool unread = false;  // as one not recorded
         const std::optional<cache_parts::SavedIdentity> identity =
             cache_parts::SavedIdentity::read_file(comparison.folder, unread);
-        LoadedComparison loaded = saved_comparison(context);
+        LoadedComparison loaded = cache_parts::comparison_of(context);
         const std::string range =
             range_text(context.is_object() ? context.value("recipe", nlohmann::json()) : nlohmann::json());
         SavedScoreReads reads;

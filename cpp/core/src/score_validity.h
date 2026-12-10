@@ -52,6 +52,14 @@ struct DecodingMarks {
     bool av1_grain_unknown = false;  // an AV1 video whose grain is not known
 };
 
+// What the rules on a saved score ask of the pair it is of (stale_score,
+// decoded_as_now).
+struct PairFacts {
+    std::vector<ColourTags> colours;
+    DecodingMarks marks;
+    bool resolution_test = false;
+};
+
 // Sets the AV1 grain's mark for a pair as it is read now.
 void add_grain_marks(DecodingMarks& marks, const VideoInfo& source, const VideoInfo& distorted);
 
@@ -66,6 +74,9 @@ bool decoded_as_now(const nlohmann::json& metadata, const DecodingMarks& marks);
 
 // Whether a saved score is known to be wrong and must be calculated again.
 bool stale_score(const MetricProvenance& provenance, const std::vector<ColourTags>& infos, bool resolution_test);
+inline bool stale_score(const MetricProvenance& provenance, const PairFacts& pair) {
+    return stale_score(provenance, pair.colours, pair.resolution_test);
+}
 
 // A provenance parameter's value: the JSON its text holds.
 std::optional<nlohmann::json> parameter(const MetricProvenance& provenance, const std::string& name);

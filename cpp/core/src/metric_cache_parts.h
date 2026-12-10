@@ -113,10 +113,12 @@ void rewrite_saved_paths(FolderEdit& edit, const std::filesystem::path& folder,
 // algorithms were one comparison by decision, and what was saved so stays so.
 bool made_with_another_scaler(const nlohmann::json& context, const ComparisonRecipe& recipe);
 
-// A recipe's folder found for another recipe's lookup, with its context.json.
-struct OtherRecipeFolder {
+// A comparison's folder with its context.json, its videos' profiles filled in
+// (with_profiles_read_now), and what that says of its pair.
+struct SavedFolder {
     std::filesystem::path directory;
     nlohmann::json context;
+    PairFacts pair;
 };
 // metric_cache_load.cpp: the folder of `recipe`'s scores where it has another
 // scaling algorithm's name (made_with_another_scaler), until a save or a clear
@@ -124,10 +126,14 @@ struct OtherRecipeFolder {
 // may be of two algorithms then (give_back_another_scalers_scores,
 // metric_cache.cpp). Nothing is looked for with the default algorithm: no
 // version renamed its folder to another's.
-std::optional<OtherRecipeFolder> folder_under_another_scaler(const std::filesystem::path& base,
-                                                             const std::filesystem::path& source,
-                                                             const std::filesystem::path& distorted,
-                                                             const ComparisonRecipe& recipe);
+std::optional<SavedFolder> folder_under_another_scaler(const std::filesystem::path& base,
+                                                       const std::filesystem::path& source,
+                                                       const std::filesystem::path& distorted,
+                                                       const ComparisonRecipe& recipe);
+
+// metric_cache_load.cpp: the comparison a context.json's data describes, as
+// saved_comparison gives a folder's.
+std::optional<std::pair<ComparisonResult, std::string>> comparison_of(const nlohmann::json& context);
 
 // Removes the scores saved in `directory` if its context cut other black bars
 // than `context`, which replaces it: they would answer as this picture's.
@@ -144,13 +150,11 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
                                                                 const MetricRequestSpec& spec, bool ranged,
                                                                 const ComparisonRecipe& recipe);
 
-// One saved metric score (load_metric), or nothing. `backend` is where the
+// One saved metric score of `folder` (load_metric), or nothing. `backend` is where the
 // user set a perceptual metric to be calculated: "cpu" accepts only a CPU
 // score; "gpu" prefers the request's Vship build's score and also accepts a
 // CPU one, which is what that choice makes on a PC without a suitable GPU. A
-// score known to be wrong is passed over. `context` is the comparison's
-// context.json.
-std::optional<LoadedMetric> load_metric(const std::filesystem::path& directory, const MetricRequestSpec& spec,
-                                        Device backend, const nlohmann::json& context);
+// score known to be wrong is passed over.
+std::optional<LoadedMetric> load_metric(const SavedFolder& folder, const MetricRequestSpec& spec, Device backend);
 
 }  // namespace vml::cache_parts

@@ -249,7 +249,7 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
     unread = unread || error;  // its files not listed to the end
     const std::optional<nlohmann::json> json = cache_parts::read_json(folder / "context.json", unread);
     const std::optional<std::pair<ComparisonResult, std::string>> context =
-        json ? saved_comparison(*json) : std::nullopt;
+        json ? cache_parts::comparison_of(*json) : std::nullopt;
     comparison.readable = context.has_value();
     if (context) {
         comparison.label = context->second;
