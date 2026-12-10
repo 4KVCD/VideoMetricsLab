@@ -918,7 +918,8 @@ void VideoCompareView::restart_decoder(bool realtime) {
 #endif
     stop_decoder();
     stop_audio();
-    start_ffmpeg(realtime, false, reason);
+    native_problem_ = reason;
+    start_ffmpeg(realtime);
 }
 
 void VideoCompareView::native_status() {
@@ -964,12 +965,12 @@ void VideoCompareView::playing_status() {
 void VideoCompareView::native_failed([[maybe_unused]] const std::exception& error) {
 #ifdef VML_NATIVE_PLAYBACK
     native_pool_.reset();
-    start_ffmpeg(wanted_playing_, false, QString::fromUtf8(error.what()));
+    native_problem_ = QString::fromUtf8(error.what());
+    start_ffmpeg(wanted_playing_);
 #endif
 }
 
-void VideoCompareView::start_ffmpeg(bool realtime, bool keep_frame, const QString& reason) {
-    instead_of_native_ = !reason.isEmpty();
+void VideoCompareView::start_ffmpeg(bool realtime, bool keep_frame) {
     pool_maximum_ = wanted_maximum();
     pool_active_ = true;
     wanted_playing_ = realtime;
@@ -989,7 +990,7 @@ void VideoCompareView::start_ffmpeg(bool realtime, bool keep_frame, const QStrin
         surface->show();
     }
     show_source(showing_source_);
-    say(playback::FfmpegStarting{realtime, reason});
+    say(playback::FfmpegStarting{realtime, native_problem_});
     sync_pool();
     wake();
     emit playing_changed(realtime);
@@ -1425,7 +1426,7 @@ void VideoCompareView::pool_status() {
     if (const auto found = decodings_.find("d:" + std::to_string(selected_)); found != decodings_.end()) {
         status.test = found->second;
     }
-    status.instead_of_native = instead_of_native_;
+    status.instead_of_native = !native_problem_.isEmpty();
     // FFmpeg's pictures leave out H.274's grain where the scores have it, as
     // only the native player adds it (picture_grain_options).
     status.grain_not_shown =

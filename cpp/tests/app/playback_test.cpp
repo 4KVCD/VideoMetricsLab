@@ -321,6 +321,30 @@ TEST_F(PlaybackTest, ASeekReplacesEveryDecoderAndAPauseDoesNot) {
     }
 }
 
+// Decoded again at another size (the view resized, the zoom changed), FFmpeg's
+// playback still says why it plays, and not the native player: both were
+// forgotten, the reason while it starts and "SDR preview (native playback
+// unavailable)" after.
+TEST_F(PlaybackTest, AnotherSizeKeepsWhyFfmpegPlays) {
+    const auto view = make_view(1);
+    const auto starting = std::get<playback::FfmpegStarting>(last_status(*view));
+#ifdef VML_NATIVE_PLAYBACK
+    EXPECT_FALSE(starting.native_problem.isEmpty());  // none offscreen
+#endif
+    const std::vector<FakeDecoder*> old = decoders(*view);
+    view->resize(8, 6);  // half the video's
+    view->zoom_changed();
+    EXPECT_TRUE(old.front()->cancelled);
+    EXPECT_EQ(std::get<playback::FfmpegStarting>(last_status(*view)), starting);
+    ASSERT_TRUE(wait_until([&view] { return decoders(*view).size() == 2; }));
+    const FramePixels pixels = frame_pixels();
+    decoder(*view, "s:").frames = {{24, pixels}};
+    decoder(*view, "d:0").frames = {{24, pixels}};
+    tick(*view);
+    ASSERT_EQ(presented(*view), 24);
+    EXPECT_EQ(ffmpeg_status(*view).instead_of_native, !starting.native_problem.isEmpty());
+}
+
 // A file ffprobe gives no answer for (a raw .yuv it can't read, an AV2 file, a share too slow for its time
 // limit) is asked once for what is loaded: it was asked again as soon as the answer was missing, without end,
 // a process started dozens of times a second beside playback. A raw stream is not asked (it has no packet

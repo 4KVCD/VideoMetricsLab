@@ -232,7 +232,7 @@ private:
     bool decode_size_changes(std::optional<Size> maximum) const;
     void check_repeats();
     void restart_decoder(bool realtime);
-    void start_ffmpeg(bool realtime, bool keep_frame = false, const QString& reason = {});
+    void start_ffmpeg(bool realtime, bool keep_frame = false);
     // Native playback failed: FFmpeg plays on, saying why.
     void native_failed(const std::exception& error);
     // Whether native playback plays.
@@ -331,8 +331,9 @@ private:
     // What native playback first needs being made (NativePool::load).
     QFutureWatcher<void>* native_loading_ = nullptr;
 #endif
-    // Whether FFmpeg plays because native playback can't: said in the status.
-    bool instead_of_native_ = false;
+    // Why FFmpeg plays and not the native player, for start_ffmpeg and the
+    // status; empty: there is none here.
+    QString native_problem_;
     std::map<std::string, std::map<long long, FramePixels>> history_;
     std::map<std::string, playback::FfmpegDecoding> decodings_;  // once a frame came
     std::map<std::string, QString> failures_;
