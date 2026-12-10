@@ -1826,35 +1826,35 @@ void SettingsPanel::on_edited() {
     // what they were given.
     emit defaults_changed();
     // Saved by the window, which also shows the change in its other views.
-    const std::optional<std::string> error = host_.save();
+    host_.save();
     // A folder saved before in another form (C:/ffmpeg/bin), kept now in
     // typed_folder's, is the same folder: not checked or counted again.
     const bool ffmpeg_moved = !same_folder(settings_.ffmpeg_dir, before.ffmpeg_dir);
     if (ffmpeg_moved) {
-        emit ffmpeg_folder_changed();  // after the save: the tools are looked for in the folder saved
+        emit ffmpeg_folder_changed();
     }
+    host_.when_saved([this] { on_saved(); });
+    if (ffmpeg_moved || !same_folder(settings_.cache_dir, before.cache_dir)) {
+        refresh_status();
+    }
+}
+
+void SettingsPanel::on_saved() {
     // A change that shows only once the app starts again: the window offers
     // to restart it now. Changed back (the language the app started in),
     // none is needed: said with an empty `what`, which takes the note away.
-    if (!error) {
-        const bool language_later = settings_.language != started_language_;
-        const QString what =
-            language_later ? app::tr("The new language shows when VideoMetricsLab is next started.") : QString();
-        if (what != restart_said_) {
-            restart_said_ = what;
-            emit restart_needed(what);
-        }
+    const bool language_later = settings_.language != started_language_;
+    const QString what =
+        language_later ? app::tr("The new language shows when VideoMetricsLab is next started.") : QString();
+    if (what != restart_said_) {
+        restart_said_ = what;
+        emit restart_needed(what);
     }
     // What happened, in the tab bar's indicator: the line at the tab's foot
     // was easily missed (docs/ARCHITECTURE.md, "Asking and telling the user").
     // After the restart's note is taken away, where a change went back: a
     // done note doesn't replace a kept one.
-    if (!error) {  // a failure is said by the window
-        say(app::tr("Settings saved."), ExportIndicator::Note::done, note_from::settings_save);
-    }
-    if (ffmpeg_moved || !same_folder(settings_.cache_dir, before.cache_dir)) {
-        refresh_status();
-    }
+    say(app::tr("Settings saved."), ExportIndicator::Note::done, note_from::settings_save);
 }
 
 void SettingsPanel::read_controls() {

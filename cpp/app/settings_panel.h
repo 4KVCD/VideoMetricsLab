@@ -14,9 +14,11 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -85,9 +87,14 @@ public:
         virtual void notify(const QString& text, ExportIndicator::Note kind, const QString& from) = 0;
         // Says how an export of the log went, there (its show_outcome).
         virtual void report_export(const ExportOutcome& outcome) = 0;
-        // Saves an edit made here: the window's settings_changed, which says
-        // a failure and returns it.
-        virtual std::optional<std::string> save() = 0;
+        // Saves an edit made here: the window's settings_changed, off this
+        // thread. It says a failure.
+        virtual void save() = 0;
+        // Calls `then` once the settings are saved; not where they could not be.
+        virtual void when_saved(std::function<void()> then) = 0;
+        // save(), waited for, with the settings `imported` from a file, which
+        // are written whether they changed here or not: whether they were saved.
+        virtual bool save_now(const std::set<std::string>& imported) = 0;
     };
 
     // `settings` are the window's own, which this panel edits and saves;
@@ -435,6 +442,8 @@ private:
     void on_file_writes_idle();
     // Saves the tab, applies what is global, and tells the window.
     void on_edited();
+    // An edit has been saved: says so, and what shows only after a restart.
+    void on_saved();
     // Copies every control's value into the settings.
     void read_controls();
     // Applies at once what changed since `before` and is not the window's

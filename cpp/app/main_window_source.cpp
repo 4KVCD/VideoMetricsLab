@@ -20,18 +20,11 @@
 #ifdef VML_NATIVE_PLAYBACK
 #include "native_pool.h"
 #endif
-#include "vml/app_log.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/platform/system.h"
 #include "window_helpers.h"
 
 namespace vml::app {
-
-namespace {
-
-const app_log::Logger logger("vml.main_window");
-
-}  // namespace
 
 // ----------------------------------------------------------------- the source
 
@@ -176,9 +169,7 @@ void MainWindow::remember_video_dir(const QString& kind, const std::filesystem::
     const std::string folder = platform::path_text(path.parent_path());
     if (folder != setting) {
         setting = folder;
-        if (const std::optional<std::string> error = save_settings_file()) {
-            logger.warning(*error);  // only the folder a picker opens in
-        }
+        save_settings();  // a failure is left to the log: only the folder a picker opens in
     }
 }
 

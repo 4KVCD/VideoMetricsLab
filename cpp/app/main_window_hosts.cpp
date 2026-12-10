@@ -121,8 +121,18 @@ void MainWindow::SettingsHost::report_export(const ExportOutcome& outcome) {
     window_.export_indicator_->show_outcome(outcome);
 }
 
-std::optional<std::string> MainWindow::SettingsHost::save() {
-    return window_.settings_changed(SettingsEditedIn::settings_panel);
+void MainWindow::SettingsHost::save() { window_.settings_changed(SettingsEditedIn::settings_panel); }
+
+void MainWindow::SettingsHost::when_saved(std::function<void()> then) {
+    window_.when_settings_saved([then = std::move(then)](const SettingsWriter::Failure& failure) {
+        if (!failure) {
+            then();
+        }
+    });
+}
+
+bool MainWindow::SettingsHost::save_now(const std::set<std::string>& imported) {
+    return window_.save_settings_now(imported);
 }
 
 }  // namespace vml::app

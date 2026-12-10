@@ -689,7 +689,7 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
     if (!replacing || settings_.cvvdp_default_preset == *replacing) {
         settings_.cvvdp_default_preset = name;
     }
-    const std::optional<std::string> error = settings_changed();
+    settings_changed();
     const auto with_saved_display = [&saved](const CvvdpSettings& old) {
         CvvdpSettings changed = old;
         changed.display = saved;
@@ -742,8 +742,8 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
                        "Settings); choose it in the CVVDP display list to use it for the selected videos.",
                        {{"name", quoted}});
     }
-    if (!error && !refused) {  // a failure is said already
-        notify_done(done);
+    if (!refused) {
+        notify_when_saved(done);
     }
 }
 
@@ -762,13 +762,11 @@ void MainWindow::on_cvvdp_delete_preset() {
     if (settings_.cvvdp_default_preset == name) {
         settings_.cvvdp_default_preset.clear();  // Automatic
     }
-    const std::optional<std::string> error = settings_changed();
+    settings_changed();
     if (!panel_target_rows_.empty()) {
         write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
     }
-    if (!error) {  // a failure is said already
-        notify_done(app::tr("Deleted the CVVDP preset \"{name}\".", {{"name", quoted}}));
-    }
+    notify_when_saved(app::tr("Deleted the CVVDP preset \"{name}\".", {{"name", quoted}}));
 }
 
 void MainWindow::on_cvvdp_other_display_requested() {

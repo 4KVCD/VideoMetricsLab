@@ -22,6 +22,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -69,6 +70,7 @@
 #include "vml/run_record.h"
 #include "vml/session.h"
 #include "vml/settings.h"
+#include "vml/settings_writer.h"
 #include "vml/video.h"
 
 class QCheckBox;
@@ -240,6 +242,7 @@ public:
 private:
     friend class CantStartTest;      // the "Can't start yet" tests (tests/app)
     friend class WindowAskingTest;   // what is asked while the window's work goes on (tests/app)
+    friend class WindowTest;         // the settings file, once saved (tests/app/test_window.h)
     friend class WindowCloseUnseen;  // a close with no run, held by slow work (tests/app)
     friend class WindowCloseRemembered;  // a close as the remembered videos are reopened (tests/app)
 
@@ -307,6 +310,8 @@ private:
     // "Asking and telling the user"): fading, or kept in the failure colour
     // until clicked. The run line keeps what is going on.
     void notify_done(const QString& text);
+    // notify_done once the settings are saved; not where they could not be, which settings_changed has said.
+    void notify_when_saved(const QString& text);
     // Why an action did nothing, plain and fading ("...nothing to run.");
     // `from`, its sender (note_from), replaces that sender's own failure.
     void notify_info(const QString& text, const QString& from = {});
@@ -347,16 +352,28 @@ private:
     void notify_failed(const QString& text, const QString& details = {}, const QString& from = {});
     // Where an edit of settings_ was made: the Settings panel shows its own.
     enum class SettingsEditedIn { window, settings_panel };
-    // Every edit of settings_ ends here: what differs from the window's last
-    // save (saved_settings_) is saved, nothing written otherwise, a
-    // failure said in the indicator, then each view that shows a changed
-    // setting shown again, once. Returns the save's error.
-    std::optional<std::string> settings_changed(SettingsEditedIn where = SettingsEditedIn::window);
-    // settings_.save_changes() as it stands, for the saves that say a failure their
-    // own way (the FFmpeg folder, the folders last opened) or store state
-    // rather than an edit (closing): settings_changed's record of the file
-    // kept right.
-    std::optional<std::string> save_settings_file();
+    // Every edit of settings_ ends here: where they differ from those last
+    // given to the writer (given_settings_), or the last save failed, saved
+    // (save_settings), a failure said in the indicator, and each view that shows a changed setting shown
+    // again, once.
+    // `imported`: the settings taken from an imported file, written whether
+    // they changed here or not.
+    void settings_changed(SettingsEditedIn where = SettingsEditedIn::window,
+                          const std::set<std::string>& imported = {});
+    // settings_ given to the writer as they are, which saves them off this
+    // thread: alone, for the saves that say a failure their own way (the
+    // FFmpeg folder, the folders last opened) or store state rather than an
+    // edit (closing).
+    void save_settings(const std::set<std::string>& imported = {});
+    // Calls `then` on this thread once the settings are saved, with the
+    // failure where they could not be; never once the window is closing.
+    void when_settings_saved(std::function<void(const SettingsWriter::Failure&)> then);
+    // settings_changed, waited for (the import of a settings file, which
+    // restarts the app): whether they were saved. A failure is said.
+    bool save_settings_now(const std::set<std::string>& imported);
+    // The window closing: where its last save failed, says that settings
+    // were lost, unless they are only the window's place.
+    void say_unsaved_settings();
 
     // ---------------------------------------------------------- the settings
     VmafOptions options_from_settings() const;
@@ -859,7 +876,8 @@ private:
     void on_run_ended();
 
     Settings settings_;
-    Settings saved_settings_;  // as this window last saved them (settings_changed)
+    Settings given_settings_;  // as settings_writer_ was last given them, and the views show them (settings_changed)
+    SettingsWriter settings_writer_;
     // The process's (session.h): the saved scores' services, set up from
     // settings_ as they change (use_saved_scores, recognise_test_remuxes)
     // and from the FFmpeg found (FfmpegPresence).
@@ -914,6 +932,11 @@ private:
     // the window is shown again and says it is finishing up.
     double closing_since_ = 0.0;
     static constexpr double unseen_close_limit_s = 1.0;
+    // How long a close waits where it begins for the settings' save, a few
+    // milliseconds' work: Windows ending the session can end the app before
+    // the held close comes back. One that takes longer (the file held by
+    // another program) goes on while the close is held.
+    static constexpr std::chrono::milliseconds settings_save_wait = std::chrono::seconds(1);
     // Since the window was first asked to close: a notification still being
     // sent holds the close this long at most (notification_close_wait_ms).
     QElapsedTimer close_clock_;

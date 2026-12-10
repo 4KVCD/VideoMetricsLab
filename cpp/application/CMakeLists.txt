@@ -12,6 +12,7 @@ add_library(vml_application STATIC
     src/encoding_loop.cpp
     src/quality_gates.cpp
     src/session.cpp
+    src/settings_writer.cpp
     src/stills.cpp
     src/task_pool.cpp
     src/text_table.cpp

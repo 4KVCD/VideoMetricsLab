@@ -455,6 +455,7 @@ const char* const templates[] = {
     "settings.json was damaged again: the defaults are used, and settings.json.unreadable stays the copy of the one "
     "damaged first",
     "settings.json could not be read",
+    "settings.json is still being written",
     "{tool} could not be run ({error}).",
     "not found",
     "exited with code {code}",

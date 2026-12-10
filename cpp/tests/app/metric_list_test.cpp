@@ -420,7 +420,7 @@ TEST_F(MetricsPanelInWindow, ShowingAMetricLeavesWhatRowsCalculate) {
     list->planes_box()->click();
     EXPECT_FALSE(table->isColumnHidden(col_psnr_yuv_y));
     EXPECT_TRUE(table->isColumnHidden(col_ssim_yuv_y));  // its metric hidden
-    const Settings saved = Settings::load_from(app_data_folder() / "settings.json");
+    const Settings saved = saved_settings();
     EXPECT_TRUE(saved.show_yuv_planes);
     EXPECT_TRUE(saved.default_compute_cambi);
     EXPECT_EQ(std::count(saved.hidden_metrics.begin(), saved.hidden_metrics.end(), "cambi"), 0);
@@ -468,7 +468,7 @@ TEST_F(MetricsPanelInWindow, ADraggedMetricColumnSetsTheOrderShown) {
         }
         return keys;
     };
-    const auto saved_order = [] { return Settings::load_from(app_data_folder() / "settings.json").metric_order; };
+    const auto saved_order = [] { return saved_settings().metric_order; };
     header->moveSection(header->visualIndex(col_cambi), header->visualIndex(col_psnr));
     EXPECT_EQ(first_keys(6), (std::vector<std::string>{"vmaf", "vmaf_neg", "vmaf_v1", "vmaf_hdr", "cambi", "psnr"}));
     EXPECT_EQ(header->visualIndex(col_cambi) + 1, header->visualIndex(col_psnr));

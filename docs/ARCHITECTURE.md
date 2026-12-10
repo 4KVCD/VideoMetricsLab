@@ -236,12 +236,30 @@ User data lives under `~/.videometricslab/` (settings, the saved scores by
 default, the log), whatever folder the app runs from.
 
 Every edit of the window's settings, in any tab or in Settings itself, ends
-in `MainWindow::settings_changed`: it saves `settings.json` when the settings
-differ from what the file holds (`changed_settings`, by the file's keys), and
-then shows the change again in each view that shows those keys (the Worst
+in `MainWindow::settings_changed`: it has the settings saved where they differ
+from those last saved (`changed_settings`, by the file's keys), and shows the
+change again in each view that shows those keys (the Worst
 Frames tab's profiles, the video names, Saved Results' scores, the Settings
 panel's controls for an edit made elsewhere). A view showing a setting reacts
 to its keys there, not at the place that edited it.
+
+The save runs off the window's thread (`SettingsWriter`): what has changed since
+the writer's last save is put into `settings.json` as it is on the disk now
+(`Settings::save_changes`), so that a second window or the command line's
+`settings import` beside it keeps its own changes. The same setting changed in
+both is the last one's, and a list is one setting: of two weak segment profiles
+added in two windows, the one saved first is lost. An import writes every
+setting it takes. What this version does not know, or can't read, stays in the
+file. There is no lock: the file is read again before each try of taking its
+place, but two saves within the same few milliseconds can still lose one. A
+version before this one writes all its settings at each save and at its close,
+and drops those it does not know. Edits made during a write
+are saved together after it. What says that an edit was saved, or that it was
+not, waits for the writer (`when_settings_saved`); the close and the import of a
+settings file wait for it too. A `settings.json` another program holds open takes
+up to 4 seconds (1 to read it, 3 to replace it), with the window shown as
+"Finishing up" where it is closing. A close that could not save says so, unless
+only the window's place was lost; each failed save is in the log.
 
 ## Playback and threading
 

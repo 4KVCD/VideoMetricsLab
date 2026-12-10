@@ -301,9 +301,7 @@ void FfmpegPresence::downloaded(const std::filesystem::path& folder) {
         apply(status, false);
         log_tools(status, window_.gpu_vendors);
         found(status, folder);
-        if (const std::optional<std::string> problem = window_.save_settings_file()) {
-            window_.show_status(tr_message(QString::fromStdString(*problem)));  // used until the app closes
-        }
+        window_.save_settings();
     });
 }
 
@@ -367,10 +365,7 @@ void FfmpegPresence::locate() {
     if (SettingsPanel* panel = window_.built_settings_panel()) {
         panel->show_ffmpeg_folder(QString::fromStdString(window_.settings.ffmpeg_dir));
     }
-    if (const std::optional<std::string> problem = window_.save_settings_file()) {
-        window_.show_status(tr_message(QString::fromStdString(*problem)));
-        return;
-    }
+    window_.save_settings();
     check_in_background(window_.settings, true, [this, directory](const ToolsStatus& status, bool latest) {
         if (!latest) {
             return;  // another folder asked for since: its check says

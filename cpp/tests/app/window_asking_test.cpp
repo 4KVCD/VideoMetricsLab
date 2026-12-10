@@ -228,6 +228,12 @@ protected:
         window_->export_indicator_->show_note(nothing_said, ExportIndicator::Note::info);
         return text;
     }
+    // What is said once the settings are saved.
+    static QString said_when_saved() {
+        saved_settings();
+        QApplication::processEvents();
+        return said();
+    }
     static bool said_not_done() { return said() == not_during_a_run_text(); }
 
     static void add_resolution_test() {
@@ -410,7 +416,7 @@ TEST_F(WindowAskingTest, AnOwnPresetReplacedInARunSaysHowToUseIt) {
     in_run = true;
     edit_display();
     ASSERT_TRUE(run_started());
-    EXPECT_TRUE(said().contains("To use it for these videos, choose it after the run."));
+    EXPECT_TRUE(said_when_saved().contains("To use it for these videos, choose it after the run."));
     EXPECT_EQ(cvvdp_preset_named("Mine", settings().cvvdp_presets_json)->settings.display.width, 1234);
     EXPECT_EQ(a->cvvdp.display.width, 1000);
 }
@@ -430,7 +436,7 @@ TEST_F(WindowAskingTest, ADisplayTypedBeforeARunIsStillSaved) {
     };
     edit_display();
     ASSERT_TRUE(run_started());
-    EXPECT_TRUE(said().contains("Saved the CVVDP preset"));
+    EXPECT_TRUE(said_when_saved().contains("Saved the CVVDP preset"));
     EXPECT_TRUE(cvvdp_preset_named("Mine", settings().cvvdp_presets_json).has_value());
     EXPECT_TRUE(a->cvvdp.same_as(display));
 }

@@ -955,6 +955,7 @@
   "Unsupported analysis result format version: {version}": "Niet-ondersteunde versie van het formaat voor analyseresultaten: {version}",
   "Could not save settings: {error}": "Kan instellingen niet opslaan: {error}",
   "settings.json could not be read as VideoMetricsLab started: the defaults are used, and it is not saved over until VideoMetricsLab is started again": "settings.json kon niet worden gelezen bij het starten van VideoMetricsLab: de standaardwaarden worden gebruikt, en het bestand wordt pas overschreven nadat VideoMetricsLab opnieuw is gestart",
+  "settings.json is still being written": "settings.json wordt nog geschreven",
   "settings.json could not be read": "settings.json kon niet worden gelezen",
   "settings.json was damaged: the defaults are used, and what it held is kept as settings.json.unreadable": "settings.json was beschadigd: de standaardwaarden worden gebruikt, en de oude inhoud is bewaard als settings.json.unreadable",
   "settings.json was empty: the defaults are used": "settings.json was leeg: de standaardwaarden worden gebruikt",

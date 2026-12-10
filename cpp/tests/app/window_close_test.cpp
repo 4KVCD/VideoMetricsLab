@@ -10,8 +10,10 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "i18n.h"
 #include "label_widgets.h"
@@ -141,6 +143,7 @@ protected:
                             });
         wait_for_start(started_);
     }
+    static Dialogs& dialogs() { return window_->dialogs_; }
     static void look_up_answers() { window_->remembered_->reopen({}, {}); }  // none of them found in time
     static void close_pass() { window_->close_when_idle(); }
     static bool busy() { return window_->tasks_.busy(); }
@@ -191,6 +194,28 @@ TEST_F(WindowCloseRememberedHeld, TheLookUpAnsweringDuringAHeldCloseKeepsThem) {
     EXPECT_FALSE(window_->isVisible());
     EXPECT_EQ(settings().remembered_reference, "Y:/clips/reference.mkv");
     EXPECT_EQ(settings().remembered_tests, std::vector<std::string>{"Y:/clips/crf20.mkv"});
+}
+
+// With a window of its own: settings changed just before a close that can't
+// save them (here a damaged file no copy can be kept of) were lost unsaid.
+class WindowCloseUnsaved : public WindowCloseRemembered {};
+
+TEST_F(WindowCloseUnsaved, SaysThatSettingsCouldNotBeSaved) {
+    const std::filesystem::path file = Settings::file();
+    const std::filesystem::path no_copy = file.parent_path() / "settings.json.unreadable";
+    std::ofstream(file, std::ios::binary) << "null";
+    std::filesystem::create_directory(no_copy);
+    std::vector<Message> said;
+    dialogs().message = [&said](const Message& message) {
+        said.push_back(message);
+        return MessageAnswer{};
+    };
+    settings().graph_worst_frames = 37;
+    window_->close();
+    QTRY_VERIFY_WITH_TIMEOUT(!window_->isVisible(), 10000);
+    std::filesystem::remove(no_copy);
+    ASSERT_EQ(said.size(), 1u);
+    EXPECT_EQ(said[0].headline, "Could not save settings: settings.json could not be read");
 }
 
 namespace {

@@ -91,7 +91,9 @@ public:
     bool checking_tools() const override;
     void notify(const QString& text, ExportIndicator::Note kind, const QString& from) override;
     void report_export(const ExportOutcome& outcome) override;
-    std::optional<std::string> save() override;
+    void save() override;
+    void when_saved(std::function<void()> then) override;
+    bool save_now(const std::set<std::string>& imported) override;
 
 private:
     MainWindow& window_;

@@ -955,6 +955,7 @@
   "Unsupported analysis result format version: {version}": "Desteklenmeyen analiz sonucu biçim sürümü: {version}",
   "Could not save settings: {error}": "Ayarlar kaydedilemedi: {error}",
   "settings.json could not be read as VideoMetricsLab started: the defaults are used, and it is not saved over until VideoMetricsLab is started again": "VideoMetricsLab başlarken settings.json okunamadı: varsayılan değerler kullanılıyor ve VideoMetricsLab yeniden başlatılana kadar dosyanın üzerine yazılmayacak",
+  "settings.json is still being written": "settings.json hâlâ yazılıyor",
   "settings.json could not be read": "settings.json okunamadı",
   "settings.json was damaged: the defaults are used, and what it held is kept as settings.json.unreadable": "settings.json bozuktu: varsayılan değerler kullanılıyor ve eski içeriği settings.json.unreadable olarak saklandı",
   "settings.json was empty: the defaults are used": "settings.json boştu: varsayılan değerler kullanılıyor",

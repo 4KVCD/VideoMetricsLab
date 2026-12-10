@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -95,6 +96,12 @@ protected:
         QApplication::processEvents();
         tabs_ = window_->findChild<QTabWidget*>();
         ASSERT_NE(tabs_, nullptr);
+    }
+
+    // settings.json, read once the window has saved its settings.
+    static Settings saved_settings() {
+        EXPECT_TRUE(window_->settings_writer_.wait_until_saved(std::chrono::seconds(30)));
+        return Settings::load();
     }
 
     static inline MainWindow* window_ = nullptr;

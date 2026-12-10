@@ -261,12 +261,14 @@ void SettingsPanel::import_file(bool profiles_only) {
         dialogs_.message(done);
         return;
     }
-    // Saved as the window's settings; where that fails (said by the window),
-    // they are put back, or the page's next edit would save a mix of both.
+    // Saved as the window's settings, before the restart; where that fails
+    // (said by the window), they are put back, and saved as such in case the
+    // file took them after all: the page's next edit would save a mix of both.
     const Settings before = settings_;
     settings_ = imported.settings;
-    if (const std::optional<std::string> error = host_.save()) {
+    if (!host_.save_now(imported.taken)) {
         settings_ = before;
+        host_.save();
         return;
     }
     Message done;

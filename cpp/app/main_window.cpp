@@ -136,7 +136,7 @@ void fit_on_its_screen(QWidget& window) {
 // ======================================================================= window
 
 MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsStatus> tools_checked)
-    : settings_(std::move(settings)), saved_settings_(settings_), session_(session) {
+    : settings_(std::move(settings)), given_settings_(settings_), settings_writer_(settings_), session_(session) {
     setWindowTitle(QStringLiteral("VideoMetricsLab %1").arg(VML_VERSION));
     // Settings first: the ffmpeg location and what new rows default to both
     // come from them, so they must be applied before the tool check or any
@@ -222,8 +222,15 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
             .dialogs = dialogs_,
             .gpu_vendors = detected_gpu_vendors_,
             .built_settings_panel = [this] { return settings_panel_; },
-            .save_settings_file = [this] { return save_settings_file(); },
-            .show_status = [this](const QString& text) { show_status(text); },
+            .save_settings =
+                [this] {
+                    save_settings();
+                    when_settings_saved([this](const SettingsWriter::Failure& failure) {
+                        if (failure) {
+                            show_status(tr_message(QString::fromStdString(*failure)));  // used until the app closes
+                        }
+                    });
+                },
             .notify_done = [this](const QString& text) { notify_done(text); },
             .notify_info = [this](const QString& text) { notify_info(text); },
             .tools_checked =
@@ -457,6 +464,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (hold_close(event)) {
         return;
     }
+    say_unsaved_settings();
     restart_if_asked();
     QMainWindow::closeEvent(event);
 }
@@ -503,6 +511,7 @@ void MainWindow::start_closing() {
     // Now, not once the work has ended: Windows shutting down can end the app
     // before that, and a reference still being read is forgotten below.
     remember_on_close();
+    settings_writer_.wait_until_saved(settings_save_wait);
     waits_->stop_all();  // a run asked for is not started now
     if (run_ != nullptr) {
         run_->cancel();
@@ -521,12 +530,13 @@ void MainWindow::start_closing() {
 }
 
 bool MainWindow::hold_close(QCloseEvent* event) {
-    // Nor during a write of saved scores or a saved run, which closing would
-    // lose, or of a graph's export, which it would cut short: every one of
-    // them is on the Session's queue, or its graphs are being drawn for it,
-    // on this thread: then not waited for here.
+    // Nor during a write of the settings, saved scores or a saved run, which
+    // closing would lose, or of a graph's export, which it would cut short:
+    // each is on the settings' writer or the Session's queue, or its graphs
+    // are being drawn for it, on this thread: then not waited for here.
     const bool drawing = export_queue_->drawing();
-    const bool written = session_.writes().wait_until_idle(std::chrono::milliseconds(drawing ? 0 : 500));
+    const std::chrono::milliseconds wait(drawing ? 0 : 500);
+    const bool written = session_.writes().wait_until_idle(wait) && settings_writer_.wait_until_saved(wait);
     // Nor, for a few seconds, while a run-end notification is being sent:
     // the run a close cancels ends with one, and quitting would cut it off.
     // Only with notifications set up is one ever sent. The run is busy until
@@ -588,7 +598,7 @@ void MainWindow::remember_on_close() {
         if (!remembered_->still_reopening()) {
             remembered_->store();
         }
-        save_settings_file();  // a failure goes unsaid: the window is closing
+        save_settings();  // a failure is said as the close ends (say_unsaved_settings)
     }
 }
 
@@ -659,6 +669,14 @@ void MainWindow::show_status(const QString& text) {
 
 void MainWindow::notify_done(const QString& text) { export_indicator_->show_note(text); }
 
+void MainWindow::notify_when_saved(const QString& text) {
+    when_settings_saved([this, text](const SettingsWriter::Failure& failure) {
+        if (!failure) {
+            notify_done(text);
+        }
+    });
+}
+
 void MainWindow::notify_info(const QString& text, const QString& from) {
     export_indicator_->show_note(text, ExportIndicator::Note::info, {}, from);
 }
@@ -683,16 +701,18 @@ void MainWindow::notify_failed(const QString& text, const QString& details, cons
     export_indicator_->show_note(text, ExportIndicator::Note::failed, details, from);
 }
 
-std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) {
-    const std::set<std::string> changed = changed_settings(saved_settings_, settings_);
-    if (changed.empty()) {
-        return std::nullopt;
+void MainWindow::settings_changed(SettingsEditedIn where, const std::set<std::string>& imported) {
+    const std::set<std::string> changed = changed_settings(given_settings_, settings_);
+    if (changed.empty() && imported.empty() && !settings_writer_.failure()) {
+        return;
     }
-    const std::optional<std::string> error = save_settings_file();
-    if (error) {
-        // Tried again at the next edit, whose "Settings saved." replaces it.
-        notify_failed(tr_message(QString::fromStdString(*error)), {}, note_from::settings_save);
-    }
+    save_settings(imported);
+    when_settings_saved([this](const SettingsWriter::Failure& failure) {
+        if (failure) {
+            // Tried again at the next edit, whose "Settings saved." replaces it.
+            notify_failed(tr_message(QString::fromStdString(*failure)), {}, note_from::settings_save);
+        }
+    });
     // The views showing what changed, whichever view changed it.
     if (changed_any(changed, weak_segment_keys)) {
         worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
@@ -727,15 +747,54 @@ std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) 
     if (settings_panel_ != nullptr && where == SettingsEditedIn::window) {
         settings_panel_->show_settings(changed);
     }
-    return error;
 }
 
-std::optional<std::string> MainWindow::save_settings_file() {
-    std::optional<std::string> error = settings_.save_changes(saved_settings_, Settings::file());
-    if (!error) {
-        saved_settings_ = settings_;
+void MainWindow::save_settings(const std::set<std::string>& imported) {
+    settings_writer_.save(settings_, imported);
+    given_settings_ = settings_;
+}
+
+void MainWindow::when_settings_saved(std::function<void(const SettingsWriter::Failure&)> then) {
+    settings_writer_.when_saved([this, then = std::move(then)](const SettingsWriter::Failure& failure) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, then, failure] {
+                if (!closing_) {
+                    then(failure);
+                }
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::say_unsaved_settings() {
+    if (!settings_.unopened.empty() || qApp->isSavingSession()) {
+        return;  // said as the window started; nobody to read it
     }
-    return error;
+    std::set<std::string> unsaved = settings_writer_.unsaved();
+    for (const char* place : {"window_width", "window_height", "window_geometry", "window_place"}) {
+        unsaved.erase(place);
+    }
+    if (unsaved.empty()) {
+        return;
+    }
+    Message message;
+    message.kind = MessageKind::failure;
+    message.title = app::tr("Settings");
+    message.headline = tr_message(QString::fromStdString(*settings_writer_.failure()));
+    dialogs_.message(message);
+}
+
+bool MainWindow::save_settings_now(const std::set<std::string>& imported) {
+    // Past what a file held by another program takes (SettingsWriter).
+    constexpr std::chrono::milliseconds limit = std::chrono::seconds(10);
+    settings_changed(SettingsEditedIn::settings_panel, imported);
+    if (!settings_writer_.wait_until_saved(limit)) {
+        notify_failed(tr_message(QStringLiteral("Could not save settings: settings.json is still being written")), {},
+                      note_from::settings_save);
+        return false;
+    }
+    return !settings_writer_.failure();
 }
 
 // ------------------------------------------------------------- construction

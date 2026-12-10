@@ -69,6 +69,7 @@ add_executable(vml_tests
     unit/scale_filter_test.cpp
     unit/schemas_test.cpp
     unit/settings_test.cpp
+    unit/settings_writer_test.cpp
     unit/settings_transfer_test.cpp
     unit/sha256_test.cpp
     unit/stats_test.cpp

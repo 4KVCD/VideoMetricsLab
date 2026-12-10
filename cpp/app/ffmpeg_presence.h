@@ -53,9 +53,8 @@ public:
         // The Settings tab's panel, or nullptr until it is first built: its
         // folder field shows the folder kept.
         std::function<SettingsPanel*()> built_settings_panel;
-        // Writes settings.json (MainWindow::save_settings_file): why it could not.
-        std::function<std::optional<std::string>()> save_settings_file;
-        std::function<void(const QString&)> show_status;
+        // Saves the settings (MainWindow::save_settings); a failure is said on the status line.
+        std::function<void()> save_settings;
         std::function<void(const QString&)> notify_done;
         std::function<void(const QString&)> notify_info;
         // Every check asked for is done (checking() false again): a run that

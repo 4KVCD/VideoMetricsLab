@@ -93,14 +93,23 @@ struct FakeSettingsHost final : SettingsPanel::Host {
     QStringList said;
     std::vector<ExportOutcome> told;
     int saves = 0;  // edits handed to the window to save
+    bool saved = true;  // false: a save fails
+    std::set<std::string> taken;  // by an import
 
     ToolsStatus tools() const override { return status; }
     bool checking_tools() const override { return false; }
     void notify(const QString& text, ExportIndicator::Note /*kind*/, const QString& /*from*/) override { said << text; }
     void report_export(const ExportOutcome& outcome) override { told.push_back(outcome); }
-    std::optional<std::string> save() override {
+    void save() override { ++saves; }
+    void when_saved(std::function<void()> then) override {
+        if (saved) {
+            then();
+        }
+    }
+    bool save_now(const std::set<std::string>& imported) override {
         ++saves;
-        return std::nullopt;
+        taken = imported;
+        return saved;
     }
 };
 

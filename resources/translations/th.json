@@ -955,6 +955,7 @@
   "Unsupported analysis result format version: {version}": "ไม่รองรับเวอร์ชันรูปแบบผลการวิเคราะห์: {version}",
   "Could not save settings: {error}": "บันทึกการตั้งค่าไม่ได้: {error}",
   "settings.json could not be read as VideoMetricsLab started: the defaults are used, and it is not saved over until VideoMetricsLab is started again": "อ่าน settings.json ไม่ได้ขณะเริ่ม VideoMetricsLab: ใช้ค่าเริ่มต้นแทน และจะไม่บันทึกทับไฟล์นี้จนกว่าจะเริ่ม VideoMetricsLab ใหม่",
+  "settings.json is still being written": "ยังเขียน settings.json ไม่เสร็จ",
   "settings.json could not be read": "อ่าน settings.json ไม่ได้",
   "settings.json was damaged: the defaults are used, and what it held is kept as settings.json.unreadable": "settings.json เสียหาย: ใช้ค่าเริ่มต้นแทน และเก็บเนื้อหาเดิมไว้เป็น settings.json.unreadable",
   "settings.json was empty: the defaults are used": "settings.json ว่างเปล่า: ใช้ค่าเริ่มต้นแทน",

@@ -951,6 +951,36 @@ TEST(SettingsPanel, SettingsAreNotImportedUnderARunThatStartedMeanwhile) {
     EXPECT_EQ(bench.host.said.back(), not_during_a_run_text());
 }
 
+// Import settings has every setting of the file written, those the same here
+// too: another window may have changed them. One that could not be saved is
+// put back, and the app does not restart.
+TEST(SettingsPanel, AnImportIsWrittenWholeOrPutBack) {
+    const test::Folder folder;
+    Settings incoming;
+    incoming.theme = "dark";
+    std::ofstream(folder / "settings.json", std::ios::binary) << export_settings(incoming, SettingsExport::scrubbed);
+    Settings settings;
+    settings.theme = "light";
+    Bench bench(settings);
+    bench.dialogs.open_file = [&folder](const QString&, const QString&) {
+        return QString::fromStdString((folder / "settings.json").string());
+    };
+    bench.dialogs.message = [](const Message&) { return MessageAnswer{0, false}; };  // Import and restart
+    QSignalSpy restarted(&bench.panel, &SettingsPanel::import_restart_requested);
+    bench.host.saved = false;
+    bench.panel.import_file(false);
+    EXPECT_EQ(settings.theme, "light");
+    EXPECT_EQ(bench.host.saves, 2);
+    EXPECT_EQ(restarted.count(), 0);
+
+    bench.host.saved = true;
+    bench.panel.import_file(false);
+    EXPECT_EQ(settings.theme, "dark");
+    EXPECT_TRUE(bench.host.taken.contains("theme") && bench.host.taken.contains("language"));
+    EXPECT_FALSE(bench.host.taken.contains("gpu"));
+    EXPECT_EQ(restarted.count(), 1);
+}
+
 // Building the editor shows no window: its "No condition yet" label was
 // shown before it had a parent, so it opened as a window of its own for a
 // moment as Settings first opened.
