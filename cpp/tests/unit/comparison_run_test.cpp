@@ -10,13 +10,13 @@
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
-#include <fstream>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
+#include "test_scopes.h"
 #include "vml/bitrate_store.h"
 #include "vml/file_fingerprint.h"
 #include "vml/saved_results.h"
@@ -72,7 +72,8 @@ TEST(ComparisonRun, ACancelledRunCountsNoSavedResult) {
     result->source_info.path = "C:/no such folder/reference.mkv";
     result->distorted_info.path = "C:/no such folder/test.mkv";
     result->frames_short = FramesShort{.scored_pairs = 700, .length_frames = 712};
-    const std::filesystem::path saved_in = std::filesystem::path(testing::TempDir()) / "cancelled count run";
+    const test::Folder folder;
+    const std::filesystem::path saved_in = folder / "saved";
     request.saved.push_back({result, SaveTarget{saved_in, result->distorted_info.path, {}, "test", {}}});
     CancelToken cancel;
     cancel.cancel();
@@ -87,11 +88,9 @@ TEST(ComparisonRun, ACancelledRunCountsNoSavedResult) {
 // as before, and are not read again at each load (a film read whole over a
 // share: half a minute). Its packets here are the Bitrate Viewer's, saved.
 TEST(ComparisonRun, APartWithNoPacketsToRateItIsSavedAsReadNotReadAgain) {
-    const std::filesystem::path base = std::filesystem::path(testing::TempDir()) / "part with no rate";
-    std::filesystem::remove_all(base);
-    std::filesystem::create_directories(base);
-    const std::filesystem::path file = base / "test.mkv";
-    std::ofstream(file, std::ios::binary) << std::string(4096, 'v');
+    const test::Folder folder;
+    const std::filesystem::path& base = folder.path();
+    const std::filesystem::path file = folder.write("test.mkv", std::string(4096, 'v'));
     const std::optional<std::string> content = sampled_file_hash(file);
     ASSERT_TRUE(content);
     auto result = std::make_shared<ComparisonResult>();
@@ -131,7 +130,6 @@ TEST(ComparisonRun, APartWithNoPacketsToRateItIsSavedAsReadNotReadAgain) {
     const std::optional<std::pair<ComparisonResult, std::string>> loaded = load_saved_comparison(list[0]);
     ASSERT_TRUE(loaded);
     EXPECT_EQ(loaded->first.scored_bit_rate, 0);
-    std::filesystem::remove_all(base);
 }
 
 // A video to fake a run of: its PSNR to calculate, and its SSIM saved from
