@@ -7,6 +7,7 @@
 
 #include <QFileInfo>
 #include <QStringList>
+#include <QTimer>
 #include <set>
 #include <string>
 
@@ -316,11 +317,21 @@ void MainWindow::add_listed_variants() {
     videos_->reorder(listed_order(
         opening.list, [this](const std::filesystem::path& path) { return row_index_of_path(path); },
         static_cast<int>(rows_.size())));
-    if (!opening.not_added.empty()) {
-        dialogs_.inform(app::tr("Opened without some videos"),
-                        app::tr("Not added, as their video could not be read or is listed twice:") + "\n" +
-                            names_of(opening.not_added));
+    if (opening.not_added.empty()) {
+        return;
     }
+    // Said once what called this is done: as a run ends, the run let go and
+    // its end said, which waited for the answer. The frame rates are asked
+    // first: the read's end posts their question too (on_lane_probed), which
+    // would open over this.
+    QTimer::singleShot(0, this, [this, names = names_of(opening.not_added)] {
+        ask_new_frame_rates();
+        if (closing_) {
+            return;
+        }
+        dialogs_.inform(app::tr("Opened without some videos"),
+                        app::tr("Not added, as their video could not be read or is listed twice:") + "\n" + names);
+    });
 }
 
 }  // namespace vml::app

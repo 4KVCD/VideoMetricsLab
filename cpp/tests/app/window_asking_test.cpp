@@ -199,6 +199,13 @@ protected:
         window_->start_count_run(rows);
         ASSERT_TRUE(window_->run_active_);
     }
+    // A comparison being opened, its videos read but `video`, which could not be.
+    static void open_without(const std::filesystem::path& video) {
+        MainWindow::OpeningList opening;
+        opening.list.reference = reference();
+        opening.not_added = {video};
+        window_->opening_list_ = opening;
+    }
     static void choose_film_grain_default(const std::string& choice) {
         window_->settings_.film_grain_default = choice;
         window_->on_default_settings_changed();
@@ -479,15 +486,25 @@ TEST_F(WindowAskingTest, AnImportedRunKeepsItsReferenceWhileAnotherIsRead) {
 }
 
 // What waits for a run's end is done at any run's: one that only counts
-// frames takes Settings' defaults changed during it too.
+// frames takes Settings' defaults changed during it too. A comparison opened
+// before it says what it left out, which waits for an answer, once the run is
+// let go and its end is said.
 TEST_F(WindowAskingTest, WhatWaitsForARunIsDoneAtItsEnd) {
     const std::shared_ptr<RowData> a = add_row("C:/clips/a.mkv");
     read_again(a, video_with_film_grain("C:/clips/a.mkv"));
     start_counting();
     choose_film_grain_default("without");
     EXPECT_EQ(a->video_info->with_film_grain, std::nullopt);
+    open_without("C:/clips/unreadable.mkv");
+    QString left_out;
+    dialogs().inform = [&left_out](const QString&, const QString& text) {
+        left_out = text;
+        EXPECT_FALSE(run_started());
+    };
     EXPECT_TRUE(run_ends_once_cancelled());
     EXPECT_EQ(a->video_info->with_film_grain, std::optional(false));
+    settle();
+    EXPECT_TRUE(left_out.contains("unreadable.mkv"));
 }
 
 // The questions Calculate metrics asks itself: a video unchecked and read
