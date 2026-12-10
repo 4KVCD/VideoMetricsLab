@@ -6,6 +6,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
+#include <QPalette>
 #include <QPushButton>
 #include <QEvent>
 #include <QFontMetrics>
@@ -30,12 +31,15 @@
 
 #include "chart.h"
 #include "graph_legend.h"
+#include "label_widgets.h"
 #include "popup_panel.h"
 #include "export_image.h"
 #include "i18n.h"
 #include "in_place_name.h"
 #include "keyboard.h"
 #include "metric_order.h"
+#include "tab_widgets.h"
+#include "table_widgets.h"
 #include "theme.h"
 #include "widgets.h"
 #include "window_helpers.h"

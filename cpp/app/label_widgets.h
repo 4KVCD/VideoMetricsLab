@@ -1,40 +1,18 @@
-// The app's labels (widgets.h): text that wraps or is cut short to its
+// The app's labels: text that wraps or is cut short to its
 // room, a warning glyph and note, and the readout of a figure that keeps
 // its place as it changes.
 #pragma once
 
-#include <QAccessible>
 #include <QColor>
-#include <QFont>
-#include <QFontMetrics>
-#include <QIcon>
-#include <QHeaderView>
-#include <QItemSelectionModel>
 #include <QLabel>
-#include <QLayout>
-#include <QList>
-#include <QPalette>
-#include <QPushButton>
-#include <QMap>
-#include <QScrollArea>
-#include <QSlider>
-#include <QSize>
-#include <QStringList>
-#include <QStyledItemDelegate>
-#include <QTabBar>
-#include <QTabWidget>
-#include <QTableWidget>
+#include <QString>
+#include <QWidget>
 
 #include <optional>
 #include <string>
 #include <utility>
 
-class QAction;
-class QComboBox;
-class QMenu;
-class QMimeData;
-class QWheelEvent;
-class QToolButton;
+class QPalette;
 
 namespace vml::app {
 

@@ -27,11 +27,11 @@
 #include <string>
 
 #include "i18n.h"
+#include "label_widgets.h"
 #include "metric_order.h"
 #include "notifier.h"
 #include "settings_panel.h"
 #include "theme.h"
-#include "widgets.h"
 #include "vml/metrics.h"
 #include "vml/notifications.h"
 

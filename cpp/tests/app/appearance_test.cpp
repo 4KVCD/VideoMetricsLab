@@ -31,6 +31,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMargins>
+#include <QPalette>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QMouseEvent>
@@ -58,13 +59,14 @@
 #include "chart.h"
 #include "keyboard.h"
 #include "export_indicator.h"
+#include "label_widgets.h"
 #include "main_window.h"
+#include "table_widgets.h"
 #include "test_session.h"
 #include "quick_save.h"
 #include "app_dialog.h"
 #include "formatting.h"
 #include "theme.h"
-#include "widgets.h"
 
 namespace vml::app {
 namespace {

@@ -6,8 +6,10 @@
 // bdrate format; the numbers are the command line's (vml/bd_rate_report.h).
 #pragma once
 
+#include <QLabel>
 #include <QString>
 #include <QStringList>
+#include <QTableWidget>
 #include <QWidget>
 
 #include <filesystem>

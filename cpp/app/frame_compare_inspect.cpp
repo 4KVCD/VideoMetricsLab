@@ -24,7 +24,6 @@
 #include "theme.h"
 #include "video_compare_view.h"
 #include "vml/metrics.h"
-#include "widgets.h"
 #include "window_helpers.h"
 
 namespace vml::app {

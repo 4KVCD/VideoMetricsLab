@@ -7,7 +7,9 @@
 
 #include <QColor>
 #include <QPixmap>
+#include <QSize>
 #include <QString>
+#include <QTableWidget>
 #include <QWidget>
 
 #include <cstdint>
@@ -22,6 +24,7 @@
 
 #include "background_tasks.h"
 #include "export_indicator.h"
+#include "label_widgets.h"
 #include "quick_save.h"
 #include "dialogs.h"
 #include "export_image.h"
@@ -31,7 +34,6 @@
 #include "vml/bitrate_store.h"
 #include "vml/cancel.h"
 #include "vml/video.h"
-#include "widgets.h"
 
 class QCheckBox;
 class QDragEnterEvent;

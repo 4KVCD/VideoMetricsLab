@@ -1,17 +1,20 @@
 #include "frame_compare_panel.h"
 
 #include <QAbstractButton>
+#include <QAbstractItemView>
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QEvent>
+#include <QFont>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
 #include <QLineEdit>
+#include <QPalette>
 #include <QTabBar>
 #include <QMouseEvent>
 #include <QPainter>

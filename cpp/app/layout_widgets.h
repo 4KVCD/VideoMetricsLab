@@ -1,35 +1,11 @@
-// The app's layouts (widgets.h): a page that scrolls to the control in
+// The app's layouts: a page that scrolls to the control in
 // focus, and rows of controls that wrap to the width they have.
 #pragma once
 
-#include <QAccessible>
-#include <QColor>
-#include <QFont>
-#include <QFontMetrics>
-#include <QIcon>
-#include <QHeaderView>
-#include <QItemSelectionModel>
-#include <QLabel>
 #include <QLayout>
 #include <QList>
-#include <QPalette>
-#include <QPushButton>
-#include <QMap>
 #include <QScrollArea>
-#include <QSlider>
-#include <QSize>
-#include <QStringList>
-#include <QStyledItemDelegate>
-#include <QTabBar>
-#include <QTabWidget>
-#include <QTableWidget>
-
-class QAction;
-class QComboBox;
-class QMenu;
-class QMimeData;
-class QWheelEvent;
-class QToolButton;
+#include <QWidget>
 
 namespace vml::app {
 

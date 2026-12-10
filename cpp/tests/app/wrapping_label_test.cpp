@@ -13,7 +13,8 @@
 
 #include <gtest/gtest.h>
 
-#include "widgets.h"
+#include "label_widgets.h"
+#include "layout_widgets.h"
 
 namespace vml::app {
 namespace {

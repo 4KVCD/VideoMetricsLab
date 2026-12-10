@@ -29,6 +29,7 @@
 #include "formatting.h"
 #include "frame_controls.h"
 #include "i18n.h"
+#include "layout_widgets.h"
 #include "theme.h"
 #include "window_helpers.h"
 #include "vml/film_grain_scoring.h"

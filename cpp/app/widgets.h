@@ -2,50 +2,25 @@
 // Python app's vmaf_app/ui/widgets.py). Each exists because Qt's own widget
 // is slightly wrong for how the app uses it. Tables, labels, tabs and
 // layouts are in files of their own (table_widgets.h, label_widgets.h,
-// tab_widgets.h, layout_widgets.h), included here.
+// tab_widgets.h, layout_widgets.h), each included where it is used.
 #pragma once
 
 #include <QAccessible>
-#include <QColor>
-#include <QFont>
-#include <QFontMetrics>
 #include <QIcon>
-#include <QHeaderView>
-#include <QItemSelectionModel>
-#include <QLabel>
-#include <QLayout>
-#include <QList>
-#include <QPalette>
 #include <QPushButton>
-#include <QMap>
-#include <QScrollArea>
 #include <QSlider>
-#include <QSize>
-#include <QStringList>
+#include <QString>
 #include <QStyledItemDelegate>
-#include <QTabBar>
-#include <QTabWidget>
-#include <QTableWidget>
 
 #include <optional>
 #include <utility>
 #include <vector>
 
-// The widgets of the four files are provided by this header (for the include
-// checker, clang-tidy's misc-include-cleaner, too).
-// IWYU pragma: begin_exports
-#include "label_widgets.h"
-#include "layout_widgets.h"
-#include "tab_widgets.h"
-#include "table_widgets.h"
-// IWYU pragma: end_exports
-
 class QAction;
+class QColor;
 class QComboBox;
+class QFontMetrics;
 class QMenu;
-class QMimeData;
-class QWheelEvent;
-class QToolButton;
 
 namespace vml::app {
 

@@ -2,7 +2,10 @@
 
 #include <QAbstractItemView>
 #include <QAbstractSpinBox>
+#include <QFont>
+#include <QFontMetrics>
 #include <QHelpEvent>
+#include <QSize>
 #include <QToolTip>
 #include <QWheelEvent>
 #include <QWidgetAction>

@@ -44,7 +44,6 @@
 #include "saved_score_details.h"
 #include "test_names.h"
 #include "test_videos.h"
-#include "widgets.h"
 #include "vml/analysis_request.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"

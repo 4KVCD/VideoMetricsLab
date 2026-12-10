@@ -7,6 +7,8 @@
 #include <QClipboard>
 #include <QButtonGroup>
 #include <QEasingCurve>
+#include <QList>
+#include <QPalette>
 #include <QTimer>
 #include <QVariantAnimation>
 #include <QLocale>
@@ -58,6 +60,7 @@
 #include "i18n.h"
 #include "key_bindings.h"
 #include "in_place_name.h"
+#include "label_widgets.h"
 #include "metric_list.h"
 #include "metric_order.h"
 #include "results_export.h"
@@ -66,6 +69,7 @@
 #include "segment_rules_editor.h"
 #include "shortcuts.h"
 #include "shortcuts_page.h"
+#include "tab_widgets.h"
 #include "theme.h"
 #include "vml/app_log.h"
 #include "vml/crop_detect.h"

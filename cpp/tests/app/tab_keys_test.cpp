@@ -18,7 +18,7 @@
 #include <memory>
 #include <vector>
 
-#include "widgets.h"
+#include "tab_widgets.h"
 
 namespace vml::app {
 namespace {

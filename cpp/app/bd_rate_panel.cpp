@@ -11,6 +11,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLayout>
 #include <QMenu>
 #include <QLineEdit>
 #include <QListWidget>
@@ -42,7 +43,6 @@
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
-#include "widgets.h"
 #include "window_helpers.h"
 
 namespace vml::app {

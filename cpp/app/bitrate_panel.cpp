@@ -33,6 +33,7 @@
 #include "frame_controls.h"
 #include "frame_types.h"
 #include "i18n.h"
+#include "layout_widgets.h"
 #include "resolved_paths.h"
 #include "series_colors.h"
 #include "theme.h"
@@ -44,7 +45,6 @@
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
 #include "vml/time_format.h"
-#include "widgets.h"
 #include "window_helpers.h"
 
 namespace vml::app {

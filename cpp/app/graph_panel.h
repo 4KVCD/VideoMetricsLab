@@ -28,17 +28,19 @@
 
 #include "export_image.h"
 #include "export_indicator.h"
+#include "label_widgets.h"
 #include "series_colors.h"
 #include "quick_save.h"
 #include "dialogs.h"
 #include "panel_exports.h"
 #include "results_export.h"
+#include "tab_widgets.h"
+#include "table_widgets.h"
 #include "theme.h"
 #include "video_names.h"
 #include "vml/metrics.h"
 #include "vml/results.h"
 #include "vml/stats.h"
-#include "widgets.h"
 #include "worst_frame_list.h"
 
 class QCheckBox;

@@ -8,6 +8,7 @@
 #include <QFocusEvent>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QPalette>
 #include <QScreen>
 #include <QTextDocument>
 #include <QTextDocumentFragment>

@@ -3,6 +3,8 @@
 #include <QAbstractItemView>
 #include <QAbstractSpinBox>
 #include <QHelpEvent>
+#include <QPalette>
+#include <QSize>
 #include <QToolTip>
 #include <QWheelEvent>
 #include <QWidgetAction>

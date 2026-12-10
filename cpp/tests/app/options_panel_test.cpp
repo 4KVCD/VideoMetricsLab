@@ -3,6 +3,7 @@
 // found; and its Range row in seconds or frames.
 #include <QAbstractItemView>
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QImage>
 #include <QLabel>
@@ -11,6 +12,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QSize>
 #include <QSpinBox>
 #include <QTimeEdit>
 #include <QValidator>

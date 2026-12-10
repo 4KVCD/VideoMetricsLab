@@ -23,7 +23,6 @@
 #include "result_tabs.h"
 #include "window_exports.h"
 #include "stream_records.h"
-#include "widgets.h"
 #include "window_helpers.h"
 #include "vml/append.h"
 #include "vml/metric_cache.h"

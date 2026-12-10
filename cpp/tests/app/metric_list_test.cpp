@@ -27,12 +27,12 @@
 
 #include "i18n.h"
 #include "main_window.h"
+#include "table_widgets.h"
 #include "test_session.h"
 #include "metric_list.h"
 #include "metric_order.h"
 #include "vml/metrics.h"
 #include "vml/settings.h"
-#include "widgets.h"
 
 namespace vml::app {
 namespace {

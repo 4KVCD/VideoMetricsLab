@@ -1,29 +1,15 @@
-// The app's table widgets (widgets.h): a header with tick boxes, delegates
+// The app's table widgets: a header with tick boxes, delegates
 // that draw a cell's mark, a table whose column fills its width and whose
 // leading columns stay while it scrolls sideways, and a table's height to
 // its rows.
 #pragma once
 
-#include <QAccessible>
-#include <QColor>
-#include <QFont>
-#include <QFontMetrics>
-#include <QIcon>
 #include <QHeaderView>
 #include <QItemSelectionModel>
-#include <QLabel>
-#include <QLayout>
 #include <QList>
-#include <QPalette>
-#include <QPushButton>
 #include <QMap>
-#include <QScrollArea>
-#include <QSlider>
-#include <QSize>
 #include <QStringList>
 #include <QStyledItemDelegate>
-#include <QTabBar>
-#include <QTabWidget>
 #include <QTableWidget>
 
 #include <functional>
@@ -31,12 +17,7 @@
 #include <tuple>
 #include <vector>
 
-class QAction;
-class QComboBox;
-class QMenu;
 class QMimeData;
-class QWheelEvent;
-class QToolButton;
 
 namespace vml::app {
 

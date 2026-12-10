@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFont>
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLabel>
@@ -30,6 +31,7 @@
 #include "dev_tools.h"
 #include "keyboard.h"
 #include "main_window.h"
+#include "tab_widgets.h"
 #include "test_session.h"
 #include "options_panel.h"
 #include "key_bindings.h"
@@ -37,7 +39,6 @@
 #include "shortcuts_page.h"
 #include "vml/options.h"
 #include "vml/settings.h"
-#include "widgets.h"
 
 namespace vml::app {
 namespace {

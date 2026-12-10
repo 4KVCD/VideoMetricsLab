@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPalette>
 #include <QPixmap>
 #include <QPainter>
 #include <QPen>
@@ -38,13 +39,13 @@
 #include "keyboard.h"
 #include "frame_controls.h"
 #include "i18n.h"
+#include "layout_widgets.h"
 #include "metric_list.h"
 #include "metric_order.h"
 #include "resolved_paths.h"
 #include "results_export.h"
 #include "series_colors.h"
 #include "theme.h"
-#include "widgets.h"
 #include "window_helpers.h"
 #include "vml/difference.h"
 #include "vml/export_csv.h"

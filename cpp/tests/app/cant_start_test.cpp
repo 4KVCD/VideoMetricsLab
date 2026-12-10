@@ -41,7 +41,6 @@
 #include "vml/settings.h"
 #include "vml/video_reader.h"
 #include "waiting_note.h"
-#include "widgets.h"
 
 namespace vml::app {
 

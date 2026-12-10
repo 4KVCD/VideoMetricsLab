@@ -20,6 +20,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPalette>
 #include <QProcess>
 #include <QPushButton>
 #include <QScreen>
@@ -46,6 +47,7 @@
 #include "worst_frames_tab.h"
 #include "i18n.h"
 #include "keyboard.h"
+#include "layout_widgets.h"
 #include "metric_list.h"
 #include "metric_order.h"
 #include "options_panel.h"
@@ -70,7 +72,6 @@
 #include "vml/platform/system.h"
 #include "vml/segment_profiles.h"
 #include "vml/vship.h"
-#include "widgets.h"
 #include "window_helpers.h"
 
 // The window's text is app::tr's (i18n.h), always written so: Q_OBJECT gives

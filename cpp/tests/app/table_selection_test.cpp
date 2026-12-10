@@ -26,10 +26,10 @@
 #include <vector>
 
 #include "main_window.h"
+#include "table_widgets.h"
 #include "test_names.h"
 #include "test_session.h"
 #include "test_videos.h"
-#include "widgets.h"
 #include "vml/metrics.h"
 
 namespace vml::app {

@@ -3,6 +3,7 @@
 #include <QAccessible>
 #include <QBuffer>
 #include <QByteArray>
+#include <QSize>
 #include <QSizePolicy>
 #include <QDesktopServices>
 #include <QEvent>

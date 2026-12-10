@@ -1,40 +1,18 @@
-// The app's tabs (widgets.h): Ctrl+Tab and Ctrl+Page between tabs, tab
+// The app's tabs: Ctrl+Tab and Ctrl+Page between tabs, tab
 // widgets that keep the focus where it was, and a row of pills for a few
 // tabs.
 #pragma once
 
-#include <QAccessible>
-#include <QColor>
-#include <QFont>
-#include <QFontMetrics>
-#include <QIcon>
-#include <QHeaderView>
-#include <QItemSelectionModel>
-#include <QLabel>
-#include <QLayout>
-#include <QList>
-#include <QPalette>
-#include <QPushButton>
-#include <QMap>
-#include <QScrollArea>
-#include <QSlider>
-#include <QSize>
-#include <QStringList>
-#include <QStyledItemDelegate>
 #include <QTabBar>
 #include <QTabWidget>
-#include <QTableWidget>
+#include <QWidget>
 
 #include <optional>
 #include <tuple>
 #include <vector>
 
-class QAction;
-class QComboBox;
-class QMenu;
-class QMimeData;
-class QWheelEvent;
 class QToolButton;
+class QWheelEvent;
 
 namespace vml::app {
 

@@ -8,6 +8,7 @@
 
 #include <QElapsedTimer>
 #include <QImage>
+#include <QLayout>
 #include <QPixmap>
 #include <QPoint>
 #include <QPointer>
@@ -28,10 +29,12 @@
 #include <vector>
 
 #include "background_tasks.h"
+#include "label_widgets.h"
 #include "quick_save.h"
 #include "display_hdr.h"
 #include "file_checks.h"
 #include "frame_drag.h"
+#include "tab_widgets.h"
 #include "video_names.h"
 #include "worst_frame_list.h"
 #include "vml/cancel.h"

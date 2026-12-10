@@ -12,6 +12,7 @@
 #include <QRegion>
 #include <QResizeEvent>
 #include <QScreen>
+#include <QSize>
 #include <QTimer>
 #include <QApplication>
 #include <QWheelEvent>

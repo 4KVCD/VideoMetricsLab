@@ -14,6 +14,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QPalette>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
@@ -37,6 +38,7 @@
 
 #include "dialogs.h"
 #include "file_writes.h"
+#include "layout_widgets.h"
 #include "segment_rules_editor.h"
 #include "metric_list.h"
 #include "in_place_name.h"

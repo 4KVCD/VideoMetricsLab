@@ -15,6 +15,7 @@
 #include "vml/time_format.h"
 
 #include <QHeaderView>
+#include <QPalette>
 #include <QTest>
 #include <QCheckBox>
 #include <QComboBox>

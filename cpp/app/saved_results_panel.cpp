@@ -8,6 +8,7 @@
 #include <QDateTime>
 #include <QEvent>
 #include <QFont>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QFutureWatcher>
 #include <QGridLayout>
@@ -17,7 +18,10 @@
 #include <QHeaderView>
 #include <QItemSelection>
 #include <QAbstractButton>
+#include <QItemSelectionModel>
 #include <QLabel>
+#include <QLayout>
+#include <QPalette>
 #include <QSizePolicy>
 #include <QLineEdit>
 #include <QMenu>
@@ -43,6 +47,7 @@
 #include <variant>
 
 #include "i18n.h"
+#include "label_widgets.h"
 #include "metric_order.h"
 #include "relocate_dialog.h"
 #include "results_export.h"
