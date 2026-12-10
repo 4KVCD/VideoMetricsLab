@@ -9,19 +9,15 @@
 #include <stdexcept>
 #include <string>
 
+#include "test_videos.h"
+
 namespace vml {
 namespace {
-
-// The process-wide latches left as they were, however a test ends.
-struct TrustedAgain {
-    TrustedAgain() { trust_gpu_decoding(); }
-    ~TrustedAgain() { trust_gpu_decoding(); }
-};
 
 // A run that failed after FFmpeg read from a seek is made once more, range seeks off; one read from the start, a
 // second failure and any other error are thrown as they are.
 TEST(RunAgain, ARunThatFailedAfterASeekIsMadeOnceMoreFromTheStart) {
-    const TrustedAgain trusted;
+    const test::DecodingTrusted trusted;
     int attempts = 0;
     const auto failing = [&attempts](int failures) {
         return [&attempts, failures] {
@@ -50,7 +46,7 @@ TEST(RunAgain, ARunThatFailedAfterASeekIsMadeOnceMoreFromTheStart) {
 // A size change makes the task again as on_size_change says, or ends it; a Cancel and other failures end it at
 // once where the GPU's decoding was not found wrong.
 TEST(RunAgain, ASizeChangeMakesTheTaskAgainOrEndsItAsItsCallerSays) {
-    const TrustedAgain trusted;
+    const test::DecodingTrusted trusted;
     int sizes_taken = 0;
     const DistrustedDecoding task{
         .from_gpu = [] { return true; },

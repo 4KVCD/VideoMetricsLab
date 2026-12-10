@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "reference.h"
+#include "test_videos.h"
 #include "vml/butteraugli.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/film_grain_scoring.h"
@@ -696,10 +697,7 @@ TEST(PerceptualRouting, APassWhoseInputFailedIsMadeOnceMore) {
 // still trusted. A decoder that says its packets repeat timestamps does not refuse the pair here, unlike in the
 // other passes. A failure where FFmpeg decoded already is the pass's own.
 TEST(PerceptualRouting, EachDecodingFailureOfAVshipPassHasItsStatusesAndSwitches) {
-    trust_gpu_decoding();
-    struct TrustedAgain {  // the process-wide latches left as they were, however the test ends
-        ~TrustedAgain() { trust_gpu_decoding(); }
-    } trusted_again;
+    const test::DecodingTrusted trusted;
     std::vector<std::pair<std::string, StatusKind>> statuses;
     const StatusCallback on_status = [&statuses](const RunStatus& status) {
         statuses.emplace_back(status.text, status.kind);
@@ -780,10 +778,7 @@ TEST(PerceptualRouting, EachDecodingFailureOfAVshipPassHasItsStatusesAndSwitches
 // A task whose GPU video decoding is found wrong while it runs (maybe by another video) is scored again with its
 // videos decoded on the CPU, said once; one that starts after it was found wrong decodes on the CPU at once.
 TEST(PerceptualRouting, ATaskWhoseGpuDecodingIsFoundWrongIsScoredAgainOnTheCpu) {
-    trust_gpu_decoding();
-    struct TrustedAgain {  // the process-wide latches left as they were, however the test ends
-        ~TrustedAgain() { trust_gpu_decoding(); }
-    } trusted_again;
+    const test::DecodingTrusted trusted;
     Routed routed;
     PerceptualRoutes routes = stand_in_routes(
         routed, test_gpu, [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "gpu"); },

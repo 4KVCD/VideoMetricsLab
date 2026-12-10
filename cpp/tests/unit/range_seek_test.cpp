@@ -5,10 +5,9 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
-#include <fstream>
-#include <random>
 #include <string>
 
+#include "test_videos.h"
 #include "vml/film_grain_detect.h"
 #include "vml/frame_range.h"
 #include "vml/gpu_frames.h"
@@ -158,9 +157,8 @@ TEST(PicturesBeforeRange, TheFilesEndProvesAndHiddenPacketsAreNotNumbered) {
 // A seek proved by another of the run's processes (note_range_proofs) is used without reading the file again (here
 // the FFmpeg named does not exist), up to the picture it was proved to; a range further in is proved anew.
 TEST(RangeSeek, UsesAHandedOverProofUpToThePictureItReached) {
-    const std::filesystem::path file =
-        std::filesystem::temp_directory_path() / ("vml_range_proof_" + std::to_string(std::random_device{}()) + ".mkv");
-    std::ofstream(file) << "a stand-in for a video";
+    const test::Folder folder;
+    const std::filesystem::path file = folder.write("video.mkv", "a stand-in for a video");
     VideoInfo info;
     info.path = file;
     info.codec_name = "HEVC";
@@ -188,16 +186,14 @@ TEST(RangeSeek, UsesAHandedOverProofUpToThePictureItReached) {
     plan.seek.reset();
     plan_range_seek(plan, info, 21600, "no-such-ffmpeg", "no-such-ffprobe", cancel);  // past the proof
     EXPECT_FALSE(plan.seek.has_value());
-    std::filesystem::remove(file);
 }
 
 // One landing proof answers every grain setting: H.274 grain added when scored needs the keyframe the seek lands on
 // to bring a grain message of its own (its grain would carry over from earlier pictures otherwise); without grain
 // added, or with AV1's own, any landing does.
 TEST(RangeSeek, GrainScoredNeedsAGrainMessageWhereTheSeekLands) {
-    const std::filesystem::path file =
-        std::filesystem::temp_directory_path() / ("vml_range_grain_" + std::to_string(std::random_device{}()) + ".mkv");
-    std::ofstream(file) << "a stand-in for a video";
+    const test::Folder folder;
+    const std::filesystem::path file = folder.write("video.mkv", "a stand-in for a video");
     VideoInfo info;
     info.path = file;
     info.codec_name = "VVC";
@@ -227,7 +223,6 @@ TEST(RangeSeek, GrainScoredNeedsAGrainMessageWhereTheSeekLands) {
     EXPECT_FALSE(seeks(19200, 1, film_grain_h274));
     EXPECT_TRUE(seeks(19200, 0, film_grain_h274));  // scored without the grain
     EXPECT_TRUE(seeks(19200, 1, film_grain_av1));
-    std::filesystem::remove(file);
 }
 
 }  // namespace vml

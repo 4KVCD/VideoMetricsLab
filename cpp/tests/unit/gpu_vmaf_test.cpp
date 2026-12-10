@@ -67,9 +67,11 @@ private:
 #endif
 };
 
-// Writes `bytes` to `reader`'s pipe as FFmpeg does.
-std::thread write_to(StreamReader& reader, std::string bytes) {
-    return std::thread([&reader, bytes = std::move(bytes)] { Writer(reader).write_all(bytes); });
+// Writes `bytes` to `reader`'s pipe as FFmpeg does, on a thread that the
+// answer waits for as it goes (a std::thread would end the program where a
+// failed ASSERT leaves the test before its join).
+std::future<void> write_to(StreamReader& reader, std::string bytes) {
+    return std::async(std::launch::async, [&reader, bytes = std::move(bytes)] { Writer(reader).write_all(bytes); });
 }
 
 // A YUV4MPEG stream as FFmpeg's yuv4mpegpipe writes it, of 4x2 8-bit 4:2:0
@@ -100,7 +102,7 @@ std::string read_error(StreamReader& reader) {
 TEST(GpuVmaf, ReadsFfmpegsFramesFromAPipe) {
     StreamReader reader("test", 12);
     reader.start();
-    std::thread writer = write_to(reader, stream_of(5));
+    const std::future<void> writer = write_to(reader, stream_of(5));
     for (int n = 0; n < 5; ++n) {
         std::vector<std::uint8_t>* frame = reader.pull();
         ASSERT_NE(frame, nullptr) << "frame " << n;
@@ -109,7 +111,7 @@ TEST(GpuVmaf, ReadsFfmpegsFramesFromAPipe) {
         EXPECT_EQ((*frame)[11], 0x7f);
         reader.release(frame);
     }
-    writer.join();
+    writer.wait();
     reader.ffmpeg_ended();
     EXPECT_EQ(reader.pull(), nullptr);
     EXPECT_EQ(reader.pull(), nullptr);  // and stays at the end
@@ -136,7 +138,7 @@ TEST(GpuVmaf, AStreamThatIsNotFfmpegsIsAnError) {
         reader.start();
         // As a run does once FFmpeg has gone: a frame cut short is then
         // known to stay short, not waited for.
-        write_to(reader, stream).join();
+        write_to(reader, stream).wait();
         reader.ffmpeg_ended();
         EXPECT_EQ(read_error(reader), message);
         reader.stop();
@@ -153,7 +155,7 @@ TEST(GpuVmaf, ReadsRawFramesFromAPipe) {
     }
     StreamReader reader("raw", 12, StreamReader::Framing::raw, 2);
     reader.start();
-    std::thread writer = write_to(reader, frames);
+    const std::future<void> writer = write_to(reader, frames);
     for (int n = 0; n < 4; ++n) {
         std::vector<std::uint8_t>* frame = reader.pull();
         ASSERT_NE(frame, nullptr) << "frame " << n;
@@ -161,14 +163,14 @@ TEST(GpuVmaf, ReadsRawFramesFromAPipe) {
         EXPECT_EQ((*frame)[11], 0x7f);
         reader.release(frame);
     }
-    writer.join();
+    writer.wait();
     reader.ffmpeg_ended();
     EXPECT_EQ(reader.pull(), nullptr);
     EXPECT_NO_THROW(reader.join());
 
     StreamReader cut("cut", 12, StreamReader::Framing::raw, 2);
     cut.start();
-    write_to(cut, frames.substr(0, 12 + 5)).join();
+    write_to(cut, frames.substr(0, 12 + 5)).wait();
     cut.ffmpeg_ended();
     EXPECT_EQ(read_error(cut), "FFmpeg's frames ended inside one (5 of 12 bytes)");
     cut.stop();
@@ -180,7 +182,7 @@ TEST(GpuVmaf, ReadsRawFramesFromAPipe) {
 TEST(GpuVmaf, KnowsWhichPipesTheAppClosed) {
     StreamReader finished("finished", 12);
     finished.start();
-    write_to(finished, stream_of(1)).join();
+    write_to(finished, stream_of(1)).wait();
     finished.ffmpeg_ended();
     EXPECT_EQ(read_error(finished), "");  // read to its end
     finished.stop();

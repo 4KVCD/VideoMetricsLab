@@ -1,9 +1,11 @@
-// A folder of the test's own, and an environment variable set for one test.
+// What a test changes for itself and puts back however it ends, a failed
+// ASSERT too: a folder, an environment variable, the decoders' trust.
 #pragma once
 
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace vml::test {
 
@@ -18,6 +20,8 @@ public:
     // For a name not in the system's code page (platform::path_from_text's),
     // which operator/ would turn into question marks.
     const std::filesystem::path& path() const { return path_; }
+    // A file of that name holding `bytes`, the folders above it made. Its path.
+    std::filesystem::path write(const std::string& name, std::string_view bytes = {}) const;
 
 private:
     std::filesystem::path path_;
@@ -34,6 +38,16 @@ public:
 private:
     std::string name_;
     std::optional<std::string> previous_;  // nothing: it was not set
+};
+
+// GPU decoding, vvdec-vulkan and range seeks trusted as this starts and again
+// as it ends: what a run found wrong of them is the whole program's.
+class DecodingTrusted {
+public:
+    DecodingTrusted();
+    ~DecodingTrusted();
+    DecodingTrusted(const DecodingTrusted&) = delete;
+    DecodingTrusted& operator=(const DecodingTrusted&) = delete;
 };
 
 }  // namespace vml::test

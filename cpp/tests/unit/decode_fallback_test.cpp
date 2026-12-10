@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "test_videos.h"
 #include "vml/gpu_decoders.h"
 
 namespace vml {
@@ -19,17 +20,11 @@ namespace {
 
 using Statuses = std::vector<std::pair<std::string, StatusKind>>;
 
-// The process-wide latches left as they were, however a test ends.
-struct TrustedAgain {
-    TrustedAgain() { trust_gpu_decoding(); }
-    ~TrustedAgain() { trust_gpu_decoding(); }
-};
-
 // A GPU decoder that says the packets repeat timestamps refuses the pair's app decoding (said before the fallback,
 // as score_plan_as_planned said it); a pass that notes no pair, or another failure, refuses none. Nothing is
 // distrusted here: the caller does that.
 TEST(DecodeFallback, FallingBackToFfmpegRefusesAPairWhosePacketsRepeatTimestamps) {
-    const TrustedAgain trusted;
+    const test::DecodingTrusted trusted;
     Statuses statuses;
     const StatusCallback on_status = [&statuses](const RunStatus& status) {
         statuses.emplace_back(status.text, status.kind);
@@ -56,7 +51,7 @@ TEST(DecodeFallback, FallingBackToFfmpegRefusesAPairWhosePacketsRepeatTimestamps
 // A process that opened vvdec-vulkan and failed runs once more with it off; one that did not open it, one whose
 // failure ends the run, and a second failure are thrown as they are.
 TEST(DecodeFallback, APassThatOpenedVvdecVulkanAndFailedRunsOnceMoreWithoutIt) {
-    const TrustedAgain trusted;
+    const test::DecodingTrusted trusted;
     Statuses statuses;
     const StatusCallback on_status = [&statuses](const RunStatus& status) {
         statuses.emplace_back(status.text, status.kind);

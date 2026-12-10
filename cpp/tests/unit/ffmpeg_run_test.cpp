@@ -10,7 +10,6 @@
 #include <fstream>
 #include <iterator>
 #include <map>
-#include <random>
 #include <string>
 #include <vector>
 
@@ -553,10 +552,7 @@ TEST(WatchedFfmpeg, IsEndedByTheRunsCancelOnlyWhereAttachedToIt) {
 // process's would name its own error); the note is the re-run's, one text for
 // the whole run, and goes between processes with its kind.
 TEST(FfmpegRun, AFailedGpuDecoderTripsTheRunAndOnlyItsReRunIsNoted) {
-    trust_gpu_decoding();
-    struct TrustedAgain {  // the process-wide latch left as it was, however the test ends
-        ~TrustedAgain() { trust_gpu_decoding(); }
-    } trusted_again;
+    const test::DecodingTrusted trusted;
     std::vector<RunStatus> sent;
     const StatusCallback keep = [&sent](const RunStatus& status) { sent.push_back(status); };
     distrust_failed_decoder(GpuDecodeFailedError("a packet has no timestamp"), keep);
@@ -604,10 +600,7 @@ TEST(FfmpegRun, TheAppsDecoderFallingBackIsANoteWithItsOwnCode) {
 // off there is off here too and in the next child's options (the other GPU decoders stay trusted), and both are
 // passed on; a new run turns it on again.
 TEST(FfmpegRun, VvdecVulkanTurnedOffInAChildIsOffForTheRun) {
-    trust_gpu_decoding();
-    struct TrustedAgain {  // the process-wide latches left as they were, however the test ends
-        ~TrustedAgain() { trust_gpu_decoding(); }
-    } trusted_again;
+    const test::DecodingTrusted trusted;
     std::vector<RunStatus> sent;
     const StatusCallback keep = [&sent](const RunStatus& status) { sent.push_back(status); };
     VmafOptions options;
@@ -633,12 +626,8 @@ TEST(FfmpegRun, VvdecVulkanTurnedOffInAChildIsOffForTheRun) {
 // the store's others (it is read first); with none for it, nothing is
 // written.
 TEST(FfmpegRun, ForgettingAVideosBlackBarsKeepsTheOthers) {
-    const std::filesystem::path folder =
-        std::filesystem::temp_directory_path() / ("vml_crop_store_test_" + std::to_string(std::random_device{}()));
-    std::filesystem::create_directories(folder);
-    const std::filesystem::path store = folder / "black_bars.json";
-    const std::filesystem::path video = folder / "video.mkv";
-    std::ofstream(video, std::ios::binary) << "not a video";
+    const test::Folder folder;
+    const std::filesystem::path video = folder.write("video.mkv", "not a video");
     // The keys as crop_detect.cpp's answer_key makes them: the file, its size and time, the duration sampled and
     // the dark limit (32 / 255), rounded
     const std::filesystem::path resolved = std::filesystem::weakly_canonical(std::filesystem::absolute(video));
@@ -646,12 +635,19 @@ TEST(FfmpegRun, ForgettingAVideosBlackBarsKeepsTheOthers) {
     const Json ours = {{platform::path_text(resolved), size, *platform::modified_ns(resolved), 10.0, 0.12549},
                        {1920, 800, 0, 140}};
     const Json other = {{"E:\\other.mkv", 10, 20, 30.0, 0.12549}, {1920, 816, 0, 132}};
-    std::ofstream(store, std::ios::binary) << Json{{"version", 6}, {"boxes", {other, ours}}}.dump();
+    const std::filesystem::path store =
+        folder.write("black_bars.json", Json{{"version", 6}, {"boxes", {other, ours}}}.dump());
     const auto read_store = [&store] {
         std::ifstream file(store, std::ios::binary);
         return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     };
-    forget_crop_answers();  // nothing of other tests' in this process's answers
+    struct NoStoreAgain {  // and nothing of this test's in the process's answers, however it ends
+        ~NoStoreAgain() {
+            set_crop_store({});
+            forget_crop_answers();
+        }
+    } const no_store_again;
+    forget_crop_answers();  // nothing of other tests' either
     set_crop_store([store] { return store; });
     VideoInfo info;
     info.path = video;
@@ -661,9 +657,6 @@ TEST(FfmpegRun, ForgettingAVideosBlackBarsKeepsTheOthers) {
     EXPECT_EQ(Json::parse(after)["boxes"], Json::array({other}));
     forget_crop_answer(info);  // none left for it
     EXPECT_EQ(read_store(), after);
-    set_crop_store({});
-    forget_crop_answers();
-    std::filesystem::remove_all(folder);
 }
 
 }  // namespace

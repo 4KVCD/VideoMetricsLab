@@ -10,7 +10,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <random>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -443,8 +442,8 @@ TEST(CommandLine, SegmentsTableNamesEachMetricsWorstEnd) {
 
 TEST(CommandLine, FindsTestVideosAsThePythonApp) {
     const Json reference = test::load_reference("cli.json")["patterns"];
-    const std::filesystem::path folder =
-        std::filesystem::temp_directory_path() / ("vml_patterns_test_" + std::to_string(std::random_device{}()));
+    const test::Folder files;
+    const std::filesystem::path& folder = files.path();
     for (const Json& file : reference["files"]) {
         const std::string name = file.get<std::string>();
         const std::filesystem::path path = folder / platform::path_from_text(name);
@@ -478,8 +477,6 @@ TEST(CommandLine, FindsTestVideosAsThePythonApp) {
     // A pattern kept because it found nothing says so; a missing file named as it is is left to ffprobe.
     EXPECT_EQ(found_nothing(folder / "nothing*.mkv"), "no file matches it");
     EXPECT_EQ(found_nothing(folder / "missing.mkv"), std::nullopt);
-    std::error_code error;
-    std::filesystem::remove_all(folder, error);
 }
 
 // A video named relative to the working folder is recorded from another
@@ -1204,14 +1201,13 @@ TEST(CommandLine, GpuNamesAGpuThePcHas) {
 // defaults, and --cache-dir, --no-save and --no-cache say where the saved
 // scores are and whether they are read and saved. The JSON says which.
 TEST(CommandLine, SettingsAndSavedScoresCanBeChosen) {
-    const std::filesystem::path temporary =
-        std::filesystem::temp_directory_path() / ("vml_profile_test_" + std::to_string(std::random_device{}()));
-    std::filesystem::create_directories(temporary);
+    const test::Folder temporary;
     const std::filesystem::path home = app_data_folder();
-    platform::set_environment_variable("VML_HOME", platform::path_text(temporary / "home"));
-    EXPECT_EQ(Settings::file(), temporary / "home" / "settings.json");
-    EXPECT_EQ(default_cache_dir(), temporary / "home" / "results_cache");
-    platform::set_environment_variable("VML_HOME", "");
+    {
+        const test::ScopedVariable named("VML_HOME", platform::path_text(temporary / "home"));
+        EXPECT_EQ(Settings::file(), temporary / "home" / "settings.json");
+        EXPECT_EQ(default_cache_dir(), temporary / "home" / "results_cache");
+    }
     EXPECT_EQ(app_data_folder(), home);
 
     Settings mine = Settings::defaults();
@@ -1273,7 +1269,6 @@ TEST(CommandLine, SettingsAndSavedScoresCanBeChosen) {
     EXPECT_EQ(differed.saved.profile.settings_file, platform::path_text(temporary / "mine.json"));
     EXPECT_EQ(saved_scores_use(differed.saved.profile, chosen.settings).folder, std::filesystem::absolute("x"));
     EXPECT_TRUE(parse_arguments({"diff", "abc123", "def456", "--no-settings"}).saved.profile.no_settings);
-    std::filesystem::remove_all(temporary);
 }
 
 // A quality gate: --require's bars on a metric's score or another statistic
@@ -1460,8 +1455,8 @@ TEST(CommandLine, ErrorsNotesAndWhysComeWithCodes) {
     EXPECT_TRUE(unread["videos"].empty());
     EXPECT_TRUE(error_document(std::nullopt, "--batch: no such file", "batch_unreadable")["batch"].empty());
 
-    const std::filesystem::path temporary =
-        std::filesystem::temp_directory_path() / ("vml_codes_test_" + std::to_string(std::random_device{}()));
+    const test::Folder folder;
+    const std::filesystem::path temporary = folder / "not there yet";
     BdrateArguments rates;
     rates.anchor = platform::path_text(temporary / "missing.csv");
     rates.test = rates.anchor;
@@ -1471,17 +1466,15 @@ TEST(CommandLine, ErrorsNotesAndWhysComeWithCodes) {
     const Json written = Json::parse(read_whole_file(temporary / "bdrate.json"));
     EXPECT_EQ(written["format"], "bdrate-1");
     EXPECT_EQ(written["error_code"], "rates_unreadable");
-    std::filesystem::remove_all(temporary);
 }
 
 // An output that names one of the command's inputs, by any spelling of the
 // same file, is a wrong command said before anything is read or written:
 // inspect --json a.mkv once replaced the video with its JSON.
 TEST(CommandLine, AnOutputCannotReplaceAnInput) {
-    const std::filesystem::path folder =
-        std::filesystem::temp_directory_path() / ("vml_outputs_test_" + std::to_string(std::random_device{}()));
+    const test::Folder folder;
     std::filesystem::create_directories(folder / "sub");
-    std::ofstream(folder / "a.mkv", std::ios::binary) << "video";
+    folder.write("a.mkv", "video");
     const std::string other_spelling = platform::path_text(folder / "sub" / ".." / "a.mkv");
     const std::vector<InputFile> videos{{folder / "a.mkv", "one of the videos"}};
     EXPECT_EQ(output_names_an_input({{"--json", other_spelling}}, videos),
@@ -1490,7 +1483,7 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     EXPECT_EQ(output_names_an_input({{"--json", platform::path_text(folder / "a.json")}}, videos), std::nullopt);
 
     // bdrate refuses before it reads, and the file is left as it was.
-    std::ofstream(folder / "anchor.csv", std::ios::binary) << "sequence,kbps,vmaf\n";
+    folder.write("anchor.csv", "sequence,kbps,vmaf\n");
     BdrateArguments rates;
     rates.anchor = platform::path_text(folder / "anchor.csv");
     rates.test = platform::path_text(folder / "test.csv");
@@ -1527,7 +1520,7 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     EXPECT_EQ(Json::parse(read_whole_file(folder / "error.json"))["error_code"], "settings_unreadable");
 
     // Nor over a video the --batch list or the --list file names: it once replaced one with --batch or --list.
-    std::ofstream(folder / "b.csv", std::ios::binary) << "reference,test\nref.mkv,a.mkv\n";
+    folder.write("b.csv", "reference,test\nref.mkv,a.mkv\n");
     CompareArguments batch;
     batch.batch = platform::path_text(folder / "b.csv");
     batch.json_path = other_spelling;
@@ -1536,7 +1529,7 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     ComparisonList list{folder / "ref.mkv", std::nullopt, false, {}};
     list.entries.emplace_back().path = folder / "a.mkv";
     list.entries.back().metrics = {"psnr"};
-    std::ofstream(folder / "l.json", std::ios::binary) << comparison_list_json(list).dump();
+    folder.write("l.json", comparison_list_json(list).dump());
     CompareArguments listed;
     listed.list = platform::path_text(folder / "l.json");
     listed.json_path = other_spelling;
@@ -1551,8 +1544,8 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
         ~PrintedAgain() { print_errors_to({}); }
     } const printed_again;
     print_errors_to([&said](const std::string& text) { said.push_back(text); });
-    std::ofstream(folder / "bad.csv", std::ios::binary) << "ref.mkv,a.mkv\n";
-    std::ofstream(folder / "bad.json", std::ios::binary) << R"({"reference": "ref.mkv", "entries": [{"path": "a.mkv"},]})";
+    folder.write("bad.csv", "ref.mkv,a.mkv\n");
+    folder.write("bad.json", R"({"reference": "ref.mkv", "entries": [{"path": "a.mkv"},]})");
     CompareArguments unreadable_batch;
     unreadable_batch.batch = platform::path_text(folder / "bad.csv");
     CompareArguments unreadable_list;
@@ -1566,7 +1559,7 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
         EXPECT_NE(said[0].find("the error document was not written: the file there is not a JSON document"),
                   std::string::npos)
             << said[0];
-        std::ofstream(folder / "old.json", std::ios::binary) << "\xEF\xBB\xBF \r\n{\"error_code\": \"an earlier run's\"}";
+        folder.write("old.json", "\xEF\xBB\xBF \r\n{\"error_code\": \"an earlier run's\"}");
         unreadable->json_path = platform::path_text(folder / "old.json");
         write_error_json(*unreadable, "it cannot be read", "batch_unreadable");
         EXPECT_EQ(Json::parse(read_whole_file(folder / "old.json"))["error_code"], "batch_unreadable");
@@ -1575,7 +1568,6 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
         write_error_json(*unreadable, "it cannot be read", "batch_unreadable");
         EXPECT_EQ(Json::parse(read_whole_file(folder / "new.json"))["error_code"], "batch_unreadable");
     }
-    std::filesystem::remove_all(folder);
 }
 
 // The profile's own settings.json, read where no --settings is given, is an input too: settings export or a --json

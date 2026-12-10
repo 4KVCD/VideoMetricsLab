@@ -1,10 +1,12 @@
 #include "test_videos.h"
 
 #include <cstdlib>
+#include <fstream>
 #include <random>
 #include <system_error>
 #include <utility>
 
+#include "vml/gpu_frames.h"
 #include "vml/platform/system.h"
 
 namespace vml::test {
@@ -31,6 +33,13 @@ Folder::~Folder() {
     std::filesystem::remove_all(path_, ignored);
 }
 
+std::filesystem::path Folder::write(const std::string& name, std::string_view bytes) const {
+    const std::filesystem::path file = path_ / name;
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << bytes;
+    return file;
+}
+
 ScopedVariable::ScopedVariable(std::string name, const std::string& value)
     : name_(std::move(name)), previous_(platform::environment_variable(name_)) {
     set_variable(name_, value);
@@ -49,5 +58,8 @@ ScopedVariable::~ScopedVariable() {
     }
 #endif
 }
+
+DecodingTrusted::DecodingTrusted() { trust_gpu_decoding(); }
+DecodingTrusted::~DecodingTrusted() { trust_gpu_decoding(); }
 
 }  // namespace vml::test
