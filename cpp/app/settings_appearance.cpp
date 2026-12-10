@@ -131,28 +131,11 @@ QHBoxLayout* segments(QObject* owner, const char* object_name, QButtonGroup*& gr
     return line;
 }
 
-// Each look's description, for its button's tooltip.
-QString look_tip(const QString& look) {
-    return look == "dim"     ? app::tr("Light, a step darker throughout, for less glare.")
-           : look == "paper" ? app::tr("Dim, warmed a little, like unbleached paper.")
-           : look == "desert"
-               ? app::tr("Warm cream with dark text and edges and a burnt-orange accent, after Windows' Desert "
-                         "contrast theme.")
-           : look == "mocha" ? app::tr("Dark chocolate browns with an amber accent.")
-           : look == "joker" ? app::tr("Plum purples with a vivid green accent.")
-           : look == "nitrate"
-               ? app::tr("Green-black shadows with cream text and a gold accent, like an old film print.")
-           : look == "phosphor"
-               ? app::tr("Near-black with umber edges, bright cream text and a gold accent, for the most "
-                         "contrast.")
-               : QString();
-}
-
 // The light looks' choices, or the dark ones'.
 std::vector<Choice> looks_of(bool dark) {
     std::vector<Choice> choices;
     for (const auto& [name, value] : theme::look_choices(dark)) {
-        choices.push_back({name, value, look_tip(value)});
+        choices.push_back({name, value, theme::look_tip(value)});
     }
     return choices;
 }
@@ -506,20 +489,15 @@ void SettingsPanel::choose_readout_colour(bool from_choice) {
 
 void SettingsPanel::name_system_accent() {
     // The accent's first choice names what no accent gives: the system's,
-    // or, in a look with an accent of its own (Mocha's amber, Joker's green,
-    // Nitrate's and Phosphor's gold, Desert's burnt orange), the look's.
-    // The look is the one the theme picked shows; for
-    // the system's, the one the window shows now.
+    // or, in a look with an accent of its own (Mocha's amber), the look's.
+    // The look is the one the theme picked shows; for the system's, the one
+    // the window shows now.
     const QString mode = theme_buttons->checkedButton()->property("value").toString();
     const bool dark = mode == "dark" || (mode.isEmpty() && theme::is_dark());
     const QString look = (dark ? dark_look_buttons : light_look_buttons)->checkedButton()->property("value").toString();
     if (theme::look_accent(look)) {
         system_accent->setText(app::tr("Theme default"));
-        system_accent->setToolTip(look == "mocha"   ? app::tr("The theme's own accent: Mocha's amber.")
-                                  : look == "joker" ? app::tr("The theme's own accent: Joker's green.")
-                                  : look == "nitrate" ? app::tr("The theme's own accent: Nitrate's gold.")
-                                  : look == "phosphor" ? app::tr("The theme's own accent: Phosphor's gold.")
-                                                    : app::tr("The theme's own accent: Desert's burnt orange."));
+        system_accent->setToolTip(theme::look_accent_tip(look));
     } else {
 #ifdef __APPLE__
         system_accent->setText(app::tr("Same as macOS"));

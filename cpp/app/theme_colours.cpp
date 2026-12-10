@@ -80,16 +80,18 @@ ColourSource& colour_source() {
 
 namespace {
 
-// A look: VML Modern's colours for Light or Dark, in part replaced. Light's
-// looks are Light itself, Dim, Paper and Desert; Dark's, Dark and Mocha
-// (Settings' light_look and dark_look). `modern` replaces modern_colours',
-// `window` some of `colours`', `chart` the chart's; `accent` is the look's
-// own, used while no accent is chosen.
+// A look, one of Light's or of Dark's: VML Modern's colours, in part
+// replaced, and all there is to say of it (N_: translated where shown).
 struct Look {
-    std::map<QString, QString> modern;
-    std::map<QString, QString> window;
-    std::optional<ChartColours> chart;
-    std::optional<QColor> accent;
+    QString id;  // Settings' light_look or dark_look
+    bool dark;
+    const char* name;
+    const char* tip = nullptr;         // what it is like: its button's tooltip
+    std::map<QString, QString> modern{};  // in place of modern_colours'
+    std::map<QString, QString> window{};  // in place of some of `colours`'
+    std::optional<ChartColours> chart{};
+    std::optional<QColor> accent{};    // its own, used while no accent is chosen
+    const char* accent_tip = nullptr;  // whose that is, with one
 };
 
 // Mocha, in place of Modern's dark colours: a dark chocolate
@@ -280,46 +282,93 @@ ChartColours light_chart_on(const QColor& card) {
             QColor(120, 60, 200), QColor(40, 110, 230, 40)};
 }
 
-// The looks by name; Light and Dark are none of them (Modern's own colours).
-// Light's: Dim, Paper, Desert; Dark's: Mocha, Joker, Nitrate, Phosphor
-// (apply_theme, is_dark_look).
-const std::map<QString, Look>& looks() {
-    static const std::map<QString, Look> all = {
-        {"dim", {dim_colours, dim_window_colours, light_chart_on(QColor("#e4e4e4")), std::nullopt}},
-        {"paper", {paper_colours, paper_window_colours, light_chart_on(QColor("#e9e4dc")), std::nullopt}},
-        {"desert",
-         {desert_colours, desert_window_colours,
-          ChartColours{QColor("#fffaef"), QColor("#3d3d3d"), QColor("#676767"), QColor(0, 0, 0, 40),
-                       QColor("#676767"), QColor(120, 60, 200), QColor(144, 57, 9, 40)},
-          QColor("#903909")}},
-        {"mocha",
-         {mocha_colours, mocha_window_colours,
-          // its card and cream text
-          ChartColours{QColor("#251c16"), QColor("#ece0d4"), QColor("#b8a596"), QColor(255, 247, 237, 34),
-                       QColor("#b8a596"), QColor(253, 186, 116), QColor(245, 158, 11, 48)},
-          QColor("#d97706")}},
-        {"joker",
-         {joker_colours, joker_window_colours,
-          ChartColours{QColor("#251e30"), QColor("#f6f2fa"), QColor("#ab9fbf"), QColor(246, 242, 250, 28),
-                       QColor("#ab9fbf"), QColor("#ff79c6"), QColor(80, 250, 123, 40)},
-          QColor("#50fa7b")}},
-        {"nitrate",
-         {nitrate_colours, nitrate_window_colours,
-          ChartColours{QColor("#121810"), QColor("#f8dbaf"), QColor("#b39966"), QColor(248, 219, 175, 26),
-                       QColor("#b39966"), QColor("#f8dbaf"), QColor(194, 162, 105, 44)},
-          QColor("#c2a269")}},
-        {"phosphor",
-         {phosphor_colours, phosphor_window_colours,
-          ChartColours{QColor("#111110"), QColor("#fbe6c6"), QColor("#c2a269"), QColor(248, 219, 175, 34),
-                       QColor("#c2a269"), QColor("#f8dbaf"), QColor(194, 162, 105, 50)},
-          QColor("#c2a269")}},
+// The looks, Light's and then Dark's, in the order they are offered. Light
+// and Dark themselves replace nothing: Modern's own colours.
+const std::vector<Look>& looks() {
+    static const std::vector<Look> all = {
+        {.id = "light", .dark = false, .name = N_("Light")},
+        {.id = "dim",
+         .dark = false,
+         .name = N_("Dim"),
+         .tip = N_("Light, a step darker throughout, for less glare."),
+         .modern = dim_colours,
+         .window = dim_window_colours,
+         .chart = light_chart_on(QColor("#e4e4e4"))},
+        {.id = "paper",
+         .dark = false,
+         .name = N_("Paper"),
+         .tip = N_("Dim, warmed a little, like unbleached paper."),
+         .modern = paper_colours,
+         .window = paper_window_colours,
+         .chart = light_chart_on(QColor("#e9e4dc"))},
+        {.id = "desert",
+         .dark = false,
+         .name = N_("Desert"),
+         .tip = N_("Warm cream with dark text and edges and a burnt-orange accent, after Windows' Desert contrast "
+                   "theme."),
+         .modern = desert_colours,
+         .window = desert_window_colours,
+         .chart = ChartColours{QColor("#fffaef"), QColor("#3d3d3d"), QColor("#676767"), QColor(0, 0, 0, 40),
+                               QColor("#676767"), QColor(120, 60, 200), QColor(144, 57, 9, 40)},
+         .accent = QColor("#903909"),
+         .accent_tip = N_("The theme's own accent: Desert's burnt orange.")},
+        {.id = "dark", .dark = true, .name = N_("Dark")},
+        {.id = "mocha",
+         .dark = true,
+         .name = N_("Mocha"),
+         .tip = N_("Dark chocolate browns with an amber accent."),
+         .modern = mocha_colours,
+         .window = mocha_window_colours,
+         // its card and cream text
+         .chart = ChartColours{QColor("#251c16"), QColor("#ece0d4"), QColor("#b8a596"), QColor(255, 247, 237, 34),
+                               QColor("#b8a596"), QColor(253, 186, 116), QColor(245, 158, 11, 48)},
+         .accent = QColor("#d97706"),
+         .accent_tip = N_("The theme's own accent: Mocha's amber.")},
+        {.id = "joker",
+         .dark = true,
+         .name = N_("Joker"),
+         .tip = N_("Plum purples with a vivid green accent."),
+         .modern = joker_colours,
+         .window = joker_window_colours,
+         .chart = ChartColours{QColor("#251e30"), QColor("#f6f2fa"), QColor("#ab9fbf"), QColor(246, 242, 250, 28),
+                               QColor("#ab9fbf"), QColor("#ff79c6"), QColor(80, 250, 123, 40)},
+         .accent = QColor("#50fa7b"),
+         .accent_tip = N_("The theme's own accent: Joker's green.")},
+        {.id = "nitrate",
+         .dark = true,
+         .name = N_("Nitrate"),
+         .tip = N_("Green-black shadows with cream text and a gold accent, like an old film print."),
+         .modern = nitrate_colours,
+         .window = nitrate_window_colours,
+         .chart = ChartColours{QColor("#121810"), QColor("#f8dbaf"), QColor("#b39966"), QColor(248, 219, 175, 26),
+                               QColor("#b39966"), QColor("#f8dbaf"), QColor(194, 162, 105, 44)},
+         .accent = QColor("#c2a269"),
+         .accent_tip = N_("The theme's own accent: Nitrate's gold.")},
+        {.id = "phosphor",
+         .dark = true,
+         .name = N_("Phosphor"),
+         .tip = N_("Near-black with umber edges, bright cream text and a gold accent, for the most contrast."),
+         .modern = phosphor_colours,
+         .window = phosphor_window_colours,
+         .chart = ChartColours{QColor("#111110"), QColor("#fbe6c6"), QColor("#c2a269"), QColor(248, 219, 175, 34),
+                               QColor("#c2a269"), QColor("#f8dbaf"), QColor(194, 162, 105, 50)},
+         .accent = QColor("#c2a269"),
+         .accent_tip = N_("The theme's own accent: Phosphor's gold.")},
     };
     return all;
 }
 
-// Whether `name` is one of Dark's looks (not Dark itself).
-bool is_dark_look(const QString& name) {
-    return name == "mocha" || name == "joker" || name == "nitrate" || name == "phosphor";
+// The look called `id`; none where there is none.
+const Look* look_called(const QString& id) {
+    const auto found = std::ranges::find(looks(), id, &Look::id);
+    return found == looks().end() ? nullptr : &*found;
+}
+
+// `id` where it is one of Light's looks, or of Dark's, else Light or Dark
+// itself: a dark look for light would draw light in dark colours.
+QString look_of(bool dark, const QString& id) {
+    const Look* look = look_called(id);
+    return look != nullptr && look->dark == dark ? id : dark ? QStringLiteral("dark") : QStringLiteral("light");
 }
 
 // The looks Settings asks for (apply_theme).
@@ -332,12 +381,8 @@ LooksAsked& looks_asked() {
     return asked;
 }
 
-// The look in use for `dark` (Settings' dark or light look); none for
-// Light and Dark themselves.
-const Look* look_for(bool dark) {
-    const auto found = looks().find(dark ? looks_asked().dark : looks_asked().light);
-    return found == looks().end() ? nullptr : &found->second;
-}
+// The look in use for `dark` (Settings' dark or light look).
+const Look& look_for(bool dark) { return *look_called(dark ? looks_asked().dark : looks_asked().light); }
 
 }  // namespace
 
@@ -347,10 +392,7 @@ std::optional<QColor> accent_chosen(bool dark) {
     if (colour_source().accent) {
         return colour_source().accent;
     }
-    if (const Look* look = look_for(dark); look != nullptr && look->accent) {
-        return look->accent;
-    }
-    return std::nullopt;
+    return look_for(dark).accent;
 }
 
 QColor system_accent() {
@@ -402,24 +444,33 @@ QString look() {
 
 bool is_mocha() { return look() == "mocha"; }
 
-QColor mocha_accent() { return *looks().at("mocha").accent; }
+QColor mocha_accent() { return *look_accent("mocha"); }
 
 std::optional<QColor> look_accent(const QString& name) {
-    const auto found = looks().find(name);
-    return found == looks().end() ? std::nullopt : found->second.accent;
+    const Look* look = look_called(name);
+    return look != nullptr ? look->accent : std::nullopt;
+}
+
+QString look_tip(const QString& name) {
+    const Look* look = look_called(name);
+    return look != nullptr && look->tip != nullptr ? app::tr(look->tip) : QString();
+}
+
+QString look_accent_tip(const QString& name) {
+    const Look* look = look_called(name);
+    return look != nullptr && look->accent_tip != nullptr ? app::tr(look->accent_tip) : QString();
 }
 
 QPixmap look_swatch(const QString& name, int size) {
-    const bool dark = name == "dark" || is_dark_look(name);
-    const auto found = looks().find(name);
-    const auto colour = [&](const char* key) {
-        if (found != looks().end()) {
-            if (const auto own = found->second.modern.find(QString::fromLatin1(key)); own != found->second.modern.end()) {
+    const Look* look = look_called(name);
+    const auto colour = [look](const char* key) {
+        if (look != nullptr) {
+            if (const auto own = look->modern.find(QString::fromLatin1(key)); own != look->modern.end()) {
                 return QColor(own->second);
             }
         }
         const auto& pair = modern_colours.at(QString::fromLatin1(key));
-        return QColor(dark ? pair.second : pair.first);
+        return QColor(look != nullptr && look->dark ? pair.second : pair.first);
     };
     // The square at the left, a gap after it for the text beside it.
     const int gap = std::max(4, size / 3);
@@ -449,10 +500,9 @@ QColor color(const char* name, std::optional<bool> dark) {
             (void)colours.at(key);  // a name only colours has, as without a contrast theme
             return contrast_colour(name, *system);
         }
-        if (const Look* look = look_for(is_dark()); look != nullptr) {
-            if (const auto found = look->window.find(key); found != look->window.end()) {
-                return QColor(found->second);
-            }
+        const Look& look = look_for(is_dark());
+        if (const auto found = look.window.find(key); found != look.window.end()) {
+            return QColor(found->second);
         }
     }
     const auto& pair = colours.at(key);
@@ -489,8 +539,8 @@ ChartColours chart_colours(std::optional<bool> dark) {
         if (const std::optional<SystemColours>& system = colour_source().contrast) {
             return contrast_chart_colours(*system);
         }
-        if (const Look* look = look_for(is_dark()); look != nullptr && look->chart) {
-            return *look->chart;
+        if (const std::optional<ChartColours>& chart = look_for(is_dark()).chart) {
+            return *chart;
         }
     }
     if (dark.value_or(is_dark())) {
@@ -540,9 +590,9 @@ void recolour(QTableWidgetItem* item) {
     const QColor current = data.canConvert<QBrush>() ? data.value<QBrush>().color() : data.value<QColor>();
     const QString name = current.name().toLower();
     for (const auto& [key, pair] : colours) {
-        const bool look_match = std::any_of(looks().begin(), looks().end(), [&key, &name](const auto& look) {
-            const auto found = look.second.window.find(key);
-            return found != look.second.window.end() && found->second.toLower() == name;
+        const bool look_match = std::ranges::any_of(looks(), [&key, &name](const Look& look) {
+            const auto found = look.window.find(key);
+            return found != look.window.end() && found->second.toLower() == name;
         });
         if (pair.first.toLower() == name || pair.second.toLower() == name || look_match) {
             item->setData(Qt::ForegroundRole, color(key.toUtf8().constData()));
@@ -577,10 +627,9 @@ QColor modern_colour(const char* name, bool dark) {
         (void)modern_colours.at(key);  // a name only modern_colours has, as without a contrast theme
         return contrast_colour(name, *system);
     }
-    if (const Look* look = look_for(dark); look != nullptr) {
-        if (const auto found = look->modern.find(key); found != look->modern.end()) {
-            return QColor(found->second);
-        }
+    const Look& look = look_for(dark);
+    if (const auto found = look.modern.find(key); found != look.modern.end()) {
+        return QColor(found->second);
     }
     const auto& pair = modern_colours.at(key);
     return QColor(dark ? pair.second : pair.first);
@@ -615,11 +664,13 @@ std::vector<std::pair<QString, QString>> theme_choices() {
 }
 
 std::vector<std::pair<QString, QString>> look_choices(bool dark) {
-    if (dark) {
-        return {{app::tr("Dark"), "dark"},         {app::tr("Mocha"), "mocha"},       {app::tr("Joker"), "joker"},
-                {app::tr("Nitrate"), "nitrate"}, {app::tr("Phosphor"), "phosphor"}};
+    std::vector<std::pair<QString, QString>> choices;
+    for (const Look& look : looks()) {
+        if (look.dark == dark) {
+            choices.emplace_back(app::tr(look.name), look.id);
+        }
     }
-    return {{app::tr("Light"), "light"}, {app::tr("Dim"), "dim"}, {app::tr("Paper"), "paper"}, {app::tr("Desert"), "desert"}};
+    return choices;
 }
 
 void apply_theme(const QString& theme, const QString& light_look, const QString& dark_look) {
@@ -631,13 +682,8 @@ void apply_theme(const QString& theme, const QString& light_look, const QString&
                                    : theme == "dark" || theme == "mocha" ? Qt::ColorScheme::Dark
                                                                         : Qt::ColorScheme::Unknown;
     const QString looks_before = looks_key();
-    // Each side's own looks only: a dark look for light would draw light
-    // in dark colours.
-    const bool light_known = light_look == "dim" || light_look == "paper" || light_look == "desert";
-    looks_asked().light = light_known ? light_look : QStringLiteral("light");
-    looks_asked().dark = theme == "mocha"          ? QStringLiteral("mocha")
-                         : is_dark_look(dark_look) ? dark_look
-                                                   : QStringLiteral("dark");
+    looks_asked().light = look_of(false, light_look);
+    looks_asked().dark = look_of(true, theme == "mocha" ? theme : dark_look);
     QGuiApplication::styleHints()->setColorScheme(scheme);
     // A look for another is no change of scheme, so nothing tells the
     // window: its palette and sheet are set here.

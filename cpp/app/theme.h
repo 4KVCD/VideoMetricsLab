@@ -65,6 +65,11 @@ QColor mocha_accent();
 // for a look that takes the
 // system's.
 std::optional<QColor> look_accent(const QString& look);
+// What the look is like, and whose its own accent is: its button's tooltip
+// and the first accent's in Settings (translated). Empty where nothing is
+// said: for Light and Dark themselves, and without an accent of its own.
+QString look_tip(const QString& look);
+QString look_accent_tip(const QString& look);
 
 // The accent the window shows for the theme and looks asked for now: the
 // one chosen, else the look's own, else the system's. Right at once after
