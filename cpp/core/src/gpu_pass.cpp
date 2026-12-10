@@ -158,8 +158,8 @@ ParsedScores execute_gpu_run(const RunFrames& run, const VmafOptions& options, c
         const HardwareDecoding decode = feeds.decoding(ladder[attempt_number]);
         if (on_status && !same_again) {
             on_status(attempt_number == 0
-                          ? decoding_status("Running FFmpeg, " + doing(plan), decode, StatusKind::starting)
-                          : decoding_status("GPU decode failed, retrying", decode));
+                          ? decoding_status("Running FFmpeg, " + doing(plan), decode)
+                          : decoding_status("GPU decode failed, retrying", decode, Restart::other_decoder));
         }
         same_again = false;
         // Each attempt has its own scorer and pipes: a failed attempt's
@@ -364,23 +364,6 @@ ParsedScores score_plan_as_planned(const RunFrames& run, const VmafOptions& opti
     return execute_gpu_run(run, options, plan, on_progress, on_status);
 }
 
-ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
-                                  const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    try {
-        return score_plan_as_planned(run, options, plan, on_progress, on_status);
-    } catch (const GpuMetricsFailed& error) {
-        // Here, in the process that scores, so that the caller's fallbacks (vvdec-vulkan turned off, FFmpeg's
-        // filters, which cannot score the app's own metrics) are not taken for a failure of these two alone.
-        logger.warning(std::string(error.what()) + "; the pass is made again with them on the CPU");
-        if (on_status) {
-            on_status({std::string(error.what()) + "; calculating them on the CPU\xE2\x80\xA6"});
-        }
-        GpuPlan on_cpu = plan;
-        on_cpu.cpu.gpu.reset();
-        return score_plan_as_planned(run, options, on_cpu, on_progress, on_status);
-    }
-}
-
 // The metrics a pass scores: its plan's own and those beside them.
 std::vector<std::string> pass_keys(const GpuPlan& plan) {
     std::vector<std::string> keys = plan_keys(plan);
@@ -390,6 +373,31 @@ std::vector<std::string> pass_keys(const GpuPlan& plan) {
         }
     }
     return keys;
+}
+
+// The metrics of the CPU's that the plan's GPU may calculate beside them (CpuPart::gpu): CIEDE2000, CAMBI, MS-SSIM and
+// VMAF YUV's U and V.
+std::vector<std::string> extra_gpu_metrics(const GpuPlan& plan) {
+    return may_run_on_gpu(pass_keys(plan), plan.cpu.gpu.has_value(), plan.cpu.vmaf_on_vulkan, plan.cpu.kept_on_cpu);
+}
+
+ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
+                                  const ProgressCallback& on_progress, const StatusCallback& on_status) {
+    try {
+        return score_plan_as_planned(run, options, plan, on_progress, on_status);
+    } catch (const GpuMetricsFailed& error) {
+        // Here, in the process that scores, so that the caller's fallbacks (vvdec-vulkan turned off, FFmpeg's
+        // filters, which cannot score the app's own metrics) are not taken for a failure of these two alone.
+        logger.warning(std::string(error.what()) + "; the pass is made again with them on the CPU");
+        if (on_status) {
+            on_status({.text = std::string(error.what()) + "; calculating them on the CPU\xE2\x80\xA6",
+                       .restart = Restart::gpu_error,
+                       .to_cpu = extra_gpu_metrics(plan)});
+        }
+        GpuPlan on_cpu = plan;
+        on_cpu.cpu.gpu.reset();
+        return score_plan_as_planned(run, options, on_cpu, on_progress, on_status);
+    }
 }
 
 // The pass's GPU's memory (MemoryWatch): the GPU the Vulkan engine scores
@@ -417,6 +425,7 @@ namespace run_parts {
 // (CancelToken::child), stops it alone. `gpu_memory`: the pass's GPU's, if any.
 ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>& keys,
                            MemoryWatch::GpuReader gpu_memory, const ProgressCallback& on_progress,
+                           const StatusCallback& on_status,
                            const std::function<ParsedScores(const RunFrames&, const ProgressCallback&)>& score) {
     MemoryWatch watch(keys, std::move(gpu_memory), [] { return platform::memory_headroom(); });
     if (!watch.active()) {
@@ -428,8 +437,14 @@ ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>&
         try {
             if (watch.check(done)) {
                 pass.cancel();
+                if (on_status) {  // now: it can take seconds to end
+                    on_status(low_memory_status(watch.shortage()->text));
+                }
             }
         } catch (const std::exception&) {
+        }
+        if (pass.cancelled()) {
+            return;  // its frames count no more
         }
         if (on_progress) {
             on_progress(done, whole, fps);
@@ -456,7 +471,7 @@ ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>&
 // score_plan_unwatched, watched for memory (score_watched).
 ParsedScores score_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                         const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    return score_watched(run, pass_keys(plan), pass_gpu_memory(plan), on_progress,
+    return score_watched(run, pass_keys(plan), pass_gpu_memory(plan), on_progress, on_status,
                          [&](const RunFrames& watched, const ProgressCallback& progress) {
                              return score_plan_unwatched(watched, options, plan, progress, on_status);
                          });
@@ -725,8 +740,14 @@ ParsedScores score_cpu_plan(const RunFrames& run, const VmafOptions& options, co
         }
         logger.warning(std::string(error.what()) + "; the pass is made again with its GPU metrics on the CPU");
         if (on_status) {
-            on_status(
-                {std::string(error.what()) + "; calculating " + metric_names(plan) + " again on the CPU\xE2\x80\xA6"});
+            std::vector<std::string> to_cpu = extra_gpu_metrics(plan);
+            if (plan.hdr.gpu) {
+                to_cpu.emplace_back("vmaf_hdr");
+            }
+            on_status({.text = std::string(error.what()) + "; calculating " + metric_names(plan) +
+                               " again on the CPU\xE2\x80\xA6",
+                       .restart = Restart::gpu_error,
+                       .to_cpu = std::move(to_cpu)});
         }
         GpuPlan on_cpu = plan;
         on_cpu.cpu.gpu.reset();  // VMAF YUV's U and V go with it (CpuScorer: vmaf_on_vulkan uses its GPU)
@@ -795,8 +816,10 @@ std::optional<ParsedScores> run_on_gpu(const RunFrames& run, const VmafOptions& 
         logger.error(std::string("VMAF on the GPU failed; calculating it on the CPU: ") + error.what());
         forget_gpu_checks();  // the saved check said this GPU works: check it again next start
         if (on_status) {
-            on_status({std::string(vmaf_gpu_failed) + " (" + error.what() + "); calculating it on the CPU…",
-                       StatusKind::gpu_vmaf_failed});
+            on_status({.text = std::string(vmaf_gpu_failed) + " (" + error.what() + "); calculating it on the CPU…",
+                       .kind = StatusKind::gpu_vmaf_failed,
+                       .restart = Restart::gpu_error,
+                       .to_cpu = plan_keys(plan)});
         }
         return std::nullopt;
     }

@@ -244,16 +244,22 @@ bool JobRun::begin() {
     if (scheduler_.events.job_started) {
         scheduler_.events.job_started(index_);
     }
-    if (tasks_.size() > 1) {
-        const std::vector<bool> taken = scheduler_.admitted(index_);
-        for (std::size_t task = 0; task < tasks_.size(); ++task) {
-            if (!taken[task]) {
-                tasks_[task].waiting_for = pool_of(task);
-            }
-        }
+    send_snapshots();
+    return true;
+}
+
+void JobRun::take_waits(const TaskWaits& waits) {
+    const std::lock_guard lock(mutex_);
+    if (waits.number <= waits_number_) {
+        return;  // another lane's later look came first
+    }
+    waits_number_ = waits.number;
+    for (std::size_t task = 0; task < tasks_.size(); ++task) {
+        tasks_[task].wait = waits.tasks[task];
+    }
+    if (claimed_ && !finalized_) {
         send_snapshots();
     }
-    return true;
 }
 
 bool JobRun::finalized() const {
@@ -328,6 +334,7 @@ void JobRun::report_pass_start(std::size_t task, int number, int count, const st
         close_pass(task, "done");
         open_pass(task, keys);
     }
+    state.pass_counts = false;
     state.phase = std::array<long long, 3>{number, count, state.progress ? state.progress->current : 0};
     if (state.progress) {
         // The new pass has no speed yet: the last pass's would be shown as
@@ -341,8 +348,16 @@ void JobRun::report_cpu(std::size_t task, const std::vector<std::string>& keys) 
     const std::lock_guard lock(mutex_);
     TaskState& state = tasks_[task];
     state.cpu_keys = keys;
+    if (!state.phase) {
+        // No pass on the GPU came before: those on the CPU, a metric each, will be told (report_pass_start)
+        state.passes.emplace();
+        for (const std::string& key : keys) {
+            state.passes->push_back({key});
+        }
+    }
     state.phase.reset();
     state.progress.reset();
+    state.pass_counts = false;
     send_snapshots();
 }
 
@@ -350,11 +365,37 @@ void JobRun::report_cpu(std::size_t task, const std::vector<std::string>& keys) 
 // passed on (the Python app's, reporting every few frames, are thinned).
 void JobRun::report_progress(std::size_t task, long long current, long long total, double fps) {
     const std::lock_guard lock(mutex_);
-    tasks_[task].waiting_for.reset();
-    if (PassClock& clock = tasks_[task].pass_clock; clock.awaits_first_report()) {
-        clock.first_report(scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(), current);
+    TaskState& state = tasks_[task];
+    if (state.phase && current < (*state.phase)[2]) {
+        // The task counts from its start again (stock Vship after the app's own). A retry within Vship's task goes on
+        // counting after what it had reached (VshipRun's pass_progress), which report_pass_start took as its start.
+        (*state.phase)[2] = 0;
+        state.pass_clock.count_again();
     }
-    tasks_[task].progress = Counts{current, total, fps};
+    const bool said_why = state.restart != Restart::none;  // a part of the pass starts over (report_status)
+    const bool fell = state.progress && state.pass_counts && !said_why && current < state.progress->current;
+    if (fell) {
+        // Its scorer began again without a status that says why: still a start over, not a percent that falls
+        logger.warning(name() + ": " + task_name(task) + " count from " + std::to_string(current) + " again after " +
+                       std::to_string(state.progress->current) + ", and no status said why");
+        state.restart = Restart::error;
+        state.restarting.clear();
+        state.to_cpu.clear();
+        state.pass_counts = false;
+    }
+    if (state.pass_clock.awaits_first_report()) {
+        state.pass_clock.first_report(scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(), current);
+    }
+    state.activity = Activity::none;
+    // Not while the first frame is waited for, nor in the report that began the count again, which says why
+    if (!fell && current > (state.phase ? (*state.phase)[2] : 0)) {
+        state.pass_counts = true;
+        state.restart = Restart::none;  // said until now
+    }
+    if (total > 0) {
+        state.expected = total;
+    }
+    state.progress = Counts{current, current > total ? 0 : total, fps};  // past what was expected: not known
     send_snapshots();
 }
 
@@ -398,18 +439,35 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
     }
     const std::lock_guard lock(mutex_);
     TaskState& state = tasks_[task];
-    state.step = status;
-    if (status.decoding) {
-        state.decode = status.decoding;
+    state.activity = status.activity;
+    state.activity_progress = status.progress;
+    if (status.restart != Restart::none) {
+        // Kept until it counts frames again (report_progress): the statuses between ("Running ...", the black bars)
+        // say nothing of it. The frames counted before stay for the JSON events; the line says only that it starts.
+        state.restart = status.restart;
+        state.restarting = status.restarting;
+        state.to_cpu = status.to_cpu;
+        // Where it is about a part of them alone, the pass's others still count
+        const std::vector<std::string> names = as_asked(plan_[task].metric_keys, job_.metric_keys);
+        const std::vector<std::string> again = as_asked(state.restarting, job_.metric_keys);
+        const bool all = again.empty() || std::all_of(names.begin(), names.end(), [&again](const std::string& name) {
+                             return contains(again, name);
+                         });
+        state.pass_counts = state.pass_counts && !all;
+        // Its scorer says their place only as it starts
+        std::erase_if(state.gpu_keys, [&status](const std::string& key) { return contains(status.to_cpu, key); });
+        append(state.placed_keys, status.to_cpu);
     }
     if (status.kind == StatusKind::gpu_retry_alone) {
-        // It starts again, perhaps after waiting for the others: its last progress would read as frozen, then jump
-        // back. With no phase, its first pass counts from 0 (report_pass_start).
+        // Its passes begin again, and count from 0 (report_pass_start)
         state.progress.reset();
         state.phase.reset();
     }
-    if (tasks_.size() > 1 && status.kind == StatusKind::gpu_wait) {
-        state.waiting_for = Device::gpu;
+    if (status.decoding) {
+        state.decode = status.decoding;
+    }
+    if (std::optional<FallbackNote> note = note_of(status)) {
+        state.note = std::move(note);
     }
     if (pool_of(task) == Device::gpu && !plan_[task].engine_lane && status.kind == StatusKind::gpu_vmaf_failed) {
         // The CPU takes over (the app's libvmaf-fast, else FFmpeg's libvmaf), from frame 0.
@@ -422,13 +480,16 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
 bool JobRun::run_task(std::size_t task) {
     {
         const std::lock_guard lock(mutex_);
-        tasks_[task].waiting_for.reset();
         open_pass(task, plan_[task].metric_keys);
     }
     const std::string half = task_name(task);
     logger.info(name() + ": " + half + " started");
-    for (const std::string& note : plan_[task].fallbacks) {
-        report_status(task, {note, StatusKind::gpu_vmaf_failed});
+    for (const LeftToCpu& left : plan_[task].fallbacks) {
+        report_status(task, {.text = left.note,
+                             .kind = StatusKind::gpu_vmaf_failed,
+                             .restart = Restart::no_gpu,
+                             .restarting = left.metrics,
+                             .to_cpu = left.metrics});
     }
     const auto began = std::chrono::steady_clock::now();
     std::optional<ComparisonResult> output;
@@ -469,14 +530,11 @@ bool JobRun::run_task(std::size_t task) {
     } else {
         state.result = std::move(output);
         state.perceptual = std::move(perceptual);
-        state.waiting_for.reset();
         if (!state.progress) {
             state.progress = Counts{1, 1, 0.0};
         }
     }
-    if (tasks_.size() > 1) {
-        send_snapshots();  // or the task's part of the line would keep showing its last step
-    }
+    send_snapshots();  // or the task's part of the line would keep showing its last step
     const bool last = ++finished_tasks_ == tasks_.size();
     if (state.finished() && !last) {
         // Another task still runs: this one's scores are kept now, not when

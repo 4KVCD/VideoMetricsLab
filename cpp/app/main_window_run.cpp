@@ -902,10 +902,11 @@ void MainWindow::on_cancel_clicked() {
     }
     run_book_.request_cancel();  // first: the progress stays where the run is now
     run_->cancel();
+    pause_button_->setEnabled(false);  // nothing is left to hold, and the lines would say "Paused"
     if (!closing_) {
         status_->hold(app::tr("Canceling..."));
-        status_->update();  // the badge says so now, not at the next tick
     }
+    status_->canceling();
     show_status(app::tr("Canceling..."));
 }
 

@@ -23,6 +23,7 @@ TaskSnapshot task(TaskStatus state, long long current, long long total) {
     snapshot.state = state;
     snapshot.current = current;
     snapshot.total = total;
+    snapshot.expected = total;
     return snapshot;
 }
 

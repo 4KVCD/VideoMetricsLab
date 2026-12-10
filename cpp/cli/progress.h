@@ -112,7 +112,7 @@ public:
             return;
         }
         const std::lock_guard lock(mutex_);
-        if (ended_.contains(index)) {
+        if (canceling_ || ended_.contains(index)) {
             return;
         }
         if (!redraw_) {
@@ -168,6 +168,19 @@ public:
         if (!written_already) {
             write(text);
         }
+    }
+
+    // The run's Cancel was asked for, as a message has said: the line being redrawn is wiped, and none is drawn or
+    // written from now on, as its figures would go on as if nothing had happened.
+    void canceling() {
+        const std::lock_guard lock(mutex_);
+        if (redraw_ && !quiet_ && !shown_.empty()) {
+            platform::write_text(platform::Stream::error, wipe());
+        }
+        canceling_ = true;
+        shown_.clear();
+        shown_index_.reset();
+        lines_.clear();
     }
 
     // Wipes the line being redrawn, at the end of the run.
@@ -305,6 +318,7 @@ private:
     std::thread ticker_;
     std::condition_variable woken_;
     bool stopping_ = false;
+    bool canceling_ = false;  // canceling() was called
     // Elsewhere: when each running video's line was last written, and what it said.
     struct Written {
         Clock::time_point when;

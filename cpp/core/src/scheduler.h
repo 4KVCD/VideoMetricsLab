@@ -53,12 +53,6 @@ public:
 
     void run();
 
-    // Which of video `index`'s tasks lanes have taken.
-    std::vector<bool> admitted(std::size_t index) {
-        const std::lock_guard lock(mutex_);
-        return admission_[index].taken;
-    }
-
     // Sends `cancelled` once: it means the run stopped, and when several
     // videos are running they all stop together.
     void report_cancelled_once() {
@@ -86,8 +80,20 @@ private:
         std::optional<GpuShare> share;
     };
 
+    // What the tasks of one video wait for, to be sent to it.
+    struct WaitsToSend {
+        JobRun* run;
+        TaskWaits waits;
+    };
+
     std::optional<Taken> next_task(Device pool);
     std::optional<Taken> take_next(Device pool);
+    // What keeps task `task` of `run`, still in its queue, from starting now.
+    TaskWait wait_of(const JobRun& run, std::size_t task) const;
+    // What the tasks of the videos in progress wait for, of those where it has changed since it was last asked.
+    std::vector<WaitsToSend> changed_waits();
+    // Whether video `index` runs a heavy_cpu task (MetricTask): it runs one at a time, in either queue.
+    bool runs_heavy(std::size_t index) const;
     void drain_queue(Device pool);
     void drain_gpu_queue();
     // Runs a task a lane has taken, then frees its place. False when an
@@ -116,16 +122,20 @@ private:
     std::condition_variable room_;
     std::array<std::deque<Picked>, 2> queues_;
     std::array<int, 2> busy_{0, 0};
+    std::vector<Picked> running_;  // the tasks lanes have taken, until they end
+    // The GPU has no room for this run's next task though none of its own is on it: another run's passes are.
+    bool gpu_held_elsewhere_ = false;
     std::set<std::size_t> in_flight_;
     // Each video's admission, by its index (run() makes them before any lane starts): whether a lane has taken
-    // any of its tasks, which puts it in progress, and which of them.
+    // any of its tasks, which puts it in progress, which of them, and what it was last told the others wait for.
     struct Admission {
         bool started = false;
         std::vector<bool> taken;
+        std::vector<std::optional<TaskWait>> waits;
     };
     std::vector<Admission> admission_;
-    // The videos running a heavy_cpu task (MetricTask): each runs one at a time, in either queue.
-    std::set<std::size_t> heavy_running_;
+    // Counts the changed_waits: two lanes may send theirs in the other order.
+    unsigned long long waits_asked_ = 0;
     // What ended a lane, to be thrown by run(). The other lanes then start
     // no more tasks: the videos that lane left unfinished would hold their
     // places in progress for good.

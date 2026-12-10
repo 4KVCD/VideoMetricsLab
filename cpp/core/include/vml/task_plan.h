@@ -11,6 +11,7 @@
 #include "vml/ffmpeg_run.h"
 #include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
+#include "vml/metrics.h"
 #include "vml/options.h"
 #include "vml/results.h"
 #include "vml/task_kinds.h"
@@ -18,13 +19,23 @@
 
 namespace vml {
 
+// Whether Vship on the GPU calculates metric `key`, or the app's own engine on the CPU.
+inline bool vship_or_cpu(const std::string& key) { return scorer_of(key) == MetricScorer::vship_or_cpu; }
+
+// What a failed check of the GPU leaves to the CPU: the note of it, and its metrics.
+struct LeftToCpu {
+    std::string note;
+    std::vector<std::string> metrics;
+    bool operator==(const LeftToCpu&) const = default;
+};
+
 // The part of a video's metrics that one program calculates in one place.
 struct MetricTask {
     TaskKind kind = TaskKind::ffmpeg;
     std::vector<std::string> metric_keys;  // in the registry's order
     // Why metrics of the GPU's are here, on the CPU: a check of the GPU
     // failed (scores_on_gpu). Said as the task starts, as a GPU failure is.
-    std::vector<std::string> fallbacks{};
+    std::vector<LeftToCpu> fallbacks{};
     // Of the GPU's task's metric_keys: PSNR, SSIM, XPSNR and HDR VMAF, scored
     // in the app beside the GPU's metrics from the same decode of each video
     // (plan_tasks's share_decode), and shown as the CPU's metrics; HDR VMAF,
@@ -136,7 +147,7 @@ void keep_exact_lumas(MetricResultSet& kept, const MetricResultSet& saved, const
 // (`failures`, each metric's key and why): a note for each reason, with its
 // metrics, of those calculated (`calculated`) only: a saved score moved
 // nowhere.
-std::vector<std::string> fallback_notes(const std::vector<std::pair<std::string, std::string>>& failures,
-                                        const std::vector<std::string>& calculated);
+std::vector<LeftToCpu> fallback_notes(const std::vector<std::pair<std::string, std::string>>& failures,
+                                      const std::vector<std::string>& calculated);
 
 }  // namespace vml

@@ -11,6 +11,7 @@
 #include "vml/cancel.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/gpu_frames.h"
+#include "vml/run_status.h"
 #include "vml/size_changes.h"
 
 namespace vml {
@@ -18,7 +19,8 @@ namespace vml {
 // What a task's scoring tells rescored_on_cpu_if_distrusted.
 struct DistrustedDecoding {
     std::function<bool()> from_gpu;                       // its scores may come from the GPU's pictures
-    std::function<void(const std::string& reason)> to_cpu;  // its videos decoded on the CPU from now on (decode_on_cpu)
+    // Its videos decoded on the CPU from now on (decode_on_cpu); `restart`: whether it had begun already
+    std::function<void(const std::string& reason, Restart restart)> to_cpu;
     // A size change that stopped it (VideoSizeChanged): throws where it ends the task, else takes it in to be made
     // again
     std::function<void(const VideoSizeChanged&)> on_size_change;
@@ -34,7 +36,7 @@ auto rescored_on_cpu_if_distrusted(const Attempt& attempt, const DistrustedDecod
     while (true) {
         if (const std::optional<std::string> distrusted = gpu_decoding_distrusted();
             !off && distrusted && task.from_gpu()) {
-            task.to_cpu(*distrusted);
+            task.to_cpu(*distrusted, Restart::none);
             off = true;
         }
         const bool watched = !off && task.from_gpu();  // made again if the GPU's decoding is found wrong as it runs
@@ -54,7 +56,7 @@ auto rescored_on_cpu_if_distrusted(const Attempt& attempt, const DistrustedDecod
             }
         }
         cancel.throw_if_cancelled();
-        task.to_cpu(*gpu_decoding_distrusted());
+        task.to_cpu(*gpu_decoding_distrusted(), Restart::other_decoder);
         off = true;
     }
 }
@@ -64,7 +66,7 @@ auto rescored_on_cpu_if_distrusted(const Attempt& attempt, const DistrustedDecod
 // by picture (ffmpeg_range_seek): a video really cut short then fails for good. Read from the start already, the
 // same again would fail the same way: its failure is thrown as it is.
 template <class Attempt, class Seeked>
-auto again_from_start_if_seeked(const Attempt& attempt, const Seeked& seeked) {
+auto again_from_start_if_seeked(const Attempt& attempt, const Seeked& seeked, const StatusCallback& on_status) {
     try {
         return attempt();
     } catch (const VmafRunError& error) {
@@ -72,6 +74,9 @@ auto again_from_start_if_seeked(const Attempt& attempt, const Seeked& seeked) {
             throw;
         }
         turn_off_range_seek(error.what());
+        if (on_status) {
+            on_status(decoding_again_status(error.what()));
+        }
     }
     return attempt();
 }

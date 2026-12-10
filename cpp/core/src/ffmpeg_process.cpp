@@ -18,6 +18,7 @@
 #include "vml/joining_thread.h"
 #include "vml/platform/process.h"
 #include "vml/python_text.h"
+#include "vml/run_status.h"
 #include "vml/size_changes.h"
 #include "watched_ffmpeg.h"
 
@@ -26,7 +27,8 @@ namespace vml {
 namespace {
 
 // FFmpeg's -progress output, which writes each update as key=value lines:
-// the latest fps is reported with every frame= line.
+// the latest fps is reported with every frame= line, and the last frame
+// with the line that ends the last update.
 class ProgressLines {
 public:
     void read(const std::string& line, long long total_frames, const ProgressCallback& on_progress) {
@@ -36,12 +38,16 @@ public:
         if (std::regex_search(line, match, fps_line)) {
             last_fps_ = python_float(match[1].str()).value_or(last_fps_);
         } else if (std::regex_search(line, match, frame_line) && on_progress) {
-            on_progress(std::stoll(match[1].str()), total_frames, last_fps_);
+            frames_ = std::stoll(match[1].str());
+            on_progress(frames_, whole_so_far(frames_, total_frames), last_fps_);
+        } else if (line.starts_with("progress=end") && on_progress) {
+            on_progress(frames_, frames_, last_fps_);
         }
     }
 
 private:
     double last_fps_ = 0.0;
+    long long frames_ = 0;
 };
 
 // The options of an FFmpeg run in `folder` which inherits `inherited` (its

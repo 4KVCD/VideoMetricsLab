@@ -8,6 +8,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "test_scopes.h"
 
@@ -19,6 +20,8 @@ namespace {
 TEST(RunAgain, ARunThatFailedAfterASeekIsMadeOnceMoreFromTheStart) {
     const test::DecodingTrusted trusted;
     int attempts = 0;
+    std::vector<RunStatus> sent;
+    const StatusCallback keep = [&sent](const RunStatus& status) { sent.push_back(status); };
     const auto failing = [&attempts](int failures) {
         return [&attempts, failures] {
             if (++attempts <= failures) {
@@ -27,19 +30,21 @@ TEST(RunAgain, ARunThatFailedAfterASeekIsMadeOnceMoreFromTheStart) {
             return attempts;
         };
     };
-    EXPECT_EQ(again_from_start_if_seeked(failing(1), [] { return true; }), 2);
+    EXPECT_EQ(again_from_start_if_seeked(failing(1), [] { return true; }, keep), 2);
+    ASSERT_EQ(sent.size(), 1u);  // its frames count from 0 again
+    EXPECT_EQ(sent.front().restart, Restart::decoding);
     EXPECT_TRUE(range_seek_turned_off());
     trust_gpu_decoding();
     attempts = 0;
-    EXPECT_THROW(again_from_start_if_seeked(failing(1), [] { return false; }), VmafRunError);
+    EXPECT_THROW(again_from_start_if_seeked(failing(1), [] { return false; }, keep), VmafRunError);
     EXPECT_EQ(attempts, 1);
     EXPECT_FALSE(range_seek_turned_off());
     attempts = 0;
-    EXPECT_THROW(again_from_start_if_seeked(failing(2), [] { return true; }), VmafRunError);
+    EXPECT_THROW(again_from_start_if_seeked(failing(2), [] { return true; }, keep), VmafRunError);
     EXPECT_EQ(attempts, 2);
     trust_gpu_decoding();
     const auto other = []() -> int { throw std::logic_error("not a run's failure"); };
-    EXPECT_THROW(again_from_start_if_seeked(other, [] { return true; }), std::logic_error);
+    EXPECT_THROW(again_from_start_if_seeked(other, [] { return true; }, nullptr), std::logic_error);
     EXPECT_FALSE(range_seek_turned_off());
 }
 
@@ -50,7 +55,7 @@ TEST(RunAgain, ASizeChangeMakesTheTaskAgainOrEndsItAsItsCallerSays) {
     int sizes_taken = 0;
     const DistrustedDecoding task{
         .from_gpu = [] { return true; },
-        .to_cpu = [](const std::string&) { FAIL() << "nothing was found wrong"; },
+        .to_cpu = [](const std::string&, Restart) { FAIL() << "nothing was found wrong"; },
         .on_size_change =
             [&sizes_taken](const VideoSizeChanged&) {
                 if (++sizes_taken > 1) {

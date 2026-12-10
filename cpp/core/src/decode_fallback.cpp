@@ -17,7 +17,8 @@ void fall_back_to_vvdec_cpu(const GpuDecodeFailedError& error, std::string_view 
                             const StatusCallback& on_status) {
     log.warning(std::string(failed) + "; decoding with VVdeC on the CPU instead: " + error.what());
     if (on_status) {
-        on_status({decoding_failed_status(error, "with VVdeC on the CPU"), StatusKind::decoder_fallback});
+        on_status({decoding_failed_status(error, "with VVdeC on the CPU"), StatusKind::decoder_fallback, Activity::none,
+                   Restart::other_decoder});
     }
     turn_off_vvdec(error.what(), on_status);
 }
@@ -30,7 +31,8 @@ void fall_back_to_ffmpeg(const GpuDecodeFailedError& error, std::string_view fai
         refuse_app_decoding(repeating->first, repeating->second, on_status);
     }
     if (on_status) {
-        on_status({decoding_failed_status(error, "through FFmpeg"), StatusKind::decoder_fallback});
+        on_status({decoding_failed_status(error, "through FFmpeg"), StatusKind::decoder_fallback, Activity::none,
+                   Restart::other_decoder});
     }
 }
 

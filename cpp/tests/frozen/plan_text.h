@@ -28,7 +28,11 @@ inline std::string task_text(const MetricTask& task) {
     };
     add_list("beside", task.cpu_beside);
     add_list("planned for the GPU", task.gpu_planned);
-    add_list("noted", task.fallbacks);
+    std::vector<std::string> noted;
+    for (const LeftToCpu& left : task.fallbacks) {
+        noted.push_back(left.note);
+    }
+    add_list("noted", noted);
     text += task.vmaf_on_cpu ? "; VMAF on the CPU" : "";
     text += task.heavy_cpu ? "; heavy" : "";
     return text;

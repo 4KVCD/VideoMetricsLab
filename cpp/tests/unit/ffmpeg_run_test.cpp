@@ -566,7 +566,7 @@ TEST(FfmpegRun, AFailedGpuDecoderTripsTheRunAndOnlyItsReRunIsNoted) {
     EXPECT_FALSE(is_gpu_fallback(sent[0].kind));
     EXPECT_EQ(gpu_decoding_distrusted(), "the GPU's decoder found an error in the video");
 
-    const RunStatus note = gpu_decoding_off_status(*gpu_decoding_distrusted());
+    const RunStatus note = gpu_decoding_off_status(*gpu_decoding_distrusted(), Restart::other_decoder);
     EXPECT_TRUE(is_gpu_fallback(note.kind));
     EXPECT_EQ(fallback_note(note.text), "The GPU's video decoding failed (the GPU's decoder found an error in the "
                                         "video); the videos were decoded on the CPU");
@@ -574,7 +574,10 @@ TEST(FfmpegRun, AFailedGpuDecoderTripsTheRunAndOnlyItsReRunIsNoted) {
         const RunStatus back = status_from_json(status_json(status));
         EXPECT_EQ(back.kind, status.kind);
         EXPECT_EQ(back.text, status.text);
+        EXPECT_EQ(back.restart, status.restart);
     }
+    EXPECT_EQ(note.restart, Restart::other_decoder);
+    EXPECT_EQ(status_from_json(status_json(gpu_retry_alone_status({"vmaf"}, true))).activity, Activity::waiting);
 }
 
 // The app's own decoder failing or refusing a video, and the pass decoding it another way, is a note of the

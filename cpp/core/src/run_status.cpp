@@ -30,13 +30,21 @@ const app_log::Logger logger("vml.vmaf_runner");
 
 }  // namespace
 
-ProgressCallback part_in_sequence(const ProgressCallback& on_progress, long long index, long long parts) {
-    if (!on_progress) {
+ProgressCallback PartsInSequence::next() {
+    --left_;
+    if (!on_progress_) {
         return nullptr;
     }
-    return [on_progress, index, parts](long long done, long long whole, double fps) {
-        on_progress(index * whole + done, parts * whole, fps);
+    return [this, before = reached_.load(), left = left_](long long done, long long whole, double fps) {
+        reached_ = before + done;
+        on_progress_(before + done, whole > 0 ? before + left * whole : 0, fps);
     };
+}
+
+RunStatus low_memory_status(const std::string& reason) {
+    return {.text = "Not enough memory for all the metrics at once (" + reason +
+                    "); calculating them in two passes\xE2\x80\xA6",
+            .restart = Restart::low_memory};
 }
 
 RunStatus gpu_retry_alone_status(const std::vector<std::string>& metrics, bool waits) {
@@ -44,7 +52,14 @@ RunStatus gpu_retry_alone_status(const std::vector<std::string>& metrics, bool w
     return {metric_labels(metrics, " and ") + " failed beside other GPU metrics; calculating " +
                 (one ? "it again on its own" : "them again on their own") + (waits ? " once the others finish" : "") +
                 "\xE2\x80\xA6",
-            StatusKind::gpu_retry_alone};
+            StatusKind::gpu_retry_alone, waits ? Activity::waiting : Activity::none, Restart::gpu_error};
+}
+
+std::optional<FallbackNote> note_of(const RunStatus& status) {
+    if (const std::optional<std::string> code = fallback_note_code(status.kind)) {
+        return FallbackNote{*code, fallback_note(status.text)};
+    }
+    return std::nullopt;
 }
 
 std::optional<std::string> fallback_note_code(StatusKind kind) {
@@ -63,9 +78,10 @@ std::string fallback_note(const std::string& status_text) {
                                            : status_text;
 }
 
-RunStatus decoding_status(const std::string& brief, const HardwareDecoding& decoding, StatusKind kind,
+RunStatus decoding_status(const std::string& doing, const HardwareDecoding& decoding, Restart restart,
                           std::string_view ending) {
-    return {brief + " (GPU decode: " + decoding.describe() + ")" + std::string(ending), kind, brief, decoding};
+    return {doing + " (GPU decode: " + decoding.describe() + ")" + std::string(ending), StatusKind::step,
+            Activity::none, restart, decoding};
 }
 
 RunStatus decoding_why_status(const HardwareDecoding& plan, const VideoInfo& source, const VideoInfo& distorted,
@@ -116,10 +132,14 @@ VmafOptions child_options(VmafOptions options) {
     return options;
 }
 
-RunStatus gpu_decoding_off_status(const std::string& reason) {
+RunStatus decoding_again_status(const std::string& reason) {
+    return {"Decoding the videos again: " + reason, StatusKind::step, Activity::none, Restart::decoding};
+}
+
+RunStatus gpu_decoding_off_status(const std::string& reason, Restart restart) {
     return {"The GPU's video decoding failed (" + std::string(without_full_stop(reason)) +
                 "); the videos were decoded on the CPU\xE2\x80\xA6",
-            StatusKind::gpu_decoding_off};
+            StatusKind::gpu_decoding_off, Activity::none, restart};
 }
 
 void send_child_progress(long long done, long long whole, double fps) {
@@ -154,7 +174,12 @@ HardwareDecoding decoding_from(const nlohmann::json& text) {
 }
 
 nlohmann::json status_json(const RunStatus& status) {
-    nlohmann::json json{{"text", status.text}, {"kind", static_cast<int>(status.kind)}, {"brief", status.brief}};
+    nlohmann::json json{{"text", status.text},
+                        {"kind", static_cast<int>(status.kind)},
+                        {"activity", static_cast<int>(status.activity)},
+                        {"restart", static_cast<int>(status.restart)},
+                        {"restarting", status.restarting},
+                        {"to_cpu", status.to_cpu}};
     if (status.decoding) {
         json["decoding"] = decoding_json(*status.decoding);
     }
@@ -169,7 +194,10 @@ nlohmann::json status_json(const RunStatus& status) {
 
 RunStatus status_from_json(const nlohmann::json& json) {
     RunStatus status{json.at("text").get<std::string>(), static_cast<StatusKind>(json.at("kind").get<int>()),
-                     json.at("brief").get<std::string>()};
+                     static_cast<Activity>(json.at("activity").get<int>()),
+                     static_cast<Restart>(json.at("restart").get<int>())};
+    status.restarting = json.at("restarting").get<std::vector<std::string>>();
+    status.to_cpu = json.at("to_cpu").get<std::vector<std::string>>();
     if (const auto decoding = json.find("decoding"); decoding != json.end()) {
         status.decoding = decoding_from(*decoding);
     }
@@ -199,7 +227,8 @@ struct DetectionStatus::Ticker {
     bool stopping = false;
     std::thread thread;
 
-    // Says the videos' progress where it changed since it was last said.
+    // Says the videos' progress where it changed since it was last said; the first time, that the check goes on,
+    // even where no progress can be told.
     void tick() {
         long long done = 0;
         long long total = 0;
@@ -216,15 +245,15 @@ struct DetectionStatus::Ticker {
                 began = began ? std::min(*began, progress->began) : progress->began;
             }
         }
-        if (total == 0) {
-            return;
+        std::optional<double> left;
+        if (total > 0) {
+            const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - *began).count();
+            left = step_seconds_left(elapsed, done, total);
         }
-        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - *began).count();
-        const std::optional<double> left = step_seconds_left(elapsed, done, total);
         const std::pair<long long, long long> shown{done, left ? static_cast<long long>(*left) : -1};
         if (shown != said) {
             said = shown;
-            RunStatus status{step};
+            RunStatus status{step, StatusKind::step, Activity::black_bars};
             status.progress = StepProgress{done, total, left};
             on_status(status);
         }
@@ -272,6 +301,14 @@ DetectionStatus::~DetectionStatus() {
     }
     ticker_->woken.notify_all();
     ticker_->thread.join();  // its last status said before the caller's next
+    if (!ticker_->said) {
+        return;
+    }
+    try {  // else the line would go on saying it while the pass starts
+        ticker_->on_status({"The check for black bars has ended"});
+    } catch (const std::exception& error) {  // the run goes on, or fails, as it was
+        logger.warning("The end of the check for black bars was not said: " + std::string(error.what()));
+    }
 }
 
 std::string metrics_on_gpu_text(const std::vector<std::string>& metrics, const std::vector<std::string>& on_gpu) {

@@ -27,8 +27,10 @@ using Statuses = std::vector<std::pair<std::string, StatusKind>>;
 TEST(DecodeFallback, FallingBackToFfmpegRefusesAPairWhosePacketsRepeatTimestamps) {
     const test::DecodingTrusted trusted;
     Statuses statuses;
-    const StatusCallback on_status = [&statuses](const RunStatus& status) {
+    Restart restart = Restart::none;
+    const StatusCallback on_status = [&](const RunStatus& status) {
         statuses.emplace_back(status.text, status.kind);
+        restart = status.restart;
     };
     const app_log::Logger log("vml.decode_fallback_test");
     const std::pair videos(std::filesystem::path("fallback-source.mkv"), std::filesystem::path("fallback-test.mkv"));
@@ -39,6 +41,7 @@ TEST(DecodeFallback, FallingBackToFfmpegRefusesAPairWhosePacketsRepeatTimestamps
                                   {"GPU decoding failed (the video's packets repeat timestamps); decoding through "
                                    "FFmpeg instead\xE2\x80\xA6",
                                    StatusKind::decoder_fallback}}));
+    EXPECT_EQ(restart, Restart::other_decoder);
     EXPECT_TRUE(app_decoding_refused(videos.first, videos.second));
     EXPECT_FALSE(gpu_decoding_distrusted());
     statuses.clear();

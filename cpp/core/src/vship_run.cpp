@@ -199,8 +199,10 @@ private:
         logger.warning(labels + " failed in the GPU pass shared with the other metrics; calculating " +
                        (shared.size() == 1 ? "it in a pass of its own" : "them in a pass of their own"));
         if (hooks_.on_status) {
-            hooks_.on_status({labels + " failed in the shared GPU pass; calculating " +
-                              (shared.size() == 1 ? "it" : "each") + " in a pass of its own\xE2\x80\xA6"});
+            hooks_.on_status({.text = labels + " failed in the shared GPU pass; calculating " +
+                                      (shared.size() == 1 ? "it" : "each") + " in a pass of its own\xE2\x80\xA6",
+                              .restart = Restart::gpu_error,
+                              .restarting = shared});
         }
         for (const std::string& key : shared) {
             std::erase_if(failures_, [&key](const auto& failure) { return failure.first == key; });
@@ -223,8 +225,7 @@ private:
             const std::vector<std::string>& group = passes[offset];
             if (hooks_.on_status && count > 1) {
                 hooks_.on_status({"GPU metric " + std::to_string(number + 1) + "/" + std::to_string(count) + ": " +
-                                      metric_labels(group, " + "),
-                                  StatusKind::gpu_pass});
+                                  metric_labels(group, " + ")});
             }
             if (hooks_.on_pass) {
                 hooks_.on_pass(number + 1, count, group);
@@ -274,7 +275,7 @@ private:
     ProgressCallback pass_progress(std::size_t slot, long long done, int left) {
         return [this, slot, done, left](long long current, long long total, double fps) {
             reached_[slot] = current;
-            hooks_.on_progress(done + current, done + left * total, fps);
+            hooks_.on_progress(done + current, total > 0 ? done + left * total : 0, fps);
         };
     }
 

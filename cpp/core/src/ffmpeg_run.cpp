@@ -115,9 +115,9 @@ void report_refused_write(const FfmpegOutcome& outcome, const HardwareDecoding& 
                    "decode: " + plan.describe() + "); decoding the same way again. Last output:\n" +
                    last_lines(outcome.errors, 8));
     if (on_status) {
-        // Worded as Vship's retry (remade_vship_pass), which the window translates.
-        on_status({"Reading the videos failed (FFmpeg ended partway through a " + side +
-                   " frame); trying again\xE2\x80\xA6"});
+        on_status(
+            {"Reading the videos failed (FFmpeg ended partway through a " + side + " frame); trying again\xE2\x80\xA6",
+             StatusKind::step, Activity::none, Restart::read_problem});
     }
 }
 
@@ -269,8 +269,8 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
                         vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status);
         const HardwareDecoding plan = feeds.decoding(ladder[attempt]);
         if (on_status && !same_again) {
-            on_status(attempt == 0 ? decoding_status("Running FFmpeg", plan, StatusKind::starting)
-                                   : decoding_status("GPU decode failed, retrying", plan));
+            on_status(attempt == 0 ? decoding_status("Running FFmpeg", plan)
+                                   : decoding_status("GPU decode failed, retrying", plan, Restart::other_decoder));
         }
         same_again = false;
         const std::vector<std::string> command = build_command(plan, run_model, xpsnr_log_name, feeds);
@@ -351,7 +351,7 @@ ParsedScores execute_run(const RunFrames& run, const VmafOptions& options, const
     const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, distorted.pix_fmt}));
     return without_app_only(options, depth, [&](const VmafOptions& scored) {
         return score_watched(
-            run, scored.requested_metrics(), nullptr, on_progress,
+            run, scored.requested_metrics(), nullptr, on_progress, on_status,
             [&](const RunFrames& watched, const ProgressCallback& progress) {
                 const VmafOptions seeking =
                     reading_near_range(scored, watched.environment, source, distorted, watched.cancel);
@@ -669,7 +669,8 @@ ComparisonResult score_pair(const RunEnvironment& environment, const VideoInfo& 
             // (The proofs are kept: this asks for what the run was given.)
             const RangeSeeks seeks = reading_near_range(options, environment, source, distorted, cancel).range_seeks;
             return seeks.source || seeks.distorted;
-        });
+        },
+        on_status);
 }
 
 // Logs why each video the plan leaves off the GPU is decoded in software, as
@@ -757,15 +758,15 @@ ComparisonResult run_vmaf_once(const RunEnvironment& environment, const VideoInf
 // `options` with the videos decoded on the CPU, the GPU's video decoding
 // having been found wrong in this run (`reason`: gpu_decoding_distrusted):
 // their black-bar answers, which may come from its pictures, forgotten, and
-// the video's note sent.
-void decode_on_cpu(VmafOptions& options, const std::string& reason, std::initializer_list<const VideoInfo*> videos,
-                   const StatusCallback& on_status) {
+// the video's note sent. `restart`: whether the task had begun already.
+void decode_on_cpu(VmafOptions& options, const std::string& reason, Restart restart,
+                   std::initializer_list<const VideoInfo*> videos, const StatusCallback& on_status) {
     options.gpu_decode = false;
     for (const VideoInfo* video : videos) {
         forget_crop_answer(*video);
     }
     if (on_status) {
-        on_status(gpu_decoding_off_status(reason));
+        on_status(gpu_decoding_off_status(reason, restart));
     }
 }
 
@@ -789,14 +790,17 @@ ComparisonResult run_vmaf(const RunEnvironment& environment, const VideoInfo& so
                            .uses_gpu();
             },
         .to_cpu =
-            [&](const std::string& reason) {
-                decode_on_cpu(options, reason, {&scored_source, &scored_test}, on_status);
+            [&](const std::string& reason, Restart restart) {
+                decode_on_cpu(options, reason, restart, {&scored_source, &scored_test}, on_status);
             },
         .on_size_change =
             [&](const VideoSizeChanged& changed) {
                 cancel.throw_if_cancelled();  // not made again after a Cancel
                 if (!marks.after(changed, options.scale_algorithm)) {
                     throw VmafRunError(size_change_unfixed);
+                }
+                if (on_status) {
+                    on_status(decoding_again_status(size_change_found));
                 }
             },
     };
@@ -990,7 +994,8 @@ ComparisonResult resample_test_run(const RunEnvironment& environment, const Vide
             return ffmpeg_range_seek(source, run_range(options, source).decode_start, environment.ffmpeg,
                                      environment.ffprobe, cancel)
                 .has_value();
-        }));
+        },
+        on_status));
 }
 
 }  // namespace
@@ -1014,8 +1019,11 @@ ComparisonResult run_resample_test(const RunEnvironment& environment, const Vide
     // Scored again on the CPU where the GPU's video decoding is found wrong (run_vmaf)
     const DistrustedDecoding resolution_test{
         .from_gpu =
-            [&] { return options.gpu_decode && pick_decode(environment.decoding, options.gpu_vendor, source).has_value(); },
-        .to_cpu = [&](const std::string& reason) { decode_on_cpu(options, reason, {&source}, on_status); },
+            [&] {
+                return options.gpu_decode && pick_decode(environment.decoding, options.gpu_vendor, source).has_value();
+            },
+        .to_cpu = [&](const std::string& reason,
+                      Restart restart) { decode_on_cpu(options, reason, restart, {&source}, on_status); },
         .on_size_change = [](const VideoSizeChanged&) { throw VmafRunError(size_change_in_resample_test); },
     };
     return with_hdr_refusal(rescored_on_cpu_if_distrusted(

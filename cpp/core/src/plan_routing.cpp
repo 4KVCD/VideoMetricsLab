@@ -16,6 +16,7 @@
 #include <variant>
 
 #include "ffmpeg_run_parts.h"
+#include "slower_progress.h"
 #include "vml/app_log.h"
 #include "vml/chroma_vmaf.h"
 #include "vml/gpu_cpu_metrics.h"
@@ -38,44 +39,6 @@ namespace {
 
 // The log of the runs, as ffmpeg_run.cpp's (its name a constant: no state).
 const app_log::Logger logger("vml.vmaf_runner");
-
-// Reports two runs' progress as one: that of whichever is behind (the
-// Python app's _Progress).
-class SlowerProgress {
-public:
-    SlowerProgress(ProgressCallback on_progress, std::size_t parts)
-        : on_progress_(std::move(on_progress)), latest_(parts) {}
-
-    // The progress callback of run number `index`.
-    ProgressCallback part(std::size_t index) {
-        if (!on_progress_) {
-            return nullptr;
-        }
-        return [this, index](long long done, long long whole, double fps) {
-            Progress behind;
-            {
-                const std::lock_guard lock(mutex_);
-                latest_[index] = Progress{done, whole, fps};
-                if (std::any_of(latest_.begin(), latest_.end(), [](const auto& latest) { return !latest; })) {
-                    return;
-                }
-                behind = **std::min_element(latest_.begin(), latest_.end(),
-                                            [](const auto& a, const auto& b) { return a->done < b->done; });
-            }
-            on_progress_(behind.done, behind.whole, behind.fps);
-        };
-    }
-
-private:
-    struct Progress {
-        long long done = 0;
-        long long whole = 0;
-        double fps = 0;
-    };
-    ProgressCallback on_progress_;
-    std::mutex mutex_;
-    std::vector<std::optional<Progress>> latest_;
-};
 
 // Scores made on a thread beside the run's own (`run`: XPSNR by an FFmpeg of
 // its own beside the app's PSNR and SSIM, or the app's CPU metrics beside the
@@ -196,9 +159,12 @@ std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOpti
             xpsnr_options.set_metric_enabled(key, key == "xpsnr");
         }
         xpsnr.emplace(
-            [&, xpsnr_options, xpsnr_progress = progress.part(1)](const CancelToken& stop) {
-                return execute_run(run.with_cancel(stop), xpsnr_options, "", xpsnr_progress, nullptr);
-            },
+            progress.ending(1,
+                            [&, xpsnr_options, xpsnr_progress = progress.part(1),
+                             xpsnr_status = progress.restarts(1, {"xpsnr"}, on_status)](const CancelToken& stop) {
+                                return execute_run(run.with_cancel(stop), xpsnr_options, "", xpsnr_progress,
+                                                   xpsnr_status);
+                            }),
             run.cancel);
     }
     VmafOptions scored = options;
@@ -209,7 +175,8 @@ std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOpti
     }
     std::optional<ParsedScores> frames;
     try {
-        frames = score_cpu_plan(run, scored, plan, progress.part(0), on_status);
+        frames = score_cpu_plan(run, scored, plan, progress.part(0),
+                                beside ? progress.statuses(0, keys, on_status) : on_status);
     } catch (const std::exception& error) {
         xpsnr.reset();  // stopped and waited for
         if (ends_the_run(error)) {
@@ -217,12 +184,11 @@ std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOpti
         }
         logger.error(metric_names(plan) + " in the app failed; FFmpeg calculates them: " + error.what());
         if (failure != nullptr) {
-            *failure = error.what();
-        }
-        if (on_status) {
-            on_status(
-                {metric_names(plan) + " in VideoMetricsLab failed (" + std::string(without_full_stop(error.what())) +
-                 "); calculating them with FFmpeg…"});
+            *failure = error.what();  // its caller has no other way to calculate them: they do not start over
+        } else if (on_status) {
+            on_status({metric_names(plan) + " in VideoMetricsLab failed (" +
+                           std::string(without_full_stop(error.what())) + "); calculating them with FFmpeg…",
+                       StatusKind::step, Activity::none, Restart::error});
         }
         return std::nullopt;
     }
@@ -381,23 +347,28 @@ std::optional<RunScores> score_app_only_beside(const RunFrames& run, const VmafO
     SlowerProgress progress(on_progress, 2);
     bool in_app = false;  // set on the app's thread, read once it has ended
     ScoresBeside app_part(
-        [&, app_progress = progress.part(1)](const CancelToken& stop) {
-            std::string failure;
-            std::optional<ParsedScores> scored =
-                run_cpu_metrics(run.with_cancel(stop), app_only, *plan, app_progress, nullptr, &failure);
-            if (!scored) {
-                scored.emplace();  // it failed in the app, and FFmpeg cannot score them
-                for (const auto& [key, reason] : refused) {
-                    scored->failed[key] = std::string(metric_definition(key).label) + " in VideoMetricsLab failed (" +
-                                          std::string(without_full_stop(failure)) + "). " + reason;
+        progress.ending(
+            1,
+            [&, app_progress = progress.part(1),
+             app_status = progress.restarts(1, app_only.requested_metrics(), on_status)](const CancelToken& stop) {
+                std::string failure;
+                std::optional<ParsedScores> scored =
+                    run_cpu_metrics(run.with_cancel(stop), app_only, *plan, app_progress, app_status, &failure);
+                if (!scored) {
+                    scored.emplace();  // it failed in the app, and FFmpeg cannot score them
+                    for (const auto& [key, reason] : refused) {
+                        scored->failed[key] = std::string(metric_definition(key).label) +
+                                              " in VideoMetricsLab failed (" + std::string(without_full_stop(failure)) +
+                                              "). " + reason;
+                    }
                 }
-            }
-            in_app = !scored->frame.empty();
-            return std::move(*scored);
-        },
+                in_app = !scored->frame.empty();
+                return std::move(*scored);
+            }),
         run.cancel);
     RunScores scores;
-    scores.parts.push_back(execute_run(run, others, model, progress.part(0), on_status));
+    scores.parts.push_back(
+        execute_run(run, others, model, progress.part(0), progress.statuses(0, others.requested_metrics(), on_status)));
     app_part.join();
     run.cancel.throw_if_cancelled();
     scores.parts.push_back(app_part.scores_or_failed(app_only.requested_metrics()));
@@ -525,6 +496,13 @@ RunScores score_shared(const RunFrames& run, const VmafOptions& options, const G
     return scores;
 }
 
+// The status of metrics scored apart, each from the start, after one pass of them all failed (`failed` says which).
+RunStatus scored_apart_status(const std::string& failed, const std::exception& error, Restart restart) {
+    return {
+        .text = failed + " (" + std::string(without_full_stop(error.what())) + "); calculating them apart\xE2\x80\xA6",
+        .restart = restart};
+}
+
 // The run's GPU metrics (`gpu`, with `gpu_options`) and its CPU metrics (with
 // `cpu_options`: in the app by `cpu`, or else by FFmpeg's filters), each from
 // a decode of its own and at the same time, as two tasks score them: the
@@ -537,33 +515,37 @@ RunScores score_apart(const RunFrames& run, const VmafOptions& gpu_options, cons
     SlowerProgress progress(on_progress, 2);
     bool in_app = false;  // set on the CPU's thread, read once it has ended
     ScoresBeside cpu_part(
-        [&, cpu_progress = progress.part(1)](const CancelToken& stop) {
-            if (cpu) {
-                if (std::optional<ParsedScores> scored =
-                        run_cpu_metrics(run.with_cancel(stop), cpu_options, *cpu, cpu_progress, nullptr)) {
-                    in_app = true;
-                    return std::move(*scored);
+        progress.ending(
+            1,
+            [&, cpu_progress = progress.part(1),
+             cpu_status = progress.restarts(1, cpu_options.requested_metrics(), on_status)](const CancelToken& stop) {
+                if (cpu) {
+                    if (std::optional<ParsedScores> scored =
+                            run_cpu_metrics(run.with_cancel(stop), cpu_options, *cpu, cpu_progress, cpu_status)) {
+                        in_app = true;
+                        return std::move(*scored);
+                    }
                 }
-            }
-            try {
-                return execute_run(run.with_cancel(stop), cpu_options, "", cpu_progress, nullptr);
-            } catch (const AppOnlyUnavailable& error) {
-                ParsedScores none;  // they were all: they fail, the GPU's metrics stand
-                none.failed.insert(error.refused.begin(), error.refused.end());
-                return none;
-            }
-        },
+                try {
+                    return execute_run(run.with_cancel(stop), cpu_options, "", cpu_progress, cpu_status);
+                } catch (const AppOnlyUnavailable& error) {
+                    ParsedScores none;  // they were all: they fail, the GPU's metrics stand
+                    none.failed.insert(error.refused.begin(), error.refused.end());
+                    return none;
+                }
+            }),
         run.cancel);
     RunScores scores;
     scores.gpu_backend = gpu.backend;
-    std::optional<ParsedScores> gpu_scores = run_on_gpu(run, gpu_options, gpu, progress.part(0), on_status);
+    const StatusCallback gpu_status = progress.statuses(0, gpu_options.requested_metrics(), on_status);
+    std::optional<ParsedScores> gpu_scores = run_on_gpu(run, gpu_options, gpu, progress.part(0), gpu_status);
     if (gpu_scores) {
         insert_keys(scores.gpu_keys, gpu);
     } else if (const std::optional<GpuPlan> on_cpu = cpu_plan(run, gpu_options);
-               on_cpu && (gpu_scores = run_cpu_metrics(run, gpu_options, *on_cpu, progress.part(0), on_status))) {
+               on_cpu && (gpu_scores = run_cpu_metrics(run, gpu_options, *on_cpu, progress.part(0), gpu_status))) {
         insert_keys(scores.cpu_keys, *on_cpu);
     } else {
-        gpu_scores = execute_run(run, gpu_options, model, progress.part(0), on_status);
+        gpu_scores = execute_run(run, gpu_options, model, progress.part(0), gpu_status);
     }
     cpu_part.join();
     run.cancel.throw_if_cancelled();
@@ -604,8 +586,11 @@ std::optional<RunScores> score_gpu_and_cpu(const RunFrames& run, const VmafOptio
             if (ends_the_run(error)) {
                 throw;
             }
-            logger.warning("VMAF on the GPU with " + metric_names(*cpu) +
-                           " beside it failed; scoring them apart: " + error.what());
+            const std::string failed = "VMAF on the GPU with " + metric_names(*cpu) + " beside it failed";
+            logger.warning(failed + "; scoring them apart: " + error.what());
+            if (on_status) {
+                on_status(scored_apart_status(failed, error, Restart::gpu_error));
+            }
         }
     }
     return score_apart(run, gpu_options, cpu_options, *gpu, cpu, model, on_progress, on_status);
@@ -762,8 +747,11 @@ std::optional<RunScores> score_hdr_beside(const RunFrames& run, const VmafOption
         if (ends_the_run(error)) {
             throw;
         }
-        logger.warning("HDR VMAF beside the run's other metrics failed; scoring them apart: " +
-                       std::string(error.what()));
+        const std::string failed = "HDR VMAF beside the run's other metrics failed";
+        logger.warning(failed + "; scoring them apart: " + error.what());
+        if (on_status) {
+            on_status(scored_apart_status(failed, error, gpu ? Restart::gpu_error : Restart::error));
+        }
         return std::nullopt;
     }
 }
@@ -865,9 +853,9 @@ RunScores score_run_metrics(const RunFrames& run, const VmafOptions& options, co
         scores = score_hdr_beside(run, others, model, std::get<GpuPlan>(*hdr), on_progress, on_status);
     }
     const bool hdr_apart = hdr && !scores;
-    const long long parts = (with_others ? 1 : 0) + (hdr_apart ? 1 : 0);
+    PartsInSequence passes(on_progress, (with_others ? 1 : 0) + (hdr_apart ? 1 : 0));
     if (!scores && with_others) {
-        const ProgressCallback progress = part_in_sequence(on_progress, 0, parts);
+        const ProgressCallback progress = passes.next();
         scores = score_gpu_and_cpu(run, others, model, progress, on_status);
         if (!scores) {
             scores = score_alone(run, others, model, progress, on_status);
@@ -880,8 +868,7 @@ RunScores score_run_metrics(const RunFrames& run, const VmafOptions& options, co
         for (const std::string& key : others.requested_metrics()) {
             hdr_only.set_metric_enabled(key, false);
         }
-        ParsedScores hdr_part =
-            score_hdr(run, hdr_only, *hdr, part_in_sequence(on_progress, parts - 1, parts), on_status);
+        ParsedScores hdr_part = score_hdr(run, hdr_only, *hdr, passes.next(), on_status);
         if (hdr_part.has("vmaf_hdr")) {
             insert_hdr_key(*scores, hdr_part);
         }
@@ -925,14 +912,12 @@ RunScores score_fitting(const RunFrames& run, const VmafOptions& options, const 
         logger.warning(std::string(error.what()) + ": scoring the metrics in two passes, " + join(halves->first, ", ") +
                        ", then " + join(halves->second, ", "));
         if (on_status) {
-            on_status({"Not enough memory for all the metrics at once (" + std::string(error.what()) +
-                       "); calculating them in two passes\xE2\x80\xA6"});
+            on_status(low_memory_status(error.what()));
         }
     }
-    RunScores scores = score_fitting(run, with_metrics_only(options, halves->first), model,
-                                     part_in_sequence(on_progress, 0, 2), on_status);
-    RunScores second = score_fitting(run, with_metrics_only(options, halves->second), model,
-                                     part_in_sequence(on_progress, 1, 2), on_status);
+    PartsInSequence passes(on_progress, 2);
+    RunScores scores = score_fitting(run, with_metrics_only(options, halves->first), model, passes.next(), on_status);
+    RunScores second = score_fitting(run, with_metrics_only(options, halves->second), model, passes.next(), on_status);
     if (scores.gpu_keys.empty()) {
         scores.gpu_backend = second.gpu_backend;
     }

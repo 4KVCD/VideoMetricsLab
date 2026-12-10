@@ -69,7 +69,6 @@ const Wording& window_wording() {
             }
             return app::tr(qt_text(english), named).toStdString();
         },
-        [](std::string_view message) { return tr_message(qt_text(message)).toStdString(); },
     };
     return wording;
 }
@@ -101,7 +100,7 @@ void RunStatus::begin_count(const QString& status_before) {
 void RunStatus::end_count() { hold_ = Hold::none; }
 
 void RunStatus::job_started(int index) {
-    window_.lines.open(index, app::tr("{label} — starting…", {{"label", window_.book.job_label(index)}}));
+    window_.lines.open(index, window_.book.job_label(index));  // its tasks say what they do at once (JobRun::begin)
     update();
 }
 
@@ -128,6 +127,11 @@ void RunStatus::hold(const QString& message) {
     hold_message_ = message;
 }
 
+void RunStatus::canceling() {
+    redraw_job_lines();
+    update();
+}
+
 void RunStatus::end() {
     tick_timer_.stop();
     hold_ = Hold::none;
@@ -152,7 +156,7 @@ void RunStatus::counting_saved(std::size_t count) {
 }
 
 void RunStatus::redraw_job_lines() {
-    // Every video's line with figures, now: on Pause and Resume.
+    // Every video's line, now: on Pause, Resume and Cancel.
     for (const int index : window_.lines.indices()) {
         if (window_.book.progress().tasks.contains(index)) {
             render_job_progress(index);
@@ -327,25 +331,31 @@ void RunStatus::tick() {
 void RunStatus::render_job_progress(int index) {
     // Draws a video's line from its tasks' latest state.
     const auto tasks = window_.book.progress().tasks.find(index);
-    if (!window_.lines.has(index) || tasks == window_.book.progress().tasks.end() || tasks->second.empty()) {
+    if (!window_.lines.has(index) || tasks == window_.book.progress().tasks.end()) {
         return;
     }
-    const MetricLine line = metric_line(tasks->second, hold_ == Hold::paused, window_wording());
+    const MetricLine line = window_.book.cancel_requested()
+                                ? canceling_line(tasks->second, window_wording())
+                                : metric_line(tasks->second, hold_ == Hold::paused, window_wording());
     QStringList parts;
     for (const std::string& part : line.parts) {
         parts.append(qt_text(part));
     }
     lines_.line_parts[index] = parts;  // the progress button's panel: its metric groups, one a line
-    if (!line.plans.empty()) {
-        // A resolution test decodes only its source.
-        const bool source_only = window_.book.job_row(index)->options.resample_test.has_value();
-        parts.append(qt_text(decoder_text(line.plans, source_only, window_wording())));
+    // A resolution test decodes only its source.
+    const bool source_only =
+        window_.book.jobs()[static_cast<std::size_t>(index)].options.resample_test.has_value();  // as it started
+    if (!line.decoding.empty()) {
+        parts.append(qt_text(decoder_text(line.decoding, source_only, window_wording())));
+    }
+    QStringList tooltip{qt_text(line.tooltip)};
+    if (const std::string where = decoder_tooltip(line.decoding, source_only, window_wording()); !where.empty()) {
+        tooltip.append(qt_text(where));
     }
     // Metric names are not broken at their hyphens (MS-SSIM); the video's
     // name may be, a long one needing it.
-    window_.lines.set(index,
-                      window_.book.job_label(index) + " — " + WrappingLabel::unhyphenated(parts.join("   ·   ")),
-                      qt_text(line.tooltip));
+    window_.lines.set(index, window_.book.job_label(index) + " — " + WrappingLabel::unhyphenated(parts.join("   ·   ")),
+                      tooltip.join("\n\n"));
 }
 
 void RunStatus::task_progress(int index, LineShape shape) {

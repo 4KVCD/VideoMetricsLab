@@ -141,8 +141,8 @@ RunCounts WindowRun::counts() const {
         double sum = 0.0;
         for (const TaskSnapshot& task : tasks) {
             sum += task.state == TaskStatus::done ? 1.0
-                   : task.total > 0
-                       ? std::clamp(static_cast<double>(task.current) / static_cast<double>(task.total), 0.0, 1.0)
+                   : task.expected > 0
+                       ? std::clamp(static_cast<double>(task.current) / static_cast<double>(task.expected), 0.0, 1.0)
                        : 0.0;
         }
         counted += sum / static_cast<double>(tasks.size());
@@ -155,17 +155,16 @@ void WindowRun::note_fallbacks(int index, const std::vector<TaskSnapshot>& tasks
     // A task's status saying that a GPU route failed and its metrics went
     // elsewhere, or that the app's own decoder failed or refused a video and
     // the pass decodes it another way (fallback_note_code), kept for the
-    // video's row: its line shows it only until the next step. Kept as the
-    // engine says it, and translated once, for the row: the same status comes
-    // with every progress report until the next.
+    // video's row: its line says only that it started over. Kept as the
+    // engine says it, and translated once, for the row: a task's note comes
+    // with every progress report after it.
     for (const TaskSnapshot& task : tasks) {
-        if (!fallback_note_code(task.step.kind)) {
+        if (!task.note) {
             continue;
         }
-        std::string note = fallback_note(task.step.text);
         std::vector<std::string>& notes = progress_.fallbacks[index];
-        if (std::find(notes.begin(), notes.end(), note) == notes.end()) {
-            notes.push_back(std::move(note));
+        if (std::find(notes.begin(), notes.end(), task.note->text) == notes.end()) {
+            notes.push_back(task.note->text);
         }
     }
 }

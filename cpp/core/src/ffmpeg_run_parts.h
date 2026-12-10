@@ -200,6 +200,7 @@ ParsedScores gpu_scores(const PairScores& scored, double fps, const VmafOptions&
 std::string metric_names(const GpuPlan& plan);
 ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>& keys,
                            MemoryWatch::GpuReader gpu_memory, const ProgressCallback& on_progress,
+                           const StatusCallback& on_status,
                            const std::function<ParsedScores(const RunFrames&, const ProgressCallback&)>& score);
 ParsedScores score_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                         const ProgressCallback& on_progress, const StatusCallback& on_status);

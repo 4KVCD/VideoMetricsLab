@@ -1,5 +1,6 @@
 #include "vml/job_runner.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -48,7 +49,7 @@ constexpr std::size_t slot_of(Device device) { return device == Device::gpu ? 1 
 void Scheduler::run() {
     for (std::size_t index = 0; index < jobs_.size(); ++index) {
         runs_.push_back(std::make_unique<JobRun>(*this, index, jobs_[index]));
-        admission_.push_back({false, std::vector<bool>(runs_.back()->task_count(), false)});
+        admission_.push_back({false, std::vector<bool>(runs_.back()->task_count(), false), {}});
     }
     gpu_serial_ = !isolation_program().has_value();
     logger.info(std::string(app_log::run_start) + " " + std::to_string(jobs_.size()) +
@@ -119,7 +120,29 @@ std::optional<Scheduler::Taken> Scheduler::next_task(Device pool) {
         if (cancel.cancelled() || lane_error_ || queues_[slot_of(pool)].empty()) {
             return std::nullopt;
         }
-        if (std::optional<Taken> taken = take_next(pool)) {
+        std::optional<Taken> taken = take_next(pool);
+        if (const std::vector<WaitsToSend> changed = changed_waits(); !changed.empty()) {
+            // Not with mutex_ held: a video takes its own lock, and its receivers may be slow.
+            lock.unlock();
+            std::exception_ptr error;
+            try {
+                for (const WaitsToSend& video : changed) {
+                    video.run->take_waits(video.waits);
+                }
+            } catch (...) {  // from an event's receiver, as in run_taken
+                error = std::current_exception();
+            }
+            lock.lock();
+            if (error) {
+                lane_error_ = lane_error_ ? lane_error_ : error;
+                room_.notify_all();
+                return std::nullopt;
+            }
+            if (!taken) {
+                continue;  // there may be room by now, and its signal has gone by
+            }
+        }
+        if (taken) {
             return taken;
         }
         // Whatever makes room signals (a GPU pass of another run's ending
@@ -148,20 +171,20 @@ std::optional<Scheduler::Taken> Scheduler::take_next(Device pool) {
         const std::size_t task = entry->second;
         const bool heavy = run->heavy_cpu(task);
         Admission& admission = admission_[run->index()];
-        if ((heavy && heavy_running_.contains(run->index())) ||
-            (!admission.started && in_flight_.size() >= max_videos_in_flight)) {
+        if ((heavy && runs_heavy(run->index())) || (!admission.started && in_flight_.size() >= max_videos_in_flight)) {
             continue;
         }
         std::optional<GpuShare> share =
             pool == Device::gpu ? gpu_ledger().try_take(run->gpu_cost(task), run, pass_capacity()) : std::nullopt;
-        if (pool == Device::gpu && !share) {
-            return std::nullopt;
+        if (pool == Device::gpu) {
+            gpu_held_elsewhere_ = !share && busy_[slot_of(pool)] == 0;
+            if (!share) {
+                return std::nullopt;
+            }
         }
         queue.erase(entry);
         ++busy_[slot_of(pool)];
-        if (heavy) {
-            heavy_running_.insert(run->index());
-        }
+        running_.emplace_back(run, task);
         admission.taken[task] = true;
         if (!admission.started) {
             admission.started = true;
@@ -170,6 +193,54 @@ std::optional<Scheduler::Taken> Scheduler::take_next(Device pool) {
         return Taken{run, task, std::move(share)};
     }
     return std::nullopt;
+}
+
+bool Scheduler::runs_heavy(std::size_t index) const {
+    return std::any_of(running_.begin(), running_.end(), [index](const Picked& running) {
+        return running.first->index() == index && running.first->heavy_cpu(running.second);
+    });
+}
+
+// As take_next decides it. Called with mutex_ held.
+TaskWait Scheduler::wait_of(const JobRun& run, std::size_t task) const {
+    const Device pool = run.pool_of(task);
+    TaskWait wait;
+    wait.by_others = pool == Device::gpu && gpu_held_elsewhere_;
+    for (const auto& [other, running] : running_) {
+        const bool same_video = other->index() == run.index();
+        if (other->pool_of(running) != pool && !(same_video && run.heavy_cpu(task) && other->heavy_cpu(running))) {
+            continue;
+        }
+        if (same_video) {
+            wait.tasks.push_back(running);
+        } else {
+            wait.by_others = true;
+        }
+    }
+    return wait;
+}
+
+// Called with mutex_ held, after each look for a task: whatever takes or frees a place has the lanes look again.
+std::vector<Scheduler::WaitsToSend> Scheduler::changed_waits() {
+    std::vector<WaitsToSend> changed;
+    ++waits_asked_;
+    for (const std::unique_ptr<JobRun>& run : runs_) {
+        Admission& admission = admission_[run->index()];
+        if (!admission.started) {
+            continue;
+        }
+        std::vector<std::optional<TaskWait>> waits(run->task_count());
+        for (std::size_t task = 0; task < waits.size(); ++task) {
+            if (!admission.taken[task]) {
+                waits[task] = wait_of(*run, task);
+            }
+        }
+        if (waits != admission.waits) {
+            admission.waits = waits;
+            changed.push_back({run.get(), {waits_asked_, std::move(waits)}});
+        }
+    }
+    return changed;
 }
 
 // One lane: runs this queue's tasks one at a time until the queue is empty
@@ -263,9 +334,7 @@ bool Scheduler::run_taken(Device pool, Taken taken) {
     }
     const std::lock_guard lock(mutex_);
     --busy_[slot_of(pool)];
-    if (run->heavy_cpu(task)) {
-        heavy_running_.erase(run->index());
-    }
+    std::erase(running_, Picked(run, task));
     if (complete) {
         in_flight_.erase(run->index());
     }

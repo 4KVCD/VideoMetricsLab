@@ -55,13 +55,6 @@ std::optional<std::pair<int, int>> planned_size(const VideoInfo& source, const V
     return std::nullopt;
 }
 
-namespace {
-
-// Whether `key` is SSIMULACRA2 or Butteraugli: Vship's on the GPU, the app's own engines' on the CPU.
-bool vship_or_cpu(const std::string& key) { return scorer_of(key) == MetricScorer::vship_or_cpu; }
-
-}  // namespace
-
 // Whether `metric_keys` has SSIMULACRA2 or Butteraugli set to the GPU (the GPU where not given), which run on the
 // CPU when their Vship build has none.
 bool perceptual_on_vship(const std::vector<std::string>& metric_keys, const PerceptualBackends& perceptual_backends) {
@@ -198,8 +191,8 @@ GpuAnswers plan_gpu_answers(const VmafOptions& options, const std::vector<std::s
     return answers;
 }
 
-std::vector<std::string> fallback_notes(const std::vector<std::pair<std::string, std::string>>& failures,
-                                        const std::vector<std::string>& calculated) {
+std::vector<LeftToCpu> fallback_notes(const std::vector<std::pair<std::string, std::string>>& failures,
+                                      const std::vector<std::string>& calculated) {
     std::vector<std::pair<std::string, std::vector<std::string>>> by_reason;
     for (const auto& [key, why] : failures) {
         if (!contains(calculated, key)) {
@@ -210,11 +203,11 @@ std::vector<std::string> fallback_notes(const std::vector<std::pair<std::string,
         (same != by_reason.end() ? same->second : by_reason.emplace_back(why, std::vector<std::string>{}).second)
             .push_back(key);
     }
-    std::vector<std::string> notes;
+    std::vector<LeftToCpu> notes;
     for (const auto& [why, keys] : by_reason) {
-        notes.push_back("The GPU check failed (" + std::string(without_full_stop(why)) + "); calculating " +
-                        metric_labels(keys, " and ") +
-                        " on the CPU\xE2\x80\xA6");
+        notes.push_back({"The GPU check failed (" + std::string(without_full_stop(why)) + "); calculating " +
+                             metric_labels(keys, " and ") + " on the CPU\xE2\x80\xA6",
+                         keys});
     }
     return notes;
 }

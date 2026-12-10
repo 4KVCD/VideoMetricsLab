@@ -141,6 +141,7 @@ private:
 // frames are scaled down and up again at the size they come in.
 inline constexpr const char* size_change_in_resample_test =
     "The video's picture size changes partway through; a resolution round-trip test needs a video of one size.";
+inline constexpr const char* size_change_found = "a video's picture size changes partway";  // it is scaled first now
 inline constexpr const char* size_change_unfixed =
     "FFmpeg rebuilt its filters partway through the videos even with each scaled to one size; they cannot be "
     "compared";

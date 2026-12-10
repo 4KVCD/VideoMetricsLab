@@ -65,6 +65,7 @@ add_executable(vml_tests
     unit/run_file_test.cpp
     unit/run_again_test.cpp
     unit/run_line_test.cpp
+    unit/run_states_test.cpp
     unit/scale_filter_test.cpp
     unit/schemas_test.cpp
     unit/settings_test.cpp
@@ -194,6 +195,7 @@ if(TARGET vml_app)
         app/row_cells_test.cpp
         app/progress_panel_test.cpp
         app/run_badge_test.cpp
+        app/run_status_test.cpp
         app/saved_lookups_test.cpp
         app/window_asking_test.cpp
         app/window_close_test.cpp

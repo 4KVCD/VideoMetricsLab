@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "run_fixtures.h"
 #include "test_data.h"
 #include "vml/device.h"
 #include "vml/ffmpeg_run.h"
@@ -35,6 +36,11 @@
 #include "vml/run_record.h"
 
 namespace vml {
+
+using test::job_of;
+using test::output_with;
+using test::result_with;
+
 namespace {
 
 // plan_tasks over the inputs a test sets, the decode not shared and no GPU check answered. Every field of
@@ -57,38 +63,6 @@ VideoInfo full_hd(const std::string& path, const std::string& pix_fmt = "yuv420p
     VideoInfo info = test::video(1920, 1080, path);
     info.pix_fmt = pix_fmt;
     return info;
-}
-
-// A result with these metrics, each scored on these frames, and this VMAF
-// model.
-ComparisonResult result_with(const std::vector<std::pair<std::string, std::vector<int>>>& metrics,
-                             const std::string& model = "") {
-    ComparisonResult result;
-    result.model = model;
-    for (const auto& [key, frames] : metrics) {
-        FrameMetricResult metric{key, frames, {}, {}, {}};
-        for (const int frame : frames) {
-            metric.time.push_back(frame / 24.0);
-            metric.values.push_back(static_cast<float>(frame));
-        }
-        result.metric_results.add(std::move(metric));
-    }
-    return result;
-}
-
-// A video whose metrics are calculated in these tasks.
-VmafJob job_of(const std::vector<MetricTask>& tasks, int subsample = 1) {
-    VmafJob job;
-    job.options.switches.set("vmaf", false);
-    for (const MetricTask& task : tasks) {
-        for (const std::string& key : task.metric_keys) {
-            job.metric_keys.push_back(key);
-            job.options.set_metric_enabled(key, true);
-        }
-    }
-    job.options.n_subsample = subsample;
-    job.tasks = tasks;
-    return job;
 }
 
 // A video's PSNR and XPSNR on the CPU, and its VMAF on the GPU.
@@ -318,8 +292,8 @@ TEST(JobRunner, CpuMetricsBesideTheGpusAreOneRunShownAsTheirOwnTask) {
 }
 
 // The total is the videos' estimated length: a test video longer than it counts on past it (the Mac's JSONL
-// ended at "done 249 of 246", 2026-12-07). The total shown is never below the frames done.
-TEST(JobRunner, FramesDonePastTheEstimateRaiseTheTotal) {
+// ended at "done 249 of 246", 2026-12-07). The total is then not known; what was expected is kept, for the bar.
+TEST(JobRunner, FramesDonePastTheEstimateHaveNoTotal) {
     const std::vector<VmafJob> jobs{job_of({MetricTask{TaskKind::ffmpeg, {"psnr"}}})};
     std::vector<TaskSnapshot> running;
     Reported reported;
@@ -333,13 +307,15 @@ TEST(JobRunner, FramesDonePastTheEstimateRaiseTheTotal) {
         jobs, events,
         [](const VmafJob&, const VmafOptions&, const ProgressCallback& on_progress, const StatusCallback&,
            const CancelToken&) {
+            on_progress(9, 10, 30.0);
             on_progress(12, 10, 30.0);
             return result_with({{"psnr", {0, 1}}});
         },
         CancelToken());
     ASSERT_EQ(running.size(), 1u);
     EXPECT_EQ(running[0].current, 12);
-    EXPECT_EQ(running[0].total, 12);
+    EXPECT_EQ(running[0].total, 0);
+    EXPECT_EQ(running[0].expected, 10);
 }
 
 TEST(JobRunner, AFailedTaskLeavesTheVideosOtherMetrics) {
@@ -497,10 +473,10 @@ TEST(JobRunner, ACancelledTaskIsShownCancelled) {
     ASSERT_NE(psnr, last.end());
     EXPECT_EQ(psnr->state, TaskStatus::cancelled);
     const MetricLine line = metric_line(last, false);
-    EXPECT_EQ(line.parts, (std::vector<std::string>{"CPU metrics 1\xE2\x80\x93" "2 of 2: PSNR, XPSNR canceled",
-                                                    "GPU metrics done"}));
-    EXPECT_EQ(line.tooltip, "CPU metrics 1 of 2: PSNR (canceled)\nCPU metrics 2 of 2: XPSNR (canceled)\n"
-                            "GPU metrics 1 of 1: VMAF v0.6.1 (done)");
+    EXPECT_EQ(line.parts, std::vector<std::string>{"Canceling..."});
+    EXPECT_EQ(line.tooltip,
+              "CPU metric: PSNR (canceled)\nCPU metric: XPSNR (canceled)\n"
+              "GPU metric: VMAF v0.6.1 (done)");
 }
 
 // A cancelled run checks no frame pairing, and the video's result, kept and
@@ -581,7 +557,7 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
             RunStatus planned{"", StatusKind::decoding_why};
             planned.decoding_why = {"", "its picture size changes partway through"};
             status(planned);
-            status({"Calculating", StatusKind::step, "Calculating", decode});
+            status({"Calculating", StatusKind::step, Activity::none, Restart::none, decode});
             clock.advance(1.0);
             progress(24, 48, 24.0);
             cancel.pause();
@@ -851,16 +827,6 @@ TEST(JobRunner, VideosTakeTheCpusLaneAndTheGpusOneAtATime) {
     EXPECT_EQ(reported.finished.size(), jobs.size());
 }
 
-// A perceptual task's output with these metrics, each scored on these frames.
-PerceptualTaskOutput output_with(const std::vector<std::pair<std::string, std::vector<int>>>& metrics,
-                                 long long compared = 0) {
-    PerceptualTaskOutput output;
-    output.metrics = result_with(metrics).metric_results;
-    output.source_crop = CropBox{3840, 1608, 0, 276};
-    output.compared_frame_count = compared;
-    return output;
-}
-
 // Vship's task with its metrics in one pass (Settings > GPU metrics), beside
 // VMAF on the GPU: each of its passes' scores is kept as the pass finishes,
 // its run line shows its passes, and a metric that failed while the others
@@ -1026,13 +992,112 @@ TEST(JobRunner, ARetryAloneIsShownFromTheStart) {
         },
         true, gpu_pass_capacity, CancelToken());
 
-    EXPECT_EQ(waiting.parts, std::vector<std::string>{"GPU metrics 2 of 2: Butteraugli (Butteraugli failed beside "
-                                                      "other GPU metrics; calculating it again on its own once the "
-                                                      "others finish)"});
+    EXPECT_EQ(waiting.parts, std::vector<std::string>{"GPU metric 2 of 2: Butteraugli (waiting to start over after "
+                                                      "a GPU error)"});
     EXPECT_NE(waiting.tooltip.find("SSIMULACRA2 (done)"), std::string::npos) << waiting.tooltip;
-    EXPECT_EQ(again.parts, std::vector<std::string>{"GPU metrics 2 of 2: Butteraugli 10.0%"});
+    EXPECT_EQ(again.parts,
+              std::vector<std::string>{"GPU metric 2 of 2: Butteraugli 10.0% (estimating time remaining)"});
     EXPECT_EQ(again.tooltip.find("failed"), std::string::npos) << again.tooltip;
     EXPECT_EQ(reported.finished.size(), 1u);
+}
+
+// Vship's metrics that failed in a shared pass are retried in passes of their own, whose progress goes on counting after
+// what the shared pass had reached: the line says why they start over, then each retry's own share, from 0.
+TEST(JobRunner, RetriesOfASharedPassCountFromTheirOwnStart) {
+    VmafJob job = job_of({});
+    job.metric_keys = {"ssimulacra2", "butteraugli"};
+    job.tasks = {{TaskKind::perceptual, {"ssimulacra2", "butteraugli"}}};
+    Reported reported;
+    std::mutex mutex;
+    std::vector<TaskSnapshot> latest;
+    RunEvents events = reported.events();
+    events.task_progress = [&](std::size_t, const std::vector<TaskSnapshot>& tasks) {
+        const std::lock_guard lock(mutex);
+        latest = tasks;
+    };
+    const auto parts = [&] {
+        const std::lock_guard lock(mutex);
+        return metric_line(latest, false).parts;
+    };
+    std::vector<std::string> failed;
+    std::vector<std::string> again;
+    run_jobs(
+        {job}, events,
+        [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
+            return ComparisonResult();
+        },
+        [&](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks& hooks, const CancelToken&) {
+            hooks.on_pass(1, 1, {"ssimulacra2", "butteraugli"});
+            hooks.on_progress(100, 250, 50.0);
+            hooks.on_status({"failed in the shared GPU pass", StatusKind::step, Activity::none, Restart::gpu_error});
+            failed = parts();
+            hooks.on_pass(2, 3, {"ssimulacra2"});
+            hooks.on_progress(110, 600, 0.0);  // 10 of its 250
+            again = parts();
+            return output_with({{"ssimulacra2", {0, 1}}, {"butteraugli", {0, 1}}}, 2);
+        },
+        true, gpu_pass_capacity, CancelToken());
+    EXPECT_EQ(failed,
+              std::vector<std::string>{"GPU metrics: SSIMULACRA2, Butteraugli (starting over after a GPU error)"});
+    // The first of two: Butteraugli's retry follows
+    EXPECT_EQ(again, std::vector<std::string>{"GPU metric 1 of 2: SSIMULACRA2 4.0% (estimating time remaining)"});
+}
+
+// Why a task starts over stays on the line through what its next start says, until frames are counted again: from the
+// start, without the figures it had. The scorers' texts never reach the line. Frames past the total say that the total
+// was wrong: they are counted without it. It is finishing once its scorer says that the last frame is in.
+TEST(JobRunner, TheReasonATaskStartsOverIsShownUntilItCountsAgain) {
+    VmafJob job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
+    job.metric_keys = {"psnr"};
+    Reported reported;
+    std::mutex mutex;
+    std::vector<TaskSnapshot> latest;
+    std::vector<std::string> said;
+    RunEvents events = reported.events();
+    events.task_progress = [&](std::size_t, const std::vector<TaskSnapshot>& tasks) {
+        const std::lock_guard lock(mutex);
+        latest = tasks;
+        const std::string line = metric_line(latest, false).parts.front();
+        if (said.empty() || said.back() != line) {
+            said.push_back(line);
+        }
+    };
+    run_jobs(
+        {job}, events,
+        [](const VmafJob&, const VmafOptions&, const ProgressCallback& progress, const StatusCallback& status,
+           const CancelToken&) {
+            RunStatus bars{"SCORER'S TEXT", StatusKind::step, Activity::black_bars};
+            bars.progress = StepProgress{8, 20, 4.4};
+            status(bars);
+            status({"SCORER'S TEXT"});
+            progress(55, 100, 10.0);
+            status({"SCORER'S TEXT", StatusKind::decoder_fallback, Activity::none, Restart::other_decoder});
+            status({"SCORER'S TEXT"});
+            status(bars);
+            status({"SCORER'S TEXT"});
+            progress(0, 100, 0.0);
+            progress(1, 100, 0.0);
+            progress(120, whole_so_far(120, 100), 10.0);
+            progress(121, 121, 10.0);
+            return result_with({{"psnr", {0, 1}}});
+        },
+        CancelToken());
+
+    EXPECT_EQ(said, (std::vector<std::string>{
+                        "CPU metric: PSNR (starting)",
+                        "CPU metric: PSNR (checking for black bars 40.0%, 0:00:04 remaining)",
+                        "CPU metric: PSNR (starting)",
+                        "CPU metric: PSNR 55.0% (10.0 fps, 0:00:04 remaining)",
+                        "CPU metric: PSNR (starting over with another decoder)",
+                        "CPU metric: PSNR (checking for black bars 40.0%, 0:00:04 remaining)",
+                        "CPU metric: PSNR (starting over with another decoder)",
+                        "CPU metric: PSNR 1.0% (estimating time remaining)",
+                        "CPU metric: PSNR, 120 frames done",
+                        "CPU metric: PSNR (finishing)",
+                    }));
+    ASSERT_FALSE(latest.empty());
+    ASSERT_TRUE(latest.front().note.has_value());  // for the video's results, not the line
+    EXPECT_EQ(latest.front().note->code, "decoder_fallback");
 }
 
 // Otherwise each of Vship's metrics is a task of its own (arrange_gpu_tasks),
@@ -1759,10 +1824,11 @@ TEST(JobRunner, AVideosHeavyTasksRunOneAtATime) {
 TEST(JobRunner, AFallbackNoteNamesOnlyTheMetricsCalculated) {
     const std::vector<std::pair<std::string, std::string>> failures{
         {"vmaf", "no Vulkan device"}, {"vmaf_neg", "no Vulkan device"}, {"vmaf_v1", "out of memory"}};
-    EXPECT_EQ(fallback_notes(failures, {"vmaf_neg", "vmaf_v1", "psnr"}),
-              (std::vector<std::string>{
-                  "The GPU check failed (no Vulkan device); calculating VMAF NEG on the CPU\xE2\x80\xA6",
-                  "The GPU check failed (out of memory); calculating VMAF v1 on the CPU\xE2\x80\xA6"}));
+    EXPECT_EQ(
+        fallback_notes(failures, {"vmaf_neg", "vmaf_v1", "psnr"}),
+        (std::vector<LeftToCpu>{
+            {"The GPU check failed (no Vulkan device); calculating VMAF NEG on the CPU\xE2\x80\xA6", {"vmaf_neg"}},
+            {"The GPU check failed (out of memory); calculating VMAF v1 on the CPU\xE2\x80\xA6", {"vmaf_v1"}}}));
     EXPECT_TRUE(fallback_notes(failures, {"psnr"}).empty());
 }
 

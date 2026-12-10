@@ -36,6 +36,7 @@
 #include "vml/python_text.h"
 #include "vml/run_errors.h"
 #include "vml/run_json.h"
+#include "vml/run_status.h"
 #include "vml/size_changes.h"
 #include "vml/threads.h"
 
@@ -155,9 +156,9 @@ private:
         }
         if (on_status_) {
             const std::lock_guard lock(decode_mutex_);
-            on_status_(decoding_status("Vship GPU (" + plan_.device.name + "): calculating " +
-                                           metric_labels(plan_.keys, ", "),
-                                       decode_, StatusKind::step, "\xE2\x80\xA6"));
+            on_status_(
+                decoding_status("Vship GPU (" + plan_.device.name + "): calculating " + metric_labels(plan_.keys, ", "),
+                                decode_, Restart::none, "\xE2\x80\xA6"));
         }
         for (const std::unique_ptr<FrameRing>& stream : streams_) {
             stream->start();
@@ -165,6 +166,9 @@ private:
         start_lanes();
         PassRate rate(frames_.step);
         const long long frames = feed_pairs(rate);
+        if (on_progress_ && frames > 0) {  // the last frame is in (whole_so_far); its lanes may score it still
+            on_progress_(frames * frames_.step, frames * frames_.step, rate.frames_per_second(frames));
+        }
         stop_lanes();
         return finish(frames, rate, started);
     }
@@ -414,10 +418,9 @@ private:
         const std::lock_guard lock(decode_mutex_);
         (source ? decode_.source : decode_.distorted).reset();
         if (on_status_) {
-            on_status_(decoding_status("GPU decode failed for the " +
-                                           std::string(source ? "source" : "test video") +
+            on_status_(decoding_status("GPU decode failed for the " + std::string(source ? "source" : "test video") +
                                            ", decoding it in software",
-                                       decode_, StatusKind::step, "\xE2\x80\xA6"));
+                                       decode_, Restart::other_decoder, "\xE2\x80\xA6"));
         }
     }
 
@@ -578,7 +581,7 @@ private:
         if (cvvdp_lane_) {
             cvvdp_lane_->give({frame, source_slot, distorted_slot});
         }
-        report_progress(std::min((frame + 1) * frames_.step, frames_.total_units), rate.frames_per_second(frame + 1));
+        report_progress((frame + 1) * frames_.step, rate.frames_per_second(frame + 1));
     }
 
     // Hands every pair to each metric's lanes: each test frame with the
@@ -612,7 +615,7 @@ private:
     }
 
     // Passes the pass's progress on, at most every tenth of a second besides
-    // its first and last figures: the pairs come up to hundreds a second, and
+    // its first figures (its last are run's): the pairs come up to hundreds a second, and
     // each report crosses to the run's process (the Python app's job queue
     // thins them the same way).
     void report_progress(long long done, double fps) {
@@ -620,11 +623,11 @@ private:
             return;
         }
         const auto now = std::chrono::steady_clock::now();
-        if (last_report_ && done < frames_.total_units && now - *last_report_ < std::chrono::milliseconds(100)) {
+        if (last_report_ && now - *last_report_ < std::chrono::milliseconds(100)) {
             return;
         }
         last_report_ = now;
-        on_progress_(done, frames_.total_units, fps);
+        on_progress_(done, whole_so_far(done, frames_.total_units), fps);
     }
 
     // ------------------------------------------------------------ results

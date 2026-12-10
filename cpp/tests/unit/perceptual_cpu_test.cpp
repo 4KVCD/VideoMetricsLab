@@ -299,6 +299,7 @@ struct Routed {
     std::vector<std::string> events;  // progress reports and the CPU's announcements
     std::vector<std::string> statuses;
     std::vector<StatusKind> kinds;  // the statuses' kinds
+    std::vector<Restart> restarts;
 };
 
 // Routes whose GPU is `device` (none: "no supported GPU"), and whose GPU and
@@ -350,6 +351,7 @@ PerceptualHooks recording_hooks(Routed& routed) {
     hooks.on_status = [&routed](const RunStatus& status) {
         routed.statuses.push_back(status.text);
         routed.kinds.push_back(status.kind);
+        routed.restarts.push_back(status.restart);
     };
     hooks.on_cpu = [&routed](const std::vector<std::string>& keys) {
         std::string joined;
@@ -394,6 +396,7 @@ TEST(PerceptualRouting, WithoutAGpuCvvdpFailsAndTheOthersRunOnTheCpu) {
     EXPECT_EQ(routed.statuses,
               (std::vector<std::string>{"Vship GPU unavailable (no supported GPU); using CPU reference metrics\xE2\x80\xA6"}));
     EXPECT_EQ(routed.kinds, (std::vector<StatusKind>{StatusKind::step}));
+    EXPECT_EQ(routed.restarts, (std::vector<Restart>{Restart::no_gpu}));
     EXPECT_EQ(routed.events, (std::vector<std::string>{"cpu: ssimulacra2"}));
 
     routes.gpu_check_failed = [](VshipBuild) { return true; };
@@ -530,6 +533,8 @@ TEST(PerceptualRouting, AMetricThatFailedOnTheGpuMovesToVship51ThenToTheCpuAtAny
             EXPECT_EQ(backend, "cpu");
             EXPECT_EQ(routed.statuses.back(), to_cpu);
         }
+        EXPECT_EQ(std::count(routed.restarts.begin(), routed.restarts.end(), Restart::gpu_error),
+                  std::ssize(routed.restarts));  // the line says so for each
     }
 }
 
@@ -568,6 +573,9 @@ TEST(PerceptualRouting, AFailedGpuTaskMovesToVship51ThenToTheCpuAtAnyLength) {
         const PerceptualTaskOutput output = run_perceptual_task(request, {"ssimulacra2", "cvvdp"}, false,
                                                                 recording_hooks(routed), CancelToken(), routes);
         EXPECT_EQ(routed.build, request.options.vship_build);
+        // Each says that it starts over but the check's failure, said before anything has begun
+        EXPECT_EQ(std::count(routed.restarts.begin(), routed.restarts.end(), Restart::gpu_error),
+                  std::ssize(routed.restarts) - (vship51 == "found the GPU" ? 1 : 0));
         EXPECT_EQ(routed.vship51.empty(), vship51 == "not bundled" || gpu.build != VshipBuild::fast);
         if (vship51 == "found the GPU") {
             // Vship-fast's failed check is said first, as a GPU fallback.
@@ -653,7 +661,10 @@ TEST(PerceptualRouting, CancellingDoesNotStartTheCpu) {
 // failure, is the pass's own, for the next Vship or the CPU.
 TEST(PerceptualRouting, APassWhoseInputFailedIsMadeOnceMore) {
     std::vector<std::string> statuses;
-    const StatusCallback on_status = [&statuses](const RunStatus& status) { statuses.push_back(status.text); };
+    const StatusCallback on_status = [&statuses](const RunStatus& status) {
+        statuses.push_back(status.text);
+        EXPECT_EQ(status.restart, Restart::read_problem);
+    };
     int attempts = 0;
     // A pass that fails `failures` times with `error`, then gives its score.
     const auto pass = [&attempts](int failures, const std::exception_ptr& error) {
@@ -694,6 +705,9 @@ TEST(PerceptualRouting, EachDecodingFailureOfAVshipPassHasItsStatusesAndSwitches
     std::vector<std::pair<std::string, StatusKind>> statuses;
     const StatusCallback on_status = [&statuses](const RunStatus& status) {
         statuses.emplace_back(status.text, status.kind);
+        if (status.kind == StatusKind::decoder_fallback) {
+            EXPECT_EQ(status.restart, Restart::other_decoder);
+        }
     };
     std::vector<bool> natives;
     // A pass that fails once with `error`, then gives its score.

@@ -31,6 +31,20 @@ namespace vml::job_parts {
 
 class Scheduler;
 
+// What keeps a task in its queue (Scheduler::wait_of): the video's own tasks under way that hold its place, and
+// whether another video's or run's do. With neither it starts in a moment.
+struct TaskWait {
+    std::vector<std::size_t> tasks;
+    bool by_others = false;
+    bool operator==(const TaskWait&) const = default;
+};
+
+// What each of a video's tasks waits for, none for those a lane has taken. The greater `number` is the later.
+struct TaskWaits {
+    unsigned long long number = 0;
+    std::vector<std::optional<TaskWait>> tasks;
+};
+
 // Whether a task ended because it was cancelled.
 bool is_cancel(const std::exception_ptr& error);
 
@@ -59,6 +73,10 @@ public:
     // first. Only the first call does anything; later calls return its
     // answer.
     bool begin();
+
+    // What its tasks wait for now, as the scheduler has worked it out. Not called with the scheduler's lock held: it
+    // takes the video's, which the video holds while it tells its receivers.
+    void take_waits(const TaskWaits& waits);
 
     // Runs one task. True when it was the video's last task to end.
     bool run_task(std::size_t task);
@@ -103,8 +121,17 @@ private:
         // how many there are, and the progress count it started at.
         std::optional<std::vector<std::vector<std::string>>> passes;
         std::optional<std::array<long long, 3>> phase;
-        std::optional<Device> waiting_for;  // while it waits
-        RunStatus step;           // its latest status
+        std::optional<TaskWait> wait;  // while no lane has taken it
+        // Whether the pass under way has counted a frame (TaskSnapshot's), and until then why metrics start again.
+        bool pass_counts = false;
+        long long expected = 0;  // the frames last expected (TaskSnapshot's)
+        Restart restart = Restart::none;
+        std::vector<std::string> restarting;
+        std::vector<std::string> to_cpu;
+        // What its latest status says it does, and how far that is; its latest fallback (TaskSnapshot's).
+        Activity activity = Activity::none;
+        std::optional<StepProgress> activity_progress;
+        std::optional<FallbackNote> note;
         std::optional<HardwareDecoding> decode;  // the last decode plan a status named
         SoftwareDecodingWhy plan_why;            // why the run's last plan left videos in software (decoding_why)
         bool on_vvdec_vulkan = false;            // its VVC videos are decoded on the GPU (a vvdec_used status)
@@ -146,6 +173,10 @@ private:
     void report_cpu(std::size_t task, const std::vector<std::string>& keys);
     // The rest are called with mutex_ held.
     std::vector<TaskSnapshot> snapshots() const;
+    // Whether task `task`, under way, may still score its metric `key`.
+    bool may_still_score(std::size_t task, const std::string& key) const;
+    // The metrics still to do of the video's tasks `tasks`.
+    std::vector<std::string> metrics_left(const std::vector<std::size_t>& tasks) const;
     std::optional<HardwareDecoding> shown_decoding(const TaskState& state) const;
     SoftwareDecodingWhy decode_why(const TaskState& state, const std::optional<HardwareDecoding>& shown) const;
     // Task `task`'s snapshot for its metrics `keys`, as a task of `kind` shown in `lane`.
@@ -228,6 +259,7 @@ private:
     bool claimed_ = false;    // begin's answer
     bool finalized_ = false;  // whether its result or failure has been sent
     bool facts_sent_ = false;
+    unsigned long long waits_number_ = 0;  // of the waits it has (take_waits)
     // When it started (begin): the run's clock, its paused time then, and in UTC.
     double began_ = 0.0;
     double paused_before_ = 0.0;

@@ -12,6 +12,7 @@
 
 #include "vml/app_log.h"
 #include "vml/number_format.h"
+#include "vml/run_status.h"
 
 namespace vml {
 
@@ -212,7 +213,6 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
     const std::optional<long long> limit =
         range.decode_end ? std::optional(*range.decode_end - range.decode_start) : std::nullopt;
     auto reported = std::chrono::steady_clock::now();
-    long long reported_count = -1;  // the count last reported, so the last one is not sent twice
     FrameRate rate;
     std::chrono::steady_clock::time_point first_pair;  // when the first pair came
     bool start_logged = false;  // the pairs until the first report after the first pair
@@ -235,7 +235,6 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
                 // not wait for the interval below, or the frames scored meanwhile
                 // would count without their time.
                 reported = first_pair;
-                reported_count = skipped;
                 on_progress(skipped, whole, 0.0);
             }
         }
@@ -257,14 +256,13 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
                             " after the first came");
             }
             reported = now;
-            reported_count = skipped + count;
-            on_progress(skipped + count, whole, rate.fps(now, skipped + count));
+            on_progress(skipped + count, whole_so_far(skipped + count, whole), rate.fps(now, skipped + count));
         }
     }
-    // The frames since the last report: without them a pass shorter than the
-    // interval would end on the start's count, none scored, and no fps.
-    if (on_progress && count > 0 && reported_count != skipped + count) {
-        on_progress(skipped + count, whole, rate.fps(std::chrono::steady_clock::now(), skipped + count));
+    // The last frame is in (whole_so_far), with the frames since the last report: without them a pass shorter than
+    // the interval would end on the start's count, none scored, and no fps.
+    if (on_progress && count > 0) {
+        on_progress(skipped + count, skipped + count, rate.fps(std::chrono::steady_clock::now(), skipped + count));
     }
 }
 

@@ -186,7 +186,7 @@ private:
                 progress = [this, done, left = count - number, &reached](long long current, long long total,
                                                                           double fps) {
                     reached = current;
-                    hooks_.on_progress(done + current, done + left * total, fps);
+                    hooks_.on_progress(done + current, total > 0 ? done + left * total : 0, fps);
                 };
             }
             PerceptualTaskOutput output = routes_.run_cpu(request_, pass, crops, progress, hooks_.on_status, cancel_);
@@ -259,8 +259,11 @@ private:
         const PerceptualFailures failures = gpu_only_.empty() ? PerceptualFailures{} : gpu_only_failed(reason, true);
         if (hooks_.on_status) {
             const bool failed = routes_.gpu_check_failed && routes_.gpu_check_failed(request_.options.vship_build);
-            hooks_.on_status({"Vship GPU unavailable (" + reason + "); using CPU reference metrics\xE2\x80\xA6",
-                              failed ? StatusKind::gpu_perceptual_failed : StatusKind::step});
+            hooks_.on_status({.text = "Vship GPU unavailable (" + reason + "); using CPU reference metrics\xE2\x80\xA6",
+                              .kind = failed ? StatusKind::gpu_perceptual_failed : StatusKind::step,
+                              .restart = Restart::no_gpu,
+                              .restarting = retryable_,
+                              .to_cpu = retryable_});
         }
         return on_cpu(retryable_, failures, std::nullopt);
     }
@@ -294,10 +297,12 @@ private:
         logger.warning("Vship-fast failed (" + std::string(error.what()) + "); calculating " +
                        metric_labels(keys, ", ") + " with Vship 5.1.2");
         if (hooks_.on_status) {
-            hooks_.on_status({"VideoMetricsLab's own Vship failed (" + std::string(without_full_stop(error.what())) +
-                                  "); calculating " +
-                                  metric_labels(keys, " and ") + " with stock Vship\xE2\x80\xA6",
-                              StatusKind::gpu_perceptual_failed});
+            hooks_.on_status({.text = "VideoMetricsLab's own Vship failed (" +
+                                      std::string(without_full_stop(error.what())) + "); calculating " +
+                                      metric_labels(keys, " and ") + " with stock Vship\xE2\x80\xA6",
+                              .kind = StatusKind::gpu_perceptual_failed,
+                              .restart = Restart::gpu_error,
+                              .restarting = keys});
         }
         PerceptualTaskOutput output;
         try {
@@ -333,9 +338,12 @@ private:
             gpu_only_.empty() ? PerceptualFailures{}
                               : gpu_only_failed(error.what(), false, passes != nullptr ? &passes->failures() : nullptr);
         if (hooks_.on_status) {
-            hooks_.on_status({"Vship GPU compute failed (" + std::string(without_full_stop(error.what())) +
-                                  "); using CPU reference metrics\xE2\x80\xA6",
-                              StatusKind::gpu_perceptual_failed});
+            hooks_.on_status({.text = "Vship GPU compute failed (" + std::string(without_full_stop(error.what())) +
+                                      "); using CPU reference metrics\xE2\x80\xA6",
+                              .kind = StatusKind::gpu_perceptual_failed,
+                              .restart = Restart::gpu_error,
+                              .restarting = retryable_,
+                              .to_cpu = retryable_});
         }
         // After a GPU failure, all metrics run together on the CPU, so that
         // the frames are extracted only once and the result stays whole.
@@ -360,8 +368,11 @@ private:
         }
         logger.warning(metric_labels(keys, ", ") + " failed with Vship-fast; calculating it with Vship 5.1.2");
         if (hooks_.on_status) {
-            hooks_.on_status({metric_labels(keys, " and ") + " failed on the GPU; calculating it with stock Vship\xE2\x80\xA6",
-                              StatusKind::gpu_perceptual_failed});
+            hooks_.on_status({.text = metric_labels(keys, " and ") +
+                                      " failed on the GPU; calculating it with stock Vship\xE2\x80\xA6",
+                              .kind = StatusKind::gpu_perceptual_failed,
+                              .restart = Restart::gpu_error,
+                              .restarting = keys});
         }
         PerceptualTaskOutput again;
         try {
@@ -442,8 +453,12 @@ private:
         if (hooks_.on_status && gpu_failed.empty()) {
             hooks_.on_status({"Calculating the selected perceptual metrics on the CPU\xE2\x80\xA6"});
         } else if (hooks_.on_status) {
-            hooks_.on_status({metric_labels(gpu_failed, " and ") + " failed on the GPU; calculating it on the CPU\xE2\x80\xA6",
-                              StatusKind::gpu_perceptual_failed});
+            hooks_.on_status({.text = metric_labels(gpu_failed, " and ") +
+                                      " failed on the GPU; calculating it on the CPU\xE2\x80\xA6",
+                              .kind = StatusKind::gpu_perceptual_failed,
+                              .restart = Restart::gpu_error,
+                              .restarting = gpu_failed,
+                              .to_cpu = gpu_failed});
         }
         // A CPU failure's message, with the GPU failure first if there was one.
         const auto failed_on_cpu = [&gpu_reasons](const std::string& key, const std::string& reason) {
@@ -564,12 +579,12 @@ PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const
         // Where the GPU's video decoding was found wrong (as ffmpeg_run.cpp's run_vmaf): the task decodes on the CPU,
         // its black-bar answers found again, and the video is noted
         .to_cpu =
-            [&scored, &hooks](const std::string& reason) {
+            [&scored, &hooks](const std::string& reason, Restart restart) {
                 scored.options.gpu_decode = false;
                 forget_crop_answer(scored.source);
                 forget_crop_answer(scored.distorted);
                 if (hooks.on_status) {
-                    hooks.on_status(gpu_decoding_off_status(reason));
+                    hooks.on_status(gpu_decoding_off_status(reason, restart));
                 }
             },
         .on_size_change =
@@ -580,6 +595,9 @@ PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const
                 }
                 if (!marks.after(changed, scored.options.scale_algorithm)) {
                     throw PerceptualRunError(size_change_unfixed);
+                }
+                if (hooks.on_status) {
+                    hooks.on_status(decoding_again_status(size_change_found));
                 }
             },
     };
@@ -607,7 +625,8 @@ PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(
             logger.warning(std::string("Vship pass: ") + error.what() + " It is made again.");
             if (on_status) {
                 on_status({"Reading the videos failed (" + std::string(without_full_stop(error.what())) +
-                           "); trying again\xE2\x80\xA6"});
+                               "); trying again\xE2\x80\xA6",
+                           StatusKind::step, Activity::none, Restart::read_problem});
             }
             input_retried = true;
         } catch (const SeekRefused& error) {

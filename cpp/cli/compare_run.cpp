@@ -96,7 +96,9 @@ public:
     }
     void operator()(const run_events::JobProgress& event) {
         for (const TaskSnapshot& task : event.tasks) {
-            note_fallback(event.job, task.step);
+            if (task.note) {
+                note_fallback(event.job, *task.note);
+            }
         }
         if (progress_.jsonl()) {
             nlohmann::ordered_json listed = nlohmann::ordered_json::array();
@@ -104,7 +106,8 @@ public:
                 listed.push_back({{"metrics", task.metric_keys},
                                   {"state", task_status_text(task.state)},
                                   {"done", task.current},
-                                  {"total", task.total},
+                                  // Programs read the frames done where the number of frames is not known
+                                  {"total", std::max(task.expected, task.current)},
                                   {"fps", task.fps}});
             }
             progress_.job_event(event.job, {{"event", "progress"}, {"tasks", std::move(listed)}});
@@ -189,22 +192,18 @@ private:
     // failed or refused and the pass decoded another way: a note, so that the
     // results (and the JSON) say where it was calculated or how it was
     // decoded, and why, not the CPU column alone.
-    void note_fallback(std::size_t index, const RunStatus& step) {
-        const std::optional<std::string> code = fallback_note_code(step.kind);
-        if (!code) {
-            return;
-        }
-        // The status as it is, less its "...": it names the metrics or the
-        // pass, and why, where it knows.
-        std::string note = fallback_note(step.text);
+    void note_fallback(std::size_t index, const FallbackNote& fallback) {
+        // As the engine says it: it names the metrics or the pass, and why,
+        // where it knows.
+        std::string note = fallback.text;
         if (note.find(" (") == std::string::npos) {
             note += " (the log, -v, says why)";
         }
         const std::lock_guard lock(mutex_);
-        if (video(index).note(code->c_str(), note)) {
+        if (video(index).note(fallback.code.c_str(), note)) {
             if (progress_.jsonl()) {
                 progress_.event({{"event", "note"},
-                                 {"code", *code},
+                                 {"code", fallback.code},
                                  {"text", note},
                                  {"videos", {platform::path_text(video(index).path)}}});
             } else {
@@ -278,6 +277,7 @@ std::function<void(const std::string&)> cancel_on_interrupt(CancelToken cancel,
             platform::end_process_now(exit_cancelled);
         }
         progress->message(saying);
+        progress->canceling();
         app_log::write(app_log::Level::info, "vml.job_runner", "Run: cancel requested");
         cancel.cancel();
         stop_gpu_probes();

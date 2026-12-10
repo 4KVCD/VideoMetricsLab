@@ -60,7 +60,7 @@ public:
     void begin_count(const QString& status_before);
     void end_count();
     const QString& status_before_count() const { return status_before_count_; }
-    // A video's run started: its line, "starting…".
+    // A video's run started: its line, with its name alone until its tasks say what they do.
     void job_started(int index);
     // A video's tasks' new state (`shape`: what its line says apart from its
     // figures): drawn at once when that changes, else at the next tick.
@@ -73,6 +73,9 @@ public:
     void counting_saved(std::size_t count);
     // `message` holds the status line (Canceling..., a close waiting).
     void hold(const QString& message);
+    // Cancel was clicked (WindowRun::request_cancel): every video's line and the badge say so now, as a task can take
+    // seconds to stop and says nothing meanwhile.
+    void canceling();
     // The status line's counts and the badge, now.
     void update();
     // A finished video's row detail, with its fallbacks after it.
@@ -95,7 +98,7 @@ private:
     // Once a second during a run: the lines with new figures, then the
     // status line (the time it has taken).
     void tick();
-    // Every video's line with figures, now: on Pause and Resume.
+    // Every video's line, now: on Pause, Resume and Cancel.
     void redraw_job_lines();
     // Draws a video's line from its tasks' latest state.
     void render_job_progress(int index);

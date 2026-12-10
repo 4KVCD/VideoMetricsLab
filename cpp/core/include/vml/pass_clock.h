@@ -31,6 +31,10 @@ public:
     // pass is open, change nothing.
     void first_report(double now, double paused, long long count);
 
+    // The task's progress count began again from 0 in the pass under way (stock Vship after the app's own): its frames
+    // are counted from there.
+    void count_again() { frames_before_ = 0; }
+
     // The pass ends: its metrics, seconds, paused seconds, setup seconds,
     // frames and fps (task, on, end and decode are the caller's), or nothing
     // where no pass is open. `frames_now` is the task's progress count now;

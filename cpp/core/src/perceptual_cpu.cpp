@@ -39,6 +39,7 @@
 #include "vml/python_text.h"
 #include "vml/run_errors.h"
 #include "vml/run_json.h"
+#include "vml/run_status.h"
 #include "vml/ssimulacra2.h"
 #include "vml/stats.h"
 #include "vml/score_identity.h"
@@ -285,9 +286,7 @@ public:
     ScoreBook& operator=(const ScoreBook&) = delete;
 
     // Keeps pair `number`'s scores (each in the keys' order). The progress
-    // counts how many pairs are scored, in whatever order they finish. The
-    // estimated frame count can be lower than the real one, so the total
-    // grows with the work rather than going past 100%.
+    // counts how many pairs are scored, in whatever order they finish.
     void keep(long long number, std::vector<double> values) {
         const std::lock_guard lock(mutex_);
         if (by_pair_.size() <= static_cast<std::size_t>(number)) {
@@ -299,7 +298,7 @@ public:
         if (on_progress_ && (finished_ == 1 || now - reported_ >= progress_interval)) {
             reported_ = now;
             const long long units = finished_ * step_;
-            on_progress_(units, std::max(total_units_, units + step_), rate_of_(units));
+            on_progress_(units, whole_so_far(units, total_units_), rate_of_(units));
         }
     }
 
@@ -755,7 +754,7 @@ std::vector<std::vector<double>> score_in_app(
     const InAppScoring& scoring,
     const std::function<std::vector<std::vector<std::string>>(const std::string&, const std::string&)>& make_commands,
     const std::vector<std::filesystem::path>& videos, const std::function<std::unique_ptr<ScoreBook>()>& new_book,
-    const std::filesystem::path& folder, const CancelToken& cancel) {
+    const std::filesystem::path& folder, const StatusCallback& on_status, const CancelToken& cancel) {
     for (bool retried = false;; retried = true) {
         const std::unique_ptr<ScoreBook> book = new_book();  // a new progress for an attempt made again
         InAppPairs pairs(scoring, *book);
@@ -784,7 +783,11 @@ std::vector<std::vector<double>> score_in_app(
         }
         if (!succeeded) {
             if (!retried && refused_frame_write(outcome.exit_code, outcome.errors)) {
-                logger.warning("FFmpeg's write into the app's pipe was refused; the frames are made again");
+                const std::string why = "FFmpeg's write into the app's pipe was refused; the frames are made again";
+                logger.warning(why);
+                if (on_status) {
+                    on_status({.text = why, .restart = Restart::read_problem});
+                }
                 continue;
             }
             // A frame cut short where FFmpeg failed is that failure.
@@ -902,8 +905,8 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     const long long expected = expected_frames(source, distorted, range);
     const long long total_units = std::max(1LL, (expected + step - 1) / step) * step;
     if (on_status) {
-        on_status(decoding_status("Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted",
-                                  gpu_feed, StatusKind::step, "\xE2\x80\xA6"));
+        on_status(decoding_status("Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted", gpu_feed,
+                                  Restart::none, "\xE2\x80\xA6"));
     }
     auto started = std::chrono::steady_clock::now();
     const auto rate_of = [&started](long long units) {
@@ -970,7 +973,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
                                                    source_crop, distorted_crop, step, test_pipe, source_pipe,
                                                    fed_input(feeds.distorted()), fed_input(feeds.source()));
                     },
-                    {distorted.path, source.path}, new_book, folder.path(), cancel);
+                    {distorted.path, source.path}, new_book, folder.path(), on_status, cancel);
             } catch (const Cancelled&) {
                 throw;
             } catch (...) {
@@ -987,7 +990,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
             again = true;
             if (on_status) {
                 on_status(decoding_status("Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted",
-                                          gpu_feed, StatusKind::step, "\xE2\x80\xA6"));
+                                          gpu_feed, Restart::other_decoder, "\xE2\x80\xA6"));
             }
         }
     }
@@ -998,6 +1001,9 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
         if (options.range_seeks.source || options.range_seeks.distorted) {
             // A video really cut short, or a seek that gave less than it promised: from the start, to tell
             turn_off_range_seek(*short_reason);
+            if (on_status) {
+                on_status(decoding_again_status(*short_reason));
+            }
             return score_cpu_task(request, keys, crops, gpu_feed, on_progress, on_status, cancel);
         }
         throw ComparisonCutShortError(*short_reason);
@@ -1116,12 +1122,12 @@ PerceptualTaskOutput score_cpu_task_fitting(const PerceptualRequest& request, co
         logger.warning(join(keys, " and ") + " on the CPU ran out of memory (" + error.what() +
                        "); scoring them in two passes, one after the other");
         if (on_status) {
-            on_status({"Not enough memory for all the metrics at once (" + std::string(error.what()) +
-                       "); calculating them in two passes\xE2\x80\xA6"});
+            on_status(low_memory_status(error.what()));
         }
     }
-    PerceptualTaskOutput output = score({keys.front()}, part_in_sequence(on_progress, 0, 2));
-    PerceptualTaskOutput second = score({keys.back()}, part_in_sequence(on_progress, 1, 2));
+    PartsInSequence passes(on_progress, 2);
+    PerceptualTaskOutput output = score({keys.front()}, passes.next());
+    PerceptualTaskOutput second = score({keys.back()}, passes.next());
     output.metrics.add_all(second.metrics);
     output.failures.insert(output.failures.end(), second.failures.begin(), second.failures.end());
     return output;
