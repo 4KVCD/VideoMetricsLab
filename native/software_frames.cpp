@@ -343,9 +343,13 @@ bool open_dav_or_splot(Decoder *d, bool apply_grain, std::string &why) {
 // video, by libavcodec, dav1d or splot in software, or by libavcodec with
 // VideoToolbox.
 static void *open_decoder(const Params *params, char *error, int error_size, bool videotoolbox) {
+    if (const char *problem = params_problem(*params, true)) {
+        copy_text(error, error_size, problem);
+        return nullptr;
+    }
     std::string why;
-    if (!params_valid(*params, true) || !(videotoolbox ? decodes_with_videotoolbox(*params, why) : decodes(params->codec, why))) {
-        copy_text(error, error_size, why.empty() ? "invalid decoder parameters" : why);
+    if (!(videotoolbox ? decodes_with_videotoolbox(*params, why) : decodes(params->codec, why))) {
+        copy_text(error, error_size, why);
         return nullptr;
     }
     Decoder *d = allocate_decoder(*params, engine_for(*params, videotoolbox));
@@ -492,12 +496,6 @@ NVF_API int nvf_error(void *handle, char *out, int size) {
 }
 
 NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
-
-NVF_API void nvf_info(void *handle, Info *out) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    std::lock_guard<std::mutex> guard(d->mutex);
-    *out = d->info;
-}
 
 #ifdef __APPLE__
 // Whether VideoToolbox decodes `codec` at `bit_depth` here: a codec this

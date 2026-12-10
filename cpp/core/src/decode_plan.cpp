@@ -364,7 +364,7 @@ std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::st
                                                          {(h + 1) / 2, (out_h + 1) / 2, 1}}};
         for (const auto& [from, to, vertical] : filters) {
             if (plane_filter(from, to, scaler, vertical != 0).taps == 0) {
-                return "so large a downscale is left to FFmpeg, which makes it in two steps";
+                return LEFT_TO_FFMPEG_DOWNSCALE;
             }
         }
     }

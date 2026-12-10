@@ -324,7 +324,7 @@ std::optional<Failure> sequence_change(const Decoder &d, const CUVIDEOFORMAT &fo
     return std::nullopt;
 }
 
-// The first sequence's format into d->info, for nvf_info.
+// The first sequence's format into d->info (sequence_change).
 void record_format(Decoder *d, const CUVIDEOFORMAT &format, int depth) {
     std::lock_guard<std::mutex> guard(d->mutex);
     d->info.coded_width = format.coded_width;
@@ -359,9 +359,6 @@ std::optional<Failure> unsupported(const CUVIDEOFORMAT &format, int depth, const
                  format.coded_width, format.coded_height, format.display_area.left, format.display_area.top,
                  format.display_area.right, format.display_area.bottom, params.width, params.height);
         return Failure{FAILURE_SIZE_CHANGES, text};
-    }
-    if (params.crop_x + params.crop_w > params.width || params.crop_y + params.crop_h > params.height) {
-        return Failure{FAILURE_OTHER, "the crop is outside the picture"};
     }
     return std::nullopt;
 }
@@ -458,8 +455,6 @@ int CUDAAPI on_decode(void *user, CUVIDPICPARAMS *picture) {
     // the picture shown is the one decoded.
     if (d->params.codec == CODEC_AV1 && d->params.film_grain == 0) picture->CodecSpecific.av1.apply_grain = 0;
     if (!d->check(g_driver.cuvidDecodePicture(d->decoder, picture), "Decoding a picture")) return 0;
-    std::lock_guard<std::mutex> guard(d->mutex);
-    d->info.decoded++;
     return 1;
 }
 
@@ -664,7 +659,6 @@ int CUDAAPI on_display(void *user, CUVIDPARSERDISPINFO *display) {
     }
     std::lock_guard<std::mutex> guard(d->mutex);
     d->ready.push_back({slot, display->timestamp});
-    d->info.displayed++;
     d->changed.notify_all();
     return 1;
 }
@@ -712,8 +706,7 @@ void destroy(Decoder *d) {
 // ------------------------------------------------- nvf_open, step by step
 
 // The decoder's parameters `p` (its sequence header kept apart), and the
-// pictures it hands back: their size and bytes, and whether they are
-// scaled.
+// pictures it hands back: their size and bytes.
 void describe_output(Decoder *d, const Params &p) {
     d->params = p;
     if (p.extradata && p.extradata_size > 0) d->extradata.assign(p.extradata, p.extradata + p.extradata_size);
@@ -725,8 +718,6 @@ void describe_output(Decoder *d, const Params &p) {
     d->luma_bytes = static_cast<size_t>(d->out_w) * d->out_h * out_sample;
     d->chroma_bytes = p.luma_only ? 0 : static_cast<size_t>((d->out_w + 1) / 2) * ((d->out_h + 1) / 2) * out_sample;
     d->frame_bytes = d->luma_bytes + 2 * d->chroma_bytes;
-    d->info.frame_bytes = static_cast<long long>(d->frame_bytes);
-    d->info.scaled_on_gpu = is_scaled(d->params);
 }
 
 // A scaled video's steps (one, or two through via_w x via_h), from the
@@ -749,7 +740,7 @@ bool scaling_filters(const Params &p, std::vector<std::vector<Filter>> &filters,
                            plane_filter((h + 1) / 2, (oh + 1) / 2, p.scaler, true)});
         for (const Filter &f : filters.back()) {
             if (!f.taps) {
-                why = "so large a downscale is left to FFmpeg, which makes it in two steps";
+                why = LEFT_TO_FFMPEG_DOWNSCALE;
                 return false;
             }
         }
@@ -927,8 +918,8 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
         return nullptr;
     }
     const Params &p = *params;
-    if (!params_valid(p, true)) {
-        copy_text(error, error_size, "invalid decoder parameters");
+    if (const char *problem = params_problem(p, true)) {
+        copy_text(error, error_size, problem);
         return nullptr;
     }
     Decoder *d = new Decoder();
@@ -1189,11 +1180,6 @@ NVF_API void nvf_unimport(void *handle, void *memory) {
     delete imported;
 }
 
-NVF_API unsigned long long nvf_slot_pointer(void *handle, int slot) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    return d->pool + static_cast<size_t>(slot) * d->frame_bytes;
-}
-
 NVF_API void nvf_release(void *handle, int slot) {
     Decoder *d = static_cast<Decoder *>(handle);
     std::lock_guard<std::mutex> guard(d->mutex);
@@ -1214,12 +1200,6 @@ NVF_API int nvf_error(void *handle, char *out, int size) {
 }
 
 NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
-
-NVF_API void nvf_info(void *handle, Info *out) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    std::lock_guard<std::mutex> guard(d->mutex);
-    *out = d->info;
-}
 
 // nvf_supports, with a no of the GPU's decoder told from a failure to ask it
 // (no driver, CUDA not starting), which a later try may answer: 1, 0 or -1,

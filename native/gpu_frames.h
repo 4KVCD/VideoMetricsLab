@@ -56,6 +56,8 @@ inline bool is_scaled(const Params &p) {
 // 16-bit samples handed back: 10-bit pictures, or widened 8-bit ones.
 inline bool wide_out(const Params &p) { return p.bit_depth > 8 || p.widen; }
 
+// A video's format and how its decoding goes: nvf_info's, of the libraries that still have it (AMD's and
+// vvdec-vulkan's; nothing calls it), and NVIDIA's own note of the first sequence's format.
 struct Info {
     int coded_width, coded_height;
     int display_left, display_top, display_right, display_bottom;
@@ -73,6 +75,13 @@ inline bool params_valid(const Params &p, bool two_steps_allowed = false) {
            && p.out_w >= 0 && p.out_h >= 0 && p.scaler >= 0 && p.scaler <= 3 && p.widen >= 0 && p.widen <= 2
            && !(p.widen && p.bit_depth != 8) && p.film_grain >= -1 && p.film_grain <= 1 && p.via_w >= 0
            && p.via_h >= 0 && (p.via_w > 0) == (p.via_h > 0) && (two_steps_allowed || !two_steps(p));
+}
+
+// What nvf_open refuses in `p`, or nullptr.
+inline const char *params_problem(const Params &p, bool two_steps_allowed = false) {
+    if (!params_valid(p, two_steps_allowed)) return "invalid decoder parameters";
+    if (p.crop_x + p.crop_w > p.width || p.crop_y + p.crop_h > p.height) return "the crop is outside the picture";
+    return nullptr;
 }
 
 // The bytes of one picture handed back: the (scaled) crop's luma, then U and V.

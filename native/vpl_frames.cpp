@@ -220,7 +220,6 @@ constexpr long long kPtsOffset = 1LL << 48;
 
 struct Decoder : KindedFrameQueue {
     Params params{};
-    Info info{};
     std::vector<unsigned char> extradata;
     PlaneScaler scaler;  // when the pictures are scaled (on the CPU)
     // Scaled pictures decoded to video memory: each scaled as it is decoded,
@@ -285,7 +284,6 @@ void scale_on_cpu_from_now(Decoder *d, const std::string &why) {
     d->gpu_scaling = false;
     std::lock_guard<std::mutex> guard(d->mutex);
     d->scale_note = why;
-    d->info.scaled_on_gpu = 0;
 }
 
 // A picture in video memory, scaled into a slot's buffer and queued for
@@ -347,7 +345,6 @@ bool deliver_scaled(Decoder *d, mfxFrameSurface1 *surface) {
     surface->FrameInterface->Release(surface);
     std::lock_guard<std::mutex> guard(d->mutex);
     d->ready.push_back({slot, pts});
-    d->info.displayed++;
     d->changed.notify_all();
     return true;
 }
@@ -399,7 +396,6 @@ bool deliver_oldest(Decoder *d) {
     std::lock_guard<std::mutex> guard(d->mutex);
     d->slots[slot] = surface;
     d->ready.push_back({slot, static_cast<long long>(surface->Data.TimeStamp) - kPtsOffset});
-    d->info.displayed++;
     d->changed.notify_all();
     return true;
 }
@@ -417,18 +413,6 @@ bool start_decoder(Decoder *d) {
     }
     const mfxFrameInfo &f = v.mfx.FrameInfo;
     int depth = f.BitDepthLuma ? f.BitDepthLuma : 8;
-    {
-        std::lock_guard<std::mutex> guard(d->mutex);
-        d->info.coded_width = f.Width;
-        d->info.coded_height = f.Height;
-        d->info.display_left = f.CropX;
-        d->info.display_top = f.CropY;
-        d->info.display_right = f.CropX + f.CropW;
-        d->info.display_bottom = f.CropY + f.CropH;
-        d->info.bit_depth = depth;
-        d->info.chroma_format = f.ChromaFormat;
-        d->info.progressive = f.PicStruct == MFX_PICSTRUCT_PROGRESSIVE;
-    }
     char text[200];
     if (f.ChromaFormat != MFX_CHROMAFORMAT_YUV420) {
         d->fail({FAILURE_FILE_UNSUITED, "the video is not 4:2:0"});
@@ -447,10 +431,6 @@ bool start_decoder(Decoder *d) {
         snprintf(text, sizeof text, "the decoder's picture (%ux%u, showing %u,%u %ux%u) is not the %dx%d video",
                  f.Width, f.Height, f.CropX, f.CropY, f.CropW, f.CropH, d->params.width, d->params.height);
         d->fail({FAILURE_SIZE_CHANGES, text});
-        return false;
-    }
-    if (d->params.crop_x + d->params.crop_w > d->params.width || d->params.crop_y + d->params.crop_h > d->params.height) {
-        d->fail("the crop is outside the picture");
         return false;
     }
     // DecodeHeader asks for AV1's film grain to be added when the stream has
@@ -478,9 +458,6 @@ bool start_decoder(Decoder *d) {
         return false;
     }
     d->header = d->initialized = true;
-    std::lock_guard<std::mutex> guard(d->mutex);
-    d->info.decode_surfaces = v.AsyncDepth;
-    d->info.scaled_on_gpu = d->gpu_scaling;
     return true;
 }
 
@@ -522,10 +499,6 @@ bool decode(Decoder *d, mfxBitstream *bitstream) {
             return false;
         }
         if (out && sync) {
-            {
-                std::lock_guard<std::mutex> guard(d->mutex);
-                d->info.decoded++;
-            }
             d->in_flight.push_back(out);
             // A few pictures ahead, as FFmpeg's QSV decoder keeps them.
             while (static_cast<int>(d->in_flight.size()) > 3) {
@@ -556,8 +529,10 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
         copy_text(error, error_size, g_vpl_error);
         return nullptr;
     }
-    if (!params_valid(*params) || !vpl_codec(params->codec)) {
-        copy_text(error, error_size, "invalid decoder parameters");
+    const char *problem = params_problem(*params);
+    if (!problem && !vpl_codec(params->codec)) problem = "invalid decoder parameters";
+    if (problem) {
+        copy_text(error, error_size, problem);
         return nullptr;
     }
     Decoder *d = new Decoder();
@@ -565,9 +540,8 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     if (params->extradata && params->extradata_size > 0)
         d->extradata.assign(params->extradata, params->extradata + params->extradata_size);
     d->params.extradata = nullptr;
-    d->info.frame_bytes = static_cast<long long>(frame_bytes(d->params));
     if (is_scaled(d->params) && !prepare_scaler(d->params, d->scaler)) {
-        copy_text(error, error_size, "so large a downscale is left to FFmpeg, which makes it in two steps");
+        copy_text(error, error_size, LEFT_TO_FFMPEG_DOWNSCALE);
         destroy(d);
         return nullptr;
     }
@@ -655,10 +629,6 @@ NVF_API int nvf_copy_luma(void *, int, unsigned long long, long long) {
     return NVF_ERROR;  // pictures in system memory: there is no GPU copy to make
 }
 
-NVF_API unsigned long long nvf_slot_pointer(void *, int) {
-    return 0;
-}
-
 NVF_API void nvf_release(void *handle, int slot) {
     Decoder *d = static_cast<Decoder *>(handle);
     std::lock_guard<std::mutex> guard(d->mutex);
@@ -678,27 +648,12 @@ NVF_API int nvf_error(void *handle, char *out, int size) {
 
 NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
 
-NVF_API void nvf_info(void *handle, Info *out) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    std::lock_guard<std::mutex> guard(d->mutex);
-    *out = d->info;
-}
-
 // Why the pictures are scaled on the CPU, when the GPU was to scale them.
 NVF_API int nvf_scale_note(void *handle, char *out, int size) {
     Decoder *d = static_cast<Decoder *>(handle);
     std::lock_guard<std::mutex> guard(d->mutex);
     copy_text(out, size, d->scale_note);
     return static_cast<int>(d->scale_note.size());
-}
-
-// For the tests: one picture scaled on the CPU or on a GPU (gpu_scale::scale_test).
-NVF_API int nvf_scale_test(int vendor, const Params *params, const unsigned char *picture, int on_gpu,
-                           unsigned char *out, char *error, int error_size) {
-    std::string text;
-    int result = gpu_scale::scale_test(vendor, *params, picture, on_gpu, out, text);
-    copy_text(error, error_size, text);
-    return result;
 }
 
 // Whether Intel's GPU decoder decodes `codec` 4:2:0 at `bit_depth` and this

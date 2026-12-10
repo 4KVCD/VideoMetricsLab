@@ -50,7 +50,7 @@ bool error_reported(Decoder *d) {
             failed = true;
         } else if (d->own_errors.all != d->own_seen) {
             said = d->own_errors.last;
-            failed = d->own_errors.not_marking > 0 || d->info.displayed > 0;
+            failed = d->own_errors.not_marking > 0 || d->displayed > 0;
             d->own_seen = d->own_errors.all;
         }
     }

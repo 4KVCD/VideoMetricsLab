@@ -49,7 +49,7 @@ enum class Engine { libavcodec, dav1d, splot, videotoolbox };
 
 struct Decoder : KindedFrameQueue {
     Params params{};
-    Info info{};
+    long long displayed = 0;  // the pictures given to nvf_pop's queue (error_reported)
     Engine engine = Engine::libavcodec;
     std::vector<unsigned char> extradata;  // AV1: the sequence header, before the first packet
     PlaneScaler scaler;                    // when the pictures are scaled (in two steps: the first step's)
@@ -93,8 +93,7 @@ bool queue_picture(Decoder *d, int slot, long long pts) {
     std::lock_guard<std::mutex> guard(d->mutex);
     d->slots[slot].held = true;
     d->ready.push_back({slot, pts});
-    d->info.decoded++;
-    d->info.displayed++;
+    d->displayed++;
     d->changed.notify_all();
     return true;
 }
@@ -156,7 +155,7 @@ Slot *held_slot(Decoder *d, int slot) {
 // scales into the slot once the decoder's picture is back in its pool.
 // False when the picture cannot be read (decoding has stopped).
 bool scale_ahead(Decoder *d, Slot &slot) {
-    slot.scaled.resize(static_cast<size_t>(d->info.frame_bytes));
+    slot.scaled.resize(frame_bytes(d->params));
     const bool two = two_steps(d->params);
     const Params &p = two ? d->step_one : d->params;
     uint8_t *out = two ? d->via.data() : slot.scaled.data();
@@ -199,9 +198,8 @@ std::optional<Failure> picture_wrong(const Decoder *d, int width, int height, in
     return std::nullopt;
 }
 
-// A decoder of `params` by `engine`, not yet started: its info as the
-// parameters give it (the video's own size and depth, 4:2:0, progressive),
-// AV1's sequence header kept for dav1d, all its slots free.
+// A decoder of `params` by `engine`, not yet started: AV1's sequence header
+// kept for dav1d, all its slots free.
 Decoder *allocate_decoder(const Params &params, Engine engine) {
     Decoder *d = new Decoder();
     d->params = params;
@@ -209,13 +207,6 @@ Decoder *allocate_decoder(const Params &params, Engine engine) {
     if (engine == Engine::dav1d && params.extradata && params.extradata_size > 0)
         d->extradata.assign(params.extradata, params.extradata + params.extradata_size);
     d->params.extradata = nullptr;
-    d->info.frame_bytes = static_cast<long long>(frame_bytes(d->params));
-    d->info.coded_width = d->info.display_right = params.width;
-    d->info.coded_height = d->info.display_bottom = params.height;
-    d->info.bit_depth = params.bit_depth;
-    d->info.chroma_format = 1;
-    d->info.progressive = 1;
-    d->info.decode_surfaces = params.pool;
     d->slots.resize(params.pool);
     for (int slot = 0; slot < params.pool; slot++) d->free_slots.push_back(slot);
     return d;
@@ -234,7 +225,7 @@ bool prepare_scaling(Decoder *d, std::string &why) {
     if (prepare_scaler(two ? d->step_one : d->params, d->scaler) &&
         (!two || prepare_scaler(second_step(d->params), d->via_scaler)))
         return true;
-    why = "so large a downscale is left to FFmpeg, which makes it in two steps";
+    why = LEFT_TO_FFMPEG_DOWNSCALE;
     return false;
 }
 

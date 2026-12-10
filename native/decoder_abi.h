@@ -84,6 +84,11 @@ static_assert(sizeof(Params) == 104 && offsetof(Params, device) == 0 && offsetof
               offsetof(Params, via_w) == 92 && offsetof(Params, via_h) == 96 && offsetof(Params, rounding) == 100,
               "Params is laid out otherwise: give NVF_PARAMS_VERSION a new number, then change these lines");
 
+// Why a scaled video is left to FFmpeg, where swscale makes so large a downscale in two steps: the app's refusal
+// before a decoder is opened (decode_plan.cpp) and the libraries' own.
+constexpr const char *LEFT_TO_FFMPEG_DOWNSCALE =
+    "so large a downscale is left to FFmpeg, which makes it in two steps";
+
 // What the app gives a reading of a whole file: whether to stop (nonzero), asked between steps and as
 // libavformat waits; where a picture's luma goes, given its size and pixel format's name (null: the format is
 // left to ffmpeg.exe); what takes a batch of packets (nonzero: stop).
