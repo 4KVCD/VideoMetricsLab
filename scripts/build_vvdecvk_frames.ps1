@@ -22,8 +22,11 @@ $build = Join-Path $buildCache 'vvdec-vulkan'
 Assert-OnPath 'g++', 'cmake', 'mingw32-make'  # MinGW-w64's
 
 # CMake refuses a build folder configured for another checkout: made anew.
-$configuredFor = Select-String -Path (Join-Path $build 'CMakeCache.txt') -Pattern '^CMAKE_HOME_DIRECTORY:INTERNAL=(.+)$' `
-    -ErrorAction SilentlyContinue | ForEach-Object { $_.Matches[0].Groups[1].Value }
+$cache = Join-Path $build 'CMakeCache.txt'
+$configuredFor = if (Test-Path -LiteralPath $cache) {  # (Select-String on a missing file ends the script)
+    Select-String -LiteralPath $cache -Pattern '^CMAKE_HOME_DIRECTORY:INTERNAL=(.+)$' |
+        ForEach-Object { $_.Matches[0].Groups[1].Value }
+}
 if ($configuredFor -and $configuredFor -ne (Resolve-Path $Source).ProviderPath.Replace('\', '/')) {
     Remove-Item -Recurse -Force $build
 }
