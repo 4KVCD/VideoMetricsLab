@@ -23,7 +23,8 @@
 //   intra master exported again with other frames changed): a first check
 //   only, which the stream fingerprint confirms. About a second or two: it
 //   decodes a few pictures.
-// - stream_fingerprint: the first video stream's coded pictures, byte for
+// - stream_fingerprint: the video's coded pictures (video_stream: never a
+//   cover listed before it, as up to 3.1.1: forget_cover_streams), byte for
 //   byte, whatever holds them: a raw stream (.264, .265, .266, .obu), MKV
 //   or MP4. Only the units that carry pictures are hashed (H.264, HEVC and
 //   VVC's VCL NAL units, in Annex B form; AV1's frame, frame header and
@@ -42,6 +43,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "vml/cancel.h"
@@ -81,6 +83,11 @@ std::optional<std::string> stream_fingerprint(const std::filesystem::path& file,
 // colour the stream is read with; 4: with the picture's size and pixel
 // aspect ratio as read.
 constexpr int stream_fingerprint_format = 4;
+
+// The SHA-256 of no bytes: the command's where its filters kept nothing of
+// what it read (a cover read as AV1), which knows no video.
+inline constexpr std::string_view digest_of_nothing =
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 // The stream fingerprint of a stream whose pictures hash to `digest` (the
 // command's SHA-256), `info` its video's (codec and colour as read).

@@ -39,6 +39,7 @@
 #include <utility>
 #include <vector>
 
+#include "metric_cache_parts.h"
 #include "reference.h"
 #include "test_videos.h"
 #include "vml/build_info.h"
@@ -3470,6 +3471,65 @@ TEST(MetricCache, ConfirmationsGoWithTheStreamTheyWereMadeAgainst) {
     EXPECT_FALSE(StreamsSaved::identity_of(folder)["distorted"].contains("confirmed"));
 }
 
+// Up to 3.1.1 the stream of an MP4 or WMV that lists its cover before its
+// video was the cover's, the same for every encode with that cover: one was
+// "confirmed" to be another, and shown its scores. Such a record, where it can
+// be one, finds nothing and is read again; any other is kept.
+TEST(MetricCache, AStreamThatMayBeACoversIsNotTrusted) {
+    StreamsSaved saved;
+    const std::filesystem::path folder = saved.store("s.mkv", "a.mp4");
+    const std::filesystem::path other = saved.folder / "b.mp4";
+    touch(other, std::string(3000, 'b'));
+    nlohmann::json context = nlohmann::json::parse(*platform::read_file(folder / "context.json"));
+    const nlohmann::json stored_identity = StreamsSaved::identity_of(folder);
+    const auto finds_other = [&](const std::string& codec, const std::string& stream) {
+        context["distorted_info"]["codec_name"] = codec;
+        touch(folder / "context.json", context.dump());
+        nlohmann::json identity = stored_identity;
+        identity["distorted"].update({{"stream", stream},
+                                      {"stream_head", stream},
+                                      {"stream_format", stream_fingerprint_format},
+                                      {"confirmed", {file_identity(other)}}});
+        touch(folder / "identity.json", identity.dump());
+        saved_comparison_deleted(folder);  // read again
+        return recipe_directory(saved.cache, saved.folder / "s.mkv", other, saved.request.recipe) == folder;
+    };
+    VideoInfo info = video_info_from_dict(context["distorted_info"]);
+    info.codec_name = "av1";
+    EXPECT_FALSE(finds_other("av1", stream_fingerprint_of(std::string(digest_of_nothing), info, 0)));
+    EXPECT_TRUE(finds_other("av1", "a stream of its own"));
+    EXPECT_TRUE(finds_other("hevc", "a stream"));
+    EXPECT_FALSE(finds_other("wmv2", "a stream"));
+    ASSERT_TRUE(record_streams(saved.cache, saved.folder / "a.mp4"));
+    const nlohmann::json again = StreamsSaved::identity_of(folder)["distorted"];
+    EXPECT_EQ(again["stream"], "a.mp4");
+    EXPECT_FALSE(again.contains("confirmed"));
+    EXPECT_FALSE(streams_wanted(saved.cache, saved.folder / "a.mp4"));  // trusted from now on
+}
+
+#ifdef _WIN32
+// Whether a stream may be a cover's is in context.json. Held open by another
+// program as a save or a record reads it, nothing is told: identity.json stays
+// as it is, rather than be written without a stream that no file may be left
+// to read again.
+TEST(MetricCache, AStreamIsKeptWhileItsContextCannotBeRead) {
+    StreamsSaved saved;
+    const std::filesystem::path folder = saved.store("s.mkv", "a.mp4");
+    nlohmann::json identity = StreamsSaved::identity_of(folder);
+    identity["distorted"].update(
+        {{"stream", "a stream"}, {"stream_head", "a stream"}, {"stream_format", stream_fingerprint_format}});
+    touch(folder / "identity.json", identity.dump());
+    int held = -1;
+    ASSERT_EQ(_wsopen_s(&held, (folder / "context.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
+    cache_parts::record_identity(folder, saved.folder / "s.mkv", saved.folder / "a.mp4", saved.request.recipe, false);
+    cache_parts::note_confirmed(folder, false, "another path");
+    EXPECT_FALSE(cache_parts::record_confirmed(folder));
+    EXPECT_THROW(rewrite_saved_paths(folder, saved.folder / "s.mkv", std::nullopt), std::runtime_error);
+    _close(held);
+    EXPECT_EQ(StreamsSaved::identity_of(folder), identity);
+}
+#endif
+
 // An MP4 cut with an edit list keeps the packets before its first picture
 // shown, which its remux to MKV or a raw stream shows: the stream hashed
 // leaves them out (packets FFmpeg's MP4 reader times before 0, never a raw
@@ -3480,6 +3540,7 @@ TEST(MetricCache, AStreamRecordedInAnotherFormIsReadAgainAndNotMatched) {
     const std::vector<std::string> command = stream_fingerprint_command("t.mp4", "h264", "ffmpeg", 0);
     const auto bsf = std::find(command.begin(), command.end(), "-bsf:v");
     ASSERT_NE(bsf, command.end());
+    EXPECT_NE(std::find(command.begin(), command.end(), "0:V:0"), command.end());  // never a cover
     EXPECT_EQ(*(bsf + 1), "noise=drop=lt(pts\\,0)*gt(pts\\,nopts),h264_mp4toannexb,filter_units=pass_types=1-5");
 
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");

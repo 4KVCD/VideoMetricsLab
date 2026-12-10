@@ -10,6 +10,7 @@
 #include <future>
 #include <vector>
 
+#include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
 #include "vml/metric_cache.h"
 #include "vml/number_format.h"
@@ -119,7 +120,7 @@ void add_colour(Sha256& hash, const VideoInfo& info) {
 }
 
 // The SHA-256 (lower-case hex) of the picture shown at `time` seconds in
-// `file`'s first video stream, decoded as stored (no scaling or conversion):
+// `file`'s video, decoded as stored (no scaling or conversion):
 // -ss before -i seeks and then decodes up to that time exactly. The raw
 // bytes are hashed here, as every fingerprint saved before was made (FFmpeg's
 // hash muxer, which would spare the pipe, gives another digest when run from
@@ -127,9 +128,10 @@ void add_colour(Sha256& hash, const VideoInfo& info) {
 // `stop` ends it.
 std::optional<std::string> picture_digest(const std::string& ffmpeg, const std::filesystem::path& file, double time,
                                           const std::function<bool()>& stop) {
+    const std::string stream = "0:" + std::string(video_stream);
     const std::vector<std::string> command{
         ffmpeg, "-nostdin", "-v",       "error", "-ss",  python_repr(time), "-i",    platform::path_text(file),
-        "-map", "0:v:0",    "-frames:v", "1",    "-f", "rawvideo", "-"};
+        "-map", stream,     "-frames:v", "1",    "-f", "rawvideo", "-"};
     platform::ProcessOutput out;
     try {
         out = platform::run_program(command, std::chrono::minutes(2), {}, stop);
@@ -220,7 +222,7 @@ std::vector<std::string> stream_fingerprint_command(const std::filesystem::path&
                                                     const std::string& ffmpeg, int packets) {
     const std::string name = ascii_lower(codec);
     std::vector<std::string> command{ffmpeg, "-nostdin", "-v", "error", "-i", platform::path_text(file),
-                                     "-map", "0:v:0", "-c", "copy"};
+                                     "-map", "0:" + std::string(video_stream), "-c", "copy"};
     std::string filters = not_shown_dropped;
     for (const StreamFilter& filter : stream_filters) {
         if (name == filter.codec) {
@@ -261,7 +263,7 @@ std::optional<std::string> stream_fingerprint(const std::filesystem::path& file,
         return std::nullopt;
     }
     const std::string digest = text.substr(at + 7, 64);
-    if (digest.size() != 64) {
+    if (digest.size() != 64 || digest == digest_of_nothing) {
         return std::nullopt;
     }
     return stream_fingerprint_of(digest, info, packets);

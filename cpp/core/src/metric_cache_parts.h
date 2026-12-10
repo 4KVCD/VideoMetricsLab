@@ -182,5 +182,13 @@ std::string rate_text(double fps);
 std::string text_at(const nlohmann::json& data, const char* side, const char* field);
 std::vector<std::string> texts_at(const nlohmann::json& data, const char* side, const char* field);
 bool stream_of_this_format(const nlohmann::json& data, const char* side);
+// metric_cache_lookup.cpp: the identity.json of the comparison in `folder`,
+// without the streams that may be a cover's (forget_cover_streams); nothing
+// where it cannot be read.
+std::optional<nlohmann::json> read_identity(const std::filesystem::path& folder);
+// The same, and `unread` set where one of its files could not be read for
+// the moment (read_json): it may then lack a stream that is the video's, and
+// must not be written back.
+std::optional<nlohmann::json> read_identity(const std::filesystem::path& folder, bool& unread);
 
 }  // namespace vml::cache_parts

@@ -227,7 +227,7 @@ bool saved_file_at(const std::filesystem::path& folder, bool reference, const st
     if (!std::filesystem::is_regular_file(path, error)) {
         return false;
     }
-    const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
+    const std::optional<nlohmann::json> identity = read_identity(folder);
     const char* side = reference ? "source" : "distorted";
     const std::string recorded = identity && identity->is_object() ? text_at(*identity, side, "path") : std::string();
     // Or a file confirmed since by its stream to be that one (moved, copied).
@@ -239,8 +239,9 @@ void rewrite_saved_paths(const std::filesystem::path& folder, const std::optiona
     const std::filesystem::path context_file = folder / "context.json";
     const std::filesystem::path identity_file = folder / "identity.json";
     std::optional<nlohmann::json> context = read_json(context_file);
-    std::optional<nlohmann::json> identity = read_json(identity_file);
-    if (!context || !context->is_object() || !identity || !identity->is_object()) {
+    bool unread = false;
+    std::optional<nlohmann::json> identity = read_identity(folder, unread);
+    if (unread || !context || !context->is_object() || !identity || !identity->is_object()) {
         throw std::runtime_error("The saved result's files could not be read: " + platform::path_text(folder));
     }
     // `file` is what the side's info and identity describe: its own path,
@@ -284,7 +285,7 @@ void rewrite_saved_paths(const std::filesystem::path& folder, const std::optiona
 
 std::optional<bool> saved_file_confirmed(const std::filesystem::path& folder, bool reference,
                                          const std::filesystem::path& file, const CancelToken& cancel) {
-    const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
+    const std::optional<nlohmann::json> identity = read_identity(folder);
     if (!identity || !identity->is_object()) {
         return std::nullopt;
     }
@@ -312,7 +313,7 @@ std::optional<bool> saved_file_confirmed(const std::filesystem::path& folder, bo
 }
 
 SavedVideoIdentity saved_video_identity(const std::filesystem::path& folder, bool reference) {
-    const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
+    const std::optional<nlohmann::json> identity = read_identity(folder);
     if (!identity || !identity->is_object()) {
         return {};
     }
