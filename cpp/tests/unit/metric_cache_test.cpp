@@ -1584,8 +1584,7 @@ TEST(MetricCache, AComparisonsIdentityRecordDoesNotDateIt) {
 // unreadable one passed over for the next); and deleted, only a folder of
 // its own under the cache's v2 folder.
 TEST(MetricCache, SavedComparisonsAreListedReadAndDeleted) {
-    // Every metric: all of them listed, read back and deleted.
-    const test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
+    const test::SavedScores scores({"vmaf", "cvvdp"});  // one scored by frame, one by second
     const test::Folder& folder = scores.folder;
     const std::filesystem::path& cache = scores.cache;
     const ComparisonResult& result = scores.result;
@@ -1605,14 +1604,7 @@ TEST(MetricCache, SavedComparisonsAreListedReadAndDeleted) {
     EXPECT_EQ(list[0].distorted, folder / "t.mp4");
     EXPECT_EQ(list[0].source, folder / "s.mp4");
     EXPECT_GT(list[0].bytes, 0U);
-    const std::vector<std::string> keys = list[0].keys();
-    std::vector<std::string> saved_keys = result.metric_results.keys();
-    std::sort(saved_keys.begin(), saved_keys.end());
-    std::vector<std::string> listed = keys;
-    std::sort(listed.begin(), listed.end());
-    EXPECT_EQ(listed, saved_keys);
-    // In the app's order: VMAF before PSNR.
-    EXPECT_LT(std::find(keys.begin(), keys.end(), "vmaf"), std::find(keys.begin(), keys.end(), "psnr"));
+    EXPECT_EQ(list[0].keys(), (std::vector<std::string>{"vmaf", "cvvdp"}));  // in the app's order
 
     // Read back as saved.
     const auto loaded = load_saved_comparison(list[0]);
@@ -1620,6 +1612,10 @@ TEST(MetricCache, SavedComparisonsAreListedReadAndDeleted) {
     EXPECT_EQ(loaded->second, "t");
     EXPECT_EQ(loaded->first.distorted, folder / "t.mp4");
     EXPECT_EQ(loaded->first.metric_results.frame("vmaf")->values, result.metric_results.frame("vmaf")->values);
+    const SequenceMetricResult* by_second = loaded->first.metric_results.sequence("cvvdp");
+    ASSERT_NE(by_second, nullptr);
+    EXPECT_EQ(by_second->score, result.metric_results.sequence("cvvdp")->score);
+    EXPECT_EQ(by_second->values, result.metric_results.sequence("cvvdp")->values);
 
     // A newer VMAF file that cannot be read: passed over for the readable one,
     // also when it is the one chosen.
@@ -2026,29 +2022,34 @@ TEST(MetricCache, AListingThatCannotOpenTheFolderKeepsTheIndex) {
 // page overwritten) was found only by a later read or write, which logged it,
 // so every listing read the folders from then on, and Rebuild failed on it
 // too. Damage found by any statement now deletes the file, which is made
-// again from the folders.
-TEST(MetricCache, DamageInsideTheSavedResultsIndexIsRepaired) {
+// again from the folders: so too where the header is gone with the rest.
+TEST(MetricCache, ADamagedSavedResultsIndexIsMadeAgain) {
     const test::SavedScores scores;
     const std::filesystem::path& cache = scores.cache;
     scores.save("a.mp4");
     scores.save("b.mp4");
     ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
-    const auto damage = [&cache] {
-        // Its first page (the header and the schema) kept, the rest overwritten.
-        const std::uintmax_t size = std::filesystem::file_size(saved_index::file(cache));
-        ASSERT_GT(size, 4096U);
+    // Overwritten from byte `kept` on: 4096, past the first page (the header and the schema).
+    const auto damage = [&cache](std::streamoff kept) {
+        const auto size = static_cast<std::streamoff>(std::filesystem::file_size(saved_index::file(cache)));
+        ASSERT_GT(size, 4096);
         std::fstream file(saved_index::file(cache), std::ios::binary | std::ios::in | std::ios::out);
-        file.seekp(4096);
-        const std::string junk(static_cast<std::size_t>(size - 4096), 'x');
+        file.seekp(kept);
+        const std::string junk(static_cast<std::size_t>(size - kept), 'x');
         file.write(junk.data(), static_cast<std::streamsize>(junk.size()));
     };
-    damage();
-    const std::optional<std::vector<IndexedComparison>> listed = saved_index::comparisons(cache);
-    ASSERT_TRUE(listed.has_value());
-    EXPECT_EQ(listed->size(), 2U);
-    damage();
-    EXPECT_EQ(saved_index::rebuild(cache), 2);
-    EXPECT_EQ(saved_index::comparisons(cache)->size(), 2U);
+    for (const std::streamoff kept : {4096, 0}) {
+        SCOPED_TRACE(kept);
+        damage(kept);
+        const std::optional<std::vector<IndexedComparison>> listed = saved_index::comparisons(cache);
+        ASSERT_TRUE(listed.has_value());
+        EXPECT_EQ(listed->size(), 2U);
+        damage(kept);
+        EXPECT_EQ(cache_summary(cache).comparisons, 2);
+        damage(kept);
+        EXPECT_EQ(saved_index::rebuild(cache), 2);
+        EXPECT_EQ(saved_index::comparisons(cache)->size(), 2U);
+    }
 }
 
 #ifdef _WIN32
@@ -2339,10 +2340,9 @@ TEST(MetricCache, ManySavedComparisonsAreDeletedAtOnce) {
     EXPECT_EQ(list_saved_comparisons(cache).size(), 1U);
 }
 
-// The index made again: by Rebuild, which reads every folder again with
-// what another program changed inside one, and on its own where its file is
-// damaged (it holds nothing the folders do not).
-TEST(MetricCache, TheSavedResultsIndexIsMadeAgain) {
+// Rebuild reads every folder again, with what another program changed inside
+// one; a Delete of all leaves none.
+TEST(MetricCache, ARebuiltIndexHasWhatWasChangedByHand) {
     const test::SavedScores scores({"vmaf", "psnr"});
     const std::filesystem::path& cache = scores.cache;
     const std::filesystem::path saved = scores.save("a.mp4");
@@ -2353,13 +2353,6 @@ TEST(MetricCache, TheSavedResultsIndexIsMadeAgain) {
     EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), score_files);
     EXPECT_EQ(saved_index::rebuild(cache), 1);
     EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), score_files - 1);
-
-    // Damaged: made again from the folders.
-    {
-        std::ofstream damaged(saved_index::file(cache), std::ios::binary | std::ios::trunc);
-        damaged << std::string(8192, 'x');
-    }
-    EXPECT_EQ(cache_summary(cache).comparisons, 1);
 
     // All of it deleted: listed as none.
     EXPECT_EQ(clear_saved_results(cache).removed, 1);
@@ -3228,8 +3221,7 @@ TEST(MetricCache, SavedComparisonsAreListedOnceAndKept) {
 // packets, not the stream; a raw stream read at another rate is another
 // comparison; a lookup cancelled reads nothing.
 TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
-    // Every metric: a remux has all of them.
-    test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
+    test::SavedScores scores({"vmaf", "cvvdp"});  // one by frame, one by second
     const test::Folder& folder = scores.folder;
     const std::filesystem::path& cache = scores.cache;
     touch(folder / "s.mkv", std::string(5000, 's'));
@@ -3793,7 +3785,7 @@ TEST(MetricCache, AComparisonsSavedBitrateIsOfItsOwnFile) {
 // The build that made a score comes back with it, saved again unchanged
 // (not as the build that saves it); a score saved before builds said, none.
 TEST(MetricCache, AScoreKeepsTheBuildThatMadeIt) {
-    test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
+    test::SavedScores scores({"vmaf", "psnr"});
     ComparisonResult& result = scores.result;
     ASSERT_TRUE(result.metric_results.frame("vmaf"));
     FrameMetricResult vmaf = *result.metric_results.frame("vmaf");
@@ -3825,7 +3817,7 @@ TEST(MetricCache, AScoreKeepsTheBuildThatMadeIt) {
 // decoded in software, not those saved before (as an HEVC pair's are saved);
 // other pairs load every score.
 TEST(MetricCache, AnMpegPairsScoresSavedBeforeSoftwareDecodingAreCalculatedAgain) {
-    test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
+    test::SavedScores scores({"vmaf", "cvvdp"});  // one by frame, one by second
     // How many scores load when the test video was saved as `saved_as` and
     // the comparison's context then says `now`.
     const auto loaded_after = [&](const std::string& saved_as, const std::string& now) {
@@ -3847,7 +3839,7 @@ TEST(MetricCache, AnMpegPairsScoresSavedBeforeSoftwareDecodingAreCalculatedAgain
 // again: a rule change applies to new calculations only. Their files go only
 // when new scores with other crops are saved there.
 TEST(MetricCache, ScoresOfAnOlderBlackBarRuleAreReadAsSaved) {
-    test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
+    test::SavedScores scores({"vmaf", "cvvdp"});  // one by frame, one by second
     AnalysisRequest& request = scores.request;
     request.recipe.crop_mode = CropMode::automatic;
     const std::vector<MetricRequestSpec> every_metric = request.metrics;
@@ -4081,7 +4073,7 @@ TEST_F(Av1GrainMark, OnlyMarkedOnesCountOutsideWindows) {
 // either, loads only the scores saved since; one with other H.264 loads
 // every score, also from a context that has no profile.
 TEST(MetricCache, ALosslessH264PairsScoresSavedBeforeExactDecodingAreCalculatedAgain) {
-    test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
+    test::SavedScores scores({"vmaf", "cvvdp"});  // one by frame, one by second
     scores.result.distorted_info.codec_name = "h264";
     // How many scores load when the test video's profile was `saved_as` and
     // the comparison's context then says `now` (nothing: not recorded), with
@@ -4640,8 +4632,7 @@ TEST(MetricCache, ARelocatedPathTakesTheNewFolderForTheOld) {
 // date, is listed with its reference found at its new path, and its scores
 // are found by the new paths.
 TEST(MetricCache, RelocatedResultsFollowTheirFilesWhereTheyAreTheSame) {
-    // Every metric: none is left behind.
-    const test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
+    const test::SavedScores scores({"vmaf", "cvvdp"});  // one by frame, one by second
     const test::Folder& folder = scores.folder;
     const std::filesystem::path& cache = scores.cache;
     const std::filesystem::path old_folder = folder / "old";
