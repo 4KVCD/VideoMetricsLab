@@ -852,7 +852,11 @@ void FfmpegSoundtrack::Player::play() {
         }
         if (!started_) {
             std::unique_lock lock(soundtrack_.mutex_);
-            soundtrack_.changed_.wait_for(lock, std::chrono::milliseconds(10));
+            // Woken by what is asked for; the wait ends only to look for a new sound device.
+            soundtrack_.changed_.wait_for(lock, std::chrono::milliseconds(100), [this, want_playing] {
+                return soundtrack_.stop_ || soundtrack_.wanted_ms_ ||
+                       (soundtrack_.want_playing_ && !soundtrack_.failed_) != want_playing;
+            });
             continue;
         }
 #ifdef _WIN32
