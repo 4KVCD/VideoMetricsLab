@@ -407,6 +407,48 @@ TEST(Settings, SavesSettingsJsonAsThePythonAppDoes) {
     EXPECT_GT(saved, 0);
 }
 
+// Every setting keeps its value over a save and a start, and keeps it as its own: of a file with some settings changed,
+// each is read and saved again as it was. Which are changed goes by the bits of their numbers, a round for each bit:
+// each setting is changed in one, and of any two one is changed without the other, so that two mixed up are seen too
+// (each alone would be 140 files). A new setting is looked at without a line here, unless it takes no made-up value;
+// one that is not saved at all fails SavesSettingsJsonAsThePythonAppDoes.
+TEST(Settings, EverySettingIsReadAndSavedAgainAsItself) {
+    const Json defaults = Json::parse(Settings().text());
+    // The values that cannot be made from the default: lists that are empty by default and not of texts, the key and
+    // mouse bindings, which the file holds only once changed, and the list every save fills up with the metrics.
+    std::vector<std::string> listed = defaults.at("listed_metrics");
+    listed.insert(listed.begin(), "a_metric_of_another_version");
+    const std::map<std::string, Json> by_hand{
+        {"weak_segment_profiles", Json::parse(R"([{"name": "changed"}])")},
+        {"cvvdp_presets", Json::parse(R"([{"name": "changed"}])")},
+        {"saved_results_column_widths", Json::array({123})},
+        {"listed_metrics", listed},
+        {"key_bindings", Json::parse(R"({"run": "Ctrl+R"})")},
+        {"mouse_bindings", Json::parse(R"({"middle_click": "play_pause"})")},
+    };
+    const auto changed = [](const Json& value) {
+        return value.is_boolean()          ? Json(!value.get<bool>())
+               : value.is_number_integer() ? Json(value.get<int>() + 7)
+               : value.is_string()         ? Json("changed")
+                                           : Json::array({"changed"});
+    };
+    std::map<std::string, Json> changes = by_hand;
+    for (const auto& [key, value] : defaults.items()) {
+        changes.try_emplace(key, changed(value));
+    }
+    for (std::size_t bit = 1; bit <= changes.size(); bit *= 2) {
+        Json file = defaults;
+        std::size_t number = 1;
+        for (const auto& [key, value] : changes) {
+            if ((number++ & bit) != 0) {
+                file[key] = value;
+            }
+        }
+        const Json saved = Json::parse(Settings::from_object_text(file.dump()).text());
+        EXPECT_EQ(Json::diff(file, saved), Json::array()) << "what the save made of the file";
+    }
+}
+
 // A settings.json there that can't be opened (held by another program
 // without sharing, as a backup may hold it) was read as missing: the
 // defaults, saved over the user's settings at the next save. Now it is the

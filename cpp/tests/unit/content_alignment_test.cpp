@@ -439,18 +439,42 @@ TEST(ContentAlignment, TheSavedResultIsReadBackAsItWasAndFiledByEverythingThatCh
     // Damaged: none, not an error.
     std::ofstream(alignment_store_folder(base) / (key + ".json")) << "{\"format\": \"alignment-1\", \"alignment\": 3";
     EXPECT_FALSE(load_saved_alignment(base, key));
+    // A file that could not be read has no key: another such file's result is not its.
+    save_alignment(base, "", alignment);
+    EXPECT_FALSE(load_saved_alignment(base, ""));
     std::filesystem::remove_all(base);
-    // The key changes with each file, the black bars and the thresholds.
-    EXPECT_NE(key, alignment_key("aaa", "ccc", CropChoice(), options));
-    EXPECT_NE(key, alignment_key("bbb", "aaa", CropChoice(), options));
-    EXPECT_NE(key, alignment_key("aaa", "bbb", CropChoice(CropMode::none), options));
-    EXPECT_NE(key, alignment_key("aaa", "bbb", CropChoice(CropMode::manual, CropEdges{2, 0, 0, 0}), options));
-    AlignmentOptions wider = options;
-    wider.max_offset_seconds = 10;
-    EXPECT_NE(key, alignment_key("aaa", "bbb", CropChoice(), wider));
-    AlignmentOptions fewer_middles = options;  // #363's review: these were left out
-    fewer_middles.interior_probes = {0.50};
-    EXPECT_NE(key, alignment_key("aaa", "bbb", CropChoice(), fewer_middles));
+
+    // The key is the hash of the two files, the black bars and every threshold (not whole_read_seconds, which is speed
+    // only), so these two, with the defaults and with every one set to a value no other has, change where one is left
+    // out, moved or written another way. New rules change them on purpose (alignment_rules_version).
+    EXPECT_EQ(key, "e267bc12f115e584a6d86f57228ea9efffb2b7f48683cbcd9906de30bb133f1e");
+    AlignmentOptions own;
+    own.window_seconds = 21.5;
+    own.max_offset_seconds = 22.5;
+    own.skip_seconds = 23.5;
+    own.fingerprint_width = 65;
+    own.fingerprint_height = 37;
+    own.start_probes = {0.11, 0.26};
+    own.end_probes = {0.91, 0.76};
+    own.interior_probes = {0.51};
+    own.drift_probes = 7;
+    own.confirm_frames = 49;
+    own.confirm_width = 641;
+    own.good = 0.86;
+    own.margin = 0.12;
+    own.promising = 0.46;
+    own.far_frames = 4;
+    own.detail = 6.5;
+    own.motion = 0.65;
+    own.confirm_psnr = 22.25;
+    own.confirm_peak = 0.55;
+    own.agreeing_windows = 5;
+    own.agreeing_peak = 1.25;
+    own.part_share = 0.13;
+    own.frame_match = 0.71;
+    own.frame_detail = 15.5;
+    EXPECT_EQ(alignment_key("bbb", "ccc", CropChoice(CropMode::manual, {1, 2, 3, 4}, {5, 6, 7, 8}), own),
+              "db8b0bddae8046e2fb4c94fac0554746a0b33777c2cefb2fca02671ce8d82f79");
 }
 
 // Found by an independent review (2026-12-01): each failed at 5ac29381.

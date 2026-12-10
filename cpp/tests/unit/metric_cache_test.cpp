@@ -44,6 +44,7 @@
 #include "vml/build_info.h"
 #include "vml/cpu_pair_scorer.h"
 #include "vml/ffmpeg_run.h"
+#include "vml/film_grain_detect.h"
 #include "vml/frame_pairing.h"
 #include "vml/gpu_choice.h"
 #include "vml/npz.h"
@@ -209,21 +210,6 @@ CvvdpSettings cvvdp_from(const nlohmann::json& item) {
     return item.at("cvvdp").is_null() ? CvvdpSettings{} : CvvdpSettings::from_parameters(item.at("cvvdp"));
 }
 
-// Another scaling algorithm files a comparison apart, the default keeping the
-// identity saved comparisons have (FilesRequestsAndRecipesAsThePythonApp), but
-// not a resolution test, whose algorithm is its own.
-TEST(MetricCache, TheScalingAlgorithmFilesAComparisonApart) {
-    const auto identity_of = [](const std::string& algorithm, std::optional<ResampleTarget> resample_test) {
-        VmafOptions options;
-        options.scale_algorithm = algorithm;
-        options.resample_test = std::move(resample_test);
-        return analysis_request(options, {"psnr"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{}).recipe.identity();
-    };
-    EXPECT_NE(identity_of("lanczos", std::nullopt), identity_of("bicubic", std::nullopt));
-    const ResampleTarget target{1280, "720p"};
-    EXPECT_EQ(identity_of("lanczos", target), identity_of("bicubic", target));
-}
-
 // Every request's identity and hash, and the recipe's, are the Python app's
 // to the byte: a saved score is found by them.
 TEST(MetricCache, FilesRequestsAndRecipesAsThePythonApp) {
@@ -246,43 +232,120 @@ TEST(MetricCache, FilesRequestsAndRecipesAsThePythonApp) {
     }
 }
 
-// Black bars in the source only are a recipe of their own ("source"), so its scores are saved apart from Auto's and
-// None's, whose identities stay as they were.
-TEST(MetricCache, SourceOnlyBlackBarsAreARecipeOfTheirOwn) {
-    ComparisonRecipe recipe;
-    EXPECT_EQ(recipe.identity().at("crop_mode"), "auto");
-    recipe.crop_mode = CropMode::none;
-    EXPECT_EQ(recipe.identity().at("crop_mode"), "none");
-    recipe.crop_mode = CropMode::source_only;
-    EXPECT_EQ(recipe.identity().at("crop_mode"), "source");
-}
-
-// Crops entered by hand file a comparison by their lines, apart from every other crop; the crops a row keeps while
-// it is not Manual leave its identity as it was.
-TEST(MetricCache, ManualCropsAreARecipeOfTheirOwnByTheirLines) {
-    const auto identity_of = [](CropMode mode, CropEdges source_crop) {
-        VmafOptions options;
-        options.crop_mode = mode;
-        options.manual_source_crop = source_crop;
-        return analysis_request(options, {"psnr"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{}).recipe.identity();
+// What each choice and each fact of the videos adds to the identity its comparison's folder is named by: one byte
+// changed, and every score saved that way is found no more. The requests above are of the Python app's time, before
+// most of these; the ranges' are FrameRange.EachUnitKeepsItsSavedIdentity's. A new field adds a row, and changes no
+// other.
+TEST(MetricCache, EachChoiceNamesItsFolderAsItWasSaved) {
+    struct Row {
+        const char* what;
+        std::function<void(VmafOptions&, VideoInfo& source, VideoInfo& test)> choose;
+        const char* changes;  // of the identity of a comparison with nothing chosen
     };
-    const nlohmann::json manual = identity_of(CropMode::manual, {22, 22, 0, 0});
-    EXPECT_EQ(manual.at("crop_mode"), "manual");
-    EXPECT_EQ(manual.at("manual_source_crop"), (nlohmann::json{{"top", 22}, {"bottom", 22}, {"left", 0}, {"right", 0}}));
-    EXPECT_NE(manual, identity_of(CropMode::manual, {20, 20, 0, 0}));
-    EXPECT_EQ(identity_of(CropMode::automatic, {22, 22, 0, 0}), identity_of(CropMode::automatic, {}));
+    const std::vector<Row> rows{
+        {"no black bars cut", [](VmafOptions& o, VideoInfo&, VideoInfo&) { o.crop_mode = CropMode::none; },
+         R"({"crop_mode": "none"})"},
+        {"black bars cut in the source only",
+         [](VmafOptions& o, VideoInfo&, VideoInfo&) { o.crop_mode = CropMode::source_only; },
+         R"({"crop_mode": "source"})"},
+        {"crops entered by hand",
+         [](VmafOptions& o, VideoInfo&, VideoInfo&) {
+             o.crop_mode = CropMode::manual;
+             o.manual_source_crop = {1, 2, 3, 4};
+             o.manual_test_crop = {5, 6, 7, 8};
+         },
+         R"({"crop_mode": "manual", "manual_source_crop": {"top": 1, "bottom": 2, "left": 3, "right": 4},
+             "manual_distorted_crop": {"top": 5, "bottom": 6, "left": 7, "right": 8}})"},
+        {"crops entered by hand, then Automatic",
+         [](VmafOptions& o, VideoInfo&, VideoInfo&) { o.manual_source_crop = {1, 2, 3, 4}; }, "{}"},
+        {"another scaling algorithm", [](VmafOptions& o, VideoInfo&, VideoInfo&) { o.scale_algorithm = "lanczos"; },
+         R"({"scale_algorithm": "lanczos"})"},
+        {"a resolution test, which has a scaling algorithm of its own",
+         [](VmafOptions& o, VideoInfo&, VideoInfo&) {
+             o.scale_algorithm = "lanczos";
+             o.resample_test = ResampleTarget{1280, "720p"};
+         },
+         R"({"resample_test": {"width": 1280, "label": "720p"}})"},
+        {"a resolution test with another algorithm",
+         [](VmafOptions& o, VideoInfo&, VideoInfo&) { o.resample_test = ResampleTarget{1280, "720p", "lanczos"}; },
+         R"({"resample_test": {"width": 1280, "label": "720p", "scaler": "lanczos"}})"},
+        {"a lead: the frames both videos have after it",
+         [](VmafOptions& o, VideoInfo&, VideoInfo&) { o.test_lead_frames = 36; },
+         R"({"duration_limit": 204.0, "range_unit": "frames", "lead_frames": {"source": 0, "distorted": 36}})"},
+        {"film grain added",
+         [](VmafOptions&, VideoInfo&, VideoInfo& test) {
+             test.codec_name = "vvc";
+             test.film_grain = film_grain_h274;
+         },
+         R"({"film_grain": {"source": null, "distorted": "h274-vvdec-v2"}})"},
+        {"film grain left out",
+         [](VmafOptions&, VideoInfo& source, VideoInfo&) {
+             source.codec_name = "av1";
+             source.film_grain = film_grain_av1;
+             source.with_film_grain = false;
+         },
+         R"({"film_grain": {"source": "without", "distorted": null}})"},
+        {"a video coded at another size",
+         [](VmafOptions&, VideoInfo& source, VideoInfo&) { source.coded_at_another_size = true; },
+         R"({"coded_at_another_size": true})"},
+        {"monochrome H.264", [](VmafOptions&, VideoInfo&, VideoInfo& test) { test.monochrome_h264 = true; },
+         R"({"monochrome_h264": true})"},
+        {"a raw stream's rate",
+         [](VmafOptions&, VideoInfo&, VideoInfo& test) {
+             test.format_name = "hevc";
+             test.fps = 24000.0 / 1001.0;
+         },
+         R"({"test_rate": 23.976})"},
+    };
+    VideoInfo video;
+    video.width = 1920;
+    video.height = 1080;
+    video.fps = 24.0;
+    video.duration = 10.0;
+    video.nb_frames = 240;
+    video.codec_name = "hevc";
+    video.pix_fmt = "yuv420p10le";
+    const auto identity_of = [](const VmafOptions& options, const VideoInfo& source, const VideoInfo& test) {
+        return analysis_request(options, {"psnr"}, {}, CvvdpSettings{}, source, test).recipe.identity();
+    };
+    const nlohmann::json unchosen = identity_of({}, video, video);  // the requests above hold it to the byte
+    for (const Row& row : rows) {
+        VmafOptions options;
+        VideoInfo source = video;
+        VideoInfo test = video;
+        row.choose(options, source, test);
+        nlohmann::json saved = unchosen;
+        saved.update(nlohmann::json::parse(row.changes));
+        // As text, as it is hashed: 204 and 204.0 are one number, but two names.
+        EXPECT_EQ(python_json_compact(identity_of(options, source, test)), python_json_compact(saved)) << row.what;
+    }
 }
 
-// A range's end is in its identity under the duration limit's name and its
-// start only when it has one, so that a duration limit's comparison (the
-// range from 0) keeps its saved scores' name.
-TEST(MetricCache, ARangesStartIsInItsIdentityOnlyWhenItHasOne) {
-    ComparisonRecipe recipe;
-    recipe.range_end = 30;
-    EXPECT_EQ(recipe.identity().at("duration_limit"), 30.0);
-    EXPECT_FALSE(recipe.identity().contains("range_start"));
-    recipe.range_start = 10;
-    EXPECT_EQ(recipe.identity().at("range_start"), 10.0);
+// A comparison's folder is named by the hash of each file's full path, size and time and of its recipe; a file that
+// cannot be read has -1 for both. A custom VMAF model is named the same way in its request, but by its path alone where
+// it cannot be read: both forms are in saved scores.
+TEST(MetricCache, AFolderIsNamedByEachFilesPathSizeAndTime) {
+    const test::Folder folder;
+    touch(folder / "there.mkv", "12345");
+    const std::string here = platform::path_text(std::filesystem::canonical(folder.path()) / "");
+    const std::string there = here + "there.mkv:5:" + std::to_string(*platform::modified_ns(folder / "there.mkv"));
+    const std::string gone = here + "gone.mkv";
+    EXPECT_EQ(file_identity(folder / "there.mkv"), there);
+    EXPECT_EQ(file_identity(folder / "gone.mkv"), gone + ":-1:-1");
+    for (const auto& [file, identity] : {std::pair{"there.mkv", there}, std::pair{"gone.mkv", gone}}) {
+        VmafOptions options;
+        options.model_choice = std::string(custom_model_choice);
+        options.custom_model_path = platform::path_text(folder / file);
+        const AnalysisRequest request =
+            analysis_request(options, {"vmaf"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
+        EXPECT_EQ(request.metric("vmaf")->identity().at("parameters").at("custom_model"), identity);
+    }
+    const ComparisonRecipe recipe;
+    const std::string named = python_json_compact(
+        {{"source", there}, {"distorted", gone + ":-1:-1"}, {"recipe", recipe.identity()}});
+    Sha256 hash;
+    hash.update(named.data(), named.size());
+    EXPECT_EQ(recipe_hash(folder / "there.mkv", folder / "gone.mkv", recipe), hash.hexdigest());
 }
 
 // A resolution test's scaling algorithm makes its test video: another one is
