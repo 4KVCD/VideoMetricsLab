@@ -157,11 +157,19 @@ inline int pin(const void *host, unsigned long long bytes) {
     return 0;
 }
 
+// Takes back a pin. The copies into it were waited for; but once a batch did not end in its time (Device::stuck), the
+// GPU may still write there: the pin is then kept, so that the pages stay the GPU's until the process ends, and no
+// longer found (find_pin), as other memory may come to lie at this address.
 inline int unpin(const void *host) {
     std::lock_guard<std::mutex> lock(g_registry);
     for (size_t i = 0; i < g_pins.size(); ++i) {
         if (g_pins[i].asked != host) continue;
-        g_pins.erase(g_pins.begin() + static_cast<std::ptrdiff_t>(i));
+        if (g_device.stuck) {
+            g_pins[i].asked = nullptr;
+            g_pins[i].size = 0;
+        } else {
+            g_pins.erase(g_pins.begin() + static_cast<std::ptrdiff_t>(i));
+        }
         return 0;
     }
     return -1;
