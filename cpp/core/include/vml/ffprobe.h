@@ -165,7 +165,7 @@ inline constexpr double highest_typed_frame_rate = 10000;
 std::optional<long long> stated_frame_count(const std::filesystem::path& path, const std::string& ffprobe,
                                             const CancelToken& cancel);
 
-// The packets of the file's first video stream, read through without decoding.
+// The packets of the file's video (video_stream, ffmpeg_tools.h), read through without decoding.
 long long count_video_packets(const std::filesystem::path& path, const std::string& ffprobe,
                               const CancelToken& cancel);
 
@@ -194,8 +194,8 @@ std::optional<double> length_counts_from(const VideoInfo& video, std::optional<d
 // listing of packets (csv=p=0); nothing where no packet has a time.
 std::optional<double> latest_packet_end(std::string_view listed);
 
-// The count of stored pictures stated in ffprobe's JSON of a file's first
-// video stream and its format (trusted_frame_count's probe): an MP4's or
+// The count of stored pictures stated in ffprobe's JSON of a file's video
+// stream and its format (trusted_frame_count's probe): an MP4's or
 // MOV's samples (not AVI's, whose count includes the empty frames standing
 // for a variable rate's gaps), or Matroska's NUMBER_OF_FRAMES tag unless
 // FFmpeg wrote the file. Nothing where none can be trusted.
@@ -230,7 +230,7 @@ std::optional<long long> stated_count_shown(long long stated, std::string_view f
 // its I and P pictures), and their decoders deliver every one.
 long long shown_video_packets_in(std::string_view listed);
 
-// The packets of the file's first video stream that are shown
+// The packets of the file's video that are shown
 // (shown_video_packets_in), read through without decoding: the frames a
 // decoder delivers.
 long long count_shown_video_packets(const std::filesystem::path& path, const std::string& ffprobe,

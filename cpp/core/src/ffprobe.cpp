@@ -22,6 +22,7 @@
 #include "vml/append.h"
 #include "vml/av2_probe.h"
 #include "vml/ffmpeg_log.h"
+#include "vml/ffmpeg_tools.h"
 #include "vml/matroska.h"
 #include "vml/number_format.h"
 #include "vml/packet_listing.h"
@@ -137,7 +138,7 @@ bool is_picture(const Json& stream) {
 
 // The first video stream that is a video, not cover art or a thumbnail
 // (the same stream FFmpeg's commands read: "V:0").
-const Json* video_stream(const Json& streams) {
+const Json* video_of(const Json& streams) {
     if (!streams.is_array()) {
         return nullptr;
     }
@@ -329,7 +330,7 @@ struct VideoRate {
 // less the container's own share of the rest (the sample's overhead), then
 // less every other stream: at its stated rate, else at its rate in the
 // sample (none where it has no packet there: a subtitle track with no line
-// in the first minutes). Cover art and thumbnails, which video_stream skips
+// in the first minutes). Cover art and thumbnails, which video_of skips
 // too, are left out: a picture or a few, not a stream with a rate.
 // Nothing where that leaves no rate.
 std::optional<long long> rate_less_the_rest(const Json& video, const Json& streams, long long total,
@@ -472,7 +473,7 @@ VideoInfo video_info_from_probe(const std::filesystem::path& path, std::string_v
     const Json empty = Json::object();
     const Json* found_streams = member(data, "streams");
     const Json& streams = found_streams != nullptr ? *found_streams : empty;
-    const Json* video = video_stream(streams);
+    const Json* video = video_of(streams);
     if (video == nullptr) {
         throw ProbeError("No video stream found in " + text(path));
     }
@@ -726,8 +727,8 @@ namespace {
 bool av1_coded_at_another_size(const VideoInfo& info, const std::string& ffprobe, const CancelToken& cancel) {
     std::string listed;
     try {
-        listed = run_ffprobe({ffprobe, "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#8",
-                              "-show_entries", "frame=width,height", "-of", "csv=p=0", text(info.path)},
+        listed = run_ffprobe({ffprobe, "-v", "error", "-select_streams", std::string(video_stream), "-read_intervals",
+                              "%+#8", "-show_entries", "frame=width,height", "-of", "csv=p=0", text(info.path)},
                              info.path, std::chrono::seconds(30), cancel);
     } catch (const ProbeError&) {
         return false;
@@ -745,8 +746,8 @@ std::optional<double> soft_pulldown_rate(const VideoInfo& info, const std::strin
     }
     std::string listed;
     try {
-        listed = run_ffprobe({ffprobe, "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#12",
-                              "-show_entries", "frame=repeat_pict", "-of", "csv=p=0", text(info.path)},
+        listed = run_ffprobe({ffprobe, "-v", "error", "-select_streams", std::string(video_stream), "-read_intervals",
+                              "%+#12", "-show_entries", "frame=repeat_pict", "-of", "csv=p=0", text(info.path)},
                              info.path, std::chrono::seconds(30), cancel);
     } catch (const ProbeError&) {
         return std::nullopt;
@@ -767,15 +768,15 @@ constexpr const char* stamps_judged = "%+#32";
 bool reorders_pictures(std::string_view probe_json) {
     const Json data = Json::parse(replace_invalid_utf8(probe_json), nullptr, false);
     const Json* streams = data.is_discarded() ? nullptr : member(data, "streams");
-    const Json* video = streams != nullptr ? video_stream(*streams) : nullptr;
+    const Json* video = streams != nullptr ? video_of(*streams) : nullptr;
     return video != nullptr && integer_member(*video, "has_b_frames") > 0;
 }
 
-// The listing of the first video stream's first packets (stamps_judged), as
-// first_timestamps and first_shown_lead_in ask ffprobe for it, with `entry`.
+// The listing of the video's first packets (stamps_judged; its stream is
+// PacketListing's default, video_stream), as first_timestamps and
+// first_shown_lead_in ask ffprobe for it, with `entry`.
 PacketListing first_packets(const char* entry = "pts") {
     PacketListing listing;
-    listing.streams = PacketStreams::first_video;
     listing.read_intervals = stamps_judged;
     listing.entries = {entry};
     return listing;
@@ -787,8 +788,8 @@ std::optional<std::vector<long long>> first_timestamps(const VideoInfo& info, co
                                                        const std::string& ffprobe, const CancelToken& cancel) {
     // Begun as every ffprobe is (ffprobe_command_start): listing pictures decodes them.
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
-    command.insert(command.end(), {"-select_streams", "v:0", "-read_intervals", stamps_judged, "-show_entries", entry,
-                                   "-of", "csv=p=0", text(info.path)});
+    command.insert(command.end(), {"-select_streams", std::string(video_stream), "-read_intervals", stamps_judged,
+                                   "-show_entries", entry, "-of", "csv=p=0", text(info.path)});
     try {
         if (std::string_view(entry) == "packet=pts") {
             return listed_timestamps(listed_packets_text(first_packets(), command, info.path, info.format_name,
@@ -864,8 +865,8 @@ std::string format_and_streams(const std::filesystem::path& path, const std::str
 // its first shown picture's; the lead_in stays where they cannot be read.
 double first_shown_lead_in(const VideoInfo& info, const std::string& ffprobe, const CancelToken& cancel) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
-    command.insert(command.end(), {"-select_streams", "v:0", "-read_intervals", stamps_judged, "-show_entries",
-                                   "packet=pts_time", "-of", "csv=p=0", text(info.path)});
+    command.insert(command.end(), {"-select_streams", std::string(video_stream), "-read_intervals", stamps_judged,
+                                   "-show_entries", "packet=pts_time", "-of", "csv=p=0", text(info.path)});
     std::optional<double> earliest;
     try {
         earliest = earliest_listed_time(listed_packets_text(first_packets("pts_time"), command, info.path,
@@ -1092,8 +1093,9 @@ bool lists_soft_pulldown(std::string_view listed) {
 std::optional<long long> stated_frame_count(const std::filesystem::path& path, const std::string& ffprobe,
                                             const CancelToken& cancel) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
-    command.insert(command.end(), {"-select_streams", "v:0", "-print_format", "json", "-show_entries",
-                                   "stream=nb_frames:stream_tags=NUMBER_OF_FRAMES,NUMBER_OF_FRAMES-eng", text(path)});
+    command.insert(command.end(),
+                   {"-select_streams", std::string(video_stream), "-print_format", "json", "-show_entries",
+                    "stream=nb_frames:stream_tags=NUMBER_OF_FRAMES,NUMBER_OF_FRAMES-eng", text(path)});
     const Json probe = Json::parse(run_ffprobe(command, path, std::chrono::seconds(60), cancel));
     const Json* streams = member(probe, "streams");
     if (streams == nullptr || streams->empty()) {
@@ -1123,8 +1125,8 @@ std::optional<long long> stated_frame_count(const std::filesystem::path& path, c
 long long count_video_packets(const std::filesystem::path& path, const std::string& ffprobe,
                               const CancelToken& cancel) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
-    command.insert(command.end(), {"-select_streams", "v:0", "-count_packets", "-print_format", "json",
-                                   "-show_entries", "stream=nb_read_packets", text(path)});
+    command.insert(command.end(), {"-select_streams", std::string(video_stream), "-count_packets", "-print_format",
+                                   "json", "-show_entries", "stream=nb_read_packets", text(path)});
     const Json probe = Json::parse(run_ffprobe(command, path, std::chrono::minutes(5), cancel));
     const Json* streams = member(probe, "streams");
     const Json* packets = streams != nullptr && !streams->empty() ? member(streams->at(0), "nb_read_packets") : nullptr;
@@ -1155,7 +1157,7 @@ std::optional<double> last_frame_end(const std::filesystem::path& path, double s
     // From ten seconds before the end: a seek there, then a few hundred
     // packets read, for a film as for a clip.
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
-    command.insert(command.end(), {"-select_streams", "v:0", "-read_intervals",
+    command.insert(command.end(), {"-select_streams", std::string(video_stream), "-read_intervals",
                                    format_fixed(std::max(0.0, stated_end - 10.0), 3) + "%", "-show_entries",
                                    "packet=pts_time,duration_time", "-of", "csv=p=0", text(path)});
     try {
@@ -1176,8 +1178,8 @@ std::optional<double> last_frame_end(const std::filesystem::path& path, double s
 std::optional<double> video_start_time(const std::filesystem::path& path, const std::string& ffprobe,
                                        const CancelToken& cancel) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
-    command.insert(command.end(), {"-select_streams", "v:0", "-show_entries", "stream=start_time", "-of",
-                                   "default=noprint_wrappers=1:nokey=1", text(path)});
+    command.insert(command.end(), {"-select_streams", std::string(video_stream), "-show_entries", "stream=start_time",
+                                   "-of", "default=noprint_wrappers=1:nokey=1", text(path)});
     try {
         const std::optional<double> start =
             python_float(python_strip(run_ffprobe(command, path, std::chrono::seconds(60), cancel)));
@@ -1257,13 +1259,13 @@ PacketTally tally_packets(std::string_view listed) {
     return tally;
 }
 
-// The packets' "pts,dts,flags" listing of `path`'s first video stream, the
+// The packets' "pts,dts,flags" listing of `path`'s video (video_stream), the
 // first `first_packets` of them when above 0, otherwise all, then its
 // "format_name": each line with its section's name (csv=p=1).
 std::string listed_packets(const std::filesystem::path& path, const std::string& ffprobe, int first_packets,
                            const CancelToken& cancel) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
-    command.insert(command.end(), {"-select_streams", "v:0"});
+    command.insert(command.end(), {"-select_streams", std::string(video_stream)});
     if (first_packets > 0) {
         command.insert(command.end(), {"-read_intervals", "%+#" + std::to_string(first_packets)});
     }
@@ -1325,10 +1327,11 @@ std::optional<long long> trusted_frame_count_in(std::string_view probe_json) {
 std::optional<long long> trusted_frame_count(const std::filesystem::path& path, const std::string& ffprobe,
                                              const CancelToken& cancel) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
-    command.insert(command.end(), {"-select_streams", "v:0", "-print_format", "json", "-show_entries",
-                                   "stream=nb_frames:stream_tags=NUMBER_OF_FRAMES,NUMBER_OF_FRAMES-eng:"
-                                   "format=format_name:format_tags=encoder,ENCODER",
-                                   text(path)});
+    command.insert(command.end(),
+                   {"-select_streams", std::string(video_stream), "-print_format", "json", "-show_entries",
+                    "stream=nb_frames:stream_tags=NUMBER_OF_FRAMES,NUMBER_OF_FRAMES-eng:"
+                    "format=format_name:format_tags=encoder,ENCODER",
+                    text(path)});
     const std::optional<long long> stated =
         trusted_frame_count_in(run_ffprobe(command, path, std::chrono::seconds(60), cancel));
     if (!stated) {
@@ -1402,9 +1405,9 @@ long long counted_frames(const VideoInfo& info, const std::string& ffprobe, cons
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
     const std::vector<std::string> input = info.probe_options();
     append(command, input);
-    command.insert(command.end(), {"-select_streams", "v:0", "-count_packets", "-show_entries",
-                                   "stream=nb_read_packets", "-of", "default=noprint_wrappers=1:nokey=1",
-                                   text(info.path)});
+    command.insert(command.end(),
+                   {"-select_streams", std::string(video_stream), "-count_packets", "-show_entries",
+                    "stream=nb_read_packets", "-of", "default=noprint_wrappers=1:nokey=1", text(info.path)});
     const std::optional<long long> frames =
         python_int(python_strip(run_ffprobe(command, info.path, std::chrono::hours(1), cancel)));
     if (!frames || *frames <= 0) {
@@ -1429,9 +1432,9 @@ std::optional<double> frame_rate_in_stream(const VideoInfo& info, const std::str
         return std::nullopt;
     }
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
-    command.insert(command.end(), {"-framerate", rate_no_stream_stores, "-select_streams", "v:0", "-show_entries",
-                                   "stream=r_frame_rate", "-of", "default=noprint_wrappers=1:nokey=1",
-                                   text(info.path)});
+    command.insert(command.end(),
+                   {"-framerate", rate_no_stream_stores, "-select_streams", std::string(video_stream), "-show_entries",
+                    "stream=r_frame_rate", "-of", "default=noprint_wrappers=1:nokey=1", text(info.path)});
     try {
         const std::string reported(python_strip(run_ffprobe(command, info.path, std::chrono::seconds(60), cancel)));
         return stored_frame_rate(info.codec_name, parse_frame_rate(reported));
