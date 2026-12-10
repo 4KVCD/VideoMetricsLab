@@ -166,8 +166,8 @@ AlignmentStep settle_alignment(RowData& row_data, const std::optional<VideoInfo>
         // Its range set by hand, the setting turned off...: no longer asked. One put off for a run too,
         // else it says "checking" for good.
         if (alignment && (alignment->state == RowAlignment::State::checking ||
-                          alignment->state == RowAlignment::State::needs_whole_read ||
-                          (alignment->state == RowAlignment::State::stopped && alignment->waiting_for_run))) {
+                          alignment->state == RowAlignment::State::put_off ||
+                          alignment->state == RowAlignment::State::needs_whole_read)) {
             alignment.reset();
         }
         return step;
@@ -176,13 +176,12 @@ AlignmentStep settle_alignment(RowData& row_data, const std::optional<VideoInfo>
         // Nothing starts or changes a row during a run, nor takes the CPU from it: a check under way
         // waits for the run's end, and what one found is applied then.
         if (alignment && alignment->state == RowAlignment::State::checking) {
-            alignment->state = RowAlignment::State::stopped;
-            alignment->waiting_for_run = true;
+            alignment->state = RowAlignment::State::put_off;
             alignment->stopper.reset();  // cancels it
         }
         return step;
     }
-    if (alignment && alignment->state == RowAlignment::State::stopped && alignment->waiting_for_run) {
+    if (alignment && alignment->state == RowAlignment::State::put_off) {
         alignment.reset();
     }
     if (!alignment) {
@@ -195,8 +194,8 @@ AlignmentStep settle_alignment(RowData& row_data, const std::optional<VideoInfo>
 
 bool share_alignment(const RowData& from, RowData& row_data, const VideoInfo& reference, bool whole_video) {
     const std::optional<RowAlignment>& check = from.alignment;
-    const bool usable = check && check->state != RowAlignment::State::stopped &&
-                        check->state != RowAlignment::State::failed;
+    const bool usable = check && check->state != RowAlignment::State::put_off &&
+                        check->state != RowAlignment::State::stopped && check->state != RowAlignment::State::failed;
     if (!usable || check->reference != reference.path || !(check->crops == row_data.options.crop_choice()) ||
         check->center != row_data.options.lead_center(reference.fps) || check->whole_reads != whole_video) {
         return false;
@@ -422,12 +421,9 @@ MainWindow::AlignmentNote MainWindow::alignment_note(const RowData& row_data) co
                                             {"difference", length_difference_string(std::abs(apart))},
                                             {"length", length_string(reference)},
                                             {"percent", alignment.percent}};
-    // Put off for a run, it is said as checked: it starts again by itself once the run ends.
-    const RowAlignment::State state = alignment.state == RowAlignment::State::stopped && alignment.waiting_for_run
-                                          ? RowAlignment::State::checking
-                                          : alignment.state;
-    switch (state) {
+    switch (alignment.state) {
         case RowAlignment::State::checking:
+        case RowAlignment::State::put_off:  // it starts again by itself once the run ends
             return {apart < 0 ? app::tr("{name} is {difference} shorter than the reference ({length}): checking how "
                                         "they line up, by their content ({percent}%).",
                                         values)
@@ -479,12 +475,9 @@ QString MainWindow::alignment_mark(const RowData& row_data) const {
         !row_data.video_info) {
         return {};
     }
-    const RowAlignment::State state =
-        row_data.alignment->state == RowAlignment::State::stopped && row_data.alignment->waiting_for_run
-            ? RowAlignment::State::checking
-            : row_data.alignment->state;
-    switch (state) {
+    switch (row_data.alignment->state) {
         case RowAlignment::State::checking:
+        case RowAlignment::State::put_off:
             return app::tr("checking alignment...");
         case RowAlignment::State::stopped:
             return app::tr("alignment check stopped");
@@ -560,9 +553,10 @@ void MainWindow::restart_stopped_alignments(const std::vector<int>& checked) {
     bool restarted = false;
     for (const int row : checked) {
         const std::shared_ptr<RowData>& row_data = rows_[static_cast<std::size_t>(row)];
-        // Stopped by Cancel, or failed (a share that dropped once): asked again by the click.
+        // Stopped by Cancel or put off, or failed (a share that dropped once): asked again by the click.
         if (row_data->alignment &&
             (row_data->alignment->state == RowAlignment::State::stopped ||
+             row_data->alignment->state == RowAlignment::State::put_off ||
              row_data->alignment->state == RowAlignment::State::failed) &&
             alignment_due(*row_data)) {
             row_data->alignment.reset();

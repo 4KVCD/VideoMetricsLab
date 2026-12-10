@@ -734,8 +734,7 @@ TEST_F(CantStartTest, ARunWaitingForACheckNoLongerAskedStarts) {
 // A check put off for a run, no longer asked at the run's end, is dropped:
 // else its row says "checking alignment..." for good.
 TEST_F(CantStartTest, ACheckPutOffForARunNoLongerAskedIsDropped) {
-    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::stopped);
-    alignment_of(row).waiting_for_run = true;
+    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::put_off);
     set_range(row, ComparedRange{0, 20, RangeUnit::seconds});
     review_start_alignment_checks();
     EXPECT_FALSE(review_has_alignment(row));
@@ -746,12 +745,11 @@ TEST_F(CantStartTest, ACheckPutOffForARunNoLongerAskedIsDropped) {
 // nothing to cancel it, and keep the app running, hidden, until FFmpeg ends
 // (#363's review).
 TEST_F(CantStartTest, ACheckPutOffForARunDoesNotStartAgainAsTheWindowCloses) {
-    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::stopped);
-    alignment_of(row).waiting_for_run = true;
+    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::put_off);
     const int id = alignment_of(row).id;
     run_end_told_while_closing();
     EXPECT_EQ(alignment_of(row).id, id);
-    EXPECT_EQ(alignment_state(row), RowAlignment::State::stopped);
+    EXPECT_EQ(alignment_state(row), RowAlignment::State::put_off);
 }
 
 // Not sure it lines up: Calculate metrics asks over itself, its row edged,
@@ -1214,8 +1212,7 @@ TEST(SettleAlignment, ACheckUnderWayWaitsForARun) {
     const AlignmentStep during = settle_alignment(row, reference, {}, true);
     EXPECT_FALSE(during.start || during.apply || during.cleared);
     ASSERT_TRUE(row.alignment.has_value());
-    EXPECT_EQ(row.alignment->state, RowAlignment::State::stopped);
-    EXPECT_TRUE(row.alignment->waiting_for_run);
+    EXPECT_EQ(row.alignment->state, RowAlignment::State::put_off);
     const AlignmentStep after = settle_alignment(row, reference, {}, false);
     EXPECT_TRUE(after.start) << "the check put off for the run starts again once it ends";
     EXPECT_FALSE(row.alignment.has_value());

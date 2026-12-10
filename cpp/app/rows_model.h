@@ -71,10 +71,12 @@ struct CompletedRun {
 // by content (pair_alignment.h; MainWindow::start_alignment_checks): the
 // check under way, or what it found, for the reference it was made against.
 struct RowAlignment {
+    // put_off: cancelled for a run, not by the user's Cancel (stopped), and
+    // started again once the run ends.
     // needs_whole_read: not lined up, as its videos can't be read from the
     // middle and Settings' "Align by reading whole videos where needed" was
     // off (WholeReadNeeded); checked again once that changes.
-    enum class State { checking, done, failed, stopped, needs_whole_read };
+    enum class State { checking, put_off, done, failed, stopped, needs_whole_read };
     State state = State::checking;
     std::filesystem::path reference;  // the reference file it is of
     int id = 0;                       // the check's: its answer is for the rows that hold it, an older one's dropped
@@ -84,9 +86,6 @@ struct RowAlignment {
     CropChoice crops;                    // the black bars it was checked with
     bool whole_reads = true;             // Settings' align_whole_video it was checked with
     std::optional<long long> center;     // the place it was looked for around (a lead typed as a time)
-    // Stopped for a run (start_alignment_checks), not by the user's Cancel:
-    // started again once the run ends.
-    bool waiting_for_run = false;
     // The range it set the row to, its common length (once: a range the user
     // changes afterwards stays theirs).
     std::optional<ComparedRange> applied;
