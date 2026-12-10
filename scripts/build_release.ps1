@@ -214,7 +214,7 @@ $vvdecVulkan = Join-Path $appFiles 'native/vvdecvk_frames.dll'
 if (-not (Test-Path $vvdecVulkan)) {
     throw 'resources/native has no vvdecvk_frames.dll: build it with scripts/build_vvdecvk_frames.ps1'
 }
-$vvdecVulkanCommit = '5e4b483b9da629ba8013cc564a858e686ace24a9'  # vvdec-vulkan's release v1.2.6
+$vvdecVulkanCommit = 'cf92ad3cf0cc409a58c3972ae14457143db6f7aa'  # vvdec-vulkan's release v1.2.7
 $module = (Get-FileHash (Join-Path $projectDirectory 'native/vvdecvk_frames.cpp') -Algorithm SHA256).Hash
 $builtFrom = Get-Content "$vvdecVulkan.source" -ErrorAction SilentlyContinue
 if ($builtFrom -ne "$vvdecVulkanCommit $module") {
