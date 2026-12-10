@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "frame_drag.h"
+#include "playback_status.h"
 #include "playback_worker.h"
 #ifdef VML_NATIVE_PLAYBACK
 #include "native_pool.h"
@@ -203,7 +204,7 @@ public:
 signals:
     void position_changed(int position_ms);
     void playing_changed(bool playing);
-    void status_changed(const QString& status);
+    void status_changed(const vml::app::PlaybackStatus& status);
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
@@ -243,12 +244,13 @@ private:
     // The status for playing or paused now, whichever way it plays: said
     // before each playing_changed.
     void playing_status();
-    void status(const QString& text);
+    // Sends `status`, where it is not the one sent last.
+    void say(const PlaybackStatus& status);
     int decoder_limit() const { return 1 + decoded_videos_; }
     FrameComparison source_recipe() const;
     void sync_pool();
     void launch_missing();
-    void stream_ready(const std::string& key, PlaybackDecoder* worker, const QString& detail);
+    void stream_ready(const std::string& key, PlaybackDecoder* worker, const playback::FfmpegDecoding& decoding);
     void stream_failed(const std::string& key, PlaybackDecoder* worker, const QString& error);
     void stream_finished(const std::string& key, PlaybackDecoder* worker);
     // Lets go of a decoder taken out of pool_ (cancelled first): deleted
@@ -329,10 +331,10 @@ private:
     // What native playback first needs being made (NativePool::load).
     QFutureWatcher<void>* native_loading_ = nullptr;
 #endif
-    // Why FFmpeg plays, not native playback: said in the status.
-    QString pool_reason_;
+    // Whether FFmpeg plays because native playback can't: said in the status.
+    bool instead_of_native_ = false;
     std::map<std::string, std::map<long long, FramePixels>> history_;
-    std::map<std::string, QString> details_;
+    std::map<std::string, playback::FfmpegDecoding> decodings_;  // once a frame came
     std::map<std::string, QString> failures_;
     std::vector<std::pair<std::string, Wanted>> desired_;  // in order: the source, then the test videos
     long long clock_frame_ = 0;
@@ -341,7 +343,7 @@ private:
     bool buffering_ = true;
     bool pool_active_ = false;
     std::optional<Size> pool_maximum_;
-    QString last_status_;
+    std::optional<PlaybackStatus> last_status_;  // nothing said yet: none
     int decoded_videos_;
     bool on_screen_ = false;
     // Shown: a pool's surface waits for the view's first paint

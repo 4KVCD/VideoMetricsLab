@@ -80,6 +80,7 @@ add_library(vml_app STATIC
     text_size.cpp
     options_panel.cpp
     panel_field.cpp
+    playback_status.cpp
     playback_worker.cpp
     quick_save.cpp
     rate_curve_chart.cpp

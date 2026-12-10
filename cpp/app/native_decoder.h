@@ -22,6 +22,7 @@
 #include <optional>
 #include <string>
 
+#include "playback_status.h"
 #include "vml/frame_extract.h"
 #include "vml/native_playback.h"
 
@@ -83,9 +84,9 @@ struct NativeFrame {
 };
 using NativeFramePtr = std::shared_ptr<const NativeFrame>;
 
-// What changed since the last poll: a status line, an error, the video's end.
+// What changed since the last poll: the way of decoding, an error, the video's end.
 struct NativeUpdate {
-    std::optional<QString> status;
+    std::optional<playback::NativeDecoding> decoding;
     std::optional<QString> error;
     bool ended = false;
 };
@@ -169,7 +170,7 @@ private:
     int seeks_asked_ = 0;
     int seeks_made_ = 0;
     std::optional<int> first_frame_ms_;  // set with the first frame: seeks can then be made
-    std::optional<QString> status_;
+    std::optional<playback::NativeDecoding> decoding_;  // the way of decoding, new since the last poll
     std::optional<QString> error_;
     bool ended_ = false;  // the end, reached since the last poll and the last seek asked
 };

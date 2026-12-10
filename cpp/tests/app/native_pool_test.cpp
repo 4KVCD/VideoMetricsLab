@@ -211,7 +211,7 @@ protected:
     // The test video at `index` has no more frames than those queued.
     static void end_video(NativePool& pool, int index) { pool.eos_.insert(pool.distorted_key(index)); }
     static void native_tick(VideoCompareView& view) { view.native_tick(); }
-    static QString last_status(const VideoCompareView& view) { return view.last_status_; }
+    static const PlaybackStatus& last_status(const VideoCompareView& view) { return view.last_status_.value(); }
     static std::map<std::string, std::optional<std::array<float, 16>>>& shadings(NativePool& pool) {
         return pool.shadings_;
     }
@@ -268,14 +268,14 @@ TEST_F(NativePoolTest, TheEndIsSaidAsPlaybackEnded) {
     end_video(*pool_, 0);
     native_tick(*view_);
     EXPECT_FALSE(view_->playback_requested());
-    EXPECT_EQ(last_status(*view_).toStdString(), "Playback ended");
+    EXPECT_TRUE(std::holds_alternative<playback::Ended>(last_status(*view_)));
     native_tick(*view_);  // a tick while stopped there
-    EXPECT_EQ(last_status(*view_).toStdString(), "Playback ended");
+    EXPECT_TRUE(std::holds_alternative<playback::Ended>(last_status(*view_)));
     // At the stated end too, whose last frame no decoder has said is its last: Play starts again there as well.
     view_->set_position(9960);
     native_tick(*view_);
     EXPECT_FALSE(view_->shown_video_ended());
-    EXPECT_EQ(last_status(*view_).toStdString(), "Playback ended");
+    EXPECT_TRUE(std::holds_alternative<playback::Ended>(last_status(*view_)));
 }
 
 // A test video that ended short of its stated length was shown: another, with frames still to come, is chosen. It has
@@ -293,7 +293,7 @@ TEST_F(NativePoolTest, AnotherTestVideoChosenAtTheEndOfAShortOneHasNotEnded) {
     ASSERT_TRUE(view_->load(series_[1], 400, false, {}, series_, source_native_));
     ASSERT_EQ(pool_of(*view_), pool_);
     EXPECT_FALSE(view_->shown_video_ended());
-    EXPECT_TRUE(last_status(*view_).startsWith("Paused")) << last_status(*view_).toStdString();
+    EXPECT_FALSE(std::get<playback::Native>(last_status(*view_)).playing);
     view_->set_playing(true);
     EXPECT_EQ(view_->position(), 400);
 }
@@ -333,17 +333,16 @@ TEST_F(NativePoolTest, RepeatedTimestampsFoundStartNativePlaybackAgain) {
 TEST_F(NativePoolTest, PlayAndPauseAreSaidInTheStatusBeforeTheyAreSignalled) {
     pool_ = make_pool(1);
     std::vector<std::string> said;
-    QObject::connect(view_.get(), &VideoCompareView::status_changed,
-                     [&said](const QString& status) { said.push_back(status.toStdString()); });
+    QObject::connect(view_.get(), &VideoCompareView::status_changed, [&said](const PlaybackStatus& status) {
+        said.emplace_back(std::get<playback::Native>(status).playing ? "status: playing" : "status: paused");
+    });
     QObject::connect(view_.get(), &VideoCompareView::playing_changed,
-                     [&said](bool playing) { said.push_back(playing ? "<playing>" : "<paused>"); });
-    const std::string dot = " \xC2\xB7 ";
+                     [&said](bool playing) { said.emplace_back(playing ? "<playing>" : "<paused>"); });
     for (const bool playing : {true, false, true}) {
         said.clear();
         view_->set_playing(playing);
-        ASSERT_EQ(said.size(), 2U);
-        EXPECT_TRUE(said[0].starts_with((playing ? "Playing" : "Paused") + dot)) << said[0];
-        EXPECT_EQ(said[1], playing ? "<playing>" : "<paused>");
+        EXPECT_EQ(said, playing ? (std::vector<std::string>{"status: playing", "<playing>"})
+                                : (std::vector<std::string>{"status: paused", "<paused>"}));
     }
 }
 
@@ -604,15 +603,14 @@ TEST_F(NativePoolTest, AStalledDecoderStopsTheSoundAndWaitsBeforePlayingOn) {
     pool_->set_playing(false);
     set_buffering(*pool_, true);
     pool_->poll();
-    EXPECT_TRUE(pool_->description().startsWith("Frame-locked GPU pair")) << pool_->description().toStdString();
+    EXPECT_TRUE(pool_->status().locked);
     set_frame(*pool_, 15);  // sought to a frame not decoded yet
     pool_->poll();
-    EXPECT_TRUE(pool_->description().startsWith("Buffering locked pair")) << pool_->description().toStdString();
-    // Without a soundtrack, why, after "audio unavailable" (issue #204).
-    EXPECT_TRUE(pool_->description().contains("source soundtrack"));
+    EXPECT_FALSE(pool_->status().locked);
+    // Without a soundtrack, why (issue #204).
+    EXPECT_EQ(pool_->status().no_sound, std::nullopt);
     sound_->failure = QStringLiteral("no sound device");
-    EXPECT_TRUE(pool_->description().contains(QString::fromUtf8("audio unavailable \xC2\xB7 no sound device \xC2\xB7 ")))
-        << pool_->description().toStdString();
+    EXPECT_EQ(pool_->status().no_sound, "no sound device");
     sound_->failure.reset();
     // A video whose seek is still to be made gives the pool no frames: until
     // then it can still give frames from before the seek.

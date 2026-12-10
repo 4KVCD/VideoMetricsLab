@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "playback_status.h"
 #include "vml/cancel.h"
 #include "vml/frame_extract.h"
 #include "vml/hardware_decoding.h"
@@ -56,8 +57,8 @@ public:
     virtual std::optional<long long> latest_frame_number() const = 0;
 
 signals:
-    // Its first frame came, decoded as `detail` says.
-    void ready(const QString& detail);
+    // Its first frame came, decoded as `decoding` says.
+    void ready(const vml::app::playback::FfmpegDecoding& decoding);
     // Every way of decoding it failed; the last's error.
     void failed(const QString& error);
 };

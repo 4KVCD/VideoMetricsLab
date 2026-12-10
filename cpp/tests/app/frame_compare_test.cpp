@@ -111,9 +111,9 @@ protected:
         panel.update_color_status();
         return panel.color_status_label->full_text();
     }
-    // The status line's playback part for the view's status `message`.
-    static QString playback_status(FrameComparePanel& panel, const QString& message) {
-        panel.on_video_status_changed(message);
+    // The status line's playback part for the view's `status`.
+    static QString playback_status(FrameComparePanel& panel, const PlaybackStatus& status) {
+        panel.on_video_status_changed(status);
         return panel.concise_playback_status();
     }
     // Space, or a click on the video, which play a pair that can play.
@@ -891,8 +891,10 @@ TEST_F(FramePanelTest, TheLoopIsSetInSecondsOrFrames) {
 TEST_F(FramePanelTest, AdvancedInfoIsAPanelToSelectAndCopy) {
     const auto panel = make_panel();
     panel->set_runs({scored("encode")});
-    const QString dot = QString::fromUtf8(" \xC2\xB7 ");
-    playback_status(*panel, "Paused" + dot + "Direct3D 11" + dot + "test video: NVIDIA (NVDEC)");
+    playback::Native status;
+    status.presenter = "Direct3D 11";
+    status.test.emplace().decoder = "libvvdec";
+    EXPECT_EQ(playback_status(*panel, status).toStdString(), "Paused \xC2\xB7 Test: CPU decode");
     panel->advanced_info_button->click();  // opened on its press
     auto* info = panel->findChild<TextPanel*>();
     ASSERT_NE(info, nullptr);
@@ -904,7 +906,8 @@ TEST_F(FramePanelTest, AdvancedInfoIsAPanelToSelectAndCopy) {
     EXPECT_TRUE(text->textInteractionFlags().testFlag(Qt::TextSelectableByMouse));
     EXPECT_TRUE(text->textInteractionFlags().testFlag(Qt::TextSelectableByKeyboard));
 
-    playback_status(*panel, "Playing" + dot + "Direct3D 11");  // changed while open
+    status.playing = true;
+    playback_status(*panel, status);  // changed while open
     EXPECT_TRUE(info->text().startsWith("Playing\n")) << info->text().toStdString();
     const QString kept = QApplication::clipboard()->text();  // the developer's, put back after
     info->copy_button()->click();
@@ -921,22 +924,21 @@ TEST_F(FramePanelTest, AdvancedInfoIsAPanelToSelectAndCopy) {
 TEST_F(FramePanelTest, NoSoundIsSaidWithWhyWhileAudioIsTicked) {
     const auto panel = make_panel();
     panel->set_runs({scored("encode")});
-    const QString dot = QString::fromUtf8(" \xC2\xB7 ");
-    const QString silent = "Paused" + dot + "audio unavailable" + dot +
-                           "the reference's audio could not be read: Invalid data found when processing input" + dot +
-                           "Direct3D 11";
+    playback::Native silent;
+    silent.no_sound = "the reference's audio could not be read: Invalid data found when processing input";
     panel->audio_checkbox->setChecked(true);
     EXPECT_EQ(playback_status(*panel, silent).toStdString(),
-              "Paused" + dot.toStdString() +
-                  "No sound: the reference's audio could not be read: Invalid data found when processing input");
+              "Paused \xC2\xB7 No sound: the reference's audio could not be read: Invalid data found when processing "
+              "input");
     // Advanced info has every part, the reason among them.
     EXPECT_TRUE(panel->advanced_info_text().contains("the reference's audio could not be read"))
         << panel->advanced_info_text().toStdString();
     panel->audio_checkbox->setChecked(false);
     EXPECT_EQ(playback_status(*panel, silent).toStdString(), "Paused");
     panel->audio_checkbox->setChecked(true);
-    EXPECT_EQ(playback_status(*panel, "Playing" + dot + "source soundtrack" + dot + "Direct3D 11").toStdString(),
-              "Playing");
+    playback::Native heard;
+    heard.playing = true;
+    EXPECT_EQ(playback_status(*panel, heard).toStdString(), "Playing");
 }
 
 // What FFmpeg says of a file is shown as it said it, the word "distorted" in its path too: the status's own
@@ -944,9 +946,10 @@ TEST_F(FramePanelTest, NoSoundIsSaidWithWhyWhileAudioIsTicked) {
 TEST_F(FramePanelTest, AFailedVideosPathIsShownAsItIs) {
     const auto panel = make_panel();
     panel->set_runs({scored("encode")});
-    const QString failed = "Selected video failed: Error opening input file C:/clips/distorted/encode.mkv.";
-    EXPECT_EQ(playback_status(*panel, failed).toStdString(), failed.toStdString());
-    EXPECT_EQ(panel->advanced_info_text().toStdString(), failed.toStdString());
+    const std::string shown = "Selected video failed: Error opening input file C:/clips/distorted/encode.mkv.";
+    const playback::Failed failed{std::nullopt, "Error opening input file C:/clips/distorted/encode.mkv."};
+    EXPECT_EQ(playback_status(*panel, failed).toStdString(), shown);
+    EXPECT_EQ(panel->advanced_info_text().toStdString(), shown);
 }
 
 // Why the pair shown can't be played (its file gone, Space pressed) goes with that pair: it stayed beside the
@@ -1090,44 +1093,25 @@ TEST_F(FramePanelTest, TheLoopRowKeepsItsWidthInAFontWithUnevenDigits) {
     }
 }
 
-// A way of decoding that failed before the one playing ("retry: " and
-// FFmpeg's error, said in Advanced info) is not an error of the playback:
-// taken for one, the whole status, FFmpeg's error text and all, filled the
-// status line while the video played. An error still shows whole.
-TEST_F(FramePanelTest, ARetriedWayIsNotShownAsAnError) {
+// Played by FFmpeg on the CPU, in SDR, after another way of decoding failed
+// (a PC with no usable GPU), the status line says only that it plays: FFmpeg's
+// error and the rest are Advanced info's. Taken for an error, they filled
+// two or three lines. And it is said in the window's language.
+TEST_F(FramePanelTest, AWayThatFailedBeforeTheOnePlayingIsNotShownAsAnError) {
     const auto panel = make_panel();
     panel->set_runs({scored("encode")});
-    const QString dot = QString::fromUtf8(" \xC2\xB7 ");
-    const QString played = "Playing" + dot + "hardware decode + GPU tone mapping/RGB (host transfer)" + dot +
-                           "retry: [CUDA @ 0x1] cuExternalMemoryGetMappedMipmappedArray failed -> invalid argument";
-    EXPECT_EQ(playback_status(*panel, played).toStdString(), "Playing");
-    const QString failed = "Video 1 could not play: no such file";
-    EXPECT_EQ(playback_status(*panel, failed).toStdString(), failed.toStdString());
-    // Nor an error, an error's retry still left out.
-    EXPECT_EQ(playback_status(*panel, failed + dot + "retry: [CUDA @ 0x1] failed").toStdString(),
-              failed.toStdString());
-}
-
-// Played by FFmpeg on the CPU, in SDR (a PC with no usable GPU), the status
-// is not an error for its "unavailable"s: taken for one, it showed every
-// part, a retry's FFmpeg error with its memory address too, on two or three
-// lines. And it is said in the window's language.
-TEST_F(FramePanelTest, PlayingOnTheCpuIsNotShownAsAnError) {
-    const auto panel = make_panel();
-    panel->set_runs({scored("encode")});
-    const QString dot = QString::fromUtf8(" \xC2\xB7 ");
-    const QString retry = "retry: [Vulkan @ 000001f0e85327c0] Instance creation failure: VK_ERROR_INCOMPATIBLE_DRIVER";
-    const QString played = "Paused" + dot + "4/4 streams" + dot + "CPU fallback (GPU processing unavailable)" + dot +
-                           retry + dot + "SDR preview (native playback unavailable)";
+    playback::Ffmpeg played;
+    played.test = playback::FfmpegDecoding{
+        PlaybackProcessing::cpu, "[Vulkan @ 000001f0e85327c0] Instance creation failure: VK_ERROR_INCOMPATIBLE_DRIVER"};
+    played.instead_of_native = true;
     EXPECT_EQ(playback_status(*panel, played).toStdString(), "Paused");
+    EXPECT_TRUE(panel->advanced_info_text().contains("retry: [Vulkan @ 000001f0e85327c0] Instance creation failure"))
+        << panel->advanced_info_text().toStdString();
     struct InEnglishAfter {
         ~InEnglishAfter() { set_language("en"); }
     } english;
     ASSERT_EQ(set_language("de").toStdString(), "de");
     EXPECT_EQ(playback_status(*panel, played).toStdString(), "Pausiert");
-    const QString failed = "Video 2 could not play: no such file";
-    EXPECT_EQ(playback_status(*panel, "Paused" + dot + "4/4 streams" + dot + failed).toStdString(),
-              "Pausiert \xC2\xB7 4/4 Streams \xC2\xB7 " + tr_message(failed).toStdString());
 }
 
 // Holding S shows the source, letting go the test video again.

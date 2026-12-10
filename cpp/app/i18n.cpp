@@ -485,7 +485,7 @@ const char* const templates[] = {
     "not found",
     "exited with code {code}",
     "FFmpeg {version} is too old -- version {minimum} or newer is required.",
-    // --- Video Compare's playback, a " · " part at a time
+    // --- Video Compare's playback, a detail at a time (playback_status.cpp)
     "Playing",
     "Paused",
     "Playback ended",

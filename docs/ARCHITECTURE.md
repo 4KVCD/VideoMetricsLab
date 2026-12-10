@@ -55,6 +55,7 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
 | Still comparison | `frame_extract.cpp`, `seek_timing.cpp` (where a frame is sought), `app/frame_compare_panel.cpp` |
 | Native playback | `native_playback.cpp`, `soundtrack_clock.cpp`; `app/native_pool.cpp`, `native_decoder.cpp`, `native_device.cpp`, `native_presentation.cpp`, `native_soundtrack.cpp`, `native_dav1d.cpp` |
 | FFmpeg playback fallback | `video_playback.cpp`, `app/playback_worker.cpp` |
+| What playback is doing, and its texts | `app/playback_status.cpp` |
 | Bitrate analysis | `bitrate.cpp`, `app/bitrate_panel.cpp` |
 | Processes and cancelling | `cpp/platform` (`process.h`), `cancel.cpp` |
 

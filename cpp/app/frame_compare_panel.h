@@ -34,6 +34,7 @@
 #include "display_hdr.h"
 #include "file_checks.h"
 #include "frame_drag.h"
+#include "playback_status.h"
 #include "tab_widgets.h"
 #include "video_names.h"
 #include "worst_frame_list.h"
@@ -535,7 +536,8 @@ private:
     void on_video_position_changed(int position_ms);
     void show_video_position();
     void on_video_playing_changed(bool playing);
-    void on_video_status_changed(const QString& message);
+    void on_video_status_changed(const PlaybackStatus& status);
+    // Playback's part of the frame line; empty while nothing was said of it.
     QString concise_playback_status() const;
     // Advanced info's panel (TextPanel), under its button; kept up to date
     // while it is open.
@@ -605,9 +607,7 @@ private:
     bool timestamp_error_ = false;  // the Timestamp box shows a time it couldn't read
     // Playback moving the seek widgets, which must not seek it back.
     bool syncing_video_position_ = false;
-    // Playback's status as the view said it, in English.
-    QString video_status_;
-    QStringList advanced_info_lines_;  // playback's details, translated (on_video_status_changed)
+    std::optional<PlaybackStatus> playback_status_;  // as the view said it last; nothing yet: none
     // What say_unplayable was given, in English. Apart from the player's
     // status, which goes on being the pair's it has.
     QString unplayable_;

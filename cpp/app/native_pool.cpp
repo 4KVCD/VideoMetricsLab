@@ -6,7 +6,6 @@
 #include <QPointer>
 #include <QThread>
 
-#include <QStringList>
 
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -374,7 +373,7 @@ void NativePool::renumber_test_videos(const std::vector<std::optional<int>>& pre
     renumbered(entries_);
     renumbered(frames_);
     renumbered(shadings_);
-    renumbered(status_details_);
+    renumbered(decodings_);
     std::set<std::string> ended;
     for (const std::string& key : eos_) {
         if (const std::optional<std::string> key_now = new_key(key)) {
@@ -637,7 +636,7 @@ long long NativePool::shown_reach() const {
     return reach;
 }
 
-// Takes `player`'s news (an error, its status, its end) and its frames, as
+// Takes `player`'s news (an error, how it decodes, its end) and its frames, as
 // far as its queue (`key`'s) keeps them, while the frame due is `target`
 // and both videos shown have come to `reach`.
 void NativePool::take_frames(const std::string& key, NativeVideo& player, long long target, long long reach) {
@@ -653,8 +652,8 @@ void NativePool::take_frames(const std::string& key, NativeVideo& player, long l
             audio_->set_offset(*first_ms, position_);
         }
     }
-    if (update.status) {
-        status_details_[key] = *update.status;
+    if (update.decoding) {
+        decodings_[key] = *update.decoding;
     }
     if (update.ended) {
         eos_.insert(key);
@@ -778,23 +777,19 @@ std::optional<int> NativePool::next_tick_ms() const {
     return static_cast<int>(std::min(std::ceil(wait) + 1, std::ceil(frame_ms)));
 }
 
-QString NativePool::description() const {
+playback::Native NativePool::status() const {
+    const auto decoding_of = [this](const std::string& key) -> std::optional<playback::NativeDecoding> {
+        const auto found = decodings_.find(key);
+        return found != decodings_.end() ? std::optional(found->second) : std::nullopt;
+    };
+    playback::Native status;
     // Paused on the pair on screen is not buffering, even after a seek.
-    const QString state = !shown_ || (buffering_ && playing_) ? QStringLiteral("Buffering locked pair")
-                                                             : QStringLiteral("Frame-locked GPU pair");
-    // Without a soundtrack, why, as a part of its own after "audio
-    // unavailable" (FrameComparePanel's status line reads it there).
-    const std::optional<QString> no_sound = audio_->failed();
-    const QString audio = no_sound ? QStringLiteral("audio unavailable") : QStringLiteral("source soundtrack");
-    QStringList parts{NativePresentation::name()};
-    for (const std::string& key : {source_key_, distorted_key(selected_)}) {
-        if (const auto detail = status_details_.find(key); detail != status_details_.end() && !detail->second.isEmpty()) {
-            parts.append(detail->second);
-        }
-    }
-    const QString separator = QString::fromUtf8(" \xC2\xB7 ");
-    return state + separator + audio + (no_sound ? separator + *no_sound : QString()) + separator +
-           parts.join(separator);
+    status.locked = shown_ && !(buffering_ && playing_);
+    status.presenter = NativePresentation::name();
+    status.no_sound = audio_->failed();
+    status.source = decoding_of(source_key_);
+    status.test = decoding_of(distorted_key(selected_));
+    return status;
 }
 
 void NativePool::resize() {

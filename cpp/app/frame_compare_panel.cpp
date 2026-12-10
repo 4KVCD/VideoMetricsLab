@@ -18,7 +18,6 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -1464,7 +1463,7 @@ VideoCompareView& FrameComparePanel::ensure_video_view() {
     connect(view, &VideoCompareView::position_changed, this, [this](int position) { on_video_position_changed(position); });
     connect(view, &VideoCompareView::playing_changed, this, [this](bool playing) { on_video_playing_changed(playing); });
     connect(view, &VideoCompareView::status_changed, this,
-            [this](const QString& status) { on_video_status_changed(status); });
+            [this](const PlaybackStatus& status) { on_video_status_changed(status); });
     view->set_audio_enabled(audio_checkbox->isChecked());
     content_stack_->addWidget(view);
     // Made when first played, long after the controls under it: its Tab stop
@@ -1604,13 +1603,9 @@ void FrameComparePanel::on_video_playing_changed(bool playing) {
     }
 }
 
-void FrameComparePanel::on_video_status_changed(const QString& message) {
+void FrameComparePanel::on_video_status_changed(const PlaybackStatus& status) {
     // Playback's status: in full in Advanced info, short in the frame line.
-    video_status_ = message;
-    advanced_info_lines_.clear();
-    for (const QString& part : message.split(QString::fromUtf8(" \xC2\xB7 "))) {
-        advanced_info_lines_.append(tr_message(part));
-    }
+    playback_status_ = status;
     if (advanced_info_panel_ != nullptr) {
         advanced_info_panel_->set_text(advanced_info_text());  // open: it follows playback
     }
@@ -1626,8 +1621,8 @@ QString FrameComparePanel::advanced_info_text() const {
     if (!unplayable_.isEmpty()) {
         return tr_message(unplayable_);
     }
-    return advanced_info_lines_.isEmpty() ? app::tr("Playback details will appear here when a video is loaded.")
-                                          : advanced_info_lines_.join(QLatin1Char('\n'));
+    return playback_status_ ? playback_details(*playback_status_).join(QLatin1Char('\n'))
+                            : app::tr("Playback details will appear here when a video is loaded.");
 }
 
 void FrameComparePanel::open_advanced_info() {
@@ -1639,77 +1634,7 @@ void FrameComparePanel::open_advanced_info() {
 }
 
 QString FrameComparePanel::concise_playback_status() const {
-    // Playback's status, short and translated, the details left to Advanced
-    // info. The view's messages are in English, read here for their words.
-    const QString& message = video_status_;
-    const QString separator = QString::fromUtf8(" \xC2\xB7 ");
-    // No soundtrack: "audio unavailable", then why (NativePool::
-    // description). Not an error of the pictures', so left out of the check
-    // below; said as "No sound: why" while Audio is ticked (issue #204: it
-    // was said nowhere but Advanced info), or as just "No audio track" when
-    // the reference has none, there and in the full line of an error (its
-    // reason in full stays in Advanced info). Nor is a way of decoding that
-    // failed before the one now playing ("retry: " and its error, said in
-    // Advanced info), or why native playback did not start ("native
-    // fallback: ", while FFmpeg's decoders start): taken for one, the whole status, FFmpeg's error text
-    // and all, filled the line while the video played. Nor are the ways of
-    // playing that work, slower or in SDR, though their words say
-    // "unavailable" (VideoCompareView::pool_status): on a PC with no usable
-    // GPU they too filled the line, the retry's error with its memory
-    // address and all.
-    static const QStringList playing_anyway{QStringLiteral("CPU fallback (GPU processing unavailable)"),
-                                            QStringLiteral("SDR preview (native playback unavailable)")};
-    const QString no_audio_track = qt_text(no_audio_track_reason);
-    QString no_sound;
-    QStringList others;
-    QStringList said;  // all but the retries' errors, if it is an error
-    const QStringList all = message.split(separator);
-    for (qsizetype i = 0; i < all.size(); ++i) {
-        if (all[i].startsWith(QStringLiteral("retry: ")) || all[i].startsWith(QStringLiteral("native fallback: "))) {
-            continue;
-        }
-        if (all[i] == QStringLiteral("audio unavailable")) {
-            no_sound = i + 1 < all.size() ? all[i + 1] : QString();
-            if (no_sound != no_audio_track) {
-                said.append(all[i]);  // without a track, "No audio track" alone says it
-            }
-            if (!no_sound.isEmpty()) {
-                said.append(no_sound);
-                ++i;
-            }
-            continue;
-        }
-        said.append(all[i]);
-        if (!playing_anyway.contains(all[i])) {
-            others.append(all[i]);
-        }
-    }
-    // Errors stay visible.
-    const QString problem = others.join(separator).toLower();
-    if (problem.contains("failed") || problem.contains("could not") || problem.contains("error") ||
-        problem.contains("unavailable")) {
-        QStringList parts;
-        for (const QString& part : said) {
-            parts.append(part == no_audio_track ? app::tr("No audio track") : tr_message(part));
-        }
-        return parts.join(separator);
-    }
-    QStringList parts{tr_message(message.section(separator, 0, 0))};
-    for (const auto& [side, shown] : {std::pair("source", N_("Source")), std::pair("test", N_("Test"))}) {
-        const QRegularExpression decoder(QStringLiteral("\\b%1 (GPU|software|cpu|cuda|d3d11va|qsv|vaapi)\\b").arg(side),
-                                         QRegularExpression::CaseInsensitiveOption);
-        if (const QRegularExpressionMatch match = decoder.match(message); match.hasMatch()) {
-            const QString used = match.captured(1).toLower();
-            const QString mode = used == "software" || used == "cpu" ? QStringLiteral("CPU") : QStringLiteral("GPU");
-            parts.append(app::tr("{side}: {mode} decode", {{"side", app::tr(shown)}, {"mode", mode}}));
-        }
-    }
-    if (!no_sound.isEmpty() && audio_checkbox->isChecked()) {
-        parts.append(no_sound == no_audio_track
-                         ? app::tr("No audio track")
-                         : app::tr("No sound: {reason}", {{"reason", tr_message(no_sound)}}));
-    }
-    return parts.join(separator);
+    return playback_status_ ? playback_line(*playback_status_, audio_checkbox->isChecked()) : QString();
 }
 
 // ------------------------------------------------------------------- controls

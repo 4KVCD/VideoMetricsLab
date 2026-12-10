@@ -12,7 +12,6 @@
 #include <cmath>
 #include <utility>
 
-#include "i18n.h"
 #include "video_surround.h"
 #include "vml/gpu_frames.h"
 #include "vml/app_log.h"
@@ -558,7 +557,7 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
                             bool source_native) {
     if (const auto [available, reason] = can_play(comparison, found_); !available) {
         clear();
-        emit status_changed(QString::fromStdString(reason));
+        emit status_changed(playback::CannotPlay{QString::fromStdString(reason)});
         return false;
     }
     std::vector<FrameComparison> played = series.empty() ? std::vector<FrameComparison>{comparison} : series;
@@ -925,30 +924,30 @@ void VideoCompareView::restart_decoder(bool realtime) {
 void VideoCompareView::native_status() {
 #ifdef VML_NATIVE_PLAYBACK
     const NativePool& pool = *native_pool_;
-    const QString separator = QString::fromUtf8(" \xC2\xB7 ");
     if ((pool.ended() || at_end()) && !wanted_playing_) {
         // Stopped at the end, said as the FFmpeg path says it (check_end):
         // rebuilt here at every tick, it read "Paused" instead. So wherever
         // Play starts again from the first frame (set_playing), until a seek.
-        status(QStringLiteral("Playback ended"));
+        say(playback::Ended{});
     } else {
-        status((wanted_playing_ ? QStringLiteral("Playing") : QStringLiteral("Paused")) + separator +
+        playback::Native status = pool.status();
+        status.playing = wanted_playing_;
+        status.streams = {static_cast<int>(pool.decoders()), decoder_limit()};
 #ifdef _WIN32
-               QStringLiteral("FFmpeg D3D11") + separator +
+        status.player = QStringLiteral("FFmpeg D3D11");
 #else
-               QStringLiteral("FFmpeg VideoToolbox") + separator +
+        status.player = QStringLiteral("FFmpeg VideoToolbox");
 #endif
-               QStringLiteral("%1/%2 streams").arg(pool.decoders()).arg(decoder_limit()) + separator +
-               pool.description());
+        say(status);
     }
 #endif
 }
 
 void VideoCompareView::playing_status() {
-    // Said before each playing_changed: the status says Playing or Paused
-    // first and its details after, and FrameComparePanel's frame line reads
-    // both from it. Once the panel put a bare "Playing" in its place there,
-    // and the details came back only when they changed.
+    // Said before each playing_changed: FrameComparePanel's frame line takes
+    // Playing or Paused and its details from it. Once the panel put a bare
+    // "Playing" in its place there, and the details came back only when they
+    // changed.
 #ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
         native_status();
@@ -959,7 +958,7 @@ void VideoCompareView::playing_status() {
         pool_status();
         return;
     }
-    status(wanted_playing_ ? QStringLiteral("Playing") : QStringLiteral("Paused"));
+    say(playback::Idle{wanted_playing_});
 }
 
 void VideoCompareView::native_failed([[maybe_unused]] const std::exception& error) {
@@ -970,7 +969,7 @@ void VideoCompareView::native_failed([[maybe_unused]] const std::exception& erro
 }
 
 void VideoCompareView::start_ffmpeg(bool realtime, bool keep_frame, const QString& reason) {
-    pool_reason_ = reason;
+    instead_of_native_ = !reason.isEmpty();
     pool_maximum_ = wanted_maximum();
     pool_active_ = true;
     wanted_playing_ = realtime;
@@ -990,21 +989,16 @@ void VideoCompareView::start_ffmpeg(bool realtime, bool keep_frame, const QStrin
         surface->show();
     }
     show_source(showing_source_);
-    const QString separator = QString::fromUtf8(" \xC2\xB7 ");
-    // Playing or paused first, as every status says it (playing_status).
-    status((realtime ? QStringLiteral("Playing") : QStringLiteral("Paused")) + separator +
-           QStringLiteral("Preparing source/current/adjacent videos") + separator +
-           QStringLiteral("GPU tone mapping and RGB") +
-           (reason.isEmpty() ? QString() : separator + QStringLiteral("native fallback: %1").arg(reason)));
+    say(playback::FfmpegStarting{realtime, reason});
     sync_pool();
     wake();
     emit playing_changed(realtime);
 }
 
-void VideoCompareView::status(const QString& text) {
-    if (text != last_status_) {
-        last_status_ = text;
-        emit status_changed(text);
+void VideoCompareView::say(const PlaybackStatus& status) {
+    if (last_status_ != status) {
+        last_status_ = status;
+        emit status_changed(status);
     }
 }
 
@@ -1051,7 +1045,7 @@ void VideoCompareView::sync_pool() {
         // now: kept, it would hold its queued frames until the window closed.
         retire(worker->second);
         history_.erase(worker->first);
-        details_.erase(worker->first);
+        decodings_.erase(worker->first);
         failures_.erase(worker->first);
         worker = pool_.erase(worker);
     }
@@ -1083,7 +1077,7 @@ void VideoCompareView::launch_missing() {
         PlaybackDecoder* worker =
             make_decoder(wanted.comparison, wanted.side, target_frame(), colors_, pool_maximum_, this);
         connect(worker, &PlaybackDecoder::ready, this,
-                [this, key, worker](const QString& detail) { stream_ready(key, worker, detail); });
+                [this, key, worker](const playback::FfmpegDecoding& decoding) { stream_ready(key, worker, decoding); });
         connect(worker, &PlaybackDecoder::failed, this,
                 [this, key, worker](const QString& error) { stream_failed(key, worker, error); });
         connect(worker, &QThread::finished, this, [this, key, worker] { stream_finished(key, worker); });
@@ -1098,9 +1092,10 @@ void VideoCompareView::launch_missing() {
     }
 }
 
-void VideoCompareView::stream_ready(const std::string& key, PlaybackDecoder* worker, const QString& detail) {
+void VideoCompareView::stream_ready(const std::string& key, PlaybackDecoder* worker,
+                                    const playback::FfmpegDecoding& decoding) {
     if (const auto found = pool_.find(key); found != pool_.end() && found->second == worker) {
-        details_[key] = detail;
+        decodings_[key] = decoding;
     }
 }
 
@@ -1111,10 +1106,11 @@ void VideoCompareView::stream_failed(const std::string& key, PlaybackDecoder* wo
     }
     failures_[key] = error;
     // The source is always part of the pair shown; a test video is named by
-    // its number in the list.
-    emit status_changed(key.starts_with("s:")
-                            ? QStringLiteral("Selected video failed: %1").arg(error)
-                            : QStringLiteral("Video %1 could not play: %2").arg(std::stoi(key.substr(2)) + 1).arg(error));
+    // its number in the list. Sent past say(): another video's failure stays
+    // shown until what is said of the pair shown changes.
+    const std::optional<int> number =
+        key.starts_with("s:") ? std::nullopt : std::optional(std::stoi(key.substr(2)) + 1);
+    emit status_changed(playback::Failed{number, error});
 }
 
 void VideoCompareView::stream_finished(const std::string& key, PlaybackDecoder* worker) {
@@ -1263,9 +1259,11 @@ void VideoCompareView::wait_for_pair(long long target, const std::string& source
         }
     }
     const auto failure = failures_.contains(source) ? failures_.find(source) : failures_.find(distorted);
-    status(failure != failures_.end()
-               ? QStringLiteral("Selected video failed: %1").arg(failure->second)
-               : QStringLiteral("Buffering the selected video; adjacent videos are preparing in the background"));
+    if (failure != failures_.end()) {
+        say(playback::Failed{std::nullopt, failure->second});
+    } else {
+        say(playback::Buffering{});
+    }
     pace(failure != failures_.end());
 }
 
@@ -1421,32 +1419,29 @@ NativeOutput::Placement VideoCompareView::native_placement(const NativeFrame& fr
 #endif
 
 void VideoCompareView::pool_status() {
-    const auto detail = details_.find("d:" + std::to_string(selected_));
-    QString said = detail != details_.end() ? detail->second : QStringLiteral("GPU processing starting");
-    if (!pool_reason_.isEmpty()) {
-        said += QString::fromUtf8(" \xC2\xB7 SDR preview (native playback unavailable)");
+    playback::Ffmpeg status;
+    status.playing = wanted_playing_;
+    status.streams = {static_cast<int>(pool_.size()), decoder_limit()};
+    if (const auto found = decodings_.find("d:" + std::to_string(selected_)); found != decodings_.end()) {
+        status.test = found->second;
     }
+    status.instead_of_native = instead_of_native_;
     // FFmpeg's pictures leave out H.274's grain where the scores have it, as
     // only the native player adds it (picture_grain_options).
-    if (comparison_ && (only_the_app_adds(effective_film_grain(frame_video_info(*comparison_, FrameSide::source))) ||
-                        only_the_app_adds(effective_film_grain(frame_video_info(*comparison_, FrameSide::distorted))))) {
-        said += QString::fromUtf8(" \xC2\xB7 ") + QString::fromUtf8(N_("film grain not shown (FFmpeg playback)"));
-    }
+    status.grain_not_shown =
+        comparison_ && (only_the_app_adds(effective_film_grain(frame_video_info(*comparison_, FrameSide::source))) ||
+                        only_the_app_adds(effective_film_grain(frame_video_info(*comparison_, FrameSide::distorted))));
     if (!series_.empty() && series_.front().source_info.has_audio == false) {
         // No soundtrack to play (start_audio), in native playback's words
         // (native_soundtrack.cpp); the frame line says it while Audio is
         // ticked.
-        said += QString::fromUtf8(" \xC2\xB7 audio unavailable \xC2\xB7 ") + qt_text(no_audio_track_reason);
+        status.no_sound = qt_text(no_audio_track_reason);
     } else if (sound_held_back_ && wanted_playing_) {
         // The frames come slower than real time: the sound would run ahead
         // of them, so it waits until they keep up (fell_behind).
-        said += QString::fromUtf8(" \xC2\xB7 audio unavailable \xC2\xB7 the video plays slower than real time");
+        status.no_sound = QStringLiteral("the video plays slower than real time");
     }
-    status(QString::fromUtf8("%1 \xC2\xB7 %2/%3 streams \xC2\xB7 %4")
-               .arg(wanted_playing_ ? QStringLiteral("Playing") : QStringLiteral("Paused"))
-               .arg(pool_.size())
-               .arg(decoder_limit())
-               .arg(said));
+    say(status);
 }
 
 bool VideoCompareView::at_end() const {
@@ -1496,7 +1491,7 @@ void VideoCompareView::check_end() {
     if (wanted_playing_ && (at_end() || shown_video_ended())) {
         set_playing(false);
         log_playback("ended");
-        status(QStringLiteral("Playback ended"));
+        say(playback::Ended{});
     }
 }
 
@@ -1621,7 +1616,7 @@ void VideoCompareView::stop_decoder(bool keep_frame) {
     pool_.clear();
     history_.clear();
     desired_.clear();
-    details_.clear();
+    decodings_.clear();
     failures_.clear();
     if (keep_frame) {
         return;

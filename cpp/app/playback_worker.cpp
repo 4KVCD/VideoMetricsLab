@@ -59,18 +59,6 @@ std::string way_key(const std::vector<std::string>& command) {
     return key;
 }
 
-// How each way of decoding is described once its first frame comes.
-QString way_of(PlaybackProcessing processing) {
-    switch (processing) {
-        case PlaybackProcessing::interop: return QStringLiteral("GPU decode + GPU tone mapping/RGB");
-        case PlaybackProcessing::transfer:
-            return QStringLiteral("hardware decode + GPU tone mapping/RGB (host transfer)");
-        case PlaybackProcessing::software: return QStringLiteral("software decode + GPU tone mapping/RGB");
-        case PlaybackProcessing::cpu: return QStringLiteral("CPU fallback (GPU processing unavailable)");
-    }
-    return {};
-}
-
 // The last lines a process wrote to its error output, kept as its reader
 // thread hands them over.
 class LineTail {
@@ -326,11 +314,7 @@ bool StreamDecodeWorker::read_frames(platform::ChildProcess& process, PlaybackPr
         }
         if (!attempt.gave_frames) {
             attempt.gave_frames = true;
-            QString detail = way_of(processing);
-            if (!errors.empty()) {
-                detail += QString::fromUtf8(" \xC2\xB7 retry: ") + errors.back().split('\n').front().left(180);
-            }
-            emit ready(detail);
+            emit ready({processing, errors.empty() ? QString() : errors.back().split('\n').front().left(180)});
         }
         if (!put(next_frame, std::move(pixels))) {
             return false;

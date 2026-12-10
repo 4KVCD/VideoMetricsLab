@@ -29,6 +29,7 @@
 #include "vml/platform/blocking_calls.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
+#include "window_helpers.h"
 
 namespace vml::app {
 
@@ -97,7 +98,11 @@ class PlaybackTest : public ::testing::Test {
 protected:
     static void tick(VideoCompareView& view) { view.tick(); }
     static long long presented(const VideoCompareView& view) { return view.presented_; }
-    static const QString& last_status(const VideoCompareView& view) { return view.last_status_; }
+    static const PlaybackStatus& last_status(const VideoCompareView& view) { return view.last_status_.value(); }
+    // FFmpeg playback's status: playing or paused on a pair.
+    static const playback::Ffmpeg& ffmpeg_status(const VideoCompareView& view) {
+        return std::get<playback::Ffmpeg>(last_status(view));
+    }
     static void set_clock_frame(VideoCompareView& view, long long frame) { view.clock_frame_ = frame; }
     static FakeDecoder& decoder(VideoCompareView& view, const std::string& prefix) {
         for (const auto& [key, worker] : view.pool_) {
@@ -301,10 +306,10 @@ TEST_F(PlaybackTest, ASeekReplacesEveryDecoderAndAPauseDoesNot) {
     const auto view = make_view(2);
     const std::vector<FakeDecoder*> old = decoders(*view);
     view->set_playing(true);
-    EXPECT_TRUE(last_status(*view).startsWith("Playing")) << last_status(*view).toStdString();
+    EXPECT_TRUE(ffmpeg_status(*view).playing);
     view->set_playing(false);
     EXPECT_EQ(decoders(*view), old);
-    EXPECT_TRUE(last_status(*view).startsWith("Paused")) << last_status(*view).toStdString();
+    EXPECT_FALSE(ffmpeg_status(*view).playing);
     view->set_position(2000);
     for (const FakeDecoder* worker : old) {
         EXPECT_TRUE(worker->cancelled);
@@ -395,7 +400,7 @@ TEST_F(PlaybackTest, AVideoEndingBeforeItsStatedLengthEndsPlaybackThere) {
     tick(*view);  // no new pair: the end
     EXPECT_FALSE(view->is_playing());
     EXPECT_FALSE(view->playback_requested());
-    EXPECT_EQ(last_status(*view).toStdString(), "Playback ended");
+    EXPECT_TRUE(std::holds_alternative<playback::Ended>(last_status(*view)));
     view->set_playing(true);
     EXPECT_EQ(view->position(), 0);
     EXPECT_TRUE(view->playback_requested());
@@ -446,12 +451,15 @@ TEST_F(PlaybackTest, AFasterVideosFramesWaitForItsPartner) {
 // for the decoder: "Video ('distorted', 0) could not play").
 TEST_F(PlaybackTest, AVideoThatCannotPlayIsNamedAsTheUserKnowsIt) {
     const auto view = make_view(2);
-    std::vector<QString> said;
+    std::vector<PlaybackStatus> said;
     QObject::connect(view.get(), &VideoCompareView::status_changed, view.get(),
-                     [&said](const QString& status) { said.push_back(status); });
+                     [&said](const PlaybackStatus& status) { said.push_back(status); });
     emit decoder(*view, "d:0").failed("device lost");
     emit decoder(*view, "s:").failed("no such file");
-    EXPECT_EQ(said, (std::vector<QString>{"Video 1 could not play: device lost", "Selected video failed: no such file"}));
+    ASSERT_EQ(said.size(), 2U);
+    EXPECT_EQ(said[0], PlaybackStatus(playback::Failed{1, "device lost"}));
+    EXPECT_EQ(playback_line(said[0], true).toStdString(), "Video 1 could not play: device lost");
+    EXPECT_EQ(playback_line(said[1], true).toStdString(), "Selected video failed: no such file");
 }
 
 // A decoder that has finished (at the end of a short clip, or failed) is
@@ -540,22 +548,22 @@ public:
         comparison_.source_info.path = folder_.write("video.mkv", "its failed ways are kept by its path");
     }
     // Played from its start to its end: what the player said of the decoding.
-    QString play() const {
+    playback::FfmpegDecoding play() const {
         StreamDecodeWorker worker(VML_TEST_CHILD, comparison_, FrameSide::source, 0, {},
                                   HardwareDecoding{std::string("cuda"), std::string("cuda")}, std::nullopt);
-        QString detail;
+        playback::FfmpegDecoding decoding;
         std::mutex mutex;
         QObject::connect(
             &worker, &PlaybackDecoder::ready, &worker,
-            [&](const QString& said) {
+            [&](const playback::FfmpegDecoding& said) {
                 const std::lock_guard lock(mutex);
-                detail = said;
+                decoding = said;
             },
             Qt::DirectConnection);
         worker.start();
         EXPECT_TRUE(worker.wait(QDeadlineTimer(30'000)));  // one frame: the queue never fills
         const std::lock_guard lock(mutex);
-        return detail;
+        return decoding;
     }
     // How often `way` was started.
     int started(const std::string& way) const {
@@ -586,14 +594,13 @@ private:
 // failure before the frames came. Its error is still said.
 TEST_F(PlaybackTest, AWayThatFailedForAFileIsNotTriedAgain) {
     const WaysOfDecoding ways(series(1).front(), "interop=0:1:0:no interop here;transfer=1:0:0:");
-    const QString first = ways.play();
-    EXPECT_TRUE(first.contains("retry: no interop here")) << first.toStdString();
+    const playback::FfmpegDecoding transfer{PlaybackProcessing::transfer, "no interop here"};
+    EXPECT_EQ(ways.play(), transfer);
     EXPECT_EQ(ways.started("interop"), 1);
     EXPECT_EQ(ways.started("transfer"), 1);
-    const QString again = ways.play();  // a seek, the loop again: interop not tried
+    EXPECT_EQ(ways.play(), transfer);  // a seek, the loop again: interop not tried, its error still said
     EXPECT_EQ(ways.started("interop"), 1);
     EXPECT_EQ(ways.started("transfer"), 2);
-    EXPECT_TRUE(again.contains("retry: no interop here")) << again.toStdString();  // still said
 }
 
 // An attempt that ends with no frames, no error and exit code 0 (a start at
@@ -639,8 +646,8 @@ TEST_F(PlaybackTest, PlayAfterAPauseWhileBehindGoesOn) {
 }
 
 // Issue #204: while the frames are behind the clock, the sound waits for them
-// to keep up, and the status says so ("audio unavailable", then why, which
-// the frame line shows as "No sound: ..."). Not said while paused, nor once
+// to keep up, and the status says so (the frame line shows it as "No sound:
+// ..."). Not said while paused, nor once
 // played again.
 TEST_F(PlaybackTest, SoundHeldBackForSlowFramesIsSaid) {
     const auto view = make_view(1);
@@ -654,21 +661,21 @@ TEST_F(PlaybackTest, SoundHeldBackForSlowFramesIsSaid) {
     }
     tick(*view);
     ASSERT_EQ(presented(*view), 24);
-    const QString held = QString::fromUtf8("audio unavailable \xC2\xB7 the video plays slower than real time");
-    EXPECT_FALSE(last_status(*view).contains(held)) << last_status(*view).toStdString();
+    const auto held = [&view] { return ffmpeg_status(*view).no_sound == "the video plays slower than real time"; };
+    EXPECT_FALSE(held());
     now = 1.0;
     tick(*view);  // nothing newer: behind
-    EXPECT_TRUE(last_status(*view).contains(held)) << last_status(*view).toStdString();
+    EXPECT_TRUE(held());
     view->set_playing(false);
-    EXPECT_FALSE(last_status(*view).contains(held)) << last_status(*view).toStdString();
+    EXPECT_FALSE(held());
     view->set_playing(true);
-    EXPECT_FALSE(last_status(*view).contains(held)) << last_status(*view).toStdString();
+    EXPECT_FALSE(held());
     // Audio unticked while it is held back: not said.
     now += 1.0;
     tick(*view);
-    ASSERT_TRUE(last_status(*view).contains(held));
+    ASSERT_TRUE(held());
     view->set_audio_enabled(false);
-    EXPECT_FALSE(last_status(*view).contains(held)) << last_status(*view).toStdString();
+    EXPECT_FALSE(held());
 }
 
 // ffplay found ended by itself is logged with its exit code and last error
@@ -693,8 +700,6 @@ TEST_F(PlaybackTest, SoundThatEndedByItselfIsLoggedWithoutABlockingCall) {
 // only fail to open the soundtrack), and the status says why, in native
 // playback's words. One whose streams were not read starts it as before.
 TEST_F(PlaybackTest, NoSoundIsStartedForAReferenceWithoutAudio) {
-    const QString why =
-        QString::fromUtf8("audio unavailable \xC2\xB7 the reference has no audio track VideoMetricsLab plays");
     // An "ffplay" beside this FFmpeg that cannot start: one start tried says so.
     std::ofstream(folder_ / "ffplay.exe").put('\0');
     for (const std::optional<bool> has_audio : {std::optional(false), std::optional<bool>()}) {
@@ -712,11 +717,11 @@ TEST_F(PlaybackTest, NoSoundIsStartedForAReferenceWithoutAudio) {
         if (has_audio) {
             EXPECT_EQ(logged_sound(view), "not started: the reference has no audio track");
             EXPECT_FALSE(sound_playing(view));
-            EXPECT_TRUE(last_status(view).contains(why)) << last_status(view).toStdString();
+            EXPECT_EQ(ffmpeg_status(view).no_sound, qt_text(no_audio_track_reason));
         } else {
             // Tried: "could not start ffplay" (Windows refuses the file at once).
             EXPECT_TRUE(logged_sound(view).find("ffplay") != std::string::npos) << logged_sound(view);
-            EXPECT_FALSE(last_status(view).contains(why)) << last_status(view).toStdString();
+            EXPECT_EQ(ffmpeg_status(view).no_sound, std::nullopt);
         }
         view.set_playing(false);
     }

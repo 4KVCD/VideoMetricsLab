@@ -128,7 +128,8 @@ public:
     // How long to wait (ms) for the next tick while playing, or nothing while
     // that frame is due but not decoded yet.
     std::optional<int> next_tick_ms() const;
-    QString description() const;
+    // What it is doing, but for what the view knows (VideoCompareView::native_status).
+    playback::Native status() const;
     // Stops every decoder, the sound and the presenter, each on a thread of
     // its own.
     void stop();
@@ -210,7 +211,8 @@ private:
     std::string logged_sound_;
     void log_sound(const std::string& state);
     double audio_deadline_ = 0;
-    std::map<std::string, QString> status_details_;
+    // How each video is decoded, kept when its decoder goes.
+    std::map<std::string, playback::NativeDecoding> decodings_;
     PairedFrameWidget* surface_ = nullptr;
     std::unique_ptr<NativeOutput> output_;
     std::unique_ptr<Soundtrack> audio_;

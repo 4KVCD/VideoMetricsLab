@@ -22,7 +22,6 @@
 
 #include "ffmpeg_api.h"
 #include "grain_decoding.h"
-#include "i18n.h"
 #include "native_dav1d.h"
 #include "native_device.h"
 #include "native_probe.h"
@@ -808,7 +807,7 @@ NativeFramePtr FfmpegNativeVideo::try_pull() {
 NativeUpdate FfmpegNativeVideo::poll() {
     const std::lock_guard lock(mutex_);
     NativeUpdate update;
-    update.status = std::exchange(status_, std::nullopt);
+    update.decoding = std::exchange(decoding_, std::nullopt);
     update.error = std::exchange(error_, std::nullopt);
     update.ended = std::exchange(ended_, false);
     return update;
@@ -1170,7 +1169,6 @@ public:
         : video_(video),
           path_(frame_input_path(video.comparison_, video.side_)),
           interrupt_{&FfmpegNativeVideo::interrupted, &video},
-          side_name_(video.side_ == FrameSide::source ? QStringLiteral("source") : QStringLiteral("test")),
           hdr10_(video.shaded_ == NativeShading::none &&
                  hdr_kind(frame_video_info(video.comparison_, video.side_)) == "HDR10 / PQ"),
           info_(frame_video_info(video.comparison_, video.side_)),
@@ -1208,7 +1206,6 @@ private:
     // The GPU's video decoding (Direct3D 11's, VideoToolbox's) where it
     // decodes the video, else software (FFmpeg's decoders, dav1d for AV1).
     std::unique_ptr<Decoding> decoding_;
-    const QString side_name_;
     // PQ video shown as it comes (NativeFrame::hdr10).
     const bool hdr10_;
     // The video, and its film grain added or left out as it is scored.
@@ -1250,9 +1247,9 @@ private:
     std::shared_ptr<ContainerKeyframes> container_map_;
     bool container_map_checked_ = false;
 
-    // What the status line says about the film grain (note_film_grain).
-    std::optional<QString> grain_note_;
-    // Whether the status line was given for this way of decoding.
+    // What is done with the film grain (note_film_grain).
+    playback::NativeDecoding::Grain grain_shown_ = playback::NativeDecoding::Grain::none;
+    // Whether this way of decoding was reported (report).
     bool reported_ = false;
 };
 
@@ -1339,18 +1336,17 @@ bool FfmpegNativeVideo::Session::open() {
     return decoding_ != nullptr;
 }
 
-// What the status line says about the film grain: added or left out as the
-// video is scored, or not shown where VVdeC, which adds it, is missing. In
-// English, as the rest of the line, translated where the panel shows it.
+// What is done with the film grain: added or left out as the video is
+// scored, or not shown where VVdeC, which adds it, is missing.
 void FfmpegNativeVideo::Session::note_film_grain() {
+    using Grain = playback::NativeDecoding::Grain;
     const FilmGrainScoring grain = effective_film_grain(info_);
     if (grain.scoring == GrainScoring::none) {
-        grain_note_.reset();
+        grain_shown_ = Grain::none;
     } else if (vvdec_missing_) {
-        grain_note_ = QString::fromUtf8(N_("film grain not shown (no VVdeC)"));
+        grain_shown_ = Grain::not_shown;
     } else {
-        grain_note_ = QString::fromUtf8(grain.scoring == GrainScoring::with ? N_("film grain added")
-                                                                            : N_("film grain left out"));
+        grain_shown_ = grain.scoring == GrainScoring::with ? Grain::added : Grain::left_out;
     }
 }
 
@@ -1893,38 +1889,30 @@ void FfmpegNativeVideo::Session::scale_down(const AVFrame* frame, NativeFrame& m
 #endif
 }
 
-// The status line for frames like `made`, given with the first frame of each
-// way of decoding.
+// How frames like `made` are decoded, given with the first frame of each way
+// of decoding.
 void FfmpegNativeVideo::Session::report(const NativeFrame& made) {
     if (reported_) {
         return;
     }
     reported_ = true;
-    const QString decoder = QString::fromStdString(decoding_->codec_name);
-    QStringList details{
-        QString::fromUtf8("%1\xC3\x97%2 %3")
-            .arg(made.width)
-            .arg(made.height)
-            .arg(made.ten_bit ? QStringLiteral("P010_10LE") : QStringLiteral("NV12")),
 #ifdef _WIN32
-        QStringLiteral("memory:D3D11Memory"),
-        decoding_->hardware ? QStringLiteral("%1 GPU: d3d11va %2").arg(side_name_, decoder)
-                            : QStringLiteral("%1 software: %2").arg(side_name_, decoder)};
+    const QString memory = QStringLiteral("D3D11Memory");
+    const QString gpu_decoder = QStringLiteral("d3d11va");
 #else
-        QStringLiteral("memory:IOSurface"),
-        decoding_->hardware ? QStringLiteral("%1 GPU: videotoolbox %2").arg(side_name_, decoder)
-                            : QStringLiteral("%1 software: %2").arg(side_name_, decoder)};
+    const QString memory = QStringLiteral("IOSurface");
+    const QString gpu_decoder = QStringLiteral("videotoolbox");
 #endif
-    if (grain_note_) {
-        details.append(*grain_note_);
-    }
-    if (video_.shaded_ == NativeShading::sdr) {
-        details.append(QString::fromUtf8("GPU HDR\xE2\x86\x92SDR \xC2\xB7 fixed Reinhard 1000\xE2\x86\x92" "100 nit"));
-    } else if (video_.shaded_ == NativeShading::hdr) {
-        details.append(QString::fromUtf8("GPU colors \xE2\x86\x92 PQ BT.2020, HDR kept"));
-    }
+    playback::NativeDecoding decoding{.width = made.width,
+                                      .height = made.height,
+                                      .ten_bit = made.ten_bit,
+                                      .memory = memory,
+                                      .gpu = decoding_->hardware ? std::optional(gpu_decoder) : std::nullopt,
+                                      .decoder = QString::fromStdString(decoding_->codec_name),
+                                      .grain = grain_shown_,
+                                      .shading = video_.shaded_};
     const std::lock_guard lock(video_.mutex_);
-    video_.status_ = details.join(QString::fromUtf8(" \xC2\xB7 "));
+    video_.decoding_ = std::move(decoding);
 }
 
 void fill_odd_edges(std::uint8_t* luma, std::size_t pitch, int width, int height, std::size_t sample) {
