@@ -6,12 +6,13 @@ Five commands:
                                        (--synthetic: those made from FFmpeg's
                                        own test sources, which need no video)
     golden.py run --out DIR --app EXE [--case NAME ...] [--synthetic]
-                  [--seed-app EXE] [--jobs N]
+                  [--without METRIC ...] [--seed-app EXE] [--jobs N]
                                        runs every case (or those named, or
                                        the synthetic ones) with an app's
                                        vml-cli (--seed-app: the one that saves
                                        scores first, in the cases that need
-                                       saved scores)
+                                       saved scores; --without: every case
+                                       without this metric)
     golden.py compare DIR_A DIR_B [--digits N]
                                        holds two runs' results to each other
     golden.py facts DIR --out FILE [--label "OS MAKER"]
@@ -23,19 +24,25 @@ Five commands:
                                        a run's folder or its facts file)
 
 Each case runs with a fresh profile (no saved scores, and no settings but
-the case's own "settings"; a case with "seeds" has scores saved in it
-first) and keeps the app's exit code, its output (the tables), its --json
-results, its --csv per-frame scores, what it saved in the saved scores and
-its log (--log-file, app.log). `compare` asks for the same exit codes, the
+the case's own "settings"; a case with "seeds" has scores saved in it first)
+and keeps the app's exit code, its output (the tables), its --json results,
+its --csv per-frame scores, what it saved in the saved scores and its log
+(--log-file, app.log). The GPU checks, seconds at each start of the app, run
+once for all cases, and each profile starts with their answers; but for the
+cases marked "cold", which check the GPU themselves, as do those whose
+environment steers the GPUs. `compare` asks for the same exit codes, the
 same tables, the same CSV files character for character, the same JSON
 results and saved scores: exactly, or with --digits N, numbers to N
 significant digits (for results made on another PC or system), but for what
-differs between any two runs (VOLATILE: timings, when, where the files
-went, which build saved a score); and the same transport lines in the logs
+differs between any two runs (VOLATILE: timings, when, where the files went,
+which build saved a score); and the same transport lines in the logs
 (TRANSPORT_WORDS: how the pictures went from the decoders to the metrics,
 which the scores do not show), counted, without their times, threads,
-folders and numbers. A first run made before the cases kept their logs (no
-app.log, no log_file in its results) gets a note there instead.
+folders and numbers. For a case that differs it names each metric with the
+frames that do and the largest difference, every transport line and every
+saved file, so that one fault does not hide another. A first run made before
+the cases kept their logs (no app.log, no log_file in its results) gets a
+note there instead.
 
 `parity` holds a run made on another OS or with another GPU maker's
 decoder (B) to one made on Windows with NVIDIA's (A), where the scores may
@@ -54,11 +61,10 @@ CPU or vvdec-vulkan on the GPU.
 
 The clips live outside the repository, in the folder VML_GOLDEN_CLIPS names,
 or Documents/VideoMetricsLab-golden/clips. Most are cut from videos on the
-maintainer's PC; the synthetic ones ("synthetic" in clips.json, the cases
-marked "synthetic" in cases.json) are made from FFmpeg alone, so that anyone
-can run them: a contributor, or a program checking a change. Run from the
-repository's root, with Python 3.9 or newer (the Mac's .venv has 3.9) and
-numpy:
+maintainer's PC; the synthetic ones ("synthetic" in clips.json) are made
+from FFmpeg alone, so that anyone can run the cases that use no others: a
+contributor, or a program checking a change. Run from the repository's root,
+with Python 3.9 or newer (the Mac's .venv has 3.9) and numpy:
 
     .venv\\Scripts\\python.exe cpp\\tests\\golden\\golden.py run --out run1 --app path\\to\\vml-cli.exe
 """
@@ -66,7 +72,9 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import csv
 import fnmatch
+import io
 import json
 import math
 import os
@@ -78,6 +86,7 @@ import tempfile
 import time
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -97,86 +106,227 @@ def load(name: str) -> dict:
 
 # -------------------------------------------------------------------- clips
 
-def make_clips() -> int:
-    """Cuts each clip in clips.json from its source: the first `seconds`,
-    video only, by stream copy, or encoded as the clip's "encode" says; or,
-    for a clip "as_is", copies the whole source (already a short clip).
-    Clips already made are kept."""
-    spec = load("clips.json")
-    folder = clips_folder()
-    folder.mkdir(parents=True, exist_ok=True)
-    for clip in spec["clips"]:
-        target = folder / clip["name"]
-        if target.exists():
-            print(f"{target.name}: already made")
-            continue
-        if clip.get("as_is"):
-            # Copied under another name first, so that a copy cut short is never taken for a clip.
-            partial = target.with_name(target.name + ".part")
-            try:
-                shutil.copyfile(clip["source"], partial)
-                partial.replace(target)
-            except OSError as error:
-                partial.unlink(missing_ok=True)
-                print(f"{target.name}: FAILED\n{error}")
-                return 1
-            print(f"{target.name}: copied from {clip['source']}")
-            continue
-        command = ["ffmpeg", "-hide_banner", "-v", "error", "-y", *clip.get("input_options", []),
-                   "-i", clip["source"], "-map", "0:v:0", "-t", str(spec["seconds"]),
-                   *clip.get("encode", ["-c", "copy"]), str(target)]
-        result = subprocess.run(command, capture_output=True, text=True)
-        if result.returncode != 0:
-            target.unlink(missing_ok=True)  # not a clip: made again next time
-            print(f"{target.name}: FAILED\n{result.stderr}")
-            return 1
-        print(f"{target.name}: made from {clip['source']}")
-    return 0
+#: mkvmerge where MKVToolNix's installer puts it on Windows, which leaves it off the PATH.
+MKVMERGE_ON_WINDOWS = Path("C:/Program Files/MKVToolNix/mkvmerge.exe")
 
 
-def make_synthetic() -> int:
-    """Makes each clip in clips.json's "synthetic" list, in its order: from a
-    filter graph of FFmpeg's test sources ("lavfi", "seconds" long), or from
-    a clip made before it ("from"): frames FIRST to LAST of it ("frames"),
-    encoded as "encode" says, or it copied through a bitstream filter
-    ("bsf"). Clips already made are kept."""
-    spec = load("clips.json")
-    folder = clips_folder()
-    folder.mkdir(parents=True, exist_ok=True)
-    for clip in spec["synthetic"]:
-        target = folder / clip["name"]
-        if target.exists():
-            print(f"{target.name}: already made")
-            continue
-        # Made under another name first, so that a clip cut short is never taken for one.
-        partial = target.with_name(target.stem + ".part" + target.suffix)
-        if "lavfi" in clip:
-            source = ["-f", "lavfi", "-i", clip["lavfi"], "-t", str(clip["seconds"])]
-        else:
-            source = ["-i", str(folder / clip["from"]), "-map", "0:v:0"]
-        if "frames" in clip:
-            first, last = clip["frames"]
-            source += ["-vf", f"trim=start_frame={first}:end_frame={last + 1},setpts=PTS-STARTPTS"]
-        encode = clip.get("encode", ["-c", "copy"])
-        if "-vf" in encode and "frames" in clip:
-            # One chain: the trim, then the clip's own filters.
-            at = encode.index("-vf")
-            source[-1] += "," + encode[at + 1]
-            encode = encode[:at] + encode[at + 2:]
-        if "bsf" in clip:
-            encode = [*encode, "-bsf:v", clip["bsf"]]
-        command = ["ffmpeg", "-hide_banner", "-v", "error", "-y", *source, *encode, str(partial)]
-        result = subprocess.run(command, capture_output=True, text=True)
+def make_clip(target: Path, command: list[str], made_from: str) -> bool:
+    """Makes a clip with `command`, which ends with the option or the place
+    its output's name goes in, unless it is made already. It is written
+    under another name and renamed once whole, so that a clip cut short (a
+    failure, Ctrl+C) is never taken for one."""
+    if target.exists():
+        print(f"{target.name}: already made")
+        return True
+    # The suffix stays last: FFmpeg takes the container from it.
+    partial = target.with_name(target.stem + ".part" + target.suffix)
+    try:
+        result = subprocess.run([*command, str(partial)], capture_output=True, text=True, encoding="utf-8",
+                                errors="replace")
         if result.returncode != 0:
-            partial.unlink(missing_ok=True)
-            print(f"{target.name}: FAILED\n{result.stderr}")
-            return 1
+            print(f"{target.name}: FAILED\n{result.stderr or result.stdout}")
+            return False
         partial.replace(target)
-        print(f"{target.name}: made" + (f" from {clip['from']}" if "from" in clip else " from FFmpeg's test sources"))
+    finally:
+        partial.unlink(missing_ok=True)
+    print(f"{target.name}: made from {made_from}")
+    return True
+
+
+def cut_command(clip: dict) -> list[str]:
+    """mkvmerge's command that copies the part "cut" (from, to) names of the
+    source's video, from keyframe to keyframe."""
+    mkvmerge = shutil.which("mkvmerge") or str(MKVMERGE_ON_WINDOWS)
+    return [mkvmerge, "-q", "--no-audio", "--no-subtitles", "--no-chapters", "--no-attachments", "--no-global-tags",
+            "--no-track-tags", "--split", "parts:" + "-".join(clip["cut"]), clip["source"], "-o"]
+
+
+def real_clip_command(clip: dict, seconds: float) -> list[str]:
+    """FFmpeg's command that makes a clip from the first `seconds` of its
+    source, video only: copied, or encoded as "encode" says; or mkvmerge's,
+    for a clip with a "cut"."""
+    if "cut" in clip:
+        return cut_command(clip)
+    return ["ffmpeg", "-hide_banner", "-v", "error", "-y", *clip.get("input_options", []), "-i", clip["source"],
+            "-map", "0:v:0", "-t", str(seconds), *clip.get("encode", ["-c", "copy"])]
+
+
+def synthetic_clip_command(clip: dict, folder: Path) -> list[str]:
+    """FFmpeg's command that makes a synthetic clip: from a filter graph of
+    its test sources ("lavfi", "seconds" long), or from a clip made before it
+    ("from"): frames FIRST to LAST of it ("frames"), encoded as "encode"
+    says, or it copied through a bitstream filter ("bsf")."""
+    if "lavfi" in clip:
+        source = ["-f", "lavfi", "-i", clip["lavfi"], "-t", str(clip["seconds"])]
+    else:
+        source = ["-i", str(folder / clip["from"]), "-map", "0:v:0"]
+    if "frames" in clip:
+        first, last = clip["frames"]
+        source += ["-vf", f"trim=start_frame={first}:end_frame={last + 1},setpts=PTS-STARTPTS"]
+    encode = clip.get("encode", ["-c", "copy"])
+    if "-vf" in encode and "frames" in clip:
+        # One chain: the trim, then the clip's own filters.
+        at = encode.index("-vf")
+        source[-1] += "," + encode[at + 1]
+        encode = encode[:at] + encode[at + 2:]
+    if "bsf" in clip:
+        encode = [*encode, "-bsf:v", clip["bsf"]]
+    return ["ffmpeg", "-hide_banner", "-v", "error", "-y", *source, *encode]
+
+
+def make_clips(synthetic: bool) -> int:
+    """Makes the clips of clips.json's "clips" or "synthetic" list, in its
+    order. Clips already made are kept."""
+    spec = load("clips.json")
+    folder = clips_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    for clip in spec["synthetic" if synthetic else "clips"]:
+        command = synthetic_clip_command(clip, folder) if synthetic else real_clip_command(clip, spec["seconds"])
+        made_from = clip.get("source") or clip.get("from") or "FFmpeg's test sources"
+        if not make_clip(folder / clip["name"], command, made_from):
+            return 1
     return 0
+
+
+# ------------------------------------------------------------------- cases
+
+def load_cases() -> list[dict]:
+    """cases.json's cases, each with its "reference" and "tests": its own,
+    or those of the pair of videos it names ("videos")."""
+    spec = load("cases.json")
+    cases = []
+    for case in spec["cases"]:
+        if "videos" in case:
+            pair = spec["pairs"].get(case["videos"])
+            if pair is None:
+                raise SystemExit(f"{case['name']}: no pair of videos called {case['videos']}")
+            case = {**case, "reference": pair["reference"], "tests": pair["tests"]}
+        cases.append(case)
+    return cases
+
+
+def videos_of(case: dict) -> set[str]:
+    """Every video a case names, its seeds' too."""
+    return {case["reference"], *case["tests"], *(test for seed in case.get("seeds", ()) for test in seed.get("tests", ()))}
+
+
+#: The options that only concern a metric, and how many values each takes: they go with it (without_metrics).
+METRIC_OPTIONS = {"cvvdp": {"--cvvdp-display": 1, "--cvvdp-fill": 0}}
+
+
+def without_metrics(args: list[str], dropped: set[str]) -> list[str] | None:
+    """A run's arguments without the `dropped` metrics and the options that
+    only concern them; None where no metric is left."""
+    at = args.index("-m") + 1
+    left = [metric for metric in args[at].split(",") if metric not in dropped]
+    if not left:
+        return None
+    options = {name: values for metric in dropped for name, values in METRIC_OPTIONS.get(metric, {}).items()}
+    kept, skip = [], 0
+    for place, arg in enumerate(args):
+        if skip:
+            skip -= 1
+        elif arg in options:
+            skip = options[arg]
+        else:
+            kept.append(",".join(left) if place == at else arg)
+    return kept
+
+
+def case_without_metrics(case: dict, dropped: set[str]) -> dict | None:
+    """A case without the `dropped` metrics, in its own run and in those
+    before it; a run left without a metric goes, and None stands for a case
+    whose own run does."""
+    args = without_metrics(case["args"], dropped)
+    if args is None:
+        return None
+    seeds = [{**seed, "args": seed_args} for seed in case.get("seeds", ())
+             if (seed_args := without_metrics(seed.get("args", case["args"]), dropped)) is not None]
+    return {**case, "args": args, **({"seeds": seeds} if "seeds" in case else {})}
 
 
 # ---------------------------------------------------------------------- run
+
+class CaseRun(NamedTuple):
+    """One case's run: what to print, its seconds (those of the runs before
+    it, which save scores, too), how many of those failed, and whether the
+    app split its passes because memory was short."""
+    lines: list[str]
+    seconds: float
+    seeds_failed: int
+    memory_short: bool
+
+
+#: What the log says when the app scores a pass's metrics in two passes, for lack of memory: what else ran on the PC
+#: decided the route, so the case says nothing about the app.
+MEMORY_SHORT = "Not enough memory for all the metrics at once"
+
+
+def profile_environment(profile: str) -> dict[str, str]:
+    """This environment with `profile` as the home. (VML_HOME empty: a
+    profile named there would take the place of the home's.)"""
+    return {**os.environ, "USERPROFILE": profile, "HOME": profile, "VML_HOME": ""}
+
+
+def gpu_checks_of(apps: list[str]) -> str:
+    """The text of a gpu_checks.json with the answers of the GPU checks, made
+    by each app's `devices` command in a profile of its own. An answer holds
+    for the app that gave it, so two apps' stand side by side."""
+    answers = []
+    for app in dict.fromkeys(apps):
+        with tempfile.TemporaryDirectory(prefix="vml-golden-checks-") as profile:
+            subprocess.run([app, "devices"], cwd=REPOSITORY, env=profile_environment(profile), capture_output=True)
+            answers += (_json(Path(profile) / ".videometricslab" / "gpu_checks.json") or {}).get("answers", [])
+    return json.dumps({"answers": answers})
+
+
+def run_case(case: dict, out: Path, app: str, seeder: str, gpu_checks: str) -> CaseRun:
+    """Runs one case in a fresh profile, which holds nothing but the case's
+    "settings" and, unless it is "cold", the GPU checks' answers: no saved
+    scores and no black bars found before."""
+    lines = []
+    seeds_failed = 0
+    clips = clips_folder()
+    folder = out / case["name"]
+    # Nothing of a run before this one: the app would add to its log, and write its CSV files under other names.
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    reference = str(clips / case["reference"])
+    log = folder / "app.log"
+    command = [app, "compare", reference, *(str(clips / name) for name in case["tests"]), *case["args"],
+               "--json", str(folder / "results.json"), "--csv", str(folder / "csv"), "--log-file", str(log), "-q"]
+    with tempfile.TemporaryDirectory(prefix="vml-golden-profile-") as profile:
+        data = Path(profile) / ".videometricslab"
+        data.mkdir()
+        if "settings" in case:
+            (data / "settings.json").write_text(json.dumps(case["settings"]), encoding="utf-8")
+        if not case.get("cold"):
+            (data / "gpu_checks.json").write_text(gpu_checks, encoding="utf-8")
+        environment = {**profile_environment(profile), **case.get("environment", {})}
+        started = time.perf_counter()
+        for number, seed in enumerate(case.get("seeds", ()), 1):
+            tests = [str(clips / name) for name in seed.get("tests", case["tests"])]
+            seeded = subprocess.run([seeder, "compare", reference, *tests, *seed.get("args", case["args"]), "-q"],
+                                    cwd=REPOSITORY, env=environment, capture_output=True, text=True, encoding="utf-8")
+            (folder / f"seed{number}_stderr.txt").write_text(seeded.stderr, encoding="utf-8")
+            if seeded.returncode != 0:
+                seeds_failed += 1
+                lines.append(f"{case['name']}: run {number} before it, which saves scores, exited with "
+                             f"{seeded.returncode}")
+        own_start = time.perf_counter()
+        result = subprocess.run(command, cwd=REPOSITORY, env=environment, capture_output=True, text=True,
+                                encoding="utf-8")
+        ended = time.perf_counter()
+        (folder / "saved_scores.json").write_text(json.dumps(saved_scores(Path(profile)), indent=1), encoding="utf-8")
+    (folder / "stdout.txt").write_text(result.stdout, encoding="utf-8")
+    (folder / "stderr.txt").write_text(result.stderr, encoding="utf-8")
+    (folder / "exit_code.txt").write_text(f"{result.returncode}\n", encoding="utf-8")
+    before = f" + {own_start - started:.1f} s of runs before it" if case.get("seeds") else ""
+    lines.append(f"{case['name']}: exit {result.returncode}, {ended - own_start:.1f} s{before}")
+    memory_short = log.exists() and MEMORY_SHORT in log.read_text(encoding="utf-8", errors="replace")
+    return CaseRun(lines, ended - started, seeds_failed, memory_short)
+
 
 def has_resources(program: Path) -> bool:
     """Whether `program` finds the app's own files as resource_folder()
@@ -188,98 +338,84 @@ def has_resources(program: Path) -> bool:
 
 
 def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = None, jobs: int = 1,
-              synthetic: bool = False) -> int:
-    """Runs the cases with `app`, a vml-cli, and keeps what each gives in
-    out/<case>.
+              synthetic: bool = False, without: list[str] | None = None) -> int:
+    """Runs every case, those named, or the synthetic ones (whose videos are
+    all synthetic clips), with `app`, a vml-cli, and keeps what each gives in
+    out/<case>; without the metrics `without` names.
 
     A case with "seeds" has runs before its own, in the same profile, to
     save scores that its own run finds: each with a seed's "tests" and
     "args", the case's own where not given, and with `seed_app` (`app` if
     None), so that one version can be held to reading another's saved
     scores."""
-    # Named cases, or the synthetic ones, or every one but those (whose clips are made apart).
-    cases = [case for case in load("cases.json")["cases"]
-             if (case["name"] in names if names else case.get("synthetic", False) == synthetic)]
+    spec = load("clips.json")
+    made_by = {clip["name"]: kind for kind in ("clips", "synthetic") for clip in spec[kind]}
+    cases = load_cases()
     missing = set(names) - {case["name"] for case in cases}
     if missing:
         print(f"no case called {', '.join(sorted(missing))}")
         return 2
+    if names:
+        cases = [case for case in cases if case["name"] in names]
+    if synthetic:
+        cases = [case for case in cases if all(made_by.get(name) == "synthetic" for name in videos_of(case))]
+    if without:
+        whole, cases = cases, []
+        for case in whole:
+            left = case_without_metrics(case, set(without))
+            if left is None:
+                print(f"{case['name']}: left out, no metric without {', '.join(without)}")
+            else:
+                cases.append(left)
+    # A clip not made yet: without it a case exits 4 with either build, and two such runs compare the same.
+    # (A pattern stands for the clips it finds; a file meant to be missing is none.)
+    clips = clips_folder()
+    named = set().union(*map(videos_of, cases))
+    absent = sorted(clip for clip in made_by if not (clips / clip).exists()
+                    and any(fnmatch.fnmatchcase(clip, name) for name in named))
+    if absent:
+        commands = {"golden.py clips" + (" --synthetic" if made_by[name] == "synthetic" else "") for name in absent}
+        print(f"not in {clips}: {', '.join(absent)}\nmake them first: {' and '.join(sorted(commands))}")
+        return 2
+
+    # Whole: the app runs from the repository's root, and would write a relative folder's files there.
+    out = out.resolve()
     seeder = str(seed_app or app)
     for program in (app, Path(seeder)):
         if not has_resources(program):
             print(f"{program} was copied out of its package or repository: name a resources folder in VML_RESOURCES")
             return 2
-    # Whole: the app runs from the repository's root, and would write a relative folder's files there.
-    out = out.resolve()
-    clips = clips_folder()
-    # A clip not made yet: without it a case exits 4 with either build, and two such runs compare the same.
-    # (A case's other names, a pattern or a file meant to be missing, are not clips.)
-    spec = load("clips.json")
-    made_by = {clip["name"]: "clips --synthetic" if kind == "synthetic" else "clips"
-               for kind in ("clips", "synthetic") for clip in spec[kind]}
-    absent = sorted({name for case in cases
-                     for name in (case["reference"], *case["tests"],
-                                  *(test for seed in case.get("seeds", ()) for test in seed.get("tests", ())))
-                     if name in made_by and not (clips / name).exists()})
-    if absent:
-        print(f"not in {clips}: {', '.join(absent)}\nmake them first: golden.py "
-              + " and golden.py ".join(sorted({made_by[name] for name in absent})))
-        return 2
+    started = time.perf_counter()
+    gpu_checks = gpu_checks_of([str(app), seeder]) if not all(case.get("cold") for case in cases) else ""
+    total = time.perf_counter() - started
+    print(f"the GPU checks, once for every case that is not cold: {total:.1f} s", flush=True)
+    seeds_failed = 0
 
-    def run_case(case: dict) -> tuple[list[str], int]:
-        """Runs one case: what to print, and how many of its seeds failed."""
-        lines = []
-        seeds_failed = 0
-        folder = out / case["name"]
-        folder.mkdir(parents=True, exist_ok=True)
-        videos = [str(clips / case["reference"]), *(str(clips / name) for name in case["tests"])]
-        log = folder / "app.log"
-        log.unlink(missing_ok=True)  # --log-file adds to a log that is there already
-        options = [*case["args"], "--json", str(folder / "results.json"), "--csv", str(folder / "csv"),
-                   "--log-file", str(log), "-q"]
-        command = [str(app), "compare", *videos, *options]
-        with tempfile.TemporaryDirectory(prefix="vml-golden-profile-") as profile:
-            # A fresh home: no saved scores, no black bars kept, and no
-            # settings but the case's own, in the app's settings.json.
-            if "settings" in case:
-                data = Path(profile) / ".videometricslab"
-                data.mkdir()
-                (data / "settings.json").write_text(json.dumps(case["settings"]), encoding="utf-8")
-            # (VML_HOME empty: a profile named there would take the place of the home's)
-            environment = {**os.environ, "USERPROFILE": profile, "HOME": profile, "VML_HOME": "",
-                           **case.get("environment", {})}
-            for number, seed in enumerate(case.get("seeds", ()), 1):
-                seed_videos = [str(clips / case["reference"]), *(str(clips / name)
-                                                                 for name in seed.get("tests", case["tests"]))]
-                seeded = subprocess.run([seeder, "compare", *seed_videos, *seed.get("args", case["args"]), "-q"],
-                                        cwd=REPOSITORY, env=environment, capture_output=True,
-                                        text=True, encoding="utf-8")
-                (folder / f"seed{number}_stderr.txt").write_text(seeded.stderr, encoding="utf-8")
-                if seeded.returncode != 0:
-                    seeds_failed += 1
-                    lines.append(f"{case['name']}: run {number} before it, which saves scores, exited with "
-                                 f"{seeded.returncode}")
-            started = time.perf_counter()
-            result = subprocess.run(command, cwd=REPOSITORY, env=environment, capture_output=True,
-                                    text=True, encoding="utf-8")
-            seconds = time.perf_counter() - started
-            (folder / "saved_scores.json").write_text(json.dumps(saved_scores(Path(profile)), indent=1),
-                                                      encoding="utf-8")
-        (folder / "stdout.txt").write_text(result.stdout, encoding="utf-8")
-        (folder / "stderr.txt").write_text(result.stderr, encoding="utf-8")
-        (folder / "exit_code.txt").write_text(f"{result.returncode}\n", encoding="utf-8")
-        lines.append(f"{case['name']}: exit {result.returncode}, {seconds:.1f} s")
-        return lines, seeds_failed
+    def report(done: CaseRun) -> None:
+        nonlocal total, seeds_failed
+        print("\n".join(done.lines), flush=True)
+        total += done.seconds
+        seeds_failed += done.seeds_failed
 
     # The cases are apart from each other (each its own profile and folder,
     # and scores that do not depend on time), so `jobs` of them run at once;
     # what they print comes in the cases' order.
-    seeds_failed = 0
+    short = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-        for lines, failed in pool.map(run_case, cases):
-            for line in lines:
-                print(line, flush=True)
-            seeds_failed += failed
+        for case, done in zip(cases, pool.map(lambda case: run_case(case, out, str(app), seeder, gpu_checks), cases)):
+            if done.memory_short:
+                short.append(case)
+                print(f"{case['name']}: the PC ran short of memory, which changes the route: run again alone below",
+                      flush=True)
+            else:
+                report(done)
+    for case in short:
+        done = run_case(case, out, str(app), seeder, gpu_checks)
+        report(done)
+        if done.memory_short:
+            print(f"{case['name']}: short of memory alone too: its result says nothing, run it on a PC with more free")
+    # (Without the runs thrown away for lack of memory: they say how full the PC was.)
+    print(f"{len(cases)} cases: {total / 60:.1f} min in all, {(time.perf_counter() - started) / 60:.1f} min by the clock")
     # A case's own exit code may be meant to fail; a run before it never is.
     return 1 if seeds_failed else 0
 
@@ -394,6 +530,11 @@ def text_differences(a: str, b: str, what: str) -> list[str]:
     return [f"{what}: one ends sooner ({len(a)} != {len(b)} characters)"]
 
 
+#: The metric libraries the app bundles, with their version: with every score, saved score and some log lines. Another
+#: one is said once for the two runs (compare_runs), as a release mostly brings a new one, and its scores are held.
+_LIBRARY = re.compile(r"(libvmaf-fast|Vship-fast) v?[0-9][0-9.]*(?:-[0-9]+-g[0-9a-f]+)?(?:-dirty)?")
+
+
 #: The words of the log's transport lines: how each pass's pictures went
 #: from the decoders to the metrics (handed over or copied on the GPU, or
 #: through system memory, and into what memory; converted where; the
@@ -403,6 +544,9 @@ TRANSPORT_WORDS = ("VMAF with Vulkan:", "VMAF v1 with the GPU:", "Vship: the ", 
                    "imported by vvdec-vulkan", "go through system memory", "copied", "converted on the GPU",
                    "from the same frames", "GPU decode:")
 
+#: From here on, a record quotes what FFmpeg wrote before it ended: its own text (memory addresses, times, its
+#: version's wording), no route of the app's.
+_QUOTED_OUTPUT = " Last output:"
 #: A log record's head, "2026-10-14 10:21:36.123 INFO    [Thread-3] ": its
 #: level is kept, its time and its thread are not (threads are numbered in
 #: the order they first log, which timing decides).
@@ -428,7 +572,8 @@ def transport_lines(log: str) -> Counter[str]:
             records.append(f"{head[1]} {line[head.end():]}")
         elif records:  # the record's text goes on
             records[-1] += "\n" + line
-    return Counter(_NUMBER.sub("#", _FOLDERS.sub("<folder>/", record)) for record in records
+    records = [record.partition(_QUOTED_OUTPUT)[0] for record in records]
+    return Counter(_NUMBER.sub("#", _FOLDERS.sub("<folder>/", _LIBRARY.sub(r"\1", record))) for record in records
                    if any(word in record for word in TRANSPORT_WORDS))
 
 
@@ -452,8 +597,90 @@ def transport_differences(a: Path, b: Path) -> tuple[list[str], str | None]:
                for line, count in sorted((second - first).items())]), None
 
 
+def csv_differences(a: str, b: str, name: str) -> list[str]:
+    """A line per metric whose scores differ between two per-frame CSV files,
+    with how many frames do, the first, and the largest difference; or where
+    the files differ otherwise."""
+    if a == b:
+        return []
+    first, second = (list(csv.DictReader(io.StringIO(text))) for text in (a, b))
+    lines = [] if len(first) == len(second) else [f"{name}: {len(first)} rows != {len(second)}"]
+    for column in dict.fromkeys([*(first[0] if first else ()), *(second[0] if second else ())]):
+        pairs = [(x.get("frame"), x.get(column), y.get(column)) for x, y in zip(first, second)
+                 if x.get(column) != y.get(column)]
+        if not pairs:
+            continue
+        sizes = [abs(float(x) - float(y)) for _, x, y in pairs if x and y]
+        largest = f", largest difference {max(sizes):.6g}" if sizes else ""
+        frame, x, y = pairs[0]
+        lines.append(f"{name}: {column}: {len(pairs)} of {min(len(first), len(second))} rows differ{largest}, "
+                     f"the first at frame {frame}: {x} != {y}")
+    return lines or text_differences(a, b, name)
+
+
+#: The place of one of a metric's values in a results JSON.
+_METRIC_VALUE = re.compile(r"^(/videos\[\d+\](?:/cvvdp_displays\[\d+\])?)/metrics/([^/:]+)")
+#: A file of the saved scores, which names its metric: "/v2/<the videos>/ssimulacra2_<its options>.npz".
+_SAVED_FILE = re.compile(r"^/(.*?\.(?:npz|json))")
+
+
+def grouped(lines: list[str], place: re.Pattern) -> tuple[list[str], list[str]]:
+    """json_differences' lines: those that begin with `place` as one line for
+    each such place, its first difference with how many more there are; and
+    the others."""
+    found: dict[str, list[str]] = {}
+    others = []
+    for line in lines:
+        begins = place.match(line)
+        if begins:
+            found.setdefault(" ".join(begins.groups()), []).append(line[begins.end():].lstrip("/: "))
+        else:
+            others.append(line)
+    return [f"{name}: {first}" + (f" (and {len(more)} more values)" if more else "")
+            for name, (first, *more) in found.items()], others
+
+
+#: The lines `compare` prints of a case's results beyond those of its metrics.
+SHOWN_LINES = 12
+
+
+def shortened(lines: list[str]) -> list[str]:
+    return lines[:SHOWN_LINES] + ([f"... and {len(lines) - SHOWN_LINES} more"] if len(lines) > SHOWN_LINES else [])
+
+
+def case_differences(a: Path, b: Path, digits: int | None) -> tuple[list[str], str | None]:
+    """What to print of a case whose results in the folders `a` and `b`
+    differ: every metric, transport line and saved file that does, whatever
+    else does, and the first of the rest; and transport_differences' note."""
+    lines = text_differences(_read(a / "exit_code.txt"), _read(b / "exit_code.txt"), "exit code")
+    for name in sorted({path.name for folder in (a, b) for path in (folder / "csv").glob("*.csv")}):
+        lines += csv_differences(_read(a / "csv" / name), _read(b / "csv" / name), f"csv/{name}")
+    results = []
+    if (a / "results.json").exists() or (b / "results.json").exists():
+        results = json_differences(_app_relative(_json(a / "results.json")), _app_relative(_json(b / "results.json")),
+                                   digits)
+    metrics, others = grouped(results, _METRIC_VALUE)
+    transport, note = transport_differences(a, b)
+    lines += metrics + transport
+    lines += text_differences(_read(a / "stdout.txt"), _read(b / "stdout.txt"), "tables")
+    lines += shortened(others)
+    saved = json_differences(_app_relative(_json(a / "saved_scores.json")),
+                             _app_relative(_json(b / "saved_scores.json")), digits)
+    files, others = grouped(saved, _SAVED_FILE)
+    lines += [f"saved scores: {line}" for line in files + others]
+    return lines, note
+
+
+def libraries_of(run: Path) -> list[str]:
+    """The metric libraries a run's results name, with their versions."""
+    return sorted({found[0] for path in run.glob("*/results.json") for found in _LIBRARY.finditer(_read(path))})
+
+
 def compare_runs(first: Path, second: Path, digits: int | None) -> int:
     """Holds each case's results in `second` to those in `first`."""
+    libraries = [", ".join(libraries_of(run)) for run in (first, second)]
+    if libraries[0] != libraries[1]:
+        print(f"note: the first run has {libraries[0] or 'none'}; the second {libraries[1] or 'none'}")
     cases = sorted({path.name for path in first.iterdir() if path.is_dir()}
                    | {path.name for path in second.iterdir() if path.is_dir()})
     failed = 0
@@ -463,28 +690,11 @@ def compare_runs(first: Path, second: Path, digits: int | None) -> int:
             print(f"{case}: only in {'the first' if a.is_dir() else 'the second'} run")
             failed += 1
             continue
-        lines = text_differences(_read(a / "exit_code.txt"), _read(b / "exit_code.txt"), "exit code")
-        lines += text_differences(_read(a / "stdout.txt"), _read(b / "stdout.txt"), "tables")
-        if (a / "results.json").exists() or (b / "results.json").exists():
-            lines += json_differences(_app_relative(_json(a / "results.json")),
-                                      _app_relative(_json(b / "results.json")), digits)
-        lines += [f"saved scores: {line}"
-                  for line in json_differences(_app_relative(_json(a / "saved_scores.json")),
-                                               _app_relative(_json(b / "saved_scores.json")), digits)]
-        csv_names = sorted({p.name for p in (a / "csv").glob("*.csv")} | {p.name for p in (b / "csv").glob("*.csv")})
-        for name in csv_names:
-            lines += text_differences(_read(a / "csv" / name), _read(b / "csv" / name), f"csv/{name}")
-        transport, note = transport_differences(a, b)
-        lines += transport
-        if lines:
-            failed += 1
-            print(f"{case}: DIFFERENT")
-            for line in lines[:12]:
-                print(f"  {line}")
-            if len(lines) > 12:
-                print(f"  ... and {len(lines) - 12} more")
-        else:
-            print(f"{case}: same")
+        lines, note = case_differences(a, b, digits)
+        failed += bool(lines)
+        print(f"{case}: {'DIFFERENT' if lines else 'same'}")
+        for line in lines:
+            print(f"  {line}")
         if note:
             print(f"  note: {note}")
     print(f"{len(cases) - failed} of {len(cases)} cases the same"
@@ -501,9 +711,10 @@ _BUNDLED_MODEL = re.compile(r"path=.*?resources[\\/]models[\\/]")
 
 
 def _app_relative(value):
-    """`value` with each bundled model's path from the app's own folder on."""
+    """`value` with each bundled model's path from the app's own folder on, and no bundled library's version
+    (compare_runs says those)."""
     if isinstance(value, str):
-        return _BUNDLED_MODEL.sub("path=<app>/models/", value)
+        return _LIBRARY.sub(r"\1", _BUNDLED_MODEL.sub("path=<app>/models/", value))
     if isinstance(value, dict):
         return {key: _app_relative(item) for key, item in value.items()}
     if isinstance(value, list):
@@ -677,7 +888,9 @@ def main() -> int:
     run.add_argument("--seed-app", type=Path, help="the vml-cli that saves scores first, in the cases that need "
                                                    "saved scores (default: --app)")
     run.add_argument("--case", action="append", default=[], help="run only this case (repeatable)")
-    run.add_argument("--synthetic", action="store_true", help="run the cases of the synthetic clips")
+    run.add_argument("--synthetic", action="store_true", help="run only the cases that use no clips but synthetic ones")
+    run.add_argument("--without", action="append", default=[], metavar="METRIC",
+                     help="run every case without this metric (repeatable), such as cvvdp on an Intel integrated GPU")
     run.add_argument("--jobs", type=int, default=4, help="cases run at once (default: 4)")
     compare = commands.add_parser("compare", help="hold two runs to each other")
     compare.add_argument("first", type=Path)
@@ -697,9 +910,9 @@ def main() -> int:
                         help="the differences explained (default: parity_exceptions.json beside this script)")
     args = parser.parse_args()
     if args.command == "clips":
-        return make_synthetic() if args.synthetic else make_clips()
+        return make_clips(args.synthetic)
     if args.command == "run":
-        return run_cases(args.out, args.app, args.case, args.seed_app, args.jobs, args.synthetic)
+        return run_cases(args.out, args.app, args.case, args.seed_app, args.jobs, args.synthetic, args.without)
     if args.command == "facts":
         args.out.write_text(json.dumps(run_facts(args.run, args.label), separators=(",", ":")), encoding="utf-8")
         return 0

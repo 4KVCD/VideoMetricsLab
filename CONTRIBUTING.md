@@ -139,14 +139,15 @@ popd
   not one, and 1 when a case's saved scores could not be made first. It
   exits 0 even when a case failed: each case's line says `exit N`. Every
   synthetic case exits 0; check that before comparing, as two runs that
-  failed alike compare as the same.
+  failed alike compare as the same. On a machine with no GPU the app can
+  use, give both runs `--without cvvdp`: CVVDP is calculated on a GPU only.
 - Each case's folder holds its exit code (`exit_code.txt`), its tables
   (`stdout.txt`), `results.json`, the per-frame CSV files (`csv`) and what
   it saved (`saved_scores.json`); `stderr.txt` holds what it said of
   problems, empty when there were none, and is not compared.
-- `compare` prints each case as `same` or `DIFFERENT` with the first
-  differences, then "N of M cases the same", and exits 0 when every case
-  is the same, 1 otherwise; check that it counted every case (4). It passes
+- `compare` prints each case as `same` or `DIFFERENT` with every metric
+  that differs, then "N of M cases the same", and exits 0 when every case
+  is the same, 1 otherwise; check that it counted every case (16). It passes
   over what differs between any two runs (times, places, the version and
   commit, which build saved a score) and holds the exit codes, the tables,
   the CSV files and the JSON exactly. `--digits N` holds the JSON's numbers

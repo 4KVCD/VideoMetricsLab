@@ -25,39 +25,48 @@ the Python app's own code at the port, numbers as `float.hex()` text
 exactly. The Python app is no longer run: the files are fixed data, and a
 change that means to give another answer edits them, in the same commit.
 
-On real videos, `tests/golden/golden.py` holds the command line to an
-earlier run of it: it runs the cases in `cases.json` (70 covering the
-ways the app scores videos, and 4 synthetic ones, below) with a `vml-cli`, each with a fresh profile
-(and the case's own settings, where it has any; some cases save scores in
-it first), and compares the exit codes, the tables, the per-frame CSV files
-character for character, the JSON results, and what each run saved in the
-saved scores. The clips are 2-second cuts of real test videos
-(`clips.json`; `golden.py clips` makes them, outside the repository). Two
-runs of the same build on this PC give identical results in every case, the
-GPU metrics included, so a new build is held to identical results with the
-last release, but where a change made on purpose says why. It runs before
-a release and in a round of bug checking, not for each change (the
-synthetic cases below are quick enough for each change: CONTRIBUTING.md).
-With `--seed-app` another `vml-cli` saves the scores first: the last release's,
-say, so that the new build reads the scores that release saved. A video
-the app decodes itself and scales is what FFmpeg's scale filter gives,
-sample for sample (`native/scale/scale_filter.h`); the `...-by-ffmpeg`
-cases cover FFmpeg's route too.
+On real videos, `tests/golden/golden.py` holds the command line to an earlier
+run of it: it runs the cases in `cases.json` (each says what it alone covers)
+with a `vml-cli`, each with a fresh profile (and the case's own settings,
+where it has any; some cases save scores in it first), and compares the exit
+codes, the tables, the per-frame CSV files character for character, the JSON
+results, what each run saved in the saved scores, and (by the log) how the
+pictures went from the decoders to the metrics. Most cases use 1080p or
+smaller clips, and one or a few dozen frames: 4K only makes a run slower, but
+where it changes what the app does (Auto's models, the GPU memory a pass plans
+for, the CPU metrics' steps), and those cases say so. The clips are short cuts
+of real test videos, or lossy encodes of them (`clips.json`; `golden.py clips`
+makes them, outside the repository, with FFmpeg and MKVToolNix's mkvmerge).
+Two runs of the same build on this PC give identical results in every case,
+the GPU metrics included, so a new build is held to identical results with the
+last release, but where a change made on purpose says why. Both runs need the
+same clip files, as saved scores know a video by its path, size and time, and
+the same `cases.json`. Run it with nothing heavy beside it: short of memory,
+the app scores a pass in two, another route, so `run` scores such a case again
+alone. It runs before a release and in a round of bug checking, not for each
+change (the synthetic cases below are quick enough for each change:
+CONTRIBUTING.md). With `--seed-app` another `vml-cli` saves the scores first:
+the last release's, say, so that the new build reads the scores that release
+saved. A video the app decodes itself and scales is what FFmpeg's scale filter
+gives, sample for sample (`native/scale/scale_filter.h`);
+`gpu-ffmpeg-decode-scaled` covers FFmpeg's route too.
 
     python cpp\tests\golden\golden.py run --out before --app <the last release>\vml-cli.exe
     python cpp\tests\golden\golden.py run --out after --app cpp\build\windows\cli\Release\vml-cli.exe
     python cpp\tests\golden\golden.py compare before after
 
 Those clips are cut from videos on the maintainer's PC. The synthetic cases
-(marked `"synthetic"` in `cases.json`) need no video: their clips are made
-from FFmpeg's own test sources (`clips.json`'s `"synthetic"` list), so
-anyone with FFmpeg can run them, a contributor or a program checking a
-change. They cover what has gone wrong with real videos: a sample cut from
-inside a reference, an open GOP, packets that repeat timestamps, and a
-range in interlaced video. They hold the scores, not which decoder made
-them. `compare` passes over what differs between any two runs (when and
-how long, where the files went, which build saved a score: `VOLATILE` in
-`golden.py`) and holds everything else; `run` stops if a clip is missing.
+need no video: all their clips are made from FFmpeg's own test sources
+(`clips.json`'s `"synthetic"` list), so anyone with FFmpeg can run them, a
+contributor or a program checking a change. They cover what has gone wrong
+with real videos (a sample cut from inside a reference, an open GOP, packets
+that repeat timestamps, a range in interlaced video, black bars) and how saved
+scores are used. `compare` names every metric that differs. It passes over
+what differs between any two runs (when and how long, where the files went,
+which build saved a score: `VOLATILE` in `golden.py`), says another version of
+a bundled metric library once for the two runs, and holds everything else;
+`run` stops if a clip is missing. Without `--synthetic`, `run` runs every case,
+these too.
 
     python cpp\tests\golden\golden.py clips --synthetic
     python cpp\tests\golden\golden.py run --synthetic --out before --app <a build before the change>\vml-cli.exe
@@ -71,7 +80,8 @@ each video was decoded for it, its status, and each case's exit code. A
 difference fails it unless `parity_exceptions.json` explains it (a
 hardware limit, a decision, or a gap still to build, which it lists).
 `facts` writes a run's routes to a small file, to bring it from the other
-machine.
+machine. `run --without cvvdp` leaves CVVDP out of every case, for an Intel
+integrated GPU, which it can reset.
 
     python cpp\tests\golden\golden.py facts mac_run --label "macos apple" --out mac.facts.json
     python cpp\tests\golden\golden.py parity windows_nvidia_run mac.facts.json

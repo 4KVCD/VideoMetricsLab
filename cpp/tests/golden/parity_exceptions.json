@@ -2,7 +2,13 @@
   "exceptions": [
     { "case": "*", "subject": "honeybee_h264.mkv: * test decoded on", "where": "intel", "kind": "hardware",
       "why": "a 10-bit H.264 video: only NVIDIA's RTX 50 series decodes H.264 deeper than 8 bits" },
+    { "case": "*", "subject": "bee1080_h264.mkv: * test decoded on", "where": "intel", "kind": "hardware",
+      "why": "as honeybee_h264.mkv" },
     { "case": "vmaf-cuda-*", "subject": "*: vmaf* on", "where": "intel", "kind": "hardware",
-      "why": "these cases make Vulkan VMAF fail so that libvmaf's CUDA code runs, on NVIDIA's GPUs only: elsewhere VMAF falls back to the CPU" }
+      "why": "these cases make Vulkan VMAF fail so that libvmaf's CUDA code runs, on NVIDIA's GPUs only: elsewhere VMAF falls back to the CPU" },
+    { "case": "*", "subject": "*: cvvdp *", "where": "intel", "kind": "hardware",
+      "why": "CVVDP can reset Intel's integrated GPUs, so their runs leave it out (--without cvvdp)" },
+    { "case": "without-a-gpu", "subject": "exit code", "where": "intel", "kind": "hardware",
+      "why": "its exit code is CVVDP's refusal, which a run without CVVDP has not" }
   ]
 }
