@@ -1,7 +1,7 @@
 // The app's decoders' pictures for scorers that read them in system memory
 // (PairScorer::add_planes): where the software decoder holds them, or
 // downloaded into a buffer. The VMAF passes whose pictures do not stay on the
-// GPU feed their scorers this way (score_decoded_v1 in vmaf_v1_gpu.cpp,
+// GPU feed their scorers this way (score_decoded_v1 in vmaf_v1_pass.cpp,
 // score_decoded in gpu_vmaf.cpp).
 #pragma once
 

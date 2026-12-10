@@ -1041,7 +1041,7 @@ PairScores score_decoded_cpu(const PairRequest& request, const std::vector<std::
     GpuFrameStream& test = streams.test();
     GpuFrameStream& reference = streams.reference();
     // Where the two decoders share GPU memory, the GPU's metrics may take their pictures on the GPU (CpuScorer's
-    // `shared_decoder`): vmaf_v1_gpu.cpp's may_share, whose backend term always holds here, as the GPU's metrics
+    // `shared_decoder`): pair_transport.cpp's may_share, whose backend term always holds here, as the GPU's metrics
     // are the Vulkan engine's. Only NVIDIA's decoders hand their pictures over in this pass (plain_streams asks no
     // other to), so AMD's and Intel's pairs go through system memory, as do vvdec-vulkan's (HostPairs).
     const bool may_share = gpu && !choice.vvdec.any() && test.shares_gpu_memory_with(reference);

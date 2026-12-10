@@ -150,7 +150,7 @@ private:
 
 // HDR VMAF of a plan with backend "hdr" (GpuPlan::hdr_colours; its model the
 // file named by its one model), both videos of `request` decoded in this
-// process as whole frames (PairStreams), as score_decoded_v1 (vmaf_v1_gpu.h)
+// process as whole frames (PairStreams), as score_decoded_v1 (vmaf_v1_pass.h)
 // decodes them. Where the decoders and Vulkan share GPU memory and the GPU
 // converts the pictures, the decoders copy them there; otherwise they are
 // read in system memory. Throws as score_decoded_v1 does.

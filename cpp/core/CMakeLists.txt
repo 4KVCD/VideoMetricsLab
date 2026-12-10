@@ -167,7 +167,11 @@ add_library(vml_core
     src/weak_frames.cpp
     src/vmaf_cuda.cpp
     src/vmaf_hdr.cpp
+    src/vmaf_v1_check.cpp
+    src/vmaf_v1_features.cpp
     src/vmaf_v1_gpu.cpp
+    src/vmaf_v1_model_options.cpp
+    src/vmaf_v1_pass.cpp
     src/vmaf_vulkan.cpp
     src/zip_archive.cpp
 )

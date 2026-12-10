@@ -23,52 +23,23 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <map>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
-#include <utility>
-#include <vector>
 
-#include "vml/cancel.h"
-#include "vml/gpu_vmaf.h"
-#include "vml/libvmaf.h"
 #include "vml/pair_scorer.h"
-#include "vml/threads.h"
-#include "vml/vmaf_cuda.h"
+#include "vml/vmaf_v1_check.h"
+#include "vml/vmaf_v1_features.h"
+#include "vml/vmaf_v1_model_options.h"
+#include "vml/vmaf_v1_pass.h"
 #include "vml/vmaf_vulkan.h"
 
 namespace vml {
 
-// VMAF v1 could not be calculated with the GPU; FFmpeg's libvmaf then
-// calculates it on the CPU.
-class VmafV1Error : public LibvmafError {
-public:
-    using LibvmafError::LibvmafError;
-};
-
-// libvmaf's names for VMAF v1's four features, as its models list them.
-inline constexpr const char* v1_adm3 = "VMAF_integer_feature_adm3_score";
-inline constexpr const char* v1_motion3 = "VMAF_integer_feature_motion3_score";
-inline constexpr const char* v1_cambi = "Cambi_feature_cambi_score";
-inline constexpr const char* v1_speed = "Speed_chroma_feature_speed_chroma_uv_score";
-
 // What a score calculated this way records as having calculated it (its
 // provenance): "libvmaf-fast v1 (Vulkan: ADM3, motion3, CAMBI, SpEED)".
 std::string v1_library_build();
-
-// vv_v1_cambi's nine numbers for CAMBI with these libvmaf options (name,
-// value), or nothing when one is an option the GPU does not calculate (the
-// enc_* and src_* sizes among them): libvmaf then calculates CAMBI.
-std::optional<std::array<double, 9>> cambi_gpu_values(const std::vector<std::pair<std::string, std::string>>& options);
-
-// The frames scored, and each of the four features' values for them (by
-// the names above).
-struct V1Features {
-    std::vector<unsigned> frames;
-    std::map<std::string, std::vector<double>> values;
-};
 
 // Calculates VMAF v1 of frame pairs given in order: 4:2:0 frames packed as
 // FFmpeg's rawvideo writes them (add) or as planes wherever they are
@@ -182,148 +153,5 @@ private:
     std::unique_ptr<State> state_;
     std::size_t frame_bytes_ = 0;
 };
-
-// The model's scores for its four features' values, predicted by libvmaf
-// itself. Throws VmafV1Error, LibvmafError.
-std::vector<double> predict_v1(const std::filesystem::path& model, const V1Features& features);
-
-// VMAF v1 of frames in memory with libvmaf's CPU code alone: the frames
-// scored and the features' values, and the scores rounded as V1Scorer
-// rounds them. The probe and the tests hold V1Scorer to it.
-struct V1Reference {
-    V1Features features;
-    std::vector<double> scores;
-};
-V1Reference v1_cpu_reference(const std::filesystem::path& model, int width, int height, int bit_depth,
-                             const std::vector<std::vector<std::uint8_t>>& reference,
-                             const std::vector<std::vector<std::uint8_t>>& distorted, int n_subsample = 1,
-                             int threads = 0);
-
-// The probe's frame pairs (reference frames, distorted frames), at 960x720:
-// textured and moving, the test frames blurred and noisy, made with integer
-// arithmetic only, so they are the same bytes on every PC, and the Python
-// app's own.
-VulkanProbeFrames v1_probe_frames(int bits, int count = 4);
-inline constexpr int v1_probe_width = 960, v1_probe_height = 720;
-
-// Feeds the same frames to a run's GPU scorers: the Vulkan engine's or
-// libvmaf's CUDA code for VMAF v0.6.1 and NEG, and V1Scorer for VMAF v1
-// (the Python app's MultiScorer).
-class MultiScorer : public PairScorer {
-public:
-    // `models` as gpu_models gives them, VMAF v1's entry ("vmaf_v1") with
-    // its model's "path=<file>". VMAF v0.6.1 and NEG are scored by
-    // `backend`: the Vulkan engine on Vulkan's GPU `device` (nothing: the
-    // best), or libvmaf's CUDA code, with VMAF v1 on the best GPU. `shared`,
-    // `pictures` and `shared_reference` as V1Scorer's (`shared_reference`
-    // with Vulkan only).
-    MultiScorer(int width, int height, int bit_depth, const GpuModels& models, int n_subsample, PlanRoute backend,
-                std::optional<int> device, GpuFrameStream* shared = nullptr, bool pictures = false,
-                GpuFrameStream* shared_reference = nullptr);
-    ~MultiScorer() override;
-
-    std::size_t frame_bytes() const override;
-    void add(std::span<const std::uint8_t> reference, std::span<const std::uint8_t> distorted) override;
-    void add_planes(const FramePlanes& reference, const FramePlanes& distorted) override;
-
-    // Whether a scorer reads the next pair's distorted frame: only on a
-    // scored frame (every n_subsample-th), but libvmaf's CUDA code takes
-    // every one. One not read may be given as no planes.
-    bool reads_next_distorted() const;
-
-    // Scores one more pair held by the decoders, without a copy through the
-    // CPU (for scorers made with `shared`).
-    void add_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot);
-
-    // V1Scorer::start_mixed and add_decoded_mixed for every scorer (VMAF
-    // v0.6.1's and NEG's through VulkanScorer::add_shared_mixed): not with
-    // libvmaf's CUDA code.
-    bool start_mixed(std::string& why);
-    void add_decoded_mixed(VulkanScorer::HostSide host, const FramePlanes& cpu, GpuFrameStream& gpu, int gpu_slot);
-
-    // Whether VMAF v1's scorer reads the decoders' pictures where they are;
-    // the decoders' slots are then given back through release_later.
-    bool pictures() const;
-
-    // In pictures mode, V1Scorer::release_later.
-    void release_later(GpuFrameStream& stream, int slot, bool reference);
-
-    // The frames scored, and every scorer's scores for them, VMAF v0.6.1's
-    // and NEG's before VMAF v1's.
-    PairScores finish() override;
-
-private:
-    // VMAF v0.6.1's and NEG's, one or neither.
-    std::unique_ptr<VulkanScorer> vulkan_;
-    std::unique_ptr<CudaScorer> cuda_;
-    std::unique_ptr<V1Scorer> v1_;
-    // A frame's luma rows: their bytes, and how many (add_decoded_mixed's
-    // writes for VulkanScorer).
-    std::size_t luma_row_bytes_ = 0;
-    std::size_t luma_rows_ = 0;
-    // Runs VMAF's copies beside VMAF v1's where two decoders copy into both
-    // (shared_reference); null otherwise.
-    std::unique_ptr<SideThread> side_;
-};
-
-// score_decoded (gpu_vmaf.h) for a run with VMAF v1: both videos of
-// `request` decoded in this process (PairStreams) as whole frames, because
-// SpEED reads the chroma; with
-// NVIDIA's decoder for both, or AMD's with Vulkan, the planes stay on the
-// GPU, and the software decoder's are read where it holds them. Where one
-// video has such a GPU decoder and the other the software decoder, the GPU
-// decoder still copies its planes on the GPU and the CPU writes only the
-// other video's (the mixed route). A VVC video
-// is decoded on the GPU by vvdec-vulkan as score_decoded's are, its pictures
-// copied by the GPU into host memory. Throws as score_decoded does, and
-// VmafV1Error.
-PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan);
-
-// Whether VMAF v1 is calculated with the GPU on this PC, and what the GPU
-// is or why not.
-struct V1Probe {
-    bool available = false;
-    std::string text;
-    // The check crashed, failed with an error or gave wrong values, rather
-    // than finding no GPU that calculates VMAF v1.
-    bool failed = false;
-    // No later check in this process would pass: the models are not there, or
-    // the GPU gave wrong values (a check takes 1 to 5 s). Any other failure may
-    // have passed a minute later (stale_failure, gpu_vmaf.h).
-    bool lasting = false;
-};
-
-// The check of the GPU, in this process: the Vulkan check of the shaders
-// VMAF v0.6.1 shares with it, then the four features of a few frames at 8
-// and at 10 bits, with the five-frame motion window, held to libvmaf's CPU
-// values to the last bit. A driver that compiles a shader wrongly gives
-// wrong scores, not an error.
-V1Probe probe_v1();
-
-// probe_v1's answer, found once, in a process of its own where a program to
-// run it is set (isolated.h), under `cancel` (as gpu_vmaf_backend's).
-V1Probe v1_available(const CancelToken& cancel);
-// Whether v1_available would answer now, without probing or waiting for a
-// probe in progress, with an answer a run keeps (as gpu_vmaf_probe_ready).
-bool v1_probe_ready();
-// The window's check before a run: forgets a failure that may have passed, so
-// that v1_available asks again (as forget_failed_gpu_vmaf_probe).
-void forget_failed_v1_probe();
-
-// Whether a run's VMAF v1 is calculated with the GPU: `model` (its
-// "path=<file>", or empty while Auto is not yet resolved) is a VMAF v1 model,
-// `size`, where known, leaves SpEED blocks to score, and the GPU passed its
-// check. Where that check failed (V1Probe::failed), why goes to
-// `check_failure`, where given. The check runs under `cancel`.
-bool v1_on_gpu(const std::string& model, std::optional<std::pair<int, int>> size, const CancelToken& cancel,
-               std::string* check_failure = nullptr);
-
-// Why VMAF v1 with `model` (its "path=<file>") cannot score pictures of
-// `width` x `height`, the size compared: its SpEED feature has no block to
-// score. libvmaf refuses such a picture on every route (upstream libvmaf, as
-// FFmpeg's, reads past its buffers instead), so a run fails VMAF v1 alone
-// with this reason before scoring anything. Nothing where VMAF v1 can score
-// that size, or `model` is not a VMAF v1 model file.
-std::optional<std::string> vmaf_v1_size_refusal(const std::string& model, int width, int height);
 
 }  // namespace vml

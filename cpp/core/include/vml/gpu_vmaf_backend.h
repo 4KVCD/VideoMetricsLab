@@ -77,7 +77,7 @@ void forget_failed_gpu_vmaf_probe();
 // calculated on the CPU: VMAF set to the CPU (`enabled`), a custom model, a
 // comparison deeper than 10 bits, an odd width or height (`size`, where
 // known), or no GPU that scores VMAF here (gpu_vmaf_backend). VMAF v1 is
-// included where the GPU calculates it (vmaf_v1_gpu.h's v1_on_gpu). What
+// included where the GPU calculates it (vmaf_v1_check.h's v1_on_gpu). What
 // the GPU does not score is left out, and FFmpeg's libvmaf calculates it.
 // Each metric left out because a check of the GPU failed (crashed, or gave
 // an error or wrong scores) goes to `check_failures` with why, where given.
