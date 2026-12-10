@@ -4,11 +4,9 @@
 // through the proxy the system's settings give for the URL, as the window's
 // Qt goes (curl reads only the environment's); on Linux as the environment
 // says, as Qt does there.
-#include <fcntl.h>
 #include <unistd.h>
 
 #include <cerrno>
-#include <csignal>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -23,6 +21,8 @@
 #include "vml/platform/blocking_calls.h"
 #include "vml/platform/http.h"
 #include "vml/platform/process.h"
+
+#include "pipes_posix.h"
 
 namespace vml::platform {
 
@@ -189,7 +189,7 @@ HttpResponse http_post(const HttpRequest& request, std::chrono::seconds timeout,
     const std::string config = curl_config(request, timeout);
 #endif
     int ends[2];
-    if (pipe(ends) != 0) {
+    if (!make_private_pipe(ends)) {
         response.error = std::string("a pipe could not be made: ") + std::strerror(errno);
         return response;
     }
@@ -201,12 +201,7 @@ HttpResponse http_post(const HttpRequest& request, std::chrono::seconds timeout,
     // curl finds the request's end once it is closed; once curl has ended
     // (or never started), a write fails (EPIPE) rather than waiting, as this
     // process's copy of the reading end is closed once curl has started.
-    fcntl(ends[1], F_SETFD, FD_CLOEXEC);
-#ifdef F_SETNOSIGPIPE
-    fcntl(ends[1], F_SETNOSIGPIPE, 1);
-#else
-    std::signal(SIGPIPE, SIG_IGN);
-#endif
+    fail_writes_without_reader(ends[1]);
     std::thread writer([&config, end = ends[1]] {
         std::size_t written = 0;
         while (written < config.size()) {

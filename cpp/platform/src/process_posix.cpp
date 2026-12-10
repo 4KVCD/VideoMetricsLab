@@ -21,7 +21,6 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
-#include <csignal>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -30,6 +29,7 @@
 #include <utility>
 
 #include "error_lines.h"
+#include "pipes_posix.h"
 #include "read_ahead.h"
 
 extern char** environ;
@@ -73,24 +73,13 @@ struct Pipe {
     Descriptor write;
 };
 
-// A pipe neither of whose ends survives into another program (close on
-// exec): the program gets its own copy of the write end, made in the spawn.
-// On Linux the pipe is made so; elsewhere it is so a moment later, and the
-// spawn hands a program nothing else meanwhile (start).
+// A pipe of this process's own: a program gets its copy of an end made in the
+// spawn.
 Pipe make_pipe() {
     int ends[2];
-#ifdef __linux__
-    if (pipe2(ends, O_CLOEXEC) != 0) {
+    if (!make_private_pipe(ends)) {
         fail("a pipe could not be made");
     }
-#else
-    if (pipe(ends) != 0) {
-        fail("a pipe could not be made");
-    }
-    for (const int end : ends) {
-        fcntl(end, F_SETFD, FD_CLOEXEC);
-    }
-#endif
     return Pipe{Descriptor(ends[0]), Descriptor(ends[1])};
 }
 
@@ -123,30 +112,16 @@ Reaper& reaper() {
 
 // Starts the reaper, once; without it (no /bin/sh) programs start as before.
 void start_reaper() {
-    // Neither end survives into another program (close on exec), as
-    // make_pipe's: a program holding the write end would keep the reaper
-    // from ever ending its groups.
+    // No other program gets an end: one holding the write end would keep the
+    // reaper from ever ending its groups.
     int ends[2];
-#ifdef __linux__
-    if (pipe2(ends, O_CLOEXEC) != 0) {
+    if (!make_private_pipe(ends)) {
         return;
     }
-#else
-    if (pipe(ends) != 0) {
-        return;
-    }
-    for (const int end : ends) {
-        fcntl(end, F_SETFD, FD_CLOEXEC);
-    }
-#endif
     // A line that would wait fails at once (tell_reaper then ends the
     // reaper), and one to a reaper gone fails instead of ending this process.
     fcntl(ends[1], F_SETFL, fcntl(ends[1], F_GETFL) | O_NONBLOCK);
-#ifdef F_SETNOSIGPIPE
-    fcntl(ends[1], F_SETNOSIGPIPE, 1);
-#else
-    std::signal(SIGPIPE, SIG_IGN);  // programs get it back (posix_spawnattr_setsigdefault)
-#endif
+    fail_writes_without_reader(ends[1]);
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_adddup2(&actions, ends[0], STDIN_FILENO);
@@ -382,11 +357,7 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     if (options.stop_by_input) {
         stop = make_pipe();
         fcntl(stop->write.get(), F_SETFL, fcntl(stop->write.get(), F_GETFL) | O_NONBLOCK);
-#ifdef F_SETNOSIGPIPE
-        fcntl(stop->write.get(), F_SETNOSIGPIPE, 1);
-#else
-        std::signal(SIGPIPE, SIG_IGN);  // programs get it back (posix_spawnattr_setsigdefault)
-#endif
+        fail_writes_without_reader(stop->write.get());
     }
 
     posix_spawn_file_actions_t actions;

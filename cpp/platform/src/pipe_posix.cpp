@@ -6,6 +6,7 @@
 #include "vml/platform/pipe.h"
 
 #include "pipe_name.h"
+#include "pipes_posix.h"
 
 #include <fcntl.h>
 #include <sys/socket.h>
@@ -16,7 +17,6 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
-#include <csignal>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -182,11 +182,7 @@ OutboundPipe::OutboundPipe(const std::string& path, std::size_t) : state_(std::m
     // Writes wait for room; one after the reader closed its end fails
     // (EPIPE) instead of ending the process with SIGPIPE.
     fcntl(writer, F_SETFL, fcntl(writer, F_GETFL) & ~O_NONBLOCK);
-#ifdef F_SETNOSIGPIPE
-    fcntl(writer, F_SETNOSIGPIPE, 1);
-#else
-    std::signal(SIGPIPE, SIG_IGN);
-#endif
+    fail_writes_without_reader(writer);
     state_->descriptor = writer;
 }
 
