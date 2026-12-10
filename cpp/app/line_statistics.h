@@ -39,8 +39,8 @@ ScoreStats statistics_of(const MetricCurve& curve, const MetricDefinition& metri
 struct LineStatistics {
     QString label;
     VideoLook look;
-    ScoreStats stats;
-    std::optional<double> whole;
+    ScoreStats stats{};
+    std::optional<double> whole{};
 };
 // `curve`'s, of `result`, for frames `range` or the whole video; a range has
 // no whole-video score.

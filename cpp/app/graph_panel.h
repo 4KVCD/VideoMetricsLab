@@ -26,23 +26,20 @@
 #include "line_statistics.h"
 #include "metric_page.h"
 #include "series_colors.h"
+#include "statistics_table.h"
 #include "quick_save.h"
 #include "dialogs.h"
 #include "panel_exports.h"
 #include "results_export.h"
 #include "tab_widgets.h"
-#include "table_widgets.h"
 #include "theme.h"
 #include "video_names.h"
 #include "vml/metrics.h"
 #include "vml/results.h"
-#include "vml/stats.h"
 #include "worst_frame_list.h"
 
 class QCheckBox;
 class QLabel;
-class QTableWidget;
-class QTableWidgetItem;
 class QTabWidget;
 
 namespace vml {
@@ -133,9 +130,10 @@ public:
     VideoLook look_of(const ComparisonResult& result);
     // The readout's mode and place, on every page (Settings > Appearance > Readout).
     void set_readout_style(const ReadoutStyle& style);
-    // The frames highlighted (Highlight range), the Worst Frames tab's too;
-    // nothing: none.
-    std::optional<std::pair<int, int>> highlighted_frames() const { return selected_frames(); }
+    // The frames whose statistics the table gives and the pages shade, the
+    // Worst Frames tab too: the range's two ends in order, or nothing for the
+    // whole video.
+    std::optional<std::pair<int, int>> highlighted_frames() const;
     // Whether any run is shown.
     bool empty() const { return entries_.empty(); }
 
@@ -146,9 +144,6 @@ public:
     // lines' colours and the statistics: what an exported PNG holds. Titled
     // `title`, or export_title() where it is empty.
     QPixmap render_export_image(const QString& title = {});
-    // The metrics any line has scores of, in the app's order: those with a
-    // tab and a column in the table, and those the export covers.
-    std::vector<std::string> scored_metrics() const;
 
     // The dialogs that wait for the user, which the tests answer.
     Dialogs dialogs;
@@ -183,6 +178,9 @@ private:
     // The tab shown built, in place of its stand-in, when first shown.
     void build_current_page();
     void update_metric_hint();
+    // The metrics any line has scores of, in the app's order: those with a
+    // tab and a column in the table.
+    std::vector<const MetricDefinition*> scored_metrics() const;
     // The tabs (and the table's mean columns) brought up to date with the
     // metrics the lines have, and the preferred metric shown if a line has
     // it, else the first that one has; whether the tabs changed.
@@ -199,35 +197,30 @@ public:
 
 private:
     void set_metric_tabs(std::vector<const MetricDefinition*> shown, const MetricDefinition& current);
-    // The table's columns: the series, a mean per shown metric, the
-    // selected metric's statistics, the remove button.
-    int mean_column_end() const { return 1 + static_cast<int>(shown_metrics_.size()); }
-    bool is_mean_column(int column) const { return column >= 1 && column < mean_column_end(); }
+    // The constructor's parts, in the order they are made.
+    QWidget* build_statistics_card();
+    void build_metric_tabs();
+    QWidget* build_metric_bar();
+    QWidget* build_graph_card();
     QWidget* build_action_bar();
     void on_frame_requested(int frame);
     void on_range_dragged(MetricPage* page, double start, double now, bool finished);
-    // The frames whose statistics the table gives and the pages shade: the
-    // range's two ends in order, or nothing for the whole video.
-    std::optional<std::pair<int, int>> selected_frames() const;
     // The range changed (FrameControls::range_changed): every page shades it;
     // once `finished`, the table gives its statistics.
     void on_range_changed(bool finished);
     void refresh_page_controls();
-    void cap_panel_heights();
     const MetricDefinition& current_metric() const;
-    void setup_stats_table();
-    QTableWidgetItem* series_name_item(const SeriesEntry& entry) const;
-    void choose_video_color(int row);
+    // Its page; none while it is not built yet.
+    MetricPage* current_page() const;
+    StatisticsTable::Columns table_columns() const;
+    void refresh_stats_hint();
+    void choose_video_color(int line);
     // Every line's look asked for again (VideoColors::looks_changed).
     void on_video_looks_changed();
-    std::optional<int> series_id_at_row(int row) const;
-    void on_stats_cell_clicked(int row, int column);
     // Whether the line of `identity` can be removed here: one of no Videos
     // row (Host::row_identities).
     bool removable(const std::string& identity) const;
-    void on_stats_header_clicked(int column);
     void show_metric_detail(int index);
-    void on_stats_item_changed(QTableWidgetItem* item);
     bool add_series(const Run& run);
     void series_changed();
     // The lines changed in a way the view shows: brought up to date now if
@@ -293,7 +286,8 @@ private:
     // The save buttons' one-click saves, into the export folder.
     void save_statistics();
     void save_graph();
-    // Whether the page shown draws a graph, and its PNG's name.
+    // Whether the page shown draws a line (its graph and statistics have
+    // something to save), and its PNG's name.
     bool shown_graph() const;
     QString png_name() const;
     // The exported image's own title: the metric shown, with its notes.
@@ -315,7 +309,6 @@ private:
     std::string preferred_metric_ = "vmaf";
     ReadoutStyle readout_style_{.compact = false, .corner = ReadoutStyle::Corner::upper_left, .flip = false};
     bool selecting_available_metric_ = false;
-    bool populating_stats_ = false;  // the table is being filled: its edits are not the user's
     // The pages, table and readouts are behind the lines (view_changed).
     bool view_stale_ = false;
     FileWrites* file_writes_ = nullptr;
@@ -325,8 +318,7 @@ private:
     ElidedLabel* graph_hint_ = nullptr;  // how to read the graph, on the card's title line
 
     QLabel* stats_hint_ = nullptr;
-    QTableWidget* stats_table_ = nullptr;
-    RemoveMarkDelegate* remove_marks_ = nullptr;  // the remove column's, moved to it as columns change
+    StatisticsTable* stats_table_ = nullptr;
     QTabWidget* tabs_ = nullptr;
     TabPills* metric_pills_ = nullptr;  // tabs_' tabs, in rows that wrap (its own bar hidden)
     QLabel* metric_label_ = nullptr;    // "Metric", before the pills, shown with them

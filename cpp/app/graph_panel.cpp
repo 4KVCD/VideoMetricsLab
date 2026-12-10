@@ -1,23 +1,16 @@
 #include "graph_panel.h"
 
-#include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
-#include <QColor>
 #include <QFileInfo>
-#include <QFont>
 #include <QGroupBox>
 #include <QHBoxLayout>
-#include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
 #include <QPixmap>
 #include <QPointer>
 #include <QPushButton>
-#include <QScrollBar>
 #include <QTabBar>
-#include <QTableWidget>
-#include <QTableWidgetItem>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -45,7 +38,6 @@
 #include "vml/append.h"
 #include "vml/csv_rows.h"
 #include "vml/export_csv.h"
-#include "vml/number_format.h"
 #include "vml/python_json.h"
 #include "vml/results_summary.h"
 #include "vml/run_file.h"
@@ -57,10 +49,6 @@ namespace vml::app {
 
 namespace {
 
-// How many lines the table at the top shows before it scrolls: any more
-// would crowd out the graph it describes.
-constexpr int visible_series_rows = 4;
-
 // The metric notes under the graph.
 const char* const infinity_note =
     N_("{label}: ∞ is plotted at {db:g} dB; stored scores and statistics retain infinity.");
@@ -68,8 +56,19 @@ const char* const cvvdp_note =
     N_("CVVDP: the curve is the JOD of each second, plotted at the middle of the second; the CVVDP column is the "
        "whole video's JOD, which is not the mean of its seconds. Median to Max describe the seconds.");
 
-// The table's first mean column (GraphPanel::mean_column_end).
-int first_mean_column() { return 1; }
+// A metric's figure for a line's video, for a range of frames or all of it.
+StatisticsTable::Figure figure_of(const SeriesEntry& entry, const MetricDefinition& metric,
+                                  const std::optional<std::pair<int, int>>& frames) {
+    const std::string key(metric.key);
+    if (frames) {
+        const auto [identical, count] = identical_in_range(*entry.result, key, *frames);
+        return {range_mean(*entry.result, metric, *frames), identical, count,
+                metric.kind == MetricKind::sequence && entry.result->has_metric(key)};
+    }
+    const auto [identical, count] = identical_in_run(*entry.result, key, entry.identical);
+    const auto mean = entry.means.find(key);
+    return {mean == entry.means.end() ? std::nullopt : mean->second, identical, count, false};
+}
 
 // A graph that names no metric (nothing scored yet): no axis name, and a
 // plain name for screen readers, which otherwise read the axis name.
@@ -77,29 +76,6 @@ void unname_chart(ChartWidget& chart) {
     chart.set_y_axis_label(QString());
     chart.setAccessibleName(app::tr("Graph"));
 }
-
-// The statistics table's columns kept as wide as they are while it is
-// filled, then made as wide as their contents once: each cell set measured
-// them all again. Inside another, the outer one's end does it.
-class WidthsHeld {
-public:
-    explicit WidthsHeld(QHeaderView& columns)
-        : columns_(columns),
-          outermost_(columns.count() == 0 || columns.sectionResizeMode(0) == QHeaderView::ResizeToContents) {
-        columns_.setSectionResizeMode(QHeaderView::Fixed);
-    }
-    ~WidthsHeld() {
-        if (outermost_) {
-            columns_.setSectionResizeMode(QHeaderView::ResizeToContents);
-        }
-    }
-    WidthsHeld(const WidthsHeld&) = delete;
-    WidthsHeld& operator=(const WidthsHeld&) = delete;
-
-private:
-    QHeaderView& columns_;
-    bool outermost_;
-};
 
 }  // namespace
 
@@ -120,12 +96,12 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     // Times on the page shown: its first shown line's.
     frame_controls_->set_timeline(FrameControls::Timeline{
         [this](int frame) -> std::optional<double> {
-            const auto page = pages_.find(std::string(current_metric().key));
-            return page == pages_.end() ? std::nullopt : page->second->lines().time_of_frame(frame);
+            const MetricPage* page = current_page();
+            return page == nullptr ? std::nullopt : page->lines().time_of_frame(frame);
         },
         [this](double seconds, bool at_or_after) -> std::optional<int> {
-            const auto page = pages_.find(std::string(current_metric().key));
-            return page == pages_.end() ? std::nullopt : page->second->lines().frame_at_time(seconds, at_or_after);
+            const MetricPage* page = current_page();
+            return page == nullptr ? std::nullopt : page->lines().frame_at_time(seconds, at_or_after);
         }});
     // Exports of a feature-length run take seconds each: written off the
     // window's thread, so that the window does not freeze.
@@ -138,6 +114,29 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     // first one's top border is not drawn on the tab pane's line.
     theme::modern_margins(this, QMargins(9, 9, 9, 9));
 
+    root->addWidget(build_statistics_card());
+    build_metric_tabs();
+    root->insertWidget(0, build_metric_bar());
+    root->addWidget(build_graph_card(), 1);
+    show_metric_names(false);  // nothing scored yet
+    // Tab in reading order: the metrics' bar, now at the top though made after the statistics, then the
+    // statistics' Save and table, then the graph's Save and the rest as they were.
+    QWidget::setTabOrder(metric_pills_, stats_save_);
+    QWidget::setTabOrder(stats_save_, stats_table_);
+    QWidget::setTabOrder(stats_table_, graph_save_);
+    root->addWidget(build_action_bar());
+
+    metric_hint_ = new ElidedLabel;
+    metric_hint_->set_text(app::tr("Calculate metrics or import a run file to view graphs."));
+    root->addWidget(metric_hint_);
+
+    stats_table_->show_columns(table_columns());
+    refresh_stats_hint();
+}
+
+GraphPanel::~GraphPanel() = default;
+
+QWidget* GraphPanel::build_statistics_card() {
     // At the top, one table that is both the list of lines and their
     // statistics, shared by every metric's page: the first column has each
     // line's colour, its tick box and its name. Four lines high at most,
@@ -157,7 +156,7 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     // shown, in Settings' Quick saves formats.
     stats_save_ = new SaveButton(app::tr("Save statistics"), SaveKind::data);
     stats_save_->why_not = [this] {
-        return export_table().second.empty()                   ? nothing_shown_text()
+        return !shown_graph()                                  ? nothing_shown_text()
                : exports_.quick_saves().data_formats().empty() ? no_format_text()
                                                                : QString();
     };
@@ -176,33 +175,28 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     hint_row->addWidget(stats_hint_, 1, Qt::AlignTop);
     hint_row->addWidget(stats_save_, 0, Qt::AlignTop);
     top_layout->addLayout(hint_row);
-    stats_table_ = new QTableWidget;
-    // Tab leaves the table for the next control; the arrows move between its cells.
-    stats_table_->setTabKeyNavigation(false);
+    stats_table_ = new StatisticsTable;
     stats_table_->setAccessibleName(app::tr("Series and statistics"));
-    auto* swatches = new ColorSwatchDelegate(stats_table_);
-    connect(swatches, &ColorSwatchDelegate::clicked, this, [this](int row) { choose_video_color(row); });
-    stats_table_->setItemDelegateForColumn(0, swatches);
-    remove_marks_ = new RemoveMarkDelegate(stats_table_);  // its items say their line, for the tooltip
-    // A Videos row's line has no mark: its item has no text (refresh_stats_table).
-    remove_marks_->absent = [](const QModelIndex& index) { return index.data().toString().isEmpty(); };
-    RemoveMarkDelegate::track_hover(stats_table_);
-    stats_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    connect(stats_table_, &QTableWidget::itemChanged, this,
-            [this](QTableWidgetItem* item) { on_stats_item_changed(item); });
-    connect(stats_table_, &QTableWidget::cellClicked, this,
-            [this](int row, int column) { on_stats_cell_clicked(row, column); });
-    stats_table_->horizontalHeader()->setSectionsClickable(true);
-    // A clicked cell would turn its heading bold; only the chosen metric's is.
-    stats_table_->horizontalHeader()->setHighlightSections(false);
-    connect(stats_table_->horizontalHeader(), &QHeaderView::sectionClicked, this,
-            [this](int column) { on_stats_header_clicked(column); });
-    stats_table_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(stats_table_, &StatisticsTable::metric_clicked, this, &GraphPanel::show_metric_detail);
+    connect(stats_table_, &StatisticsTable::look_clicked, this, &GraphPanel::choose_video_color);
+    connect(stats_table_, &StatisticsTable::remove_clicked, this, [this](int line) {
+        if (const auto entry = entries_.find(line); entry != entries_.end() && removable(entry->second.identity)) {
+            remove_runs({line});
+        }
+    });
+    connect(stats_table_, &StatisticsTable::line_ticked, this, [this](int line, bool ticked) {
+        set_visible(line, ticked);
+        // Not the table: refreshing it would replace this item while it is
+        // still being changed.
+        refresh_page_controls();
+    });
     connect(stats_table_, &QWidget::customContextMenuRequested, this,
             [this](const QPoint& position) { show_stats_menu(position); });
     top_layout->addWidget(stats_table_, 1);
-    root->addWidget(top);
+    return top;
+}
 
+void GraphPanel::build_metric_tabs() {
     // Below, a tab per metric a line has scores of (select_available_metric),
     // each with its full-width chart. Each chart keeps a pixmap of its
     // drawing, its main cost, so pages are built when first shown. Until a
@@ -225,6 +219,23 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) { on_tab_changed(index); });
     metric_pills_ = new TabPills(tabs_->tabBar());
     metric_pills_->setAccessibleName(app::tr("Metrics"));
+}
+
+QWidget* GraphPanel::build_metric_bar() {
+    // The metrics' pills at the tab's top, above Series and statistics, in a bar as Worst Frames' is: one
+    // place on every tab to change the metric in focus, which steers the statistics' column and detail as well
+    // as the graph. "Metric" before them; both shown with them (show_metric_names).
+    QBoxLayout* pills_row = nullptr;
+    QWidget* metric_bar = theme::container("toolbar", true, &pills_row);
+    metric_bar->setObjectName("graphMetricBar");
+    metric_label_ = new QLabel(app::tr("Metric"));
+    metric_label_->setObjectName("graphMetricLabel");
+    pills_row->addWidget(metric_label_, 0);
+    pills_row->addWidget(metric_pills_, 1);
+    return metric_bar;
+}
+
+QWidget* GraphPanel::build_graph_card() {
     // The chart and its readout one card, as the stats are
     // (theme::container); the metrics' pills a bar at the tab's top.
     QBoxLayout* graph_layout = nullptr;
@@ -239,18 +250,6 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
         return app::tr("Save {what} in the export folder.", {{"what", app::tr("this graph as PNG")}});
     };
     graph_save_->save = [this] { save_graph(); };
-    // The metrics' pills at the tab's top, above Series and statistics, in a bar as Worst Frames' is: one
-    // place on every tab to change the metric in focus, which steers the statistics' column and detail as well
-    // as the graph. "Metric" before them; both shown with them (show_metric_names).
-    QBoxLayout* pills_row = nullptr;
-    QWidget* metric_bar = theme::container("toolbar", true, &pills_row);
-    metric_bar->setObjectName("graphMetricBar");
-    metric_label_ = new QLabel(app::tr("Metric"));
-    metric_label_->setObjectName("graphMetricLabel");
-    pills_row->addWidget(metric_label_, 0);
-    pills_row->addWidget(metric_pills_, 1);
-    root->insertWidget(0, metric_bar);
-    // The graph's save button stays the graph card's, at its top right.
     // The card's title on its hint's line, as Series and statistics' is, and
     // its save button at the right: one row. The hint is how to read the
     // graph, one line, cut with "..." where narrow and whole in its tooltip;
@@ -272,31 +271,15 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     graph_row->addWidget(graph_hint_, 1, Qt::AlignTop);
     graph_row->addWidget(graph_save_, 0, Qt::AlignTop);
     graph_layout->addLayout(graph_row);
-    show_metric_names(false);  // nothing scored yet
     graph_layout->addWidget(tabs_);
-    root->addWidget(graph_card, 1);
-    // Tab in reading order: the metrics' bar, now at the top though made after the statistics, then the
-    // statistics' Save and table, then the graph's Save and the rest as they were.
-    QWidget::setTabOrder(metric_pills_, stats_save_);
-    QWidget::setTabOrder(stats_save_, stats_table_);
-    QWidget::setTabOrder(stats_table_, graph_save_);
-    root->addWidget(build_action_bar());
-
-    metric_hint_ = new ElidedLabel;
-    metric_hint_->set_text(app::tr("Calculate metrics or import a run file to view graphs."));
-    root->addWidget(metric_hint_);
-
-    setup_stats_table();
-    cap_panel_heights();
+    return graph_card;
 }
-
-GraphPanel::~GraphPanel() = default;
 
 MetricPage* GraphPanel::build_page(const MetricDefinition& metric) {
     auto* page = new MetricPage(metric);
     page->set_readout_style(readout_style_);
     page->set_difference(difference_on_);
-    page->set_selected_frames(selected_frames());
+    page->set_selected_frames(highlighted_frames());
     connect(&page->chart(), &ChartWidget::range_dragged, this,
             [this, page](double start, double now, bool finished) { on_range_dragged(page, start, now, finished); });
     page->chart().setContextMenuPolicy(Qt::CustomContextMenu);
@@ -318,14 +301,13 @@ void GraphPanel::show_metric_names(bool named) {
     // the run, over an empty graph (issue #320).
     const bool changed = named != metrics_named_;
     metrics_named_ = named;
-    if (changed && stats_table_ != nullptr && stats_hint_ != nullptr) {
-        setup_stats_table();  // its headings and "showing" line too
+    if (changed) {
+        stats_table_->show_columns(table_columns());  // its headings and "showing" line too
+        refresh_stats_hint();
     }
-    if (metric_pills_ != nullptr) {
-        metric_pills_->setVisible(named);
-        metric_label_->setVisible(named);
-        metric_label_->parentWidget()->setVisible(named);  // the bar at the tab's top, not left empty
-    }
+    metric_pills_->setVisible(named);
+    metric_label_->setVisible(named);
+    metric_label_->parentWidget()->setVisible(named);  // the bar at the tab's top, not left empty
     for (const auto& [key, page] : pages_) {
         if (named) {
             page->chart().set_y_axis_label(axis_title(*find_metric(key)));  // its accessible name too
@@ -427,15 +409,12 @@ void GraphPanel::update_metric_hint() {
 }
 
 bool GraphPanel::select_available_metric() {
-    // The tabs of the metrics the lines have (the export's, scored_metrics),
+    // The tabs of the metrics the lines have (scored_metrics),
     // or the preferred metric's alone while none has any. The preferred
     // metric (Settings.graph_metric) shown if a line has it, else the first
     // shown; the preference itself stays, to be shown when a line brings it.
     const MetricDefinition& preferred = *find_metric(preferred_metric_);
-    std::vector<const MetricDefinition*> shown;
-    for (const std::string& key : scored_metrics()) {
-        shown.push_back(find_metric(key));
-    }
+    std::vector<const MetricDefinition*> shown = scored_metrics();
     const bool scored = !shown.empty();
     if (!scored) {
         shown.push_back(&preferred);
@@ -534,16 +513,16 @@ QWidget* GraphPanel::build_action_bar() {
 }
 
 void GraphPanel::on_frame_requested(int frame) {
-    pages_.at(std::string(current_metric().key))->show_frame(frame);
+    current_page()->show_frame(frame);
 }
 
-std::optional<std::pair<int, int>> GraphPanel::selected_frames() const { return frame_controls_->selected_frames(); }
+std::optional<std::pair<int, int>> GraphPanel::highlighted_frames() const { return frame_controls_->selected_frames(); }
 
 void GraphPanel::on_range_changed(bool finished) {
     // Every page built shades the range (a page built later takes it in
     // build_page). The statistics, which take far longer, come once a drag
     // ends, with the controls brought up to date.
-    const std::optional<std::pair<int, int>> frames = selected_frames();
+    const std::optional<std::pair<int, int>> frames = highlighted_frames();
     for (const auto& [key, page] : pages_) {
         page->set_selected_frames(frames);
     }
@@ -587,94 +566,23 @@ void GraphPanel::refresh_page_controls() {
                                                    "difference."));
 }
 
-void GraphPanel::cap_panel_heights() {
-    // The table held to four rows, measured from its own font and frame, so
-    // that it fits at any text size or display scale. The room for the
-    // sideways scroll bar is always kept, shown or not: each metric has its
-    // own columns, so some metrics' tables scroll and others don't, and a
-    // height that followed the bar moved the table and the graph below it
-    // at a metric switch. (It also read the bar before the new columns were
-    // laid out: a switch's height was the metric before's.)
-    const int row_height = stats_table_->verticalHeader()->defaultSectionSize();
-    const int header_height = stats_table_->horizontalHeader()->sizeHint().height();
-    const int chrome = 2 * stats_table_->frameWidth() + stats_table_->horizontalScrollBar()->sizeHint().height();
-    stats_table_->setMaximumHeight(header_height + visible_series_rows * row_height + chrome + 2);
-}
-
 const MetricDefinition& GraphPanel::current_metric() const {
     const int index = tabs_->currentIndex();
     return *shown_metrics_[static_cast<std::size_t>(index >= 0 ? index : 0)];
 }
 
-void GraphPanel::setup_stats_table() {
-    const WidthsHeld held(*stats_table_->horizontalHeader());
-    // The columns: the series, the mean of every metric with a tab (the
-    // comparison being made, so always there), then the selected metric's
-    // statistics in full.
+MetricPage* GraphPanel::current_page() const {
+    const auto page = pages_.find(std::string(current_metric().key));
+    return page == pages_.end() ? nullptr : page->second;
+}
+
+StatisticsTable::Columns GraphPanel::table_columns() const {
+    return {shown_metrics_, &current_metric(), highlighted_frames(), metrics_named_};
+}
+
+void GraphPanel::refresh_stats_hint() {
     const MetricDefinition& metric = current_metric();
-    // A frame range named on the table itself, as its numbers are the
-    // range's: said only in the hint, frames 0 to 0 set by two clicks of the
-    // range boxes' arrows went unseen, and that frame's statistics were taken
-    // for the whole video's.
-    const std::optional<std::pair<int, int>> range = selected_frames();
-    QStringList headers{range ? app::tr("Series, frames {first} to {last}",
-                                        {{"first", range->first}, {"last", range->second}})
-                              : app::tr("Series")};
-    for (const MetricDefinition* each : shown_metrics_) {
-        headers.append(qt_text(each->label));
-    }
-    for (const char* label : {N_("Median"), N_("StDev"), N_("Min"), N_("Max")}) {
-        headers.append(app::tr(label));
-    }
-    for (const char* share : tail_shares) {
-        headers.append(worst_is_high(metric) ? app::tr("{share} High", {{"share", share}})
-                                             : app::tr("{share} Low", {{"share", share}}));
-    }
-    for (const Threshold& threshold : metric.thresholds) {
-        headers.append(threshold_label(threshold));
-    }
-    headers.append(QString());  // the remove button
-    for (int column = 1; column < stats_table_->columnCount(); ++column) {
-        stats_table_->setItemDelegateForColumn(column, nullptr);  // the remove column's, where it was
-    }
-    stats_table_->setColumnCount(static_cast<int>(headers.size()));
-    stats_table_->setHorizontalHeaderLabels(headers);
-    // The remove button first, at the start of a line's row, where it is
-    // seen; at the end of a wide table it was off to the side, or scrolled
-    // out of view. Moved in the header only: every column keeps its number.
-    const int remove_column = stats_table_->columnCount() - 1;
-    stats_table_->setItemDelegateForColumn(remove_column, remove_marks_);
-    QHeaderView* columns = stats_table_->horizontalHeader();
-    columns->moveSection(columns->visualIndex(remove_column), 0);
-    for (int column = 0; column < remove_column; ++column) {
-        columns->moveSection(columns->visualIndex(column), column + 1);  // the rest in their own order after it
-    }
-    stats_table_->verticalHeader()->setVisible(false);
-    // A plane's column (MetricDefinition::plane_of) too only where a line
-    // has its scores, as every metric's: shown_metrics_ holds no other.
-    for (int column = first_mean_column(); column < mean_column_end(); ++column) {
-        QTableWidgetItem* head = stats_table_->horizontalHeaderItem(column);
-        if (head == nullptr) {
-            continue;
-        }
-        const MetricDefinition& spec = *shown_metrics_[static_cast<std::size_t>(column - first_mean_column())];
-        const bool selected = spec.key == metric.key;
-        // The axis label carries the unit ("PSNR (dB)"), which the heading
-        // leaves off to keep the column narrow.
-        const QString axis = qt_text(spec.axis_label);
-        head->setToolTip((spec.kind == MetricKind::sequence
-                              ? app::tr("{axis_label} of the whole video (not the mean of its seconds).\n",
-                                        {{"axis_label", axis}})
-                              : app::tr("Mean {axis_label} over all scored frames.\n", {{"axis_label", axis}})) +
-                         (selected ? app::tr("Showing its detailed statistics.")
-                                   : app::tr("Click this column to show detailed {label} statistics.",
-                                             {{"label", qt_text(spec.label)}})));
-        // Link-coloured: the columns that can be clicked look it.
-        head->setForeground(theme::color(selected ? "link_selected" : "link"));
-        QFont font;
-        font.setBold(selected);
-        head->setFont(font);
-    }
+    const std::optional<std::pair<int, int>> range = highlighted_frames();
     QString hint = app::tr("Click a metric column for its full statistics — showing {label}.",
                            {{"label", qt_text(metric.label)}});
     if (range) {
@@ -685,41 +593,21 @@ void GraphPanel::setup_stats_table() {
                                   {{"label", qt_text(metric.label)}});
         }
     }
-    // With nothing scored the table names no metric either (show_metric_names):
-    // no headings, and no "showing" line, which named the preferred metric.
-    stats_table_->horizontalHeader()->setVisible(metrics_named_);
+    // With nothing scored no metric is named (show_metric_names): no
+    // "showing" line, which named the preferred one.
     stats_hint_->setText(metrics_named_ ? hint : QString());
-    // In the attention colour (stale's amber) and bold while a range is set
-    // (see the Series heading above); the style set only when that changes,
-    // not at every refresh (a run's progress refreshes the table).
+    // In the attention colour (stale's amber) and bold while a range is set,
+    // which the table's first heading says too; the style set only when that
+    // changes, not at every refresh (a run's progress refreshes the table).
     if (stats_hint_->property("vmlRanged").toBool() != range.has_value()) {
         stats_hint_->setProperty("vmlRanged", range.has_value());
         theme::style(stats_hint_, range ? "color: {stale}; font-weight: 600;" : "color: {muted};");
     }
 }
 
-QTableWidgetItem* GraphPanel::series_name_item(const SeriesEntry& entry) const {
-    // The first cell: colour square, tick box and name in one, which makes
-    // the table the list of lines too.
-    auto* item = new QTableWidgetItem(shown_label(entry));
-    item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
-    item->setCheckState(entry.visible ? Qt::Checked : Qt::Unchecked);
-    // The square is the legend: the line's colour, and its dashes if it has any.
-    item->setData(Qt::DecorationRole,
-                  look_swatch({.color = entry.color, .dash = entry.dash}, 12, stats_table_->devicePixelRatioF()));
-    QFont font = item->font();
-    font.setBold(true);
-    item->setFont(font);
-    item->setForeground(theme::readable(entry.color));
-    const QString hint = app::tr("Click the square to change this video's color or line, on every graph.");
-    // The whole name where the cell shows it shortened.
-    item->setToolTip(shown_label(entry) == entry.label ? hint : entry.label + "\n\n" + hint);
-    return item;
-}
-
-void GraphPanel::choose_video_color(int row) {
-    if (const std::optional<int> id = series_id_at_row(row); id && entries_.contains(*id)) {
-        colors_->choose(color_path(*entries_.at(*id).result), this);
+void GraphPanel::choose_video_color(int line) {
+    if (const auto entry = entries_.find(line); entry != entries_.end()) {
+        colors_->choose(color_path(*entry->second.result), this);
     }
 }
 
@@ -728,8 +616,6 @@ VideoLook GraphPanel::look_of(const ComparisonResult& result) { return colors_->
 void GraphPanel::on_video_looks_changed() {
     // Every line whose video's look changed in its new one, its statistics
     // untouched.
-    populating_stats_ = true;
-    int row = 0;
     for (auto& [id, entry] : entries_) {
         const VideoLook look = colors_->look_for(color_path(*entry.result));
         if (look.color != entry.color || look.dash != entry.dash) {
@@ -739,35 +625,9 @@ void GraphPanel::on_video_looks_changed() {
                 page->chart().set_series_look(id, look);
             }
             if (!view_stale_) {  // a table behind the lines is filled again from them (refresh_view)
-                QTableWidgetItem* item = series_name_item(entry);
-                item->setData(Qt::UserRole, id);
-                stats_table_->setItem(row, 0, item);
+                stats_table_->set_look(id, look);
             }
         }
-        ++row;
-    }
-    populating_stats_ = false;
-}
-
-std::optional<int> GraphPanel::series_id_at_row(int row) const {
-    const QTableWidgetItem* item = stats_table_->item(row, 0);
-    const QVariant id = item == nullptr ? QVariant() : item->data(Qt::UserRole);
-    return id.isValid() ? std::optional(id.toInt()) : std::nullopt;
-}
-
-void GraphPanel::on_stats_cell_clicked(int row, int column) {
-    // The last column's mark (shown first) removes a line of no Videos row;
-    // a metric's mean shows its statistics.
-    if (is_mean_column(column)) {
-        show_metric_detail(column - first_mean_column());
-        return;
-    }
-    if (column != stats_table_->columnCount() - 1) {
-        return;
-    }
-    const std::optional<int> id = series_id_at_row(row);
-    if (id && entries_.contains(*id) && removable(entries_.at(*id).identity)) {
-        remove_runs({*id});
     }
 }
 
@@ -776,31 +636,11 @@ bool GraphPanel::removable(const std::string& identity) const {
     return std::find(rows.begin(), rows.end(), identity) == rows.end();
 }
 
-void GraphPanel::on_stats_header_clicked(int column) {
-    if (is_mean_column(column)) {
-        show_metric_detail(column - first_mean_column());
-    }
-}
-
 void GraphPanel::show_metric_detail(int index) {
     // The metric the table details is the graph's own, rather than one of
     // its own: they are two views of one metric, and must not disagree.
     if (index >= 0 && index < static_cast<int>(shown_metrics_.size()) && index != tabs_->currentIndex()) {
         tabs_->setCurrentIndex(index);
-    }
-}
-
-void GraphPanel::on_stats_item_changed(QTableWidgetItem* item) {
-    // A line's tick box in the table shows or hides it.
-    if (populating_stats_ || item->column() != 0) {
-        return;
-    }
-    const QVariant id = item->data(Qt::UserRole);
-    if (id.isValid()) {
-        set_visible(id.toInt(), item->checkState() == Qt::Checked);
-        // Not the table: refreshing it would replace this item while it is
-        // still being changed.
-        refresh_page_controls();
     }
 }
 
@@ -1083,111 +923,42 @@ void GraphPanel::set_visible(int series_id, bool visible) {
 void GraphPanel::refresh_theme() { view_changed(); }
 
 void GraphPanel::refresh_stats_table() {
-    const WidthsHeld held(*stats_table_->horizontalHeader());
     // A row per line (shown or not: the table is the list of lines, and a
-    // hidden one needs its row to be ticked again), the mean of every metric
-    // with a tab, and the selected metric's statistics.
-    populating_stats_ = true;
-    setup_stats_table();
-    const MetricDefinition& metric = current_metric();
-    const MetricPage* page = pages_.at(std::string(metric.key));
-    const auto number_item = [](const QString& text) {
-        // Right-aligned in a monospaced face: near-equal numbers (SSIM's
-        // 0.9938 against 0.9699) differ in digits that line up.
-        auto* item = new QTableWidgetItem(text);
-        item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        item->setFont(QFont(QString::fromLatin1(number_font_family), QFont().pointSize()));
-        return item;
-    };
-    // A frame range's statistics (issue #17), or the whole video's.
-    const std::optional<std::pair<int, int>> range = selected_frames();
-    stats_table_->setRowCount(static_cast<int>(entries_.size()));
+    // hidden one needs its row to be ticked again): every metric's figure,
+    // its page built or not (a page not yet shown must not decide what the
+    // comparison says), and the selected metric's statistics.
+    const StatisticsTable::Columns columns = table_columns();
+    const MetricPage& page = *current_page();
     std::set<std::string> with_rows;  // the lines of Videos rows, which have no remove mark
     for (std::string& identity : host_.row_identities()) {
         with_rows.insert(std::move(identity));
     }
-    int row = 0;
+    std::vector<StatisticsTable::Row> rows;
     for (const auto& [id, entry] : entries_) {
-        QTableWidgetItem* name = series_name_item(entry);
-        name->setData(Qt::UserRole, id);
-        stats_table_->setItem(row, 0, name);
-        // Every metric's mean, its page built or not: a page not yet shown
-        // must not decide what the comparison says.
-        for (int column = first_mean_column(); column < mean_column_end(); ++column) {
-            const MetricDefinition& spec = *shown_metrics_[static_cast<std::size_t>(column - first_mean_column())];
-            const std::string key(spec.key);
-            const auto mean = entry.means.find(key);
-            const std::optional<double> value = range ? range_mean(*entry.result, spec, *range)
-                                                : (mean == entry.means.end() ? std::nullopt : mean->second);
-            QTableWidgetItem* item = number_item(qt_text(spec.format_value(value)));
-            const auto [identical, count] = range ? identical_in_range(*entry.result, key, *range)
-                                                  : identical_in_run(*entry.result, key, entry.identical);
-            if (identical > 0) {
-                item->setToolTip(infinite_frames_text(spec, identical, count));
-            }
-            if (range && spec.kind == MetricKind::sequence && entry.result->has_metric(key)) {
-                item->setToolTip(app::tr("{label} scores whole videos only: it has no score for part of one.",
-                                         {{"label", qt_text(spec.label)}}));
-            }
-            const bool selected = spec.key == metric.key;
-            item->setBackground(selected ? theme::selected_column() : theme::color("mean_tint"));
-            if (selected) {
-                QFont font = item->font();
-                font.setBold(true);
-                item->setFont(font);
-            } else {
-                // After what the cell's own tooltip says, if anything.
-                const QString click = app::tr("Click this column to show detailed {label} statistics.",
-                                              {{"label", qt_text(spec.label)}});
-                item->setToolTip(item->toolTip().isEmpty() ? click : item->toolTip() + "\n" + click);
-            }
-            stats_table_->setItem(row, column, item);
+        StatisticsTable::Row row{.line = id,
+                                 .statistics = {.label = entry.label, .look = {.color = entry.color, .dash = entry.dash}},
+                                 .shown = shown_label(entry),
+                                 .ticked = entry.visible,
+                                 .removable = !with_rows.contains(entry.identity)};
+        if (const MetricCurve* curve = page.curve(id)) {
+            row.statistics = line_statistics(*curve, *entry.result, *columns.selected, columns.frames, entry.label,
+                                             row.statistics.look);
+            row.scored = true;
         }
-        const int detail_start = mean_column_end();
-        std::vector<QString> cells;
-        if (const MetricCurve* curve = page->curve(id)) {
-            // At the metric's own precision (SSIM's whole range is 0-1); the
-            // mean has its own column.
-            const std::vector<QString> stats =
-                statistics_cells(statistics_of(*curve, metric, range), metric);
-            cells.assign(stats.begin() + 1, stats.end());
-        } else {
-            cells.assign(static_cast<std::size_t>(stats_table_->columnCount() - detail_start - 1), QString());
+        for (const MetricDefinition* metric : columns.metrics) {
+            row.figures.push_back(figure_of(entry, *metric, columns.frames));
         }
-        for (std::size_t i = 0; i < cells.size(); ++i) {
-            // Bold as the selected metric's mean is: they are its statistics,
-            // set apart from the other metrics' means.
-            QTableWidgetItem* item = number_item(cells[i]);
-            QFont font = item->font();
-            font.setBold(true);
-            item->setFont(font);
-            stats_table_->setItem(row, detail_start + static_cast<int>(i), item);
-        }
-        // A plain item, handled by cellClicked: a button in the cell would be
-        // drawn over the first column before the widths settled.
-        // Its text as the Python app's table had it; drawn by remove_marks_.
-        // A line of a Videos row has none: it is hidden with its tick box,
-        // and goes with its row. Its cell is there all the same, empty, so
-        // the column keeps its width.
-        auto* remove = new QTableWidgetItem;
-        remove->setFlags(Qt::ItemIsEnabled);
-        if (!with_rows.contains(entry.identity)) {
-            remove->setText(QStringLiteral("✕"));
-            remove->setToolTip(app::tr("Remove {label} from the graph", {{"label", entry.label}}));
-            remove->setData(Qt::AccessibleTextRole, remove->toolTip());
-        }
-        stats_table_->setItem(row, stats_table_->columnCount() - 1, remove);
-        ++row;
+        rows.push_back(std::move(row));
     }
-    populating_stats_ = false;
-    cap_panel_heights();
+    stats_table_->show_rows(columns, rows);
+    refresh_stats_hint();
 }
 
 // -------------------------------------------------------------- exports
 
 std::vector<LineStatistics> GraphPanel::shown_stats() {
     const MetricDefinition& metric = current_metric();
-    const MetricPage* page = pages_.at(std::string(metric.key));
+    const MetricPage* page = current_page();
     std::vector<LineStatistics> shown;
     for (const auto& [id, curve] : page->curves()) {
         const auto found = entries_.find(id);
@@ -1195,7 +966,7 @@ std::vector<LineStatistics> GraphPanel::shown_stats() {
             continue;
         }
         const SeriesEntry& entry = found->second;
-        shown.push_back(line_statistics(curve, *entry.result, metric, selected_frames(), entry.label,
+        shown.push_back(line_statistics(curve, *entry.result, metric, highlighted_frames(), entry.label,
                                         {.color = entry.color, .dash = entry.dash}));
     }
     return shown;
@@ -1203,25 +974,23 @@ std::vector<LineStatistics> GraphPanel::shown_stats() {
 
 ExportTable GraphPanel::export_table() { return app::export_table(shown_stats(), current_metric()); }
 
-QString GraphPanel::export_title() const { return graph_title(current_metric(), selected_frames()); }
+QString GraphPanel::export_title() const { return graph_title(current_metric(), highlighted_frames()); }
 
 QPixmap GraphPanel::render_export_image(const QString& title) {
     // The chart with its title, and the lines' statistics keyed by colour.
     refresh_view();  // drawn while the tab is hidden too (the tab bar's Export panel)
-    return export_image(pages_.at(std::string(current_metric().key))->chart(), title.isEmpty() ? export_title() : title,
+    return export_image(current_page()->chart(), title.isEmpty() ? export_title() : title,
                         export_table(), font(), exports_.export_colours());
 }
 
-std::vector<std::string> GraphPanel::scored_metrics() const {
-    std::vector<std::string> keys;
-    for (const MetricDefinition* metric : shown_metrics()) {
-        const std::string key(metric->key);
-        if (std::any_of(entries_.begin(), entries_.end(),
-                        [&key](const auto& item) { return item.second.result->has_metric(key); })) {
-            keys.push_back(key);
-        }
-    }
-    return keys;
+std::vector<const MetricDefinition*> GraphPanel::scored_metrics() const {
+    std::vector<const MetricDefinition*> scored = shown_metrics();
+    std::erase_if(scored, [this](const MetricDefinition* metric) {
+        return std::ranges::none_of(entries_, [key = std::string(metric->key)](const auto& item) {
+            return item.second.result->has_metric(key);
+        });
+    });
+    return scored;
 }
 
 std::string saved_run_identity(const std::filesystem::path& file) {
@@ -1306,7 +1075,7 @@ std::string GraphPanel::statistics_text(bool json) {
             }
             list.push_back(std::move(row));
         }
-        const std::optional<std::pair<int, int>> range = selected_frames();
+        const std::optional<std::pair<int, int>> range = highlighted_frames();
         nlohmann::ordered_json frames = nullptr;
         if (range) {
             frames = {{"first_frame", range->first}, {"last_frame", range->second}};
@@ -1334,7 +1103,7 @@ std::string GraphPanel::statistics_text(bool json) {
 }
 
 void GraphPanel::export_statistics(bool json) {
-    if (export_table().second.empty()) {
+    if (!shown_graph()) {
         return;
     }
     const QString suggested = suggested_file_name(statistics_stem(), json ? ".json" : ".csv");
@@ -1348,7 +1117,7 @@ void GraphPanel::export_statistics(bool json) {
 }
 
 void GraphPanel::save_statistics() {
-    if (export_table().second.empty()) {
+    if (!shown_graph()) {
         return;
     }
     const QuickSaves saves = exports_.quick_saves();
@@ -1359,8 +1128,8 @@ void GraphPanel::save_statistics() {
 }
 
 bool GraphPanel::shown_graph() const {
-    const auto page = pages_.find(std::string(current_metric().key));
-    return page != pages_.end() && page->second->chart().has_data();
+    MetricPage* page = current_page();
+    return page != nullptr && page->chart().has_data();
 }
 
 QString GraphPanel::png_name() const {
@@ -1444,23 +1213,16 @@ void GraphPanel::write_difference(std::shared_ptr<const ComparisonResult> first,
 }
 
 std::optional<std::pair<int, int>> GraphPanel::shown_difference_pair() const {
-    const auto page = pages_.find(std::string(current_metric().key));
-    return page == pages_.end() ? std::nullopt : page->second->lines().difference_pair();
+    const MetricPage* page = current_page();
+    return page == nullptr ? std::nullopt : page->lines().difference_pair();
 }
 
 std::vector<std::string> GraphPanel::selected_identities() {
     refresh_view();  // the table's rows as the lines are now
-    std::set<int> rows;
-    for (const QModelIndex& index : stats_table_->selectionModel()->selectedIndexes()) {
-        rows.insert(index.row());
-    }
     std::vector<std::string> identities;
-    for (const int row : rows) {
-        if (const QTableWidgetItem* item = stats_table_->item(row, 0)) {
-            const auto entry = entries_.find(item->data(Qt::UserRole).toInt());
-            if (entry != entries_.end()) {
-                identities.push_back(entry->second.identity);
-            }
+    for (const int line : stats_table_->selected_lines()) {
+        if (const auto entry = entries_.find(line); entry != entries_.end()) {
+            identities.push_back(entry->second.identity);
         }
     }
     return identities;
@@ -1472,9 +1234,8 @@ void GraphPanel::fill_stats_menu(QMenu& menu, int row, StatsMenu& items) const {
     // a saved run loaded), of what Settings' Exports include and named
     // after it; then the quick grabs. Every video's archive is the tab
     // bar's Export panel's.
-    if (const QTableWidgetItem* item = stats_table_->item(row, 0)) {
-        const auto entry = entries_.find(item->data(Qt::UserRole).toInt());
-        if (entry != entries_.end()) {
+    if (const std::optional<int> line = stats_table_->line_at(row)) {
+        if (const auto entry = entries_.find(*line); entry != entries_.end()) {
             items.identity = entry->second.identity;
         }
     }
@@ -1489,9 +1250,7 @@ void GraphPanel::fill_stats_menu(QMenu& menu, int row, StatsMenu& items) const {
 
 void GraphPanel::add_quick_grabs(QMenu& menu, StatsMenu& items, bool graph, bool statistics) const {
     // What the page shows: offered where it shows something.
-    const auto page = pages_.find(std::string(current_metric().key));
-    const bool shown = page != pages_.end() && page->second->chart().has_data();
-    if (!shown) {
+    if (!shown_graph()) {
         return;
     }
     if (!menu.isEmpty()) {

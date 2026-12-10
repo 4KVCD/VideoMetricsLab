@@ -105,7 +105,7 @@ protected:
         }
         return keys;
     }
-    static int details_column(const GraphPanel& panel) { return panel.mean_column_end(); }
+    static int details_column(const GraphPanel& panel) { return panel.stats_table_->details_column(); }
     static QSpinBox& frame_spin(GraphPanel& panel) { return *panel.frame_controls_->frame_spin; }
     static QCheckBox& difference_box(GraphPanel& panel) { return *panel.difference_box_; }
     static QSpinBox& range_start_spin(GraphPanel& panel) { return *panel.frame_controls_->range_start_spin; }
@@ -1787,7 +1787,6 @@ TEST_F(GraphPanelTest, TabsAndColumnsAreTheScoredMetrics) {
     EXPECT_EQ(means(), (std::vector<std::string>{"VMAF v0.6.1", "PSNR"}));
     EXPECT_EQ(current(), "psnr");
     panel.add_run({range_run("b.mkv", std::vector<float>(10, 80.0F)), "b", {}});
-    EXPECT_EQ(shown_metrics(panel), panel.scored_metrics());
     EXPECT_EQ(shown_metrics(panel), (std::vector<std::string>{"vmaf", "psnr", "cvvdp"}));
     EXPECT_EQ(means(), (std::vector<std::string>{"VMAF v0.6.1", "PSNR", "CVVDP"}));
     EXPECT_EQ(table(panel).item(0, 3)->text(), "—");  // a has no CVVDP
