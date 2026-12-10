@@ -146,6 +146,8 @@ fragment float4 scale_fragment(float4 at [[position]], constant Scale& scale [[b
 }
 )";
 
+const char* reason(NSError* error) { return error != nil ? error.localizedDescription.UTF8String : "no reason given"; }
+
 // A pixel buffer's planes as Metal reads and writes them: R and RG, of 8
 // bits (NV12's layout) or 16 (P010's); nothing for another layout.
 std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> plane_formats(CVPixelBufferRef buffer) {
@@ -233,7 +235,7 @@ id<MTLLibrary> native_metal_library(id<MTLDevice> device, NSError** error) {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (library == nil) {
         logger.error(std::string("The Metal shaders did not compile: ") +
-                     (error && *error ? [[*error localizedDescription] UTF8String] : "no reason given"));
+                     reason(error != nullptr ? *error : nil));
         return nil;
     }
     logger.info("Metal shaders compiled in " + std::to_string(static_cast<int>(std::lround(ms))) + " ms");
@@ -398,7 +400,10 @@ HeldPixelBuffer NativeDevice::scale(PixelBuffer picture, const std::array<int, 4
                 description.vertexFunction = [library newFunctionWithName:@"scale_vertex"];
                 description.fragmentFunction = [library newFunctionWithName:@"scale_fragment"];
                 description.colorAttachments[0].pixelFormat = format;
-                made = [device newRenderPipelineStateWithDescriptor:description error:nil];
+                made = [device newRenderPipelineStateWithDescriptor:description error:&error];
+                if (made == nil) {
+                    logger.error(std::string("The Metal scaler could not be made: ") + reason(error));
+                }
             }
             return made;
         };
@@ -457,6 +462,7 @@ HeldPixelBuffer NativeDevice::scale(PixelBuffer picture, const std::array<int, 4
         [commands waitUntilCompleted];
         release_held();
         if (commands.status != MTLCommandBufferStatusCompleted) {
+            logger.error(std::string("Metal did not scale a frame: ") + reason(commands.error));
             return nullptr;
         }
         return output;
