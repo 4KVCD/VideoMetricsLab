@@ -129,10 +129,12 @@ protected:
     }
 
     // The files asked whether their packets repeat timestamps, by the stand-in that gives no answer (as
-    // ffprobe gives none for a file it can't read): shared with the pool's thread that asks.
+    // ffprobe gives none for a file it can't read) but for `repeats`, whose do: shared with the pool's thread
+    // that asks.
     struct Asked {
         std::mutex mutex;
         std::vector<std::filesystem::path> files;
+        std::filesystem::path repeats;
         std::vector<std::filesystem::path> taken() {
             const std::lock_guard lock(mutex);
             return files;
@@ -190,7 +192,7 @@ protected:
         view->ask_repeats = [asked = asked_](const std::string&, const std::filesystem::path& file) {
             const std::lock_guard lock(asked->mutex);
             asked->files.push_back(file);
-            return false;  // no answer
+            return file.filename() == asked->repeats;
         };
         view->set_audio_enabled(false);
         items_ = series(count);
@@ -350,6 +352,19 @@ TEST_F(PlaybackTest, AFileWithNoAnswerIsAskedOnceALoad) {
     asked = asked_->taken();
     ASSERT_EQ(asked.size(), 4U);
     EXPECT_EQ(asked.back(), folder_ / "source.mkv");
+}
+
+// A video found to repeat its packets' timestamps while FFmpeg plays it: its decoders go on, as each had asked the
+// same itself before it started. Started again, the view went black for the same frames.
+TEST_F(PlaybackTest, RepeatedTimestampsFoundKeepFfmpegsDecoders) {
+    asked_->repeats = "0.mkv";
+    const auto view = make_view(1);
+    const std::vector<FakeDecoder*> before = decoders(*view);
+    ASSERT_TRUE(wait_until([&view] { return !asking_repeats(*view); }));
+    EXPECT_EQ(decoders(*view), before);
+    for (const FakeDecoder* decoder : before) {
+        EXPECT_FALSE(decoder->cancelled);
+    }
 }
 
 // A test video that ends 3 frames before its stated length (a count estimated from the file's duration, or a

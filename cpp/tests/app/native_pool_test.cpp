@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
+#include <QTest>
 
 #include <condition_variable>
 #include <deque>
@@ -176,6 +177,9 @@ protected:
             return sound;
         };
         view_->native_parts = [parts](const PreviewColorSettings&, QString&) { return std::optional(parts); };
+        if (second_repeats_) {
+            view_->ask_repeats = [](const std::string&, const std::filesystem::path& file) { return file.stem() == "1"; };
+        }
         EXPECT_TRUE(view_->load(series_.front(), 400, playing, {}, series_, source_native_));
         EXPECT_NE(view_->native_pool_, nullptr) << "not played natively";
         return view_->native_pool_.get();
@@ -231,6 +235,7 @@ protected:
     FakeSound* sound_ = nullptr;
     std::optional<std::array<float, 16>> distorted_shading_;
     bool smaller_second_ = false;
+    bool second_repeats_ = false;  // the second test video's packets repeat timestamps
     bool source_native_ = true;
     NativePool* pool_ = nullptr;
 };
@@ -308,6 +313,17 @@ TEST_F(NativePoolTest, PlayAfterAVideoEndedShortOfItsStatedLengthStartsAgain) {
     EXPECT_FALSE(view_->shown_video_ended());
     native_tick(*view_);
     EXPECT_TRUE(view_->playback_requested());
+}
+
+// A video found to repeat its packets' timestamps while the native player plays: started again from the frame shown,
+// as a native decoder counts such a video's frames only where that is known when it is made.
+TEST_F(NativePoolTest, RepeatedTimestampsFoundStartNativePlaybackAgain) {
+    second_repeats_ = true;
+    make_pool(2);
+    const std::size_t made = videos_.size();
+    ASSERT_TRUE(QTest::qWaitFor([this, made] { return videos_.size() == 2 * made; }, 30000));
+    ASSERT_NE(pool_of(*view_), nullptr);
+    EXPECT_EQ(view_->position(), 400);
 }
 
 // Play and Pause: the status saying so, with its details, comes before

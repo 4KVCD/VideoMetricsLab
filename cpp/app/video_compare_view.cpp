@@ -843,10 +843,10 @@ void VideoCompareView::check_repeats() {
         const bool found = repeats_check_->result();
         repeats_check_->deleteLater();
         repeats_check_ = nullptr;
-        if (found) {
+        // FFmpeg's player asked each file itself before it started (counted_from_start): started again, it would
+        // only run the same commands from the file's start. Native playback still loading starts with the answer.
+        if (found && native_active()) {
             log_playback("a video's packets repeat timestamps: played again, its frames counted");
-        }
-        if (found && comparison_) {
             restart_decoder(is_playing_);
         } else {
             check_repeats();  // any added meanwhile
