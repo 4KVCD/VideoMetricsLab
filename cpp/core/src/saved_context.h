@@ -25,6 +25,11 @@ std::optional<nlohmann::json> read_json(const std::filesystem::path& path);
 // JSON.
 std::optional<nlohmann::json> read_json(const std::filesystem::path& path, bool& unread);
 
+// A saved file's member `name` of `object`, or null where `object` is not an
+// object or has none (a file damaged, or edited by hand), never a throw: the one
+// guarded read of the saved files' JSON.
+const nlohmann::json& field_of(const nlohmann::json& object, const char* name);
+
 // Writes `bytes` to `path` through a temporary file renamed over it, so that a
 // crash never leaves half a file.
 void write_atomically(const std::filesystem::path& path, const std::string& bytes);

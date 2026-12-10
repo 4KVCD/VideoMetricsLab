@@ -27,6 +27,15 @@ namespace vml {
 
 namespace cache_parts {
 
+const nlohmann::json& field_of(const nlohmann::json& object, const char* name) {
+    static const nlohmann::json none;  // null
+    if (!object.is_object()) {
+        return none;
+    }
+    const auto found = object.find(name);
+    return found != object.end() ? *found : none;
+}
+
 // Whether a comparison's context.json is a resolution test's.
 bool context_resolution_test(const nlohmann::json& context) {
     if (!context.is_object()) {

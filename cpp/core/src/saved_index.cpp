@@ -20,6 +20,7 @@
 
 #include "metric_cache_parts.h"
 #include "saved_context.h"
+#include "saved_identity.h"
 #include "vml/app_log.h"
 #include "vml/metric_cache.h"
 #include "vml/platform/system.h"

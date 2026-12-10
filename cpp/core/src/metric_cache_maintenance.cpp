@@ -15,8 +15,11 @@
 #include <system_error>
 #include <tuple>
 
+#include "known_files.h"
 #include "metric_cache_parts.h"
+#include "recorded_comparisons.h"
 #include "saved_context.h"
+#include "saved_identity.h"
 #include "vml/bitrate_store.h"
 #include "vml/cancel.h"
 #include "vml/platform/system.h"

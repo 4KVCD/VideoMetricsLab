@@ -8,6 +8,7 @@
 
 #include "metric_cache_parts.h"
 #include "saved_context.h"
+#include "saved_identity.h"
 #include "vml/csv_rows.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"

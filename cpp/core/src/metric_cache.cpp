@@ -19,7 +19,9 @@
 #include <vector>
 
 #include "metric_cache_parts.h"
+#include "recorded_comparisons.h"
 #include "saved_context.h"
+#include "saved_identity.h"
 #include "saved_score_files.h"
 #include "score_validity.h"
 #include "vml/analysis_request.h"

@@ -40,6 +40,7 @@
 #include <utility>
 #include <vector>
 
+#include "known_files.h"
 #include "metric_cache_parts.h"
 #include "reference.h"
 #include "saved_scores.h"

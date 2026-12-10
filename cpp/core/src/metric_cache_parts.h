@@ -2,10 +2,13 @@
 // which saves and clears a comparison's scores and finds the one saved for a
 // metric's request; metric_cache_load.cpp, which loads a request's saved scores
 // back; metric_cache_lookup.cpp, which finds the saved comparisons of files
-// renamed, moved or remuxed; and metric_cache_maintenance.cpp, the saved scores'
-// size, clearing and paths. Apart from them: a score's own file
-// (saved_score_files.h), a comparison's context.json (saved_context.h), and
-// which saved scores still hold (score_validity.h).
+// renamed, moved or remuxed; saved_video_records.cpp, which records what those
+// are known by; and metric_cache_maintenance.cpp, the saved scores' size,
+// clearing and paths. Apart from them: a score's own file
+// (saved_score_files.h), a comparison's context.json (saved_context.h) and
+// identity.json (saved_identity.h), the comparisons and the files as this
+// process knows them (recorded_comparisons.h, known_files.h), and which saved
+// scores still hold (score_validity.h).
 // Private to vml_core: in a namespace of its own, so that no name here meets
 // another file's own helper of the same name.
 #pragma once
@@ -133,35 +136,5 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
 // context.json.
 std::optional<LoadedMetric> load_metric(const std::filesystem::path& directory, const MetricRequestSpec& spec,
                                         Device backend, const nlohmann::json& context);
-
-// ---------------------------------------------- shared by metric_cache's files
-
-// metric_cache_lookup.cpp: a saved file's member `name` of `object`, or null
-// where `object` is not an object or has none (a file damaged, or edited by
-// hand), never a throw: the one guarded read of the saved files' JSON.
-const nlohmann::json& field_of(const nlohmann::json& object, const char* name);
-// metric_cache_lookup.cpp: what this process knows of the saved comparisons'
-// files (recorded_changed, recorded_forgotten, note_confirmed), a file's
-// sampled hash, whether a file's stream is one recorded (stream_is), and
-// identity.json's fields.
-void recorded_changed(const std::filesystem::path& folder);
-void recorded_forgotten(const std::filesystem::path& base);
-std::optional<std::string> sampled_of(const std::filesystem::path& file);
-std::optional<bool> stream_is(const std::filesystem::path& file, const std::string& recorded,
-                              const std::string& head, const std::string& what, StreamReads& reads);
-void note_confirmed(const std::filesystem::path& folder, bool reference, const std::string& identity);
-bool known_as(const std::string& identity, const std::string& path, const std::vector<std::string>& confirmed);
-std::string rate_text(double fps);
-std::string text_at(const nlohmann::json& data, const char* side, const char* field);
-std::vector<std::string> texts_at(const nlohmann::json& data, const char* side, const char* field);
-bool stream_of_this_format(const nlohmann::json& data, const char* side);
-// metric_cache_lookup.cpp: the identity.json of the comparison in `folder`,
-// without the streams that may be a cover's (forget_cover_streams); nothing
-// where it cannot be read.
-std::optional<nlohmann::json> read_identity(const std::filesystem::path& folder);
-// The same, and `unread` set where one of its files could not be read for
-// the moment (read_json): it may then lack a stream that is the video's, and
-// must not be written back.
-std::optional<nlohmann::json> read_identity(const std::filesystem::path& folder, bool& unread);
 
 }  // namespace vml::cache_parts
