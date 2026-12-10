@@ -231,7 +231,8 @@ protected:
         ChartWidget& chart = page.chart();
         const qreal advance = QFontMetricsF(shown_font(page)).horizontalAdvance(QLatin1Char('x'));
         const int room = static_cast<int>(std::ceil((characters + 1) * advance)) + 2 * 6 + 2 * 3 + 2 * 8;
-        chart.resize(room + chart.width() - chart.plot_rect().width(), 400);
+        // Tall enough for every row of the readout twice (FloatingReadout::fitted_text).
+        chart.resize(room + chart.width() - chart.plot_rect().width(), 2000);
         QResizeEvent resized(chart.size(), QSize());  // resize() sends none to a hidden widget
         QCoreApplication::sendEvent(&chart, &resized);
     }
@@ -1001,6 +1002,27 @@ TEST_F(GraphPanelTest, TheReadoutFollowsTheLinesShown) {
     EXPECT_TRUE(lines_fit()) << readout(vmaf).toStdString();
 }
 
+// The readout leaves the graph beside it in view, but not at the cost of a
+// row for each video.
+TEST(ReadoutLayout, IsWiderOnlyWhereThatSavesARow) {
+    ReadoutLayout layout(metric_definition("vmaf"));
+    layout.set_lines({"film"},
+                     {&metric_definition("psnr"), &metric_definition("ssim"), &metric_definition("xpsnr")}, false);
+    const ReadoutLine line = layout.row(layout.prefix("film", 5, 0.2), 93.2,
+                                        {{"psnr", 41.2}, {"ssim", 0.98}, {"xpsnr", 40.1}});
+    const auto shown = [&](int room, int most) {
+        layout.fit_rows(room, most);
+        return layout.shown(line);
+    };
+    int one_row = 0;  // the least room for all of it on one row
+    while (shown(one_row, one_row).contains('\n')) {
+        ++one_row;
+    }
+    EXPECT_EQ(shown(one_row - 1, one_row), shown(one_row, one_row));
+    EXPECT_EQ(shown(one_row - 9, one_row - 1).count('\n'), 1);
+    EXPECT_EQ(shown(one_row - 9, one_row - 1), shown(one_row - 9, one_row - 9));
+}
+
 // A readout taller than the plot: its panel takes no wheel turns (the
 // pointer over it reads the chart), so its scroll area could never be
 // scrolled and the videos past the bottom were out of reach. It shows the
@@ -1051,9 +1073,9 @@ TEST_F(GraphPanelTest, AReadoutTallerThanThePlotSaysWhatIsNotShown) {
 }
 
 // On a plot too low for every video with its other metrics, each video's
-// first row is shown, with this graph's score, where more videos are shown
-// so: no video was, only how many there are, and with room for one whole
-// video that one alone.
+// first row is shown, with this graph's score: no video was, only how many
+// there are, and with room for one whole video that one alone. So too where
+// they fit, but over more than half of the graph; below that, all of them.
 TEST_F(GraphPanelTest, AReadoutOnALowPlotShowsEachVideosScore) {
     std::vector<GraphPanel::Run> runs;
     for (const char* name : {"a", "b"}) {
@@ -1070,7 +1092,7 @@ TEST_F(GraphPanelTest, AReadoutOnALowPlotShowsEachVideosScore) {
     give_room(vmaf, 68);  // a row for each of the other metrics
     ChartWidget& chart = vmaf.chart();
     const int around = chart.height() - plot(vmaf).height() + 40;  // the chart's axes, the readout's margins
-    for (const int lines : {5, 12}) {  // a whole video has 8 rows
+    for (const int lines : {5, 12, 20}) {  // a whole video has 8 rows, both and the frame's 17
         chart.resize(chart.width(), around + lines * QFontMetrics(shown_font(vmaf)).lineSpacing());
         vmaf.show_frame(1);
         const QString shown = shown_readout(vmaf);
@@ -1079,8 +1101,12 @@ TEST_F(GraphPanelTest, AReadoutOnALowPlotShowsEachVideosScore) {
         EXPECT_TRUE(rows[1].startsWith("[a]") && rows[1].contains("=80.00")) << shown.toStdString();
         EXPECT_TRUE(rows[2].startsWith("[b]") && rows[2].contains("=80.00")) << shown.toStdString();
         EXPECT_FALSE(shown.contains("not shown")) << shown.toStdString();
+        EXPECT_EQ(rows.size(), shown.contains(QStringLiteral("Δ")) ? 4 : 3) << shown.toStdString();
         EXPECT_TRUE(readout_whole(vmaf)) << shown.toStdString();
     }
+    chart.resize(chart.width(), around + 45 * QFontMetrics(shown_font(vmaf)).lineSpacing());
+    EXPECT_GE(shown_readout(vmaf).count(QLatin1Char('\n')), 16) << shown_readout(vmaf).toStdString();
+    EXPECT_LT(2 * readout_panel(vmaf).height(), plot(vmaf).height());
 }
 
 // A line added or given new scores while a readout is shown (a run's next

@@ -35,8 +35,9 @@ public:
     // the app's order; and whether the readout is compact: the metric shown
     // alone, and one time for all.
     void set_lines(std::vector<QString> labels, const std::vector<const MetricDefinition*>& others, bool compact);
-    // The rows fitted into `room` characters.
-    void fit_rows(int room);
+    // The rows fitted into `room` characters, or into the `most` there are
+    // where that saves a row.
+    void fit_rows(int room, int most);
 
     // The first line: the time read, or Go to frame's frame and its time.
     static QString time_line(double time);
@@ -62,6 +63,7 @@ private:
         int indent = 0;                      // the most, in characters, for every line
         int room = 0;                        // a row's, in characters
     };
+    Rows rows_in(int room) const;
 
     const MetricDefinition* metric_;
     bool compact_ = false;

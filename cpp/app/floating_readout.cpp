@@ -131,10 +131,12 @@ void FloatingReadout::fit() {
         return width / std::max<qreal>(1.0, QFontMetricsF(font).horizontalAdvance(QLatin1Char('x')));
     };
     const int room = chart_->plot_rect().width() - 2 * readout_margin - readout_edge - 2 * readout_text_margin;
-    // And no wider than the chart is in font_'s own 12 points, less some:
-    // at 100 % text size three quarters of it, the graph seen beside them.
-    layout_.fit_rows(static_cast<int>(std::floor(
-        std::min(characters(label_->font(), room) - 1, characters(font_, chart_->width() - least_beside)))));
+    const qreal most = characters(label_->font(), room) - 1;
+    // Less where it costs no row: as wide as the chart is in font_'s own 12
+    // points, less some (at 100 % text size three quarters of it), the graph
+    // seen beside them. A row for each video hides more of it than the width.
+    const qreal beside = std::min(most, characters(font_, chart_->width() - least_beside));
+    layout_.fit_rows(static_cast<int>(std::floor(beside)), static_cast<int>(std::floor(most)));
     place();
 }
 
@@ -220,47 +222,39 @@ QString FloatingReadout::fitted_text() const {
     // The panel takes no wheel turns (the pointer over it still reads the
     // chart, and with "move out of the way" it leaves when the pointer
     // comes), so a readout taller than the plot could not be scrolled: the
-    // rows past the bottom were out of reach. Cut instead, after the last
-    // whole video that fits, the lines after the videos (Δ) with them.
+    // rows past the bottom were out of reach. Cut instead: to each video's
+    // first row, with this graph's score (a whole video can take as many rows
+    // as twenty scores), then to the videos that fit, the lines after them
+    // (Δ) gone too.
     QStringList rows;  // each line's rows, as shown
-    std::vector<int> counts;
-    int total = 0;
+    qsizetype total = 0;
     for (const ReadoutLine& line : lines_) {
         rows.append(layout_.shown(line));
-        counts.push_back(static_cast<int>(rows.back().count(QLatin1Char('\n'))) + 1);
-        total += counts.back();
+        total += rows.back().count(QLatin1Char('\n')) + 1;
     }
     const auto videos = std::min<qsizetype>(static_cast<qsizetype>(videos_), rows.size() - 1);
-    // The rows the plot has room for: its height less the panel's margin
-    // and edge, the label's margins and the indent above its text, in the
-    // font the label draws in.
+    // The panel's height: its rows in the font the label draws in, the indent
+    // above them, the label's margins and the panel's edge.
     const QFontMetrics metrics = label_->fontMetrics();
     const QMargins margins = label_->contentsMargins();
-    const int indent = metrics.horizontalAdvance(QLatin1Char('x')) / 2;
-    const int room =
-        chart_->plot_rect().height() - 2 * readout_margin - readout_edge - margins.top() - margins.bottom() - indent;
-    const int fit = std::max(0, room) / std::max(1, metrics.lineSpacing());
-    if (total <= fit || videos <= 0) {
+    const int row = std::max(1, metrics.lineSpacing());
+    const int around = metrics.horizontalAdvance(QLatin1Char('x')) / 2 + margins.top() + margins.bottom() + readout_edge;
+    const int plot = chart_->plot_rect().height();
+    // Every score of each video only where the plot has room for the panel
+    // twice: more of the graph in view than under it, and its upper and lower
+    // places apart (flipped_corner).
+    if (videos <= 0 || 2 * (total * row + around) + 3 * readout_margin <= plot) {
         return rows.join(QLatin1Char('\n'));
     }
-    int used = counts[0] + 1;  // the first line (the time or frame), and the line saying what is not shown
-    qsizetype kept = 0;
-    while (kept < videos && used + counts[static_cast<std::size_t>(1 + kept)] <= fit) {
-        used += counts[static_cast<std::size_t>(1 + kept)];
-        ++kept;
+    for (QString& line : rows) {
+        line = line.section(QLatin1Char('\n'), 0, 0);
     }
-    // The first row of each, with this graph's score, where more videos are
-    // shown so: a whole video can take as many rows as twenty scores.
-    const qsizetype first_rows = rows.size() <= fit ? videos : std::clamp<qsizetype>(fit - 2, 0, videos);
-    if (first_rows > kept) {
-        kept = first_rows;
-        for (QString& row : rows) {
-            row = row.section(QLatin1Char('\n'), 0, 0);
-        }
-        if (rows.size() <= fit) {
-            return rows.join(QLatin1Char('\n'));
-        }
+    const qsizetype fit = std::max(0, plot - 2 * readout_margin - around) / row;
+    if (rows.size() <= fit) {
+        return rows.join(QLatin1Char('\n'));
     }
+    // Less the first line (the time or frame) and the one saying what is not shown.
+    const qsizetype kept = std::clamp<qsizetype>(fit - 2, 0, videos);
     QStringList shown = rows.mid(0, 1 + kept);
     shown.append(app::ntr("{count} more video not shown", "{count} more videos not shown", videos - kept));
     return shown.join(QLatin1Char('\n'));

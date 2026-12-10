@@ -79,10 +79,10 @@ private:
     // The pointer at `position` on the chart (none: it left): with flip_, the
     // panel moves to the other side while the pointer is over its own place.
     void follow_pointer(std::optional<QPoint> position);
-    // lines_ as shown: the other metrics on their rows, and, where they are
-    // taller than the plot, cut after the last whole video that fits (or each
-    // video's first row alone, where more of them are shown so), with a line
-    // that says how many more there are.
+    // lines_ as shown: the other metrics on their rows where the panel takes
+    // less than half of the plot's height so, else each video's first row
+    // alone; and where those are taller than the plot, the videos that fit,
+    // with a line that says how many more there are.
     QString fitted_text() const;
 
     ChartWidget* chart_;
@@ -93,10 +93,8 @@ private:
     std::vector<ReadoutLine> lines_;
     std::size_t videos_ = 0;  // those of videos, after the first
     ReadoutLabel* label_ = nullptr;
-    // The readout's monospaced font. Its rows are counted, and the label's
-    // most width is measured, in it as it is here, at Qt's 12 points; the
-    // label draws it in the window's size (9 at 100 % text size), so that
-    // the rows take three quarters of the page's width there.
+    // The readout's monospaced font, here at Qt's 12 points; the label draws
+    // it in the window's size (9 at 100 % text size). fit counts in both.
     QFont font_;
 };
 

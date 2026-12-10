@@ -59,7 +59,14 @@ void ReadoutLayout::set_lines(std::vector<QString> labels, const std::vector<con
     }
 }
 
-void ReadoutLayout::fit_rows(int room) {
+void ReadoutLayout::fit_rows(int room, int most) {
+    rows_ = rows_in(room);
+    if (Rows wider = rows_in(most); wider.breaks.size() < rows_.breaks.size()) {
+        rows_ = std::move(wider);
+    }
+}
+
+ReadoutLayout::Rows ReadoutLayout::rows_in(int room) const {
     // Where a line's other metrics go on to a row of their own, for the
     // room there is for the readout now (Metric Graphs' 20-odd metrics
     // ran past its right edge). The same rows for every line, so that the
@@ -87,7 +94,7 @@ void ReadoutLayout::fit_rows(int room) {
             used += (row_start ? 0 : 2) + width;
         }
     }
-    rows_ = std::move(rows);
+    return rows;
 }
 
 QString ReadoutLayout::time_line(double time) {
