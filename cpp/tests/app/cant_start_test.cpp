@@ -30,6 +30,7 @@
 #include "result_tabs.h"
 #include "options_panel.h"
 #include "test_session.h"
+#include "test_videos.h"
 #include "ffmpeg_presence.h"
 #include "run_waits.h"
 #include "settings_panel.h"
@@ -156,6 +157,8 @@ protected:
         dialogs_ = window_->dialogs_;
         use_cache_ = window_->settings_.use_cache;
         align_by_content_ = window_->settings_.align_by_content;
+        theme_ = window_->settings_.theme;
+        default_options_ = window_->default_options_;
     }
     void TearDown() override {
         if (Callout* open = Callout::current()) {
@@ -179,6 +182,9 @@ protected:
         window_->dialogs_ = dialogs_;
         window_->settings_.use_cache = use_cache_;
         window_->settings_.align_by_content = align_by_content_;
+        window_->settings_.theme = theme_;
+        window_->default_options_ = default_options_;
+        window_->fake_run_ = FakeRun::none;
     }
 
     static void set_reference(int width, int height) {
@@ -279,7 +285,6 @@ protected:
         window_->fake_run_ = FakeRun::endless;
         window_->settings_.use_cache = false;
     }
-    static void no_fake_run() { window_->fake_run_ = FakeRun::none; }
     static bool run_started() { return window_->run_ != nullptr; }
     static std::size_t run_videos() { return window_->run_book_.jobs().size(); }
     static int shown_tab() { return window_->tabs_->currentIndex(); }
@@ -437,6 +442,8 @@ protected:
     Dialogs dialogs_;  // the window's own, given back after each test
     bool use_cache_ = true;  // and Settings' saved scores
     bool align_by_content_ = true;  // and lining up by content
+    std::string theme_;
+    VmafOptions default_options_;  // what new rows start with
 };
 
 MainWindow* CantStartTest::window_ = nullptr;
@@ -612,7 +619,6 @@ TEST_F(CantStartTest, CancelDropsTheRunThatWaitsForTheVideos) {
     answers.lane_probed();
     settle();
     EXPECT_FALSE(run_started());
-    no_fake_run();
 }
 
 // A video that can't be read: once the reads are done, the run starts with
@@ -677,7 +683,6 @@ TEST_F(CantStartTest, CancelStopsTheAlignmentCheckTheRunWaitsFor) {
     EXPECT_FALSE(reads_note()->isVisible());
     EXPECT_EQ(alignment_state(row), RowAlignment::State::stopped);
     EXPECT_TRUE(media_info(row).endsWith("alignment check stopped")) << media_info(row).toStdString();
-    no_fake_run();
 }
 
 // A check the run waits for, no longer asked (a range set by hand while it
@@ -884,7 +889,8 @@ TEST_F(CantStartTest, Review2AnImportedRunKeepsItsLead) {
     }
     psnr.provenance.parameters["range_frames"] = "[0, 400]";
     result.metric_results.add(std::move(psnr));
-    const std::filesystem::path file = std::filesystem::temp_directory_path() / "vml-review2-import.json";
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "import.json";
     save_run(result, file, "late");
     const int before = review_row_count();
     review_import(file);
@@ -895,8 +901,6 @@ TEST_F(CantStartTest, Review2AnImportedRunKeepsItsLead) {
     EXPECT_EQ(review_run(row)->result.test_lead_frames, 36) << "the run file's own lead, read back";
     EXPECT_EQ(options_of(row).test_lead_frames, 36) << "the row's options say no lead for scores made with one";
     remove_all_rows();
-    std::error_code ignored;
-    std::filesystem::remove(file, ignored);
 }
 
 // F5 with a reference path still being typed: read as Enter reads it. One
@@ -948,7 +952,6 @@ TEST_F(CantStartTest, ARunStartingByItselfLeavesAReferencePathBeingTyped) {
 // left it, and a new row started with 1 again. A default Settings does
 // give, changed there, is still taken.
 TEST_F(CantStartTest, ASettingsEditKeepsTheOptionsChosenForNewRows) {
-    const VmafOptions defaults = default_options();
     const bool vmaf_on_gpu = settings().default_vmaf_on_gpu;
     set_reference(640, 360);
     const int row = add_psnr_row("C:/clips/crf20.mkv");
@@ -965,7 +968,6 @@ TEST_F(CantStartTest, ASettingsEditKeepsTheOptionsChosenForNewRows) {
     EXPECT_EQ(default_options().vmaf_on_gpu, !vmaf_on_gpu);
     settings().default_vmaf_on_gpu = vmaf_on_gpu;
     settings_edited();
-    default_options() = defaults;
 }
 
 // Pause pressed as a screen reader presses it, through the button's
@@ -1100,7 +1102,6 @@ TEST_F(FfmpegCheckTest, CancelDropsTheRunWaitingForACheck) {
     ASSERT_TRUE(QTest::qWaitFor([] { return !ffmpeg().checking(); }));
     settle();
     EXPECT_FALSE(run_started());
-    no_fake_run();
 }
 
 // lining up by content's rule for one row (settle_alignment), without a

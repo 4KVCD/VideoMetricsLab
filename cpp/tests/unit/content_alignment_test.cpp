@@ -495,7 +495,7 @@ TEST(ContentAlignment, AStartThatFailsEndsTheEndsReadsRatherThanWaitingForThem) 
                                               const std::function<void(double)>&, const CancelToken& cancel) {
         std::unique_lock lock(mutex);
         if (side == AlignSide::test && spans.front().first == 0) {  // the start's: fails once the end reads
-            changed.wait(lock, [&] { return end_reading; });
+            EXPECT_TRUE(changed.wait_for(lock, std::chrono::seconds(30), [&] { return end_reading; }));
             throw std::runtime_error("the start can't be read");
         }
         end_reading = true;

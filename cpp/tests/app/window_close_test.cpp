@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -26,6 +27,19 @@
 #include "window_helpers.h"
 
 namespace vml::app {
+
+namespace {
+
+// Until the slow work runs: 30 s is only there so that a failure doesn't hang.
+void wait_for_start(const std::atomic<bool>& started) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!started && std::chrono::steady_clock::now() < until) {
+        std::this_thread::yield();
+    }
+    EXPECT_TRUE(started.load()) << "the work never started";
+}
+
+}  // namespace
 
 // A close with no run hides the window at once; work still going after the
 // limit (a read on a slow share that does not stop when told) shows it
@@ -56,9 +70,7 @@ protected:
                                     std::this_thread::yield();
                                 }
                             });
-        while (!started_) {
-            std::this_thread::yield();
-        }
+        wait_for_start(started_);
     }
     static void close_pass() { window_->close_when_idle(); }
     static QString held() { return window_->status_label_->full_text(); }  // what the status line says
@@ -150,9 +162,7 @@ protected:
                                     std::this_thread::yield();
                                 }
                             });
-        while (!started_) {
-            std::this_thread::yield();
-        }
+        wait_for_start(started_);
     }
     static void look_up_answers() { window_->remembered_->reopen({}, {}); }  // none of them found in time
     static void close_pass() { window_->close_when_idle(); }

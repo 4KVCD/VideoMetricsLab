@@ -25,6 +25,7 @@
 #include "loop.h"
 #include "report.h"
 #include "saved.h"
+#include "test_videos.h"
 #include "weak_report.h"
 #include "vml/bd_rate_report.h"
 #include "vml/comparison_list.h"
@@ -589,8 +590,7 @@ TEST(Schemas, DiffsMatchSegmentsAndHoldToTheirSchema) {
 // does not exist is a usage error (exit code 2, its message printed), not a
 // failure (exit code 1, "Error: ...").
 TEST(Schemas, DiffTakesSavedSegmentsAsSavedShowDoes) {
-    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "vml-diff-segments-test";
-    std::filesystem::create_directories(folder);
+    const test::Folder folder;
     const std::filesystem::path run = folder / "a.metrics.json";
     save_run(*scored_video().result, run, "a");
     SavedArguments arguments;
@@ -600,7 +600,6 @@ TEST(Schemas, DiffTakesSavedSegmentsAsSavedShowDoes) {
     arguments.output.segments_preset = "no-such-preset";
     arguments.output.quiet = true;
     EXPECT_THROW(diff(arguments, Settings{}), UsageError);
-    std::filesystem::remove_all(folder);
 }
 
 // A pair lined up by content: align's JSON (lined up, and not) and compare's

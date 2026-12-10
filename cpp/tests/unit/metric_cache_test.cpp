@@ -118,6 +118,20 @@ void copy_keeping_time(const std::filesystem::path& from, const std::filesystem:
     std::filesystem::last_write_time(to, std::filesystem::last_write_time(from));
 }
 
+// Both fingerprinters off at the end of the test that set one, however it
+// ends: they are the whole program's, and after a failed ASSERT one that
+// holds the test's own variables was called by the tests after it. Declared
+// after what they hold.
+struct FingerprintersOff {
+    FingerprintersOff() = default;
+    ~FingerprintersOff() {
+        set_video_fingerprinter(nullptr);
+        set_stream_fingerprinter(nullptr);
+    }
+    FingerprintersOff(const FingerprintersOff&) = delete;
+    FingerprintersOff& operator=(const FingerprintersOff&) = delete;
+};
+
 // The bitrate saved for the file at `path` now, as the Bitrate tab asks for it.
 std::optional<SavedBitrate> saved_bitrate_of_file(const std::filesystem::path& base, const std::string& hash,
                                                   const std::filesystem::path& path) {
@@ -2282,6 +2296,7 @@ TEST(MetricCache, ScoresFollowRenamedAndRemuxedFiles) {
     result.source_info.path = result.source;
     result.distorted_info.path = result.distorted;
     int fingerprinted = 0;
+    const FingerprintersOff off_at_the_end;
     set_video_fingerprinter([&fingerprinted](const std::filesystem::path& file,
                                              const CancelToken&) -> std::optional<std::string> {
         ++fingerprinted;
@@ -2336,7 +2351,6 @@ TEST(MetricCache, ScoresFollowRenamedAndRemuxedFiles) {
     EXPECT_EQ(recipe_directory(cache, folder / "s copy.mkv", folder / "t renamed.mkv", request.recipe), saved);
     std::filesystem::remove_all(saved);
     EXPECT_NE(recipe_directory(cache, folder / "s copy.mkv", folder / "t renamed.mkv", request.recipe), saved);
-    set_video_fingerprinter(nullptr);
 }
 
 // A remuxed reference keeps its scores by its video fingerprint (asked only
@@ -2356,6 +2370,8 @@ TEST(MetricCache, ARemuxedReferenceIsKnownByItsWholeStream) {
     result.source = folder / "s.mkv";
     result.distorted = folder / "t.mkv";
     int fingerprinted = 0;
+    std::map<std::string, int> reads;
+    const FingerprintersOff off_at_the_end;
     set_video_fingerprinter([&fingerprinted](const std::filesystem::path& file,
                                              const CancelToken&) -> std::optional<std::string> {
         ++fingerprinted;
@@ -2377,7 +2393,6 @@ TEST(MetricCache, ARemuxedReferenceIsKnownByItsWholeStream) {
     touch(folder / "remux.mp4", std::string(5100, 'm'));
     const int before = fingerprinted;
     EXPECT_FALSE(load("remux.mp4", "t.mkv"));
-    std::map<std::string, int> reads;
     set_stream_fingerprinter([&reads](const std::filesystem::path& file, int packets,
                                       const CancelToken&) -> std::optional<std::string> {
         const std::string name = platform::path_text(file.filename());
@@ -2430,7 +2445,6 @@ TEST(MetricCache, ARemuxedReferenceIsKnownByItsWholeStream) {
     const int asked = fingerprinted;
     EXPECT_FALSE(load("remux.mp4", "new.mkv"));
     EXPECT_EQ(fingerprinted, asked);
-    set_video_fingerprinter(nullptr);
 }
 
 // A file found by its sampled hash at another path or time is the file
@@ -2475,6 +2489,7 @@ TEST(MetricCache, AFileKnownByItsSamplesAloneIsConfirmed) {
     // Its streams recorded (after the save, streams read): the whole stream
     // decides, read by a lookup allowed to; one changed between the samples
     // has another.
+    const FingerprintersOff off_at_the_end;
     set_stream_fingerprinter([](const std::filesystem::path& file, int,
                                 const CancelToken&) -> std::optional<std::string> {
         const std::string name = platform::path_text(file.filename());
@@ -2567,6 +2582,7 @@ TEST(MetricCache, AFileKnownByItsSamplesKeepsItsTimeToTwoSeconds) {
                  {*request.metric("psnr")});
     EXPECT_FALSE(load_with("s on fat.mkv"));
     // Streams read, none recorded; then one recorded, and the file's read fails.
+    const FingerprintersOff off_at_the_end;
     set_stream_fingerprinter([](const std::filesystem::path& file, int,
                                 const CancelToken&) -> std::optional<std::string> {
         const std::string name = platform::path_text(file.filename());
@@ -2577,7 +2593,6 @@ TEST(MetricCache, AFileKnownByItsSamplesKeepsItsTimeToTwoSeconds) {
     ASSERT_TRUE(record_streams(cache, folder / "t.mkv"));
     copy_at("dropped.mkv", scored);
     EXPECT_TRUE(load("dropped.mkv"));
-    set_stream_fingerprinter(nullptr);
 }
 
 // The lookups for files renamed, moved or remuxed take what each folder
@@ -2886,6 +2901,7 @@ TEST(MetricCache, ASaveTakesTheReferencesRecordedFingerprint) {
     std::ofstream(saved / "identity.json") << identity.dump();
 
     int decoded = 0;
+    const FingerprintersOff off_at_the_end;
     set_video_fingerprinter([&decoded](const std::filesystem::path&, const CancelToken&) -> std::optional<std::string> {
         ++decoded;
         return std::string("decoded");
@@ -2899,7 +2915,6 @@ TEST(MetricCache, ASaveTakesTheReferencesRecordedFingerprint) {
     touch(folder / "s.mkv", std::string(6000, 'S'));
     store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
     EXPECT_EQ(decoded, 1);
-    set_video_fingerprinter(nullptr);
 }
 
 // An identity.json whose side is not an object ("source": null, written by
@@ -3025,6 +3040,7 @@ TEST(MetricCache, AConfirmedFileIsRecordedBesideAPathThatIsNotAText) {
     result.source = folder / "s.mkv";
     result.distorted = folder / "t.mkv";
     // The remux holds the reference's pictures and stream.
+    const FingerprintersOff off_at_the_end;
     set_video_fingerprinter([](const std::filesystem::path&, const CancelToken&) -> std::optional<std::string> {
         return "the reference's pictures";
     });
@@ -3048,8 +3064,6 @@ TEST(MetricCache, AConfirmedFileIsRecordedBesideAPathThatIsNotAText) {
     EXPECT_NO_THROW(record_saved_files(cache, folder / "remux.mp4", folder / "t.mkv", request.recipe));
     identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
     EXPECT_EQ(identity["source"]["confirmed"], nlohmann::json::array({file_identity(folder / "remux.mp4")}));
-    set_stream_fingerprinter(nullptr);
-    set_video_fingerprinter(nullptr);
 }
 
 // The command line makes the reference's fingerprint as its run starts
@@ -3065,6 +3079,7 @@ TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
     std::condition_variable changed;
     int decoded = 0;
     bool release = false;
+    const FingerprintersOff off_at_the_end;
     set_video_fingerprinter([&](const std::filesystem::path&,
                                 const CancelToken& cancel) -> std::optional<std::string> {
         std::unique_lock lock(mutex);
@@ -3075,12 +3090,12 @@ TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
     });
     const auto decodes_reach = [&](int count) {
         std::unique_lock lock(mutex);
-        changed.wait(lock, [&] { return decoded >= count; });
+        return changed.wait_for(lock, std::chrono::seconds(30), [&] { return decoded >= count; });
     };
 
     CancelToken stopped;
     std::thread first([&] { fingerprint_ahead(folder / "s.mkv", stopped); });
-    decodes_reach(1);
+    EXPECT_TRUE(decodes_reach(1));
     {
         const std::lock_guard lock(mutex);
         stopped.cancel();
@@ -3090,7 +3105,7 @@ TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
 
     // Not kept: made again, once for two asking.
     std::thread second([&] { fingerprint_ahead(folder / "s.mkv", CancelToken()); });
-    decodes_reach(2);
+    EXPECT_TRUE(decodes_reach(2));
     std::thread third([&] { fingerprint_ahead(folder / "s.mkv", CancelToken()); });
     {
         const std::lock_guard lock(mutex);
@@ -3111,7 +3126,6 @@ TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
     EXPECT_EQ(decoded, 2);
     const nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
     EXPECT_EQ(identity["source"]["video"], "made");
-    set_video_fingerprinter(nullptr);
 }
 
 // Issue #136: a lookup whose own folder is missing looked up the times of
@@ -3238,6 +3252,7 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
     result.distorted = folder / "t.mkv";
     int heads = 0;
     int wholes = 0;
+    const FingerprintersOff off_at_the_end;
     set_stream_fingerprinter([&](const std::filesystem::path& file, int packets,
                                  const CancelToken&) -> std::optional<std::string> {
         std::ifstream in(file, std::ios::binary);
@@ -3356,7 +3371,6 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
     EXPECT_TRUE(record_streams(cache, folder / "old.mkv"));
     EXPECT_FALSE(streams_wanted(cache, folder / "old.mkv"));
     EXPECT_TRUE(load("s.mkv", "old.mp4", request.recipe));
-    set_stream_fingerprinter(nullptr);
 }
 
 // Comparisons saved for the stream tests below, with a stream fingerprinter
@@ -3553,6 +3567,7 @@ TEST(MetricCache, AStreamRecordedInAnotherFormIsReadAgainAndNotMatched) {
     ComparisonResult result = test::result_from(stored.at("result"));
     result.source = folder / "s.mkv";
     result.distorted = folder / "t.mkv";
+    const FingerprintersOff off_at_the_end;
     set_stream_fingerprinter([](const std::filesystem::path& file, int packets,
                                 const CancelToken&) -> std::optional<std::string> {
         std::ifstream in(file, std::ios::binary);
@@ -3584,7 +3599,6 @@ TEST(MetricCache, AStreamRecordedInAnotherFormIsReadAgainAndNotMatched) {
     EXPECT_TRUE(streams_wanted(cache, folder / "t.mkv"));
     EXPECT_TRUE(record_streams(cache, folder / "t.mkv"));
     EXPECT_TRUE(load());
-    set_stream_fingerprinter(nullptr);
 }
 
 // "Recognize scored test videos even after they're remuxed" off is no stream fingerprinter: a remux is
@@ -3617,6 +3631,7 @@ TEST(MetricCache, TestVideosAreReadOnlyWhileRecognisingRemuxesIsOn) {
                            request.perceptual_backends)
             .has_value();
     };
+    const FingerprintersOff off_at_the_end;
     set_stream_fingerprinter(nullptr);  // off
     EXPECT_FALSE(record_streams(cache, folder / "t.mkv"));
     set_stream_fingerprinter(reader);  // turned on
@@ -4622,10 +4637,10 @@ TEST(MetricCache, ARelocatedPathTakesTheNewFolderForTheOld) {
         return found ? platform::path_text(*found) : std::string("-");
     };
 #ifdef _WIN32
-    EXPECT_EQ(moved(R"(Y:\Media\a\b.mkv)", R"(Y:\Media)", R"(\192.0.2.10\share\Movies)"),
-              R"(\192.0.2.10\share\Movies\a\b.mkv)");
-    EXPECT_EQ(moved(R"(\Server\Share\Movies\b.mkv)", R"(\server\share\movies\)", R"(\10.0.0.2\share\Movies)"),
-              R"(\10.0.0.2\share\Movies\b.mkv)");
+    EXPECT_EQ(moved(R"(Y:\Media\a\b.mkv)", R"(Y:\Media)", R"(\\192.0.2.10\share\Movies)"),
+              R"(\\192.0.2.10\share\Movies\a\b.mkv)");
+    EXPECT_EQ(moved(R"(\\Server\Share\Movies\b.mkv)", R"(\\server\share\movies\)", R"(\\10.0.0.2\share\Movies)"),
+              R"(\\10.0.0.2\share\Movies\b.mkv)");
     EXPECT_EQ(moved("Y:/Media/b.mkv", R"(Y:\Media)", R"(E:\)"), R"(E:\b.mkv)");
     EXPECT_EQ(moved(R"(D:\b.mkv)", R"(D:\)", R"(E:\Films)"), R"(E:\Films\b.mkv)");
     EXPECT_EQ(moved(R"(Y:\Media2\b.mkv)", R"(Y:\Media)", R"(E:\)"), "-");  // not a whole name
@@ -4812,6 +4827,7 @@ TEST(MetricCache, RelocateVouchesOnlyForAFileAsScored) {
     // Its stream recorded, and streams read: the stream decides, another
     // stream being another file.
     bool same_stream = true;
+    const FingerprintersOff off_at_the_end;
     set_stream_fingerprinter([&same_stream](const std::filesystem::path& file, int,
                                             const CancelToken&) -> std::optional<std::string> {
         const std::string name = platform::path_text(file.filename());
@@ -4823,7 +4839,6 @@ TEST(MetricCache, RelocateVouchesOnlyForAFileAsScored) {
     same_stream = true;
     std::filesystem::last_write_time(new_folder / "a.mp4", scored + std::chrono::hours(2));  // read again
     EXPECT_EQ(test_check(), RelocationCheck::same_file);
-    set_stream_fingerprinter(nullptr);
 }
 
 // A resolution test moves with its reference: its test video has no file of

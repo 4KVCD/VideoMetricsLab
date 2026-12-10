@@ -1547,6 +1547,9 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     // a list that is not JSON; each once replaced a video it names): an existing file is written over only if
     // it already looks like a JSON document, and the document held back is said. A file not there is written.
     std::vector<std::string> said;
+    struct PrintedAgain {  // the errors, however the test ends: later tests' went into `said`, gone by then
+        ~PrintedAgain() { print_errors_to({}); }
+    } const printed_again;
     print_errors_to([&said](const std::string& text) { said.push_back(text); });
     std::ofstream(folder / "bad.csv", std::ios::binary) << "ref.mkv,a.mkv\n";
     std::ofstream(folder / "bad.json", std::ios::binary) << R"({"reference": "ref.mkv", "entries": [{"path": "a.mkv"},]})";
@@ -1572,17 +1575,14 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
         write_error_json(*unreadable, "it cannot be read", "batch_unreadable");
         EXPECT_EQ(Json::parse(read_whole_file(folder / "new.json"))["error_code"], "batch_unreadable");
     }
-    print_errors_to({});
     std::filesystem::remove_all(folder);
 }
 
 // The profile's own settings.json, read where no --settings is given, is an input too: settings export or a --json
 // naming it once replaced the user's settings. --no-settings reads none.
 TEST(CommandLine, AnOutputCannotReplaceTheProfilesSettings) {
-    const std::filesystem::path home =
-        std::filesystem::temp_directory_path() / ("vml_outputs_home_" + std::to_string(std::random_device{}()));
-    std::filesystem::create_directories(home);
-    platform::set_environment_variable("VML_HOME", platform::path_text(home));
+    const test::Folder home;
+    const test::ScopedVariable profile_folder("VML_HOME", platform::path_text(home.path()));
     ProfileArguments profile;
     std::vector<InputFile> inputs;
     add_settings_input(inputs, profile);
@@ -1602,8 +1602,6 @@ TEST(CommandLine, AnOutputCannotReplaceTheProfilesSettings) {
     const std::string before = read_whole_file(home / "settings.json");
     EXPECT_EQ(settings_command(exported, choose_settings(exported.profile)), exit_usage);
     EXPECT_EQ(read_whole_file(home / "settings.json"), before);
-    platform::set_environment_variable("VML_HOME", "");
-    std::filesystem::remove_all(home);
 }
 
 // A pair of one length with a frame dropped near its end: compare pairs it from

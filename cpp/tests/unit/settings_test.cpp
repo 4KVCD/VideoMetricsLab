@@ -122,7 +122,8 @@ const std::map<std::string, std::function<Json(const Settings&)>>& settings_by_k
 // is missing, not JSON or not an object.
 TEST(Settings, LoadsSettingsJsonAsThePythonAppDoes) {
     const nlohmann::json reference = test::load_reference("settings.json");
-    const std::filesystem::path file = std::filesystem::temp_directory_path() / "vml_settings_test.json";
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "settings.json";
     ASSERT_FALSE(reference["cases"].empty());
     for (const nlohmann::json& item : reference["cases"]) {
         SCOPED_TRACE(item["name"].get<std::string>());
@@ -140,7 +141,6 @@ TEST(Settings, LoadsSettingsJsonAsThePythonAppDoes) {
             EXPECT_EQ(found->second(settings), value) << key;
         }
     }
-    std::filesystem::remove(file);
 }
 
 // What exports include, from a settings.json saved before they were chosen

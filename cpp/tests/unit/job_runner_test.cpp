@@ -8,7 +8,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <future>
@@ -464,19 +463,19 @@ TEST(JobRunner, ACancelledTaskIsShownCancelled) {
         const std::lock_guard lock(mutex);
         last = tasks;
     };
-    std::atomic<bool> cpu_started = false;
+    std::promise<void> cpu_started;
     run_jobs(
         jobs, events,
-        [&cpu_started](const VmafJob&, const VmafOptions& options, const ProgressCallback& on_progress,
-                       const StatusCallback&, const CancelToken& token) {
+        [&cpu_started, under_way = cpu_started.get_future().share()](
+            const VmafJob&, const VmafOptions& options, const ProgressCallback& on_progress, const StatusCallback&,
+            const CancelToken& token) {
             if (options.switches.on("vmaf")) {
-                while (!cpu_started) {  // the cancel finds the CPU's task under way
-                    std::this_thread::yield();
-                }
+                // The cancel finds the CPU's task under way.
+                EXPECT_EQ(under_way.wait_for(std::chrono::seconds(30)), std::future_status::ready);
                 return result_with({{"vmaf", {0, 1}}});
             }
             on_progress(5, 10, 30.0);
-            cpu_started = true;
+            cpu_started.set_value();
             for (int waited = 0; !token.cancelled() && waited < 60000; ++waited) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }

@@ -5,7 +5,6 @@
 
 #include <gtest/gtest.h>
 
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -13,6 +12,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "test_videos.h"
 
 namespace vml {
 namespace {
@@ -148,9 +149,7 @@ TEST(StillPairs, ATimeWithNoPairIsRefusedForWhy) {
 // they stay side by side; a list of times saved by Notepad as "UTF-8 with
 // BOM" reads as one without.
 TEST(StillPairs, APairsFilesShareOneNumberAndABomIsNoTime) {
-    const std::filesystem::path folder =
-        std::filesystem::temp_directory_path() / ("vml-still-pairs-" + std::to_string(std::rand()));
-    std::filesystem::create_directories(folder);
+    const test::Folder folder;
     const std::vector<std::filesystem::path> wanted{folder / "a - reference.png", folder / "b - test.png"};
     EXPECT_EQ(unused_paths(wanted), wanted);
     std::ofstream(folder / "b - test.png").put('x');
@@ -158,7 +157,6 @@ TEST(StillPairs, APairsFilesShareOneNumberAndABomIsNoTime) {
               (std::vector<std::filesystem::path>{folder / "a - reference (2).png", folder / "b - test (2).png"}));
     std::ofstream(folder / "a - reference (2).png").put('x');
     EXPECT_EQ(unused_paths(wanted)[1], folder / "b - test (3).png");
-    std::filesystem::remove_all(folder);
     EXPECT_EQ(parse_time_list("\xEF\xBB\xBF" "1:00\n2"), (std::vector<double>{60.0, 2.0}));
     // A file's BOM is dropped where its text follows other times (stills --at with --at-file, the window's box);
     // UTF-16 is not read.

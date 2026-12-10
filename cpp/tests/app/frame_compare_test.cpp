@@ -88,13 +88,14 @@ protected:
 // The panel's parts, for its tests.
 class FramePanelTest : public ::testing::Test {
 protected:
-    // The panel's playback view, made now, its decoders stand-ins.
+    // The panel's playback view, made now, its decoders stand-ins and no FFmpeg asked about its files.
     static VideoCompareView& idle_view(FrameComparePanel& panel) {
         VideoCompareView& view = panel.ensure_video_view();
         view.make_decoder = [](const FrameComparison&, FrameSide, long long, const PreviewColorSettings&,
                                std::optional<Size>, QObject* parent) -> PlaybackDecoder* {
             return new IdleDecoder(parent);
         };
+        view.ask_repeats = [](const std::string&, const std::filesystem::path&) { return false; };
         return view;
     }
     static bool showing_source(const FrameComparePanel& panel) { return panel.showing_source_; }

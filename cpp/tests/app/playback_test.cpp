@@ -458,13 +458,14 @@ TEST_F(PlaybackTest, AVideoThatCannotPlayIsNamedAsTheUserKnowsIt) {
 TEST_F(PlaybackTest, AFinishedDecoderNoLongerWantedIsLetGo) {
     const auto view = make_view(3);
     view->set_decoded_videos(1);
-    const QPointer<PlaybackDecoder> finished = &decoder(*view, "d:0");
-    decoder(*view, "d:0").finish();
-    ASSERT_TRUE(wait_until([&] { return !finished->isRunning(); }));
-    QApplication::processEvents();  // the view hears that it has finished
+    FakeDecoder& worker = decoder(*view, "d:0");
+    const QPointer<PlaybackDecoder> kept = &worker;
+    worker.finish();
+    // Until the view has heard so: its thread no longer runs just before it says that it has finished.
+    ASSERT_TRUE(wait_until([&view, &worker] { return finished(*view, worker); }));
     EXPECT_TRUE(view->load(items_[1], 1000, false, {}, items_, true));
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    EXPECT_TRUE(finished.isNull()) << "a finished decoder kept";
+    EXPECT_TRUE(kept.isNull()) << "a finished decoder kept";
 }
 
 // Zoomed, playback's frames are drawn at the tab's zoom: a source decoded at
@@ -715,6 +716,7 @@ TEST_F(PlaybackTest, NoSoundIsStartedForAReferenceWithoutAudio) {
         VideoCompareView view([ffmpeg] { return ffmpeg; }, zoom_);
         view.make_decoder = [](const FrameComparison&, FrameSide, long long start, const PreviewColorSettings&,
                                std::optional<Size>, QObject* parent) { return new FakeDecoder(start, parent); };
+        view.ask_repeats = [](const std::string&, const std::filesystem::path&) { return false; };
         items_ = series(1);
         items_.front().source_info.has_audio = has_audio;
         ASSERT_TRUE(view.load(items_.front(), 1000, false, {}, items_, true));

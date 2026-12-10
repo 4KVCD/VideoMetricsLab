@@ -177,9 +177,10 @@ protected:
             return sound;
         };
         view_->native_parts = [parts](const PreviewColorSettings&, QString&) { return std::optional(parts); };
-        if (second_repeats_) {
-            view_->ask_repeats = [](const std::string&, const std::filesystem::path& file) { return file.stem() == "1"; };
-        }
+        // Never FFmpeg's own answer: asked on another thread about these stand-in files, it could outlive them.
+        view_->ask_repeats = [repeats = second_repeats_](const std::string&, const std::filesystem::path& file) {
+            return repeats && file.stem() == "1";
+        };
         EXPECT_TRUE(view_->load(series_.front(), 400, playing, {}, series_, source_native_));
         EXPECT_NE(view_->native_pool_, nullptr) << "not played natively";
         return view_->native_pool_.get();

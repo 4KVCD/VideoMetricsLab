@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "reference.h"
+#include "test_videos.h"
 #include "vml/cancel.h"
 #include "vml/crop_detect.h"
 #include "vml/ffprobe.h"
@@ -264,7 +265,7 @@ TEST(FfmpegRun, AMacsGpuDecoderDownloadsItselfForSeveralGraphs) {
 
 TEST(FfmpegRun, ReadsLibvmafsLogAsThePythonAppDoes) {
     const Json reference = test::load_reference("runs.json");
-    const std::filesystem::path folder = std::filesystem::temp_directory_path();
+    const test::Folder folder;
     const double fps = *test::reference_number(reference["log_fps"]);
     ASSERT_FALSE(reference["logs"].empty());
     for (const Json& item : reference["logs"]) {
