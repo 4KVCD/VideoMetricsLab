@@ -32,8 +32,11 @@ def main() -> int:
         for name, source in SOURCES.items():
             for bits in (8, 16):
                 spirv = Path(folder) / f"{name}{bits}.spv"
+                # -default-image-format-unknown: slangc otherwise writes a format it guesses from the type (32-bit
+                # samples), and Vulkan leaves reads through a view of another one (R8, R16) undefined.
                 subprocess.run([str(args.slangc), str(source), "-target", "spirv", "-profile", "spirv_1_3", "-entry",
-                                "main", "-stage", "compute", "-O2", f"-DBITS={bits}", "-o", str(spirv)], check=True)
+                                "main", "-stage", "compute", "-O2", "-default-image-format-unknown", f"-DBITS={bits}",
+                                "-o", str(spirv)], check=True)
                 data = spirv.read_bytes()
                 words = [int.from_bytes(data[i:i + 4], "little") for i in range(0, len(data), 4)]
                 lines.append(f"static const uint32_t k{name}Spirv{bits}[] = {{")
