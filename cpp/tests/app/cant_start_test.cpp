@@ -7,7 +7,6 @@
 #include <QAccessible>
 #include <QApplication>
 #include <QComboBox>
-#include <QFrame>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -18,13 +17,12 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
-#include <fstream>
 #include <string>
-#include <system_error>
 #include <thread>
 #include <vector>
 
 #include "callout.h"
+#include "empty_tools.h"
 #include "frame_compare_panel.h"
 #include "vml/content_alignment.h"
 #include "main_window.h"
@@ -850,20 +848,10 @@ TEST_F(CantStartTest, AVariantIsLinedUpByItsVideosCheck) {
     EXPECT_EQ(range_of(variant), (ComparedRange{0, 390, RangeUnit::frames}));
 }
 
-// The range a check set is that pair's: another reference takes it back,
-// unless it was changed by hand since.
-TEST_F(CantStartTest, AnotherReferenceTakesBackTheCommonLengthItsCheckSet) {
-    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::checking);
-    end_alignment(row, found(Alignment::Outcome::aligned));
-    ASSERT_EQ(range_of(row), (ComparedRange{0, 390, RangeUnit::frames}));
-    another_reference();
-    EXPECT_TRUE(range_of(row).whole());
-}
-
 // Found by an independent review (2026-12-01): a pair that lined up is said
 // plainly, not as a warning; its range switched to Time is still the range
-// its check set, so the cell keeps saying so (and a new reference would take
-// it back).
+// its check set, so the cell keeps saying so (that a new reference takes it
+// back is SettleAlignment's table's).
 TEST_F(CantStartTest, ALinedUpPairIsSaidPlainlyAndKeepsItsMarkInTime) {
     const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::checking);
     end_alignment(row, found(Alignment::Outcome::aligned));
@@ -871,8 +859,6 @@ TEST_F(CantStartTest, ALinedUpPairIsSaidPlainlyAndKeepsItsMarkInTime) {
     set_range(row, ComparedRange{0, 39, RangeUnit::seconds});  // the same 390 frames, in seconds
     refresh_length_note();
     EXPECT_TRUE(media_info(row).endsWith("lined up: common length")) << media_info(row).toStdString();
-    another_reference();
-    EXPECT_TRUE(range_of(row).whole());
 }
 
 // Step 3: a pair lined up with its opening left out (another logo) says so in
@@ -1080,26 +1066,9 @@ TEST_F(CantStartTest, PauseThroughAccessibilityPausesAndResumes) {
     EXPECT_EQ(pause_button()->text(), "Pause");
 }
 
-// A folder holding FFmpeg's two programs as empty files, in the tests' own
-// home: found there (any file is taken), they fail to start at once, so a
-// check of them takes milliseconds and starts no FFmpeg.
-std::filesystem::path empty_tools(const char* name) {
-    const std::filesystem::path folder = app_data_folder() / "empty_tools" / name;
-    std::filesystem::create_directories(folder);
-    for (const char* tool : {"ffmpeg", "ffprobe"}) {
-        std::ofstream(folder / platform::path_from_text(platform::executable_name(tool))).close();
-    }
-    return folder;
-}
-
-// Whether the tools in use are those in `folder`.
-bool uses_tools_in(const ToolsStatus& tools, const std::filesystem::path& folder) {
-    std::error_code error;
-    return std::filesystem::equivalent(platform::path_from_text(tools.ffmpeg.path).parent_path(), folder, error);
-}
-
-// FFmpeg checked off the window's thread (ffmpeg_presence.h), in a window
-// whose FFmpeg folder holds empty tools, found unusable as it was made.
+// FFmpeg checked off the window's thread, in a window whose FFmpeg folder
+// holds empty tools, found unusable as it was made: what the window does
+// meanwhile (what the check itself does: ffmpeg_presence_test.cpp).
 class FfmpegCheckTest : public CantStartTest {
 protected:
     static void SetUpTestSuite() {
@@ -1108,8 +1077,6 @@ protected:
         settings.ffmpeg_dir = platform::path_text(folder);
         make_window(settings, QSize(1400, 1000), {});  // its own check of FFmpeg, not tools_found's answer
         EXPECT_TRUE(uses_tools_in(ffmpeg().tools(), folder));
-        const auto* banner = window_->findChild<QFrame*>("ffmpegBanner");
-        EXPECT_TRUE(banner != nullptr && banner->isVisible());
         show_tab(tab_settings);  // the Settings tab built, its FFmpeg folder with it
         settle();
     }
@@ -1132,19 +1099,6 @@ TEST_F(FfmpegCheckTest, ReturnInTheFolderChecksItOffTheWindowsThread) {
     }
     EXPECT_TRUE(QTest::qWaitFor([] { return !ffmpeg().checking(); }));
     EXPECT_TRUE(uses_tools_in(ffmpeg().tools(), second));
-}
-
-// A folder asked for while the check of the one before runs: the newer one's
-// tools are used, whichever check ends first, and no check is left running.
-TEST_F(FfmpegCheckTest, TheFolderAskedForLastIsTheOneUsed) {
-    const std::filesystem::path first = empty_tools("first");
-    settings().ffmpeg_dir = platform::path_text(empty_tools("second"));
-    ffmpeg().recheck();
-    settings().ffmpeg_dir = platform::path_text(first);
-    ffmpeg().recheck();
-    EXPECT_TRUE(ffmpeg().checking());
-    ASSERT_TRUE(QTest::qWaitFor([] { return !ffmpeg().checking(); }));
-    EXPECT_TRUE(uses_tools_in(ffmpeg().tools(), first));
 }
 
 // Calculate metrics while FFmpeg is checked: the run waits, Run grayed and
