@@ -537,6 +537,9 @@ private:
     void show_video_position();
     void on_video_playing_changed(bool playing);
     void on_video_status_changed(const PlaybackStatus& status);
+    // The number in this tab, from 1, of the test video the view plays as its
+    // `number`th; nothing once its row is gone.
+    std::optional<int> number_in_tab(int number) const;
     // Playback's part of the frame line; empty while nothing was said of it.
     QString concise_playback_status() const;
     // Advanced info's panel (TextPanel), under its button; kept up to date
@@ -608,6 +611,8 @@ private:
     // Playback moving the seek widgets, which must not seek it back.
     bool syncing_video_position_ = false;
     std::optional<PlaybackStatus> playback_status_;  // as the view said it last; nothing yet: none
+    // The rows of the test videos the view plays, in its order (row_key).
+    std::vector<std::string> played_rows_;
     // What say_unplayable was given, in English. Apart from the player's
     // status, which goes on being the pair's it has.
     QString unplayable_;

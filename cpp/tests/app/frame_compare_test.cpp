@@ -979,6 +979,33 @@ TEST_F(FramePanelTest, WhyOneVideoCannotPlayIsNotSaidOfAnother) {
     panel->cancel();
 }
 
+// Another test video that can't be played is named by its number in the tab, with the rows that don't play (a
+// resolution test) counted, and also once scores came for it, which give its entry another identity. A row gone
+// meanwhile is not named.
+TEST_F(FramePanelTest, AFailedVideoIsNamedByItsNumberInTheTab) {
+    const auto panel = make_panel("no-ffmpeg-here", PreviewColorMode::unmanaged);  // FFmpeg playback
+    VideoCompareView& view = idle_view(*panel);
+    const test::Folder folder;
+    FrameComparisonEntry resolution = playable(folder, "resolution");
+    resolution.comparison.resample_target.emplace();
+    const FrameComparisonEntry shown = playable(folder, "shown");
+    FrameComparisonEntry failing = playable(folder, "failing");
+    panel->set_runs({shown, resolution, failing});
+    panel->show();
+    QCoreApplication::processEvents();
+
+    failing.identity = "run:failing";
+    panel->set_runs({shown, resolution, failing});  // scored; what plays goes on
+    emit view.status_changed(playback::Failed{2, "device lost"});  // the second of the two that play
+    EXPECT_EQ(playback_status(*panel).toStdString(), "Video 3 could not play: device lost");
+
+    panel->set_runs({shown, resolution});
+    emit view.status_changed(playback::Idle{});
+    emit view.status_changed(playback::Failed{2, "device lost"});
+    EXPECT_EQ(playback_status(*panel).toStdString(), "Paused");
+    panel->cancel();
+}
+
 // Play and Pause keep the status's details in the frame line: with FFmpeg
 // playback it read a bare "Playing" once Play was pressed, the "No sound"
 // shown before it gone until the status changed.

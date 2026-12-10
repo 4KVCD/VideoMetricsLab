@@ -107,7 +107,9 @@ struct Buffering {
 
 // FFmpeg playback could not play a video.
 struct Failed {
-    std::optional<int> video;  // the test video's number in the list played, from 1; nothing: the pair shown
+    // The test video, by its number from 1: the view counts those it plays, the
+    // panel all its tab's. Nothing: the pair shown.
+    std::optional<int> video;
     QString error;
 
     bool operator==(const Failed&) const = default;

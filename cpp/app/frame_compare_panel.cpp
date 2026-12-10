@@ -334,6 +334,10 @@ bool takes_typing(const QWidget* focus) {
            qobject_cast<const QComboBox*>(focus) != nullptr;
 }
 
+// What an entry is known by while its scores come and go: its row, or its
+// identity where it has none.
+const std::string& row_key(const FrameComparisonEntry& entry) { return entry.row.empty() ? entry.identity : entry.row; }
+
 }  // namespace
 
 void FrameComparePanel::extract_frames(const FrameExtractJob& job, FrameComparePanel* panel,
@@ -1499,9 +1503,11 @@ void FrameComparePanel::load_current_video(std::optional<bool> playing) {
     const double fps = entry->comparison.fps;
     const int position_ms = fps > 0 ? static_cast<int>(std::nearbyint(static_cast<double>(frame_) / fps * 1000)) : 0;
     std::vector<FrameComparison> series;
+    played_rows_.clear();
     for (const FrameComparisonEntry& item : entries_) {
         if (VideoCompareView::can_play(item.comparison, found_).first) {
             series.push_back(item.comparison);
+            played_rows_.push_back(row_key(item));
         }
     }
     if (!view.load(entry->comparison, position_ms, play, color_settings(), series,
@@ -1605,7 +1611,15 @@ void FrameComparePanel::on_video_playing_changed(bool playing) {
 
 void FrameComparePanel::on_video_status_changed(const PlaybackStatus& status) {
     // Playback's status: in full in Advanced info, short in the frame line.
-    playback_status_ = status;
+    if (const auto* failed = std::get_if<playback::Failed>(&status); failed != nullptr && failed->video) {
+        const std::optional<int> number = number_in_tab(*failed->video);
+        if (!number) {
+            return;  // its row is gone: what was said stays
+        }
+        playback_status_ = playback::Failed{number, failed->error};
+    } else {
+        playback_status_ = status;
+    }
     if (advanced_info_panel_ != nullptr) {
         advanced_info_panel_->set_text(advanced_info_text());  // open: it follows playback
     }
@@ -1615,6 +1629,15 @@ void FrameComparePanel::on_video_status_changed(const PlaybackStatus& status) {
         // before: "Playing" at the end, the last test video's decoder.
         update_frame_line();
     }
+}
+
+std::optional<int> FrameComparePanel::number_in_tab(int number) const {
+    const auto played = static_cast<std::size_t>(number - 1);
+    if (played >= played_rows_.size()) {
+        return std::nullopt;
+    }
+    const auto found = std::ranges::find(entries_, played_rows_[played], row_key);
+    return found != entries_.end() ? std::optional(static_cast<int>(found - entries_.begin()) + 1) : std::nullopt;
 }
 
 QString FrameComparePanel::advanced_info_text() const {
