@@ -78,7 +78,8 @@ Expand-Tar $Archive $work
 # and tests), without link-time optimisation (its archive would hold GCC's
 # intermediate code, which libavcodec's link would have to optimise), and
 # with its warnings not taken for errors (a newer compiler's new warning
-# would stop the build).
+# would stop the build). The source paths in its error messages start at
+# `vvdec`: the PC's own hold its user's name.
 $vvdecSource = Join-Path $work 'vvdec'
 $vvdecInstall = Join-Path $work 'vvdec-install'
 Get-PinnedClone (Get-Pin 'vvdec_url') (Get-Pin 'vvdec_commit') $vvdecSource
@@ -91,7 +92,8 @@ foreach ($fix in 'film-grain-seed.patch', 'film-grain-cr-scale.patch') {
 Invoke-Program 'configuring VVdeC' {
     cmake -S $vvdecSource -B (Join-Path $vvdecSource 'build') -G 'MinGW Makefiles' -DCMAKE_BUILD_TYPE=Release `
         -DBUILD_SHARED_LIBS=OFF -DVVDEC_LIBRARY_ONLY=ON -DVVDEC_ENABLE_LINK_TIME_OPT=OFF -DVVDEC_ENABLE_WERROR=OFF `
-        -DVVDEC_TOPLEVEL_OUTPUT_DIRS=OFF "-DCMAKE_INSTALL_PREFIX=$vvdecInstall"
+        -DVVDEC_TOPLEVEL_OUTPUT_DIRS=OFF "-DCMAKE_INSTALL_PREFIX=$vvdecInstall" `
+        "-DCMAKE_CXX_FLAGS=-ffile-prefix-map=$($vvdecSource.Replace('\', '/'))=vvdec"
 }
 Invoke-Program 'building VVdeC' {
     cmake --build (Join-Path $vvdecSource 'build') --target install -j ([Environment]::ProcessorCount)

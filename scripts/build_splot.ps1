@@ -43,15 +43,19 @@ $source = Join-Path $work 'splot'
 Get-PinnedClone (Get-Pin 'splot_url') $Commit $source -Options '-c', 'core.autocrlf=false'
 
 New-Item -ItemType Directory -Path (Join-Path $output 'licenses') -Force | Out-Null
-# RUSTFLAGS replaces the repository's own flags for x86-64 (.cargo/config.toml),
-# so they are repeated here with the CPU level changed: x86-64-v3 is theirs.
+# The flags replace the repository's own for x86-64 (.cargo/config.toml), so
+# they are repeated here with the CPU level changed: x86-64-v3 is theirs. The
+# source paths panics name (the crates' are in Cargo's folder) start at
+# `cargo` and `splot`: the PC's own hold its user's name.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
 $variants = @(
     @{ Name = 'splot.dll'; Cpu = 'x86-64-v3' },
     @{ Name = 'splot-x86-64-v2.dll'; Cpu = 'x86-64-v2' }
 )
 try {
     foreach ($variant in $variants) {
-        $env:RUSTFLAGS = "-C target-cpu=$($variant.Cpu) -C target-feature=+crt-static"
+        $env:CARGO_ENCODED_RUSTFLAGS = @('-C', "target-cpu=$($variant.Cpu)", '-C', 'target-feature=+crt-static',
+            "--remap-path-prefix=$cargoHome=cargo", "--remap-path-prefix=$source=splot") -join [char]0x1f  # (paths can have spaces)
         $env:CARGO_TARGET_DIR = Join-Path $work "target-$($variant.Cpu)"
         Push-Location $source
         try {
@@ -64,7 +68,7 @@ try {
         Copy-Item $built (Join-Path $output $variant.Name) -Force
     }
 } finally {
-    Remove-Item Env:RUSTFLAGS, Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+    Remove-Item Env:CARGO_ENCODED_RUSTFLAGS, Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
 }
 Copy-Item (Join-Path $source 'LICENSE.md') (Join-Path $output 'licenses/LICENSE.splot.md') -Force
 

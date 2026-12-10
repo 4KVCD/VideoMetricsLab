@@ -24,7 +24,8 @@ silently when it scored videos.
 It builds the native libraries from the commit's own source, then the window
 and the command line (Release); puts Qt and Microsoft's C++ runtime beside
 them and the app's own files in `resources`; checks that everything the
-programs import is in the folder or is Windows'; runs the window's self-test
+programs import is in the folder or is Windows', and that no bundled library
+names a folder of the PC's user; runs the window's self-test
 and the command line's `devices` from the folder, in a profile of their own;
 and zips it.
 

@@ -29,7 +29,11 @@ trap 'rm -rf "$work"' EXIT
 
 checkout "$url" "$commit" "$work/splot"
 
+# The source paths panics name start at `cargo` and `splot`: the Mac's own hold
+# its user's name.
+remap="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo"$'\x1f'"--remap-path-prefix=$work/splot=splot"
 (cd "$work/splot" && MACOSX_DEPLOYMENT_TARGET="$deployment_target" CARGO_TARGET_DIR="$work/target" \
+    CARGO_ENCODED_RUSTFLAGS="$remap" \
     cargo build --release --locked -p splot-capi)
 built="$work/target/release/libsplot_capi.dylib"
 if [[ ! -f "$built" ]]; then

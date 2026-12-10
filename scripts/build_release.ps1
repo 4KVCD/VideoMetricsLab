@@ -214,6 +214,14 @@ Copy-Item (Join-Path $cppDirectory 'third_party/miniz/LICENSE') (Join-Path $outp
 Copy-Item (Join-Path $cppDirectory 'third_party/highway/LICENSE') (Join-Path $output 'licenses/LICENSE.highway.txt')
 Copy-Item (Join-Path $cppDirectory 'third_party/highway/LICENSE-BSD3') (Join-Path $output 'licenses/LICENSE.highway-bsd3.txt')
 
+# No bundled library names a folder of this PC's user: a compiler can keep the
+# source's paths (build_splot.ps1 and build_ffmpeg_decoders.ps1 say how not).
+$userFolder = [regex]::Escape($env:USERPROFILE) -replace '\\\\', '[\\/]+'
+foreach ($library in Get-ChildItem $resources -Recurse -File -Filter *.dll) {
+    $text = [Text.Encoding]::GetEncoding('iso-8859-1').GetString([IO.File]::ReadAllBytes($library.FullName))
+    if ($text -match $userFolder) { throw "$($library.Name) has paths of this PC's user in it ($env:USERPROFILE): build it again without them" }
+}
+
 # Microsoft's C++ runtime, beside the programs (Windows looks there first,
 # for the libraries in resources\ too): whichever of its DLLs anything in
 # the folder imports, so that the app runs on a PC without the runtime
