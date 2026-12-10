@@ -48,11 +48,13 @@ using Field = std::variant<bool Settings::*, int Settings::*, std::string Settin
 struct KeyedField {
     std::string_view key;
     Field field;
+    SettingScope scope = SettingScope::everywhere;
 };
+using enum SettingScope;
 constexpr KeyedField saved_fields[] = {
-    {"ffmpeg_dir", &Settings::ffmpeg_dir},
-    {"cache_dir", &Settings::cache_dir},
-    {"export_dir", &Settings::export_dir},
+    {"ffmpeg_dir", &Settings::ffmpeg_dir, this_pc},
+    {"cache_dir", &Settings::cache_dir, this_pc},
+    {"export_dir", &Settings::export_dir, this_pc},
     {"export_items", &Settings::export_items},
     {"export_formats", &Settings::export_formats},
     {"export_zip", &Settings::export_zip},
@@ -95,15 +97,15 @@ constexpr KeyedField saved_fields[] = {
     {"readout_text_custom", &Settings::readout_text_custom},
     {"graph_palette", &Settings::graph_palette},
     {"graph_line_width", &Settings::graph_line_width},
-    {"graph_video_looks", &Settings::graph_video_looks},
-    {"weak_segment_conditions", &Settings::weak_segment_conditions},
-    {"weak_segments_all", &Settings::weak_segments_all},
-    {"weak_segment_min_frames", &Settings::weak_segment_min_frames},
-    {"weak_segment_merge_frames", &Settings::weak_segment_merge_frames},
-    {"weak_segment_profiles", JsonList{&Settings::weak_segment_profiles_json}},
-    {"weak_segment_profile", &Settings::weak_segment_profile},
+    {"graph_video_looks", &Settings::graph_video_looks, this_pc},
+    {"weak_segment_conditions", &Settings::weak_segment_conditions, profile},
+    {"weak_segments_all", &Settings::weak_segments_all, profile},
+    {"weak_segment_min_frames", &Settings::weak_segment_min_frames, profile},
+    {"weak_segment_merge_frames", &Settings::weak_segment_merge_frames, profile},
+    {"weak_segment_profiles", JsonList{&Settings::weak_segment_profiles_json}, profile},
+    {"weak_segment_profile", &Settings::weak_segment_profile, profile},
     {"more_gpu_metrics_at_once", &Settings::more_gpu_metrics_at_once},
-    {"gpu", &Settings::gpu},
+    {"gpu", &Settings::gpu, this_pc},
     {"vvc_decode_on_gpu", &Settings::vvc_decode_on_gpu},
     {"recognise_test_remuxes", &Settings::recognise_test_remuxes},
     {"use_cache", &Settings::use_cache},
@@ -126,15 +128,15 @@ constexpr KeyedField saved_fields[] = {
     {"video_name_end", &Settings::video_name_end},
     {"remember_window_position", &Settings::remember_window_position},
     {"remember_window_size", &Settings::remember_window_size},
-    {"window_width", &Settings::window_width},
-    {"window_height", &Settings::window_height},
-    {"window_geometry", &Settings::window_geometry},
-    {"window_place", &Settings::window_place},
-    {"last_reference_dir", &Settings::last_reference_dir},
-    {"last_test_dir", &Settings::last_test_dir},
+    {"window_width", &Settings::window_width, this_pc},
+    {"window_height", &Settings::window_height, this_pc},
+    {"window_geometry", &Settings::window_geometry, this_pc},
+    {"window_place", &Settings::window_place, this_pc},
+    {"last_reference_dir", &Settings::last_reference_dir, this_pc},
+    {"last_test_dir", &Settings::last_test_dir, this_pc},
     {"remember_videos", &Settings::remember_videos},
-    {"remembered_reference", &Settings::remembered_reference},
-    {"remembered_tests", &Settings::remembered_tests},
+    {"remembered_reference", &Settings::remembered_reference, this_pc},
+    {"remembered_tests", &Settings::remembered_tests, this_pc},
     {"highlight_best_worst", &Settings::highlight_best_worst},
     {"frame_preview_color_mode", &Settings::frame_preview_color_mode},
     {"compare_decoded_videos", &Settings::compare_decoded_videos},
@@ -157,37 +159,37 @@ constexpr KeyedField saved_fields[] = {
     {"notify_title", &Settings::notify_title},
     {"notify_message", &Settings::notify_message},
     {"notify_video_line", &Settings::notify_video_line},
-    {"notify_secrets_encrypted", &Settings::notify_secrets_encrypted},
-    {"pushover_enabled", &Settings::pushover_enabled},
-    {"pushover_user", &Settings::pushover_user},
-    {"pushover_token", &Settings::pushover_token},
+    {"notify_secrets_encrypted", &Settings::notify_secrets_encrypted, service},
+    {"pushover_enabled", &Settings::pushover_enabled, service},
+    {"pushover_user", &Settings::pushover_user, secret},
+    {"pushover_token", &Settings::pushover_token, secret},
     {"pushover_priority", &Settings::pushover_priority},
-    {"discord_enabled", &Settings::discord_enabled},
-    {"discord_webhook", &Settings::discord_webhook},
-    {"discord_mention", &Settings::discord_mention},
+    {"discord_enabled", &Settings::discord_enabled, service},
+    {"discord_webhook", &Settings::discord_webhook, secret},
+    {"discord_mention", &Settings::discord_mention, service},
     {"discord_mention_when", &Settings::discord_mention_when},
     {"discord_silent", &Settings::discord_silent},
-    {"gotify_enabled", &Settings::gotify_enabled},
-    {"gotify_url", &Settings::gotify_url},
-    {"gotify_token", &Settings::gotify_token},
+    {"gotify_enabled", &Settings::gotify_enabled, service},
+    {"gotify_url", &Settings::gotify_url, service},
+    {"gotify_token", &Settings::gotify_token, secret},
     {"gotify_priority", &Settings::gotify_priority},
-    {"ntfy_enabled", &Settings::ntfy_enabled},
-    {"ntfy_url", &Settings::ntfy_url},
-    {"ntfy_topic", &Settings::ntfy_topic},
-    {"ntfy_token", &Settings::ntfy_token},
+    {"ntfy_enabled", &Settings::ntfy_enabled, service},
+    {"ntfy_url", &Settings::ntfy_url, service},
+    {"ntfy_topic", &Settings::ntfy_topic, secret},
+    {"ntfy_token", &Settings::ntfy_token, secret},
     {"ntfy_priority", &Settings::ntfy_priority},
-    {"pushbullet_enabled", &Settings::pushbullet_enabled},
-    {"pushbullet_token", &Settings::pushbullet_token},
-    {"pushbullet_device", &Settings::pushbullet_device},
-    {"slack_enabled", &Settings::slack_enabled},
-    {"slack_webhook", &Settings::slack_webhook},
-    {"telegram_enabled", &Settings::telegram_enabled},
-    {"telegram_token", &Settings::telegram_token},
-    {"telegram_chat", &Settings::telegram_chat},
+    {"pushbullet_enabled", &Settings::pushbullet_enabled, service},
+    {"pushbullet_token", &Settings::pushbullet_token, secret},
+    {"pushbullet_device", &Settings::pushbullet_device, service},
+    {"slack_enabled", &Settings::slack_enabled, service},
+    {"slack_webhook", &Settings::slack_webhook, secret},
+    {"telegram_enabled", &Settings::telegram_enabled, service},
+    {"telegram_token", &Settings::telegram_token, secret},
+    {"telegram_chat", &Settings::telegram_chat, service},
     {"telegram_silent", &Settings::telegram_silent},
-    {"webhook_enabled", &Settings::webhook_enabled},
-    {"webhook_url", &Settings::webhook_url},
-    {"webhook_header", &Settings::webhook_header},
+    {"webhook_enabled", &Settings::webhook_enabled, service},
+    {"webhook_url", &Settings::webhook_url, secret},
+    {"webhook_header", &Settings::webhook_header, secret},
     {"saved_results_column_widths", &Settings::saved_results_column_widths},
     {"saved_results_hidden_columns", &Settings::saved_results_hidden_columns},
     {"saved_score_versions", &Settings::saved_score_versions},
@@ -283,7 +285,7 @@ void set_field(Settings& settings, const Field& field, const Json& value) {
     std::visit(set, field);
 }
 
-// A setting's value as the file has it, or none where it is left out.
+// A setting's value as JSON; none for an object with nothing in it.
 std::optional<Json> saved_value(const Settings& settings, const Field& field) {
     const auto value = Overloaded{
         [&](JsonList list) -> std::optional<Json> {
@@ -299,16 +301,11 @@ std::optional<Json> saved_value(const Settings& settings, const Field& field) {
     return std::visit(value, field);
 }
 
-// A setting of secret_settings: never written to the log.
-bool holds_a_key(const std::string& name) {
-    const auto& secrets = secret_settings();
-    return std::any_of(secrets.begin(), secrets.end(), [&name](const auto& secret) { return secret.first == name; });
-}
-
 // A setting the file holds in a type of its own, in the log: a key's by
 // its type alone (a key typed in as a number, or a list of webhook URLs).
 void log_unfit(const std::string& name, const Json& value, const std::string& kind) {
-    const std::string held = holds_a_key(name) ? std::string("a JSON ") + value.type_name() : python_repr_of(value);
+    const std::string held = scope_of(name) == SettingScope::secret ? std::string("a JSON ") + value.type_name()
+                                                                    : python_repr_of(value);
     app_log::write(app_log::Level::warning, "vml.settings",
                    "Settings: " + name + " is " + held + ", not a " + kind + "; left out");
 }
@@ -371,14 +368,21 @@ std::string mouse_bindings_without_clash(const std::string& json) {
     return data.dump();
 }
 
+SettingScope scope_of(std::string_view key) {
+    const auto* const found = std::ranges::find(saved_fields, key, &KeyedField::key);
+    return found != std::end(saved_fields) ? found->scope : SettingScope::everywhere;
+}
+
 const std::vector<std::pair<std::string_view, std::string Settings::*>>& secret_settings() {
-    static const std::vector<std::pair<std::string_view, std::string Settings::*>> secrets{
-        {"pushover_user", &Settings::pushover_user},       {"pushover_token", &Settings::pushover_token},
-        {"discord_webhook", &Settings::discord_webhook},   {"gotify_token", &Settings::gotify_token},
-        {"ntfy_topic", &Settings::ntfy_topic},             {"ntfy_token", &Settings::ntfy_token},
-        {"pushbullet_token", &Settings::pushbullet_token}, {"slack_webhook", &Settings::slack_webhook},
-        {"telegram_token", &Settings::telegram_token},     {"webhook_url", &Settings::webhook_url},
-        {"webhook_header", &Settings::webhook_header}};
+    static const std::vector<std::pair<std::string_view, std::string Settings::*>> secrets = [] {
+        std::vector<std::pair<std::string_view, std::string Settings::*>> list;
+        for (const KeyedField& setting : saved_fields) {
+            if (setting.scope == SettingScope::secret) {
+                list.emplace_back(setting.key, std::get<std::string Settings::*>(setting.field));
+            }
+        }
+        return list;
+    }();
     return secrets;
 }
 
@@ -814,10 +818,10 @@ const bool* Settings::default_compute(std::string_view key) const {
 
 std::optional<std::filesystem::path> Settings::cache_dir_path() const { return folder_of_setting(cache_dir); }
 
-std::string Settings::text() const {
+nlohmann::ordered_json settings_object(const Settings& settings, EmptyObjects empty_objects) {
     // The metrics this window has, and those an earlier or later version's
     // file listed: a metric added later is then hidden at first there too.
-    Settings saved = *this;
+    Settings saved = settings;
     for (const MetricDefinition& metric : metrics()) {
         // A plane is listed with its metric's switch, not as a metric.
         if (!metric.is_plane() && std::ranges::find(saved.listed_metrics, metric.key) == saved.listed_metrics.end()) {
@@ -825,12 +829,18 @@ std::string Settings::text() const {
         }
     }
     Json data = Json::object();
-    for (const auto& [key, field] : saved_fields) {
-        if (std::optional<Json> value = saved_value(saved, field)) {
-            data[std::string(key)] = std::move(*value);
+    for (const KeyedField& setting : saved_fields) {
+        if (std::optional<Json> value = saved_value(saved, setting.field)) {
+            data[std::string(setting.key)] = std::move(*value);
+        } else if (empty_objects == EmptyObjects::kept) {
+            data[std::string(setting.key)] = Json::object();
         }
     }
-    return python_json_dumps(data, 2);
+    return data;
+}
+
+std::string Settings::text() const {
+    return python_json_dumps(settings_object(*this, EmptyObjects::left_out), 2);
 }
 
 namespace {
@@ -866,15 +876,15 @@ std::string changed_text(const std::filesystem::path& path, const Settings& befo
     const Settings as_read = from_object(file, ReadPast::unsaid);
     Settings merged = as_read;
     std::set<std::string> changed = imported;
-    for (const auto& [key, field] : saved_fields) {
-        if (differs(before, now, field)) {
-            changed.emplace(key);
+    for (const KeyedField& setting : saved_fields) {
+        if (differs(before, now, setting.field)) {
+            changed.emplace(setting.key);
         }
-        if (changed.contains(std::string(key))) {
-            copy_setting(now, merged, field);
+        if (changed.contains(std::string(setting.key))) {
+            copy_setting(now, merged, setting.field);
         }
     }
-    Json written = Json::parse(merged.text());
+    Json written = settings_object(merged, EmptyObjects::left_out);
     // As they are in the file: the settings this version does not have, another one's beside it, and a value this one
     // can't read, unless it was changed here (the metrics listed, by every save).
     for (const auto& [key, value] : file.items()) {

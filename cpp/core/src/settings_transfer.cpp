@@ -20,60 +20,6 @@ using Json = nlohmann::ordered_json;
 
 constexpr std::string_view default_name = "Default";
 
-// This PC's settings: what a scrubbed export leaves out.
-// The looks picked by hand are kept by this PC's paths.
-constexpr std::array<std::string_view, 13> this_pc_keys{
-    "ffmpeg_dir",     "cache_dir",       "export_dir",          "gpu",
-    "window_width",   "window_height",   "window_geometry",     "window_place",
-    "last_reference_dir", "last_test_dir", "remembered_reference", "remembered_tests", "graph_video_looks"};
-
-// The settings that are the weak segment profiles: taken in as profiles,
-// each name asked about where it is taken, never as settings.
-constexpr std::array<std::string_view, 6> profile_keys{
-    "weak_segment_conditions",   "weak_segments_all",     "weak_segment_min_frames",
-    "weak_segment_merge_frames", "weak_segment_profiles", "weak_segment_profile"};
-
-// Each notification service's switch and where it sends (its server, chat,
-// device, who it mentions): they go with the service's key, which never
-// leaves this PC. Taken from another PC beside this one's key, a token would
-// be sent to the other PC's server; so a service stays as this PC set it up.
-constexpr std::array<std::string_view, 13> notification_service_keys{
-    "pushover_enabled", "discord_enabled", "discord_mention",    "gotify_enabled",    "gotify_url",
-    "ntfy_enabled",     "ntfy_url",        "pushbullet_enabled", "pushbullet_device", "slack_enabled",
-    "telegram_enabled", "telegram_chat",   "webhook_enabled"};
-
-// The changed keys and mouse gestures: settings.json holds them only once one
-// is changed (Settings::text), so a PC on the default shortcuts has neither.
-// Named here as settings this version has, and an export writes them empty
-// for the defaults: imported, an empty one puts the defaults back.
-constexpr std::array<std::string_view, 2> binding_keys{"key_bindings", "mouse_bindings"};
-
-// The settings as settings.json writes them, with the bindings always there
-// (empty for the defaults), after keyboard_shortcuts as text() puts them.
-Json settings_json(const Settings& settings) {
-    const Json written = Json::parse(settings.text());
-    Json all = Json::object();
-    const auto add_bindings = [&] {
-        for (const std::string_view key : binding_keys) {
-            const auto found = written.find(std::string(key));
-            all[std::string(key)] = found != written.end() ? *found : Json::object();
-        }
-    };
-    for (auto item = written.begin(); item != written.end(); ++item) {
-        if (std::find(binding_keys.begin(), binding_keys.end(), item.key()) != binding_keys.end()) {
-            continue;  // added below, in their place
-        }
-        all[item.key()] = item.value();
-        if (item.key() == "keyboard_shortcuts") {
-            add_bindings();
-        }
-    }
-    if (!all.contains(std::string(binding_keys[0]))) {
-        add_bindings();  // no keyboard_shortcuts written: at the end
-    }
-    return all;
-}
-
 // The folders a complete export names, said where they are not on this PC.
 constexpr std::array<std::string_view, 3> folder_keys{"ffmpeg_dir", "cache_dir", "export_dir"};
 
@@ -146,19 +92,15 @@ std::string free_name(const std::vector<SegmentProfile>& profiles, const std::st
 }  // namespace
 
 bool never_exported(std::string_view key) {
-    const auto& secrets = secret_settings();
-    return key == "notify_secrets_encrypted" ||
-           std::find(notification_service_keys.begin(), notification_service_keys.end(), key) !=
-               notification_service_keys.end() ||
-           std::any_of(secrets.begin(), secrets.end(), [key](const auto& secret) { return secret.first == key; });
+    const SettingScope scope = scope_of(key);
+    return scope == SettingScope::service || scope == SettingScope::secret;
 }
 
-bool this_pcs_setting(std::string_view key) {
-    return std::find(this_pc_keys.begin(), this_pc_keys.end(), key) != this_pc_keys.end();
-}
+bool this_pcs_setting(std::string_view key) { return scope_of(key) == SettingScope::this_pc; }
 
 nlohmann::ordered_json export_settings(const Settings& settings, SettingsExport kind) {
-    const Json all = settings_json(settings);
+    // With the key and mouse bindings also where they are the defaults: imported, {} puts the defaults back.
+    const Json all = settings_object(settings, EmptyObjects::kept);
     Json kept = Json::object();
     for (auto item = all.begin(); item != all.end(); ++item) {
         if (never_exported(item.key()) || (kind == SettingsExport::scrubbed && this_pcs_setting(item.key()))) {
@@ -233,8 +175,7 @@ SettingsImport read_settings_import_text(const std::string& text, const std::str
         for (auto item = settings->begin(); item != settings->end(); ++item) {
             // A scrubbed file brings none of this PC's settings, whatever it holds.
             const bool this_pc = *imported.kind == SettingsExport::scrubbed && this_pcs_setting(item.key());
-            if (!never_exported(item.key()) && !this_pc &&
-                std::find(profile_keys.begin(), profile_keys.end(), item.key()) == profile_keys.end()) {
+            if (!never_exported(item.key()) && !this_pc && scope_of(item.key()) != SettingScope::profile) {
                 imported.settings[item.key()] = item.value();
             }
         }
@@ -268,9 +209,8 @@ std::vector<std::string> profile_conflicts(const Settings& current, const Settin
 SettingsImported apply_settings_import(const Settings& current, const SettingsImport& incoming,
                                        const std::function<ProfileConflict(const std::string&)>& conflict) {
     SettingsImported done;
-    // The settings: the file's over this PC's, as settings.json keeps them
-    // (with the bindings, which it leaves out while they are the defaults).
-    Json merged = settings_json(current);
+    // The settings: the file's over this PC's.
+    Json merged = settings_object(current, EmptyObjects::kept);
     for (auto item = incoming.settings.begin(); item != incoming.settings.end(); ++item) {
         if (never_exported(item.key()) || !merged.contains(item.key())) {
             continue;  // a secret, or a setting this version doesn't have
@@ -339,7 +279,11 @@ SettingsImported apply_settings_import(const Settings& current, const SettingsIm
         }
     }
     if (incoming.profiles.size() > static_cast<std::size_t>(done.profiles_skipped)) {
-        done.taken.insert(profile_keys.begin(), profile_keys.end());
+        for (const auto& [key, value] : merged.items()) {
+            if (scope_of(key) == SettingScope::profile) {
+                done.taken.insert(key);
+            }
+        }
     }
     store_segment_profiles(done.settings, profiles);
     done.settings.weak_segment_profile = in_use_here.value_or(current.weak_segment_profile);
