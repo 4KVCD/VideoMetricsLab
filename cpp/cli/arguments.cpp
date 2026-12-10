@@ -333,7 +333,8 @@ void lead_value(const std::string& text, std::optional<long long>& frames, std::
 
 // A crop entered by hand (--source-crop, --test-crop): top:bottom:left:right,
 // each edge's lines taken up to an even number as the window takes them
-// (even_crop_edge), with a note in `notes` when one was odd.
+// (even_crop_edge), with a note in `notes` when one was odd. The option given
+// again takes the place of the one before it, and so does its note.
 CropEdges crop_edges(const std::string& option, const std::string& text, std::vector<std::string>& notes) {
     const std::optional<CropEdges> edges = parse_crop_edges(text);
     if (!edges) {
@@ -348,8 +349,10 @@ CropEdges crop_edges(const std::string& option, const std::string& text, std::ve
         *lines = edge.lines;
         rounded = rounded || edge.rounded;
     }
+    const std::string note = "note: " + option + " ";
+    std::erase_if(notes, [&note](const std::string& earlier) { return earlier.starts_with(note); });
     if (rounded) {
-        notes.push_back("note: " + option + " " + crop_edges_text(*edges) + " is cut as " + crop_edges_text(even) +
+        notes.push_back(note + crop_edges_text(*edges) + " is cut as " + crop_edges_text(even) +
                         ": 4:2:0 video keeps its colour in pairs of lines");
     }
     return even;

@@ -248,6 +248,12 @@ TEST(CommandLine, TakesTheValuesTheWindowTakes) {
     ASSERT_EQ(odd.notes.size(), 1U);
     EXPECT_NE(odd.notes.front().find("1:0:3:0 is cut as 2:0:4:0"), std::string::npos) << odd.notes.front();
     EXPECT_TRUE(compare({"--test-crop", "2:0:4:0"}).notes.empty());
+    // Given twice, the last holds, and so does what is said of it; the other video's note stays.
+    const CompareArguments twice =
+        compare({"--source-crop", "1:0:3:0", "--test-crop", "5:0:0:0", "--source-crop", "2:0:2:0"});
+    EXPECT_EQ(twice.source_crop, (CropEdges{2, 0, 2, 0}));
+    ASSERT_EQ(twice.notes.size(), 1U);
+    EXPECT_TRUE(twice.notes.front().starts_with("note: --test-crop 5:0:0:0")) << twice.notes.front();
     EXPECT_THROW(compare({"--source-crop", "16385:0:0:0"}), UsageError);
     using Tests = std::vector<std::pair<int, std::string>>;
     EXPECT_EQ(compare({"--resolution-test", "1280", "--scaler", "lanczos"}).resolution_tests,
