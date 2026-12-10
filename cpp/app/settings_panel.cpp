@@ -135,29 +135,23 @@ QString text_of(const std::string& text) { return QString::fromStdString(text); 
 // a short page (General, Storage) does not scroll. Its minimum follows the
 // pages' size policies (the others' vertical one Ignored, SettingsPanel), but
 // QStackedLayout asks every page's height for a width, whatever its policy:
-// that answer is the open page's here.
+// here the open page alone is asked, with the tabs and the frame added as
+// QTabWidget adds them.
 class OpenPageTabs : public QTabWidget {
 public:
     int heightForWidth(int width) const override {
-        const int all = QTabWidget::heightForWidth(width);
         const QWidget* open = currentWidget();
-        if (all < 0 || open == nullptr) {
-            return all;
+        if (open == nullptr) {
+            return QTabWidget::heightForWidth(width);
         }
         // The pages' width, as QTabWidget works it out (tabs above).
         QStyleOptionTabWidgetFrame option;
         initStyleOption(&option);
-        const int pages_width =
-            width - style()->sizeFromContents(QStyle::CT_TabWidget, &option, QSize(0, 0), this).width();
-        int tallest = -1;
-        for (int index = 0; index < count(); ++index) {
-            tallest = std::max(tallest, widget(index)->heightForWidth(pages_width));
-        }
-        if (tallest < 0) {
-            return all;
-        }
+        const QSize frame = style()->sizeFromContents(QStyle::CT_TabWidget, &option, QSize(0, 0), this);
+        const int pages_width = width - frame.width();
         const int own = open->heightForWidth(pages_width);
-        return all - tallest + std::max(0, own >= 0 ? own : open->minimumSizeHint().height());
+        return std::max(0, own >= 0 ? own : open->minimumSizeHint().height()) + tabBar()->sizeHint().height() +
+               frame.height();
     }
 };
 
