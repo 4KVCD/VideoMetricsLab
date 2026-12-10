@@ -4,7 +4,7 @@
 # vmaf_vulkan.dll: VMAF v0.6.1, VMAF NEG, VMAF v1's and HDR VMAF's features,
 # CIEDE2000 and CAMBI on the GPU, on MoltenVK through the loader build_vship_macos.sh bundles in tools/vulkan
 # (the library's rpath, @loader_path/../vulkan). libvmaf-fast's own script,
-# from the commit pins.json has for the Mac (its macos-port branch), builds it.
+# from the commit pins.json has for the Mac, builds it.
 #
 #     scripts/build_vmaf_vulkan_macos.sh
 #
@@ -14,7 +14,7 @@ set -euo pipefail
 . "$(dirname "$0")/tools.sh"
 
 url="$(pin libvmaf_fast_url)"
-commit="$(pin macos_vmaf_vulkan_commit)"  # not Windows', on purpose (pins.json says why)
+commit="$(pin macos_vmaf_vulkan_commit)"
 
 target="$project/resources/tools/vmaf_vulkan"
 work="$(mktemp -d "${TMPDIR:-/tmp}/vmaf-vulkan-XXXXXX")"

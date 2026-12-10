@@ -250,7 +250,7 @@ on Windows through Vulkan (`scripts/build_vship_macos.sh`):
 ### VMAF on the GPU
 
 VMAF v0.6.1, VMAF NEG and VMAF v1 run on the Mac's GPU through
-libvmaf-fast's Vulkan engine, ported to macOS on its `macos-port` branch
+libvmaf-fast's Vulkan engine, which builds for macOS too
 (`scripts/build_vmaf_vulkan_macos.sh` builds `vmaf_vulkan.dylib` from the
 commit it pins), on the same loader and MoltenVK as Vship:
 

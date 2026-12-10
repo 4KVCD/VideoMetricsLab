@@ -25,8 +25,8 @@
   "libvmaf_fast_release": "v1.4.1",
   "libvmaf_fast_release_sha256": "9be26497ae1f38a95a94a576b5270be536ac89b89e2a6a0a2f4288478f5cfc1f",
 
-  "macos_vmaf_vulkan_about": "Differs from Windows on purpose: vmaf_vulkan.dylib is built from libvmaf-fast's macos-port branch, the only one with the Mac's build script and MoltenVK's shaders (2026-11-27: fast 89788dd5, MS-SSIM, and 9c7ff2f4, vv_memory, merged). vmaf_vulkan.dll comes with libvmaf.dll, from libvmaf-fast.json's commit",
-  "macos_vmaf_vulkan_commit": "94f5513834461651e58c414e3386a1fee9104dd1",
+  "macos_vmaf_vulkan_about": "The commit vmaf_vulkan.dylib is built from: Windows' (libvmaf-fast.json's). Moved with it once the engine has been checked on a Mac",
+  "macos_vmaf_vulkan_commit": "57cf46fdf078bf4fd3c1444555d40b745cc53c35",
 
   "vvdec_vulkan_version": "v1.2.7",
   "vvdec_vulkan_commit": "818369fe155488990acbcb8bdcda999d0209bfb5",
