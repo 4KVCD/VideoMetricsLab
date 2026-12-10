@@ -171,6 +171,25 @@ TEST(OptionsPanel, ALeadTakesOnlyATimeThatReads) {
     EXPECT_DOUBLE_EQ(panel.read_options().test_lead_near, 3930.0);
 }
 
+// One side's lead typed: a time clears the other side's, and so do frames, but
+// not the value the field had already.
+TEST(OptionsPanel, ALeadTypedReplacesTheOtherSidesTime) {
+    VmafOptions row;
+    row.source_lead_near = 480;  // the reference's Lead 8:00
+    VmafOptions panel = row;
+    EXPECT_FALSE(apply_field(PanelField::test_lead_frames, panel, row, 24.0));  // 0 typed over 0
+    EXPECT_EQ(row.source_lead_near, 480);
+    panel.test_lead_frames = 5;
+    EXPECT_TRUE(apply_field(PanelField::test_lead_frames, panel, row, 24.0));
+    EXPECT_EQ(row.source_lead_near, 0);
+    EXPECT_EQ(row.test_lead_frames, 5);
+    panel = row;
+    panel.source_lead_near = 480;
+    EXPECT_TRUE(apply_field(PanelField::source_lead_frames, panel, row, 24.0));
+    EXPECT_EQ(row.source_lead_near, 480);
+    EXPECT_EQ(row.test_lead_frames, 0);
+}
+
 // Manual shows its crop fields with the crops entered and reads them back, an
 // odd number of lines taken up to even; the other modes hide them.
 TEST(OptionsPanel, ManualCropsAreShownAndReadBack) {

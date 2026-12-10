@@ -586,6 +586,7 @@
   "Select reference video": "Sélectionner la vidéo de référence",
   "Reading {name}...": "Lecture de {name}...",
   "Reading reference video...": "Lecture de la vidéo de référence...",
+  "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Effacées, car elles valaient pour la référence précédente. Définissez-les de nouveau si la nouvelle référence en a besoin :",
   "\n\nAdd them again to test the new source.": "\n\nAjoutez-les à nouveau pour tester la nouvelle source.",
   "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nLe calcul des métriques demande une plage comprise dans les deux vidéos (Plage, sous Préparation de la vidéo). Comparaison vidéo montre la partie qu'elles ont en commun.",
   "Ready.": "Prêt.",
@@ -1907,6 +1908,7 @@
   "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["{count} vidéo retirée : c'est désormais un test de résolution, la référence redimensionnée, sans débit propre.", "{count} vidéos retirées : ce sont désormais des tests de résolution, la référence redimensionnée, sans débit propre."],
   "{count} video not added; hover here for why.": ["{count} vidéo non ajoutée ; survolez ici pour savoir pourquoi.", "{count} vidéos non ajoutées ; survolez ici pour savoir pourquoi."],
   "{count} video taken out; hover here for why.": ["{count} vidéo retirée ; survolez ici pour savoir pourquoi.", "{count} vidéos retirées ; survolez ici pour savoir pourquoi."],
+  "{count} video's range or lead cleared: it was for the previous reference.": ["Plage ou avance de {count} vidéo effacée : elle valait pour la référence précédente.", "Plage ou avance de {count} vidéos effacée : elle valait pour la référence précédente."],
   "{count} resolution test removed: it was the previous reference's.": ["{count} test de résolution retiré : il était celui de la référence précédente.", "{count} tests de résolution retirés : ils étaient ceux de la référence précédente."],
   "Nothing calculated: {count} ticked video cannot be compared with the reference.": ["Rien de calculé : {count} vidéo cochée ne peut pas être comparée à la référence.", "Rien de calculé : {count} vidéos cochées ne peuvent pas être comparées à la référence."],
   "Deleted {count} saved result.": [

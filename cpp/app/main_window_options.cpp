@@ -424,6 +424,15 @@ int MainWindow::add_companion_row(int row, const ComparisonEntry& entry) {
     // defaults when added.
     set_row_metrics(new_row);
     start_cache_lookup({entry.path});
+    // The same pair as `row`: its check, under way or answered, is taken, and
+    // what a new reference would take from `row` it would take from this one.
+    // Last, as a common length may be set here and the scores looked up again.
+    companion.paired_with = original->paired_with;
+    companion.given_range = original->given_range;
+    if (rows_.reference()) {
+        share_alignment(*original, companion, *rows_.reference(), settings_.align_whole_video);
+    }
+    refresh_length_note();
     return new_row;
 }
 

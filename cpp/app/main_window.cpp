@@ -1551,8 +1551,9 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     connect(model, &QAbstractItemModel::rowsInserted, this, [this] { status_->check_ticks_soon(); });
     connect(model, &QAbstractItemModel::rowsRemoved, this, [this] { status_->check_ticks_soon(); });
     connect(model, &QAbstractItemModel::rowsMoved, this, [this] { status_->check_ticks_soon(); });
-    // The footer's note of resolution tests a new reference removed is of
-    // the table as it was: it goes once a video is added or removed.
+    // The footer's note of what a new reference took away (resolution tests,
+    // videos' ranges and leads) is of the table as it was: it goes once a
+    // video is added or removed.
     const auto table_changed = [this] {
         if (!removed_note_.isEmpty()) {
             removed_note_.clear();

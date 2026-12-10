@@ -61,7 +61,9 @@ void apply_range_edge(PanelField field, const VmafOptions& panel, VmafOptions& t
 
 // One side's lead (`field`), in frames or as a time. A time is where the test
 // starts, roughly: lining up finds both leads from it, so it clears the other
-// side's; the same time typed again keeps the frames found for it.
+// side's; the same time typed again keeps the frames found for it. Frames
+// typed say it exactly, so they clear the other side's time: what the panel
+// shows is what is scored.
 void apply_lead(PanelField field, const VmafOptions& panel, VmafOptions& target) {
     const bool source = field == PanelField::source_lead_frames;
     long long& frames = source ? target.source_lead_frames : target.test_lead_frames;
@@ -79,6 +81,9 @@ void apply_lead(PanelField field, const VmafOptions& panel, VmafOptions& target)
         (source ? target.test_lead_near : target.source_lead_near) = 0.0;
         near = panel_near;
     } else {
+        if (panel_frames != frames) {
+            (source ? target.test_lead_near : target.source_lead_near) = 0.0;
+        }
         frames = panel_frames;
         near = 0.0;
     }

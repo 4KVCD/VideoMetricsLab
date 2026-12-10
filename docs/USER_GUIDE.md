@@ -510,6 +510,10 @@ and how far the check is. Then:
   anyway** when what matched matched from the start; otherwise uncheck the
   video to calculate the others.
 
+A row added for a video (the other scaling direction, the other film grain
+choice, CVVDP on another display) compares the same two videos, so it is lined
+up as the video is.
+
 **Lead** (Options, for the reference and for the test video) takes frames or
 a time. In frames (a whole number), it is the number of frames passed over at
 the start of each video before the two are paired, exactly: with a test lead
@@ -524,11 +528,19 @@ those 30 seconds). As a time (with a colon or a decimal point: `8:00`,
 `480.5`), it is where the test video starts in the reference, roughly: the
 two are lined up by content around there, 30 seconds either way, which finds
 the frame, whatever the setting for lining up says. The field keeps the time
-typed; the row's note gives the frame found. Its
+typed; the row's note gives the frame found. Frames typed in the other video's
+field take the time's place. Its
 scores are saved apart from the same videos' without it. BD-rate rates scores
 of a part of the test video (a range, or a test lead) by that part's own
 bitrate, from its packets, which are read as the run ends (or as
 **Calculate metrics** is clicked for scores saved before).
+
+Choosing another reference clears each video's lead in frames, as it says how
+the video lines up with the reference before, and its range where lining up,
+an imported run or a comparison file set it. Videos lined up by content are
+lined up again; for the others, a note beside **Start over** says so, and
+hovering over it names them. A range you typed stays, and so does a lead given
+as a time, which is looked around again.
 
 **Calculate metrics** clicked while a check is under way waits for it, as it
 waits for videos being read; **Cancel** stops the checks it waits for, and the

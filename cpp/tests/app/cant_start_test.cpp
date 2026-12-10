@@ -347,7 +347,7 @@ protected:
     }
     static void end_alignment(int row, const Alignment& alignment) {
         const std::shared_ptr<RowData>& data = window_->rows_[static_cast<std::size_t>(row)];
-        window_->on_alignment_ended(data, data->alignment->id, pair_of(alignment), {}, false);
+        window_->on_alignment_ended(data->alignment->id, pair_of(alignment), {}, false);
     }
     static ComparedRange range_of(int row) {
         return window_->rows_[static_cast<std::size_t>(row)]->options.compared_range();
@@ -360,6 +360,17 @@ protected:
         window_->rows_[static_cast<std::size_t>(row)]->options.set_compared_range(range);
     }
     static void refresh_length_note() { window_->refresh_length_note(); }
+    // "Test both" for `row`, made another size than the reference: the row added.
+    static int add_other_direction(int row) {
+        VideoInfo& info = *window_->rows_[static_cast<std::size_t>(row)]->video_info;
+        info.width = 320;
+        info.height = 180;
+        window_->add_opposite_scale_direction_rows({row});
+        return static_cast<int>(window_->rows_.size()) - 1;
+    }
+    // What the footer says a new reference took away.
+    static QString removed_note() { return window_->removed_note_; }
+    static QString removed_note_tip() { return window_->removed_note_tip_; }
     // A test video of the reference's length, read, asking for PSNR alone.
     static int add_psnr_row(const char* path) {
         const int row = add_unread_row(path, -1);
@@ -377,7 +388,7 @@ protected:
         other.path = "C:/clips/other_reference.mkv";
         window_->settings_.align_by_content = false;  // no check of the window's own (no FFmpeg here)
         window_->rows_.set_reference(other);
-        window_->refresh_length_note();
+        window_->check_rows_against_new_source(other.path);
     }
     // Review (step 2): what Video Compare is given for a row, and a run file imported.
     static std::optional<FrameComparisonEntry> review_frame_entry(int row) {
@@ -728,6 +739,34 @@ TEST_F(CantStartTest, AnUncertainAlignmentIsAskedAboutOverCalculate) {
     EXPECT_EQ(length_note(),
               "unsure.mkv: not sure it lines up with the reference; its common length is scored anyway.");
 
+    // Answered for the video's variants too: they are the same pair.
+    remove_all_rows();
+    const int video = add_shorter_row("C:/clips/unsure.mkv", 39, RowAlignment::State::done,
+                                      found(Alignment::Outcome::uncertain, true));
+    const int variant = add_other_direction(video);
+    EXPECT_TRUE(media_info(variant).endsWith("not lined up")) << media_info(variant).toStdString();
+    run_button()->click();
+    ASSERT_NE(Callout::current(), nullptr);
+    ASSERT_NE(Callout::current()->action_button(), nullptr);
+    Callout::current()->action_button()->click();
+    settle();
+    EXPECT_EQ(range_of(video), (ComparedRange{0, 390, RangeUnit::frames}));
+    EXPECT_EQ(range_of(variant), (ComparedRange{0, 390, RangeUnit::frames}));
+
+    // Not for one given a lead of its own: that says how it lines up.
+    remove_all_rows();
+    add_other_direction(add_shorter_row("C:/clips/unsure.mkv", 39, RowAlignment::State::done,
+                                        found(Alignment::Outcome::uncertain, true)));
+    review_options(1).test_lead_frames = 5;
+    refresh_length_note();  // as the edit does
+    run_button()->click();
+    ASSERT_NE(Callout::current(), nullptr);
+    Callout::current()->action_button()->click();
+    settle();
+    EXPECT_EQ(range_of(0), (ComparedRange{0, 390, RangeUnit::frames}));
+    EXPECT_TRUE(range_of(1).whole());
+    EXPECT_EQ(options_of(1).test_lead_frames, 5);
+
     remove_all_rows();
     add_shorter_row("C:/clips/unsure.mkv", 39, RowAlignment::State::done, found(Alignment::Outcome::uncertain));
     run_button()->click();
@@ -752,9 +791,31 @@ TEST_F(CantStartTest, AnOffsetIsScoredWithItsLeadAndSaidSo) {
     EXPECT_TRUE(media_info(row).endsWith("lined up: offset")) << media_info(row).toStdString();
     EXPECT_TRUE(length_note_plain());
     EXPECT_TRUE(length_note().contains("Starts 13.6 s later than the reference")) << length_note().toStdString();
+    // A variant of the video is the same pair: its answer, kept with the range and the lead.
+    const int variant = add_other_direction(row);
+    ASSERT_NE(variant, row);
+    EXPECT_EQ(range_of(variant), (ComparedRange{0, 254, RangeUnit::frames}));
+    EXPECT_EQ(options_of(variant).test_lead_frames, 136);
+    EXPECT_TRUE(media_info(variant).endsWith("lined up: offset")) << media_info(variant).toStdString();
     another_reference();
-    EXPECT_TRUE(range_of(row).whole());
-    EXPECT_EQ(options.test_lead_frames, 0);
+    for (const int each : {row, variant}) {
+        EXPECT_TRUE(range_of(each).whole());
+        EXPECT_EQ(options_of(each).test_lead_frames, 0);
+    }
+    EXPECT_EQ(removed_note(), QString()) << "found again against the new reference, so not said";
+}
+
+// "Test both" while the video is still checked: the row it adds is the same
+// pair, so it waits for the same check and is given its common length.
+TEST_F(CantStartTest, AVariantIsLinedUpByItsVideosCheck) {
+    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::checking);
+    const int variant = add_other_direction(row);
+    ASSERT_NE(variant, row);
+    EXPECT_TRUE(media_info(variant).endsWith("checking alignment...")) << media_info(variant).toStdString();
+    EXPECT_EQ(alignment_of(variant).id, alignment_of(row).id) << "one check";
+    end_alignment(row, found(Alignment::Outcome::aligned));
+    EXPECT_EQ(range_of(row), (ComparedRange{0, 390, RangeUnit::frames}));
+    EXPECT_EQ(range_of(variant), (ComparedRange{0, 390, RangeUnit::frames}));
 }
 
 // The range a check set is that pair's: another reference takes it back,
@@ -886,6 +947,13 @@ TEST_F(CantStartTest, Review2AnImportedRunKeepsItsLead) {
     ASSERT_NE(review_run(row), nullptr);
     EXPECT_EQ(review_run(row)->result.test_lead_frames, 36) << "the run file's own lead, read back";
     EXPECT_EQ(options_of(row).test_lead_frames, 36) << "the row's options say no lead for scores made with one";
+    // Its lead and its range are of its own reference: another one takes both, and says so.
+    another_reference();
+    EXPECT_EQ(options_of(row).test_lead_frames, 0);
+    EXPECT_TRUE(range_of(row).whole());
+    EXPECT_EQ(removed_note(), "1 video's range or lead cleared: it was for the previous reference.");
+    EXPECT_TRUE(removed_note_tip().endsWith("late.mkv (Range: 0:00:00.000 - 0:00:40.000, Lead: 0 / 36)"))
+        << removed_note_tip().toStdString();
     remove_all_rows();
 }
 
@@ -1119,26 +1187,171 @@ TEST(SettleAlignment, ACheckUnderWayWaitsForARun) {
     EXPECT_FALSE(row.alignment.has_value());
 }
 
-// Another reference chosen: the range and leads the check set for the old
-// one are taken away, and the pair is checked against the new one.
-TEST(SettleAlignment, AnotherReferenceClearsTheRangeItsCheckSet) {
-    const std::optional<VideoInfo> reference = alignment_video("C:/clips/new.mkv", 10);
+// Another reference chosen: the leads in frames say how the test video pairs
+// with the one before, so they go whoever set them, with the range where the
+// app set it; a range the user typed stays, and so does a lead typed as a time.
+TEST(SettleAlignment, AnotherReferenceTakesWhatWasSetAgainstTheOneBefore) {
+    const ComparedRange common{.start = 0, .end = 240, .unit = RangeUnit::frames};
+    const ComparedRange typed{.start = 48, .end = 96, .unit = RangeUnit::frames};
+    struct Case {
+        const char* what;
+        ComparedRange range;  // the row's, with a lead of 48 frames
+        bool lined_up;        // its check set `common` and the lead
+        bool given;           // the app set `common` (lining up, a saved run, a comparison file)
+        double lead_as_time;
+        bool range_stays;
+        bool told;
+        bool checked_again;
+    };
+    const Case cases[] = {
+        {"lined up", common, true, true, 0, false, false, true},
+        {"lined up, its range narrowed by hand", typed, true, true, 0, true, true, false},
+        {"lined up, its range switched to Time", {0, 10, RangeUnit::seconds}, true, true, 0, false, false, true},
+        {"lined up around a lead typed as a time", common, true, true, 2.0, false, false, true},
+        {"of a saved run or a comparison file", common, false, true, 0, false, true, true},
+        {"typed, with its range", typed, false, false, 0, true, true, false},
+        {"typed alone", {}, false, false, 0, false, true, true},
+    };
+    // The new reference has another frame rate: the same time is other frames with it.
+    std::optional<VideoInfo> reference = alignment_video("C:/clips/new.mkv", 10);
+    reference->fps = reference->nominal_fps = reference->average_fps = 60;
+    for (const Case& each : cases) {
+        SCOPED_TRACE(each.what);
+        RowData row;
+        row.path = "C:/clips/longer.mkv";
+        row.video_info = alignment_video("C:/clips/longer.mkv", 12);
+        row.video_info->fps = row.video_info->nominal_fps = row.video_info->average_fps = 60;
+        row.options.set_compared_range(each.range);
+        row.options.test_lead_frames = 48;
+        row.options.test_lead_near = each.lead_as_time;
+        row.paired_with = {.path = "C:/clips/old.mkv", .fps = 24};
+        if (each.given) {
+            row.given_range = common;
+        }
+        if (each.lined_up) {
+            row.alignment.emplace();
+            row.alignment->state = RowAlignment::State::done;
+            row.alignment->reference = "C:/clips/old.mkv";
+            row.alignment->applied = common;
+            row.alignment->applied_leads = {.source = 0, .test = 48};
+        }
+        const AlignmentStep step = settle_alignment(row, reference, {}, false);
+        EXPECT_TRUE(step.cleared);
+        EXPECT_EQ(row.options.test_lead_frames, 0);
+        EXPECT_EQ(row.options.test_lead_near, each.lead_as_time);
+        EXPECT_EQ(row.options.compared_range(), each.range_stays ? each.range : ComparedRange{});
+        EXPECT_EQ(step.lost.has_value(), each.told);
+        EXPECT_EQ(step.start, each.checked_again);
+    }
+}
+
+// A lead typed as a time and one in frames. Frames typed on the other side say
+// how the two line up, so they take the time's place: what the panel shows is
+// what is scored. Where both are there (the range lining up set, cleared by
+// hand), the time still asks: its check is neither dropped nor started anew.
+TEST(SettleAlignment, FramesTypedBesideATimeTakeItsPlace) {
+    const std::optional<VideoInfo> reference = alignment_video("C:/clips/reference.mkv", 600);
+    RowData row;
+    row.path = "C:/clips/clip.mkv";
+    row.video_info = alignment_video("C:/clips/clip.mkv", 60);
+    row.options.source_lead_near = 480;
+    ASSERT_TRUE(settle_alignment(row, reference, {}, false).start);
+    row.alignment.emplace();
+    row.alignment->reference = reference->path;
+    row.alignment->crops = row.options.crop_choice();
+    row.alignment->center = row.options.lead_center(reference->fps);
+    RowData both = row;
+
+    VmafOptions panel = row.options;
+    panel.test_lead_frames = 5;
+    EXPECT_TRUE(apply_field(PanelField::test_lead_frames, panel, row.options, reference->fps));
+    const AlignmentStep typed = settle_alignment(row, reference, {}, false);
+    EXPECT_FALSE(typed.start);
+    EXPECT_FALSE(row.alignment.has_value());
+    EXPECT_EQ(row.options.source_lead_near, 0);
+    EXPECT_EQ(row.options.test_lead_frames, 5);
+
+    both.options.test_lead_frames = 5;
+    EXPECT_FALSE(settle_alignment(both, reference, {}, false).start);
+    EXPECT_TRUE(both.alignment.has_value());
+}
+
+// The same reference chosen again, its path written otherwise: what was set
+// against it stays, and so does its check's answer.
+TEST(SettleAlignment, TheSameReferenceAgainTakesNothing) {
+    const std::optional<VideoInfo> reference = alignment_video("C:/clips/more/../reference.mkv", 10);
+    const ComparedRange common{.start = 0, .end = 240, .unit = RangeUnit::frames};
     RowData row;
     row.path = "C:/clips/longer.mkv";
     row.video_info = alignment_video("C:/clips/longer.mkv", 12);
-    const ComparedRange range{.start = 0, .end = 240, .unit = RangeUnit::frames};
-    row.options.set_compared_range(range);
+    row.options.set_compared_range(common);
     row.options.test_lead_frames = 48;
+    row.paired_with = {.path = "C:/clips/reference.mkv", .fps = 24};
+    row.given_range = common;
     row.alignment.emplace();
     row.alignment->state = RowAlignment::State::done;
-    row.alignment->reference = "C:/clips/old.mkv";
-    row.alignment->applied = range;
+    row.alignment->reference = "C:/clips/reference.mkv";
+    row.alignment->applied = common;
     row.alignment->applied_leads = {.source = 0, .test = 48};
     const AlignmentStep step = settle_alignment(row, reference, {}, false);
-    EXPECT_TRUE(step.cleared);
-    EXPECT_TRUE(row.options.compared_range().whole());
-    EXPECT_EQ(row.options.test_lead_frames, 0);
-    EXPECT_TRUE(step.start) << "checked again against the new reference";
+    EXPECT_FALSE(step.cleared || step.lost || step.start || step.apply);
+    EXPECT_EQ(row.options.compared_range(), common);
+    EXPECT_EQ(row.options.test_lead_frames, 48);
+    ASSERT_TRUE(row.alignment.has_value());
+    EXPECT_EQ(row.alignment->reference, reference->path);
+}
+
+// A variant of a video lined up takes its answer where it asks the same
+// question; a range or a lead of its own is never overwritten.
+TEST(SettleAlignment, AVariantTakesItsVideosAnswerToItsOwnQuestion) {
+    const std::optional<VideoInfo> reference = alignment_video("C:/clips/reference.mkv", 10);
+    const ComparedRange common{.start = 0, .end = 240, .unit = RangeUnit::frames};
+    RowData video;
+    video.path = "C:/clips/longer.mkv";
+    video.video_info = alignment_video("C:/clips/longer.mkv", 12);
+    video.options.set_compared_range(common);
+    video.options.test_lead_frames = 48;
+    video.alignment.emplace();
+    video.alignment->state = RowAlignment::State::done;
+    video.alignment->reference = reference->path;
+    video.alignment->crops = video.options.crop_choice();
+    video.alignment->found.emplace();
+    video.alignment->found->common = common;
+    video.alignment->found->leads = {.source = 0, .test = 48};
+    video.alignment->applied = common;
+    video.alignment->applied_leads = {.source = 0, .test = 48};
+    const auto variant_of = [&](const ComparedRange& range, long long lead) {
+        RowData variant;
+        variant.path = "C:/clips/longer [downscale-source-to-distorted].mkv";
+        variant.media_path = video.path;
+        variant.video_info = video.video_info;
+        variant.options.set_compared_range(range);
+        variant.options.test_lead_frames = lead;
+        return variant;
+    };
+
+    RowData equal = variant_of(common, 48);
+    share_alignment(video, equal, *reference, true);
+    ASSERT_TRUE(equal.alignment.has_value());
+    EXPECT_EQ(equal.alignment->applied, common);
+    const AlignmentStep kept = settle_alignment(equal, reference, {}, false);
+    EXPECT_FALSE(kept.start || kept.apply || kept.cleared);
+
+    RowData whole = variant_of({}, 0);
+    share_alignment(video, whole, *reference, true);
+    EXPECT_TRUE(settle_alignment(whole, reference, {}, false).apply) << "given the common length next";
+
+    RowData own = variant_of({24, 48, RangeUnit::frames}, 48);
+    share_alignment(video, own, *reference, true);
+    EXPECT_FALSE(own.alignment.has_value());
+    EXPECT_FALSE(settle_alignment(own, reference, {}, false).start);
+
+    RowData other_crops = variant_of({}, 0);
+    other_crops.options.crop_mode = CropMode::none;
+    ASSERT_NE(video.options.crop_mode, CropMode::none);
+    share_alignment(video, other_crops, *reference, true);
+    EXPECT_FALSE(other_crops.alignment.has_value());
+    EXPECT_TRUE(settle_alignment(other_crops, reference, {}, false).start) << "checked as it is cut";
 }
 
 // A comparison file's order: its rows as it lists them, a row listed twice

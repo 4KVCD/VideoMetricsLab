@@ -586,6 +586,7 @@
   "Select reference video": "เลือกวิดีโออ้างอิง",
   "Reading {name}...": "กำลังอ่าน {name}...",
   "Reading reference video...": "กำลังอ่านวิดีโออ้างอิง...",
+  "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "ล้างแล้วเพราะเป็นค่าสำหรับต้นฉบับก่อนหน้า ตั้งค่าใหม่หากต้นฉบับใหม่ต้องใช้:",
   "\n\nAdd them again to test the new source.": "\n\nเพิ่มอีกครั้งเพื่อทดสอบต้นฉบับใหม่",
   "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nการคำนวณเมตริกต้องใช้ช่วงที่อยู่ภายในวิดีโอทั้งสอง (ช่วง ใต้ การเตรียมวิดีโอ) เปรียบเทียบวิดีโอ จะแสดงส่วนที่ทั้งสองมีร่วมกัน",
   "Ready.": "พร้อม",
@@ -1907,6 +1908,7 @@
   "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["นำวิดีโอ {count} รายการออก: ตอนนี้เป็นการทดสอบความละเอียด คือวิดีโออ้างอิงที่ปรับขนาด ไม่มีบิตเรตของตัวเอง"],
   "{count} video not added; hover here for why.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ วางเมาส์ที่นี่เพื่อดูเหตุผล"],
   "{count} video taken out; hover here for why.": ["นำวิดีโอ {count} รายการออก วางเมาส์ที่นี่เพื่อดูเหตุผล"],
+  "{count} video's range or lead cleared: it was for the previous reference.": ["ล้างช่วงหรือค่าข้ามตอนต้นของวิดีโอ {count} รายการแล้ว: เป็นค่าสำหรับต้นฉบับก่อนหน้า"],
   "{count} resolution test removed: it was the previous reference's.": ["นำการทดสอบความละเอียด {count} รายการออก: เป็นของต้นฉบับก่อนหน้า"],
   "Nothing calculated: {count} ticked video cannot be compared with the reference.": ["ไม่ได้คำนวณ: วิดีโอที่เลือก {count} รายการเปรียบเทียบกับต้นฉบับไม่ได้"],
   "Deleted {count} saved result.": [

@@ -86,6 +86,7 @@ struct CropChoice {
     CropChoice() = default;
     explicit CropChoice(CropMode crop_mode, CropEdges source_crop = {}, CropEdges test_crop = {})
         : mode(crop_mode), source(source_crop), test(test_crop) {}
+    bool operator==(const CropChoice&) const = default;
 };
 
 // A video file's details, as ffprobe reports them (ffprobe.h).

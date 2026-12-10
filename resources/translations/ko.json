@@ -584,6 +584,7 @@
   "Select reference video": "참조 영상 선택",
   "Reading {name}...": "{name} 읽는 중...",
   "Reading reference video...": "참조 영상 읽는 중...",
+  "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "이전 기준 영상에 맞춘 것이어서 지웠습니다. 새 기준 영상에 필요하면 다시 설정하세요:",
   "\n\nAdd them again to test the new source.": "\n\n새 원본을 테스트하려면 다시 추가하세요.",
   "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\n메트릭을 계산하려면 두 동영상 모두에 들어가는 범위가 필요합니다(영상 준비의 범위). 영상 비교에서는 두 동영상이 공유하는 부분을 보여줍니다.",
   "Ready.": "준비됨.",
@@ -1907,6 +1908,7 @@
   "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["동영상 {count}개를 뺌: 이제 해상도 테스트(크기를 바꾼 기준 영상)라서 자체 비트레이트가 없습니다."],
   "{count} video not added; hover here for why.": ["동영상 {count}개를 추가하지 않음. 이유는 여기에 포인터를 올리면 보입니다."],
   "{count} video taken out; hover here for why.": ["동영상 {count}개를 뺌. 이유는 여기에 포인터를 올리면 보입니다."],
+  "{count} video's range or lead cleared: it was for the previous reference.": ["영상 {count}개의 범위 또는 앞부분 건너뛰기를 지움: 이전 기준 영상에 맞춘 것이었습니다."],
   "{count} resolution test removed: it was the previous reference's.": ["해상도 테스트 {count}개를 제거함: 이전 기준 영상의 것이었습니다."],
   "Nothing calculated: {count} ticked video cannot be compared with the reference.": ["계산된 항목 없음: 선택한 동영상 {count}개를 기준 영상과 비교할 수 없습니다."],
   "Deleted {count} saved result.": [

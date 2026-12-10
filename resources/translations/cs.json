@@ -586,6 +586,7 @@
   "Select reference video": "Vyberte referenční video",
   "Reading {name}...": "Čte se {name}...",
   "Reading reference video...": "Čte se referenční video...",
+  "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Vymazáno, protože platilo pro předchozí referenci. Nastavte znovu, pokud to nová reference potřebuje:",
   "\n\nAdd them again to test the new source.": "\n\nPřidejte je znovu pro otestování nového zdroje.",
   "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nVýpočet metrik potřebuje rozsah uvnitř obou videí (Rozsah, v části Příprava videa). Porovnání videa ukazuje část, kterou mají společnou.",
   "Ready.": "Připraveno.",
@@ -1907,6 +1908,7 @@
   "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["{count} video odebráno: teď je to test rozlišení, zmenšená či zvětšená reference bez vlastního datového toku.", "{count} videa odebrána: teď jsou to testy rozlišení, zmenšená či zvětšená reference bez vlastního datového toku.", "{count} videí odebráno: teď jsou to testy rozlišení, zmenšená či zvětšená reference bez vlastního datového toku."],
   "{count} video not added; hover here for why.": ["{count} video nepřidáno; důvod uvidíte po najetí myší sem.", "{count} videa nepřidána; důvody uvidíte po najetí myší sem.", "{count} videí nepřidáno; důvody uvidíte po najetí myší sem."],
   "{count} video taken out; hover here for why.": ["{count} video odebráno; důvod uvidíte po najetí myší sem.", "{count} videa odebrána; důvody uvidíte po najetí myší sem.", "{count} videí odebráno; důvody uvidíte po najetí myší sem."],
+  "{count} video's range or lead cleared: it was for the previous reference.": ["Rozsah nebo předstih {count} videa vymazán: platil pro předchozí referenci.", "Rozsah nebo předstih {count} videí vymazán: platil pro předchozí referenci.", "Rozsah nebo předstih {count} videí vymazán: platil pro předchozí referenci."],
   "{count} resolution test removed: it was the previous reference's.": ["Odebrán {count} test rozlišení: patřil předchozí referenci.", "Odebrány {count} testy rozlišení: patřily předchozí referenci.", "Odebráno {count} testů rozlišení: patřily předchozí referenci."],
   "Nothing calculated: {count} ticked video cannot be compared with the reference.": ["Nic nespočítáno: {count} zaškrtnuté video nelze porovnat s referencí.", "Nic nespočítáno: {count} zaškrtnutá videa nelze porovnat s referencí.", "Nic nespočítáno: {count} zaškrtnutých videí nelze porovnat s referencí."],
   "Deleted {count} saved result.": [

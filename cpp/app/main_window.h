@@ -141,16 +141,37 @@ struct AlignmentSettings {
 };
 // What start_alignment_checks does for one row, as settle_alignment says.
 struct AlignmentStep {
-    bool cleared = false;  // the range a check set taken away: of another reference, or around another place
-    bool start = false;    // a check to start
-    bool apply = false;    // the common length found, to apply as the row's range
+    // The row's range or leads changed: those of another reference taken away, or the range a check set
+    // around another place.
+    bool cleared = false;
+    // What another reference took away, for the window to say; not where lining up had set the range and
+    // the leads together, as it finds both again.
+    struct Lost {
+        std::optional<ComparedRange> range;
+        AlignmentLeads leads;
+    };
+    std::optional<Lost> lost;
+    bool start = false;  // a check to start
+    bool apply = false;  // the common length found, to apply as the row's range
 };
 // The row's check brought in line with the reference and settings now: one
 // of another reference, other black bars, another place or other whole reads
 // forgotten; one no longer due dropped; during a run (`run_active`), one
 // under way put off until its end. Says what is left to do.
+// Where the reference is another file than the row's range and leads were set
+// against (RowData::paired_with), the leads in frames go, whoever set them,
+// and the range where the app set it. A range the user typed stays, and so
+// does a lead typed as a time, which is lined up around again.
 AlignmentStep settle_alignment(RowData& row_data, const std::optional<VideoInfo>& reference,
                                AlignmentSettings settings, bool run_active);
+// The check of `from`, under way or with its answer, taken by `row_data`, a row
+// of the same file (a variant: another scale direction, film grain choice or
+// display), so that the pair is checked once. Only where it asks the same:
+// the same reference, black bars, place and whole reads. A row with the range
+// and leads the answer set keeps them as its answer's; one with neither is
+// given them next (settle_alignment); one with its own range or leads takes
+// nothing. Whether it was taken.
+bool share_alignment(const RowData& from, RowData& row_data, const VideoInfo& reference, bool whole_video);
 
 // The rows in the order `list` lists them (`row_of`: a path's row, as the
 // window finds it), each once, then the rows it does not list in their order.
@@ -397,6 +418,7 @@ private:
     void show_reading(const QString& text);
     void show_ready();
     std::vector<QString> remove_rows_owned_by_the_previous_source();
+    void say_what_the_previous_source_took(const std::vector<QString>& dropped);
 
     // ----------------------------------------------------- the test videos
     int add_table_row(const std::filesystem::path& path);
@@ -469,12 +491,18 @@ private:
     // refresh_length_note, as the rows and the reference change.
     void start_alignment_checks();
     bool alignment_due(const RowData& row_data) const;
+    // Takes the check of another row of the same file where it asks the same (share_alignment).
     void start_alignment_check(const std::shared_ptr<RowData>& row_data);
-    void on_alignment_progress(const std::weak_ptr<RowData>& row, int id, double share);
-    void on_alignment_ended(const std::weak_ptr<RowData>& row, int id, std::optional<PairAlignment> found,
-                            const QString& error, bool cancelled, bool whole_read_needed = false);
+    // The check `id`'s, for every row that holds it.
+    void on_alignment_progress(int id, double share);
+    void on_alignment_ended(int id, const std::optional<PairAlignment>& found, const QString& error, bool cancelled,
+                            bool whole_read_needed = false);
+    std::vector<std::shared_ptr<RowData>> rows_checked_by(int id) const;
     // Its common length set as the row's range, its scores looked up again.
     void apply_common_length(int row, const ComparedRange& range, const AlignmentLeads& leads);
+    // "Score the common length anyway" clicked for `asked`: `range` set for it, and for the rows of the
+    // same pair (its variants) whose check was as unsure.
+    void score_common_length_anyway(const RowData& asked, const ComparedRange& range);
     // What the length note and the Media info cell say of a row's alignment;
     // empty where it has none for this reference.
     QString alignment_line(const RowData& row_data) const;
@@ -971,8 +999,8 @@ private:
     QPushButton* remove_all_button_ = nullptr;
     QPushButton* remove_selected_button_ = nullptr;  // locked during a run, the rows' remove marks with it
     QPushButton* start_over_button_ = nullptr;
-    // Beside them: an armed button's line, else the resolution tests a new
-    // reference removed.
+    // Beside them: an armed button's line, else what a new reference took
+    // away (removed_note_).
     QLabel* footer_note_ = nullptr;
     // The test videos that do not last as long as the reference: a warning
     // on Calculate metrics' line, which it stops (show_footer_note).
@@ -984,10 +1012,14 @@ private:
     // again or the videos change.
     QString refused_note_;
     QString refused_note_tip_;
-    // The resolution tests the last reference chosen removed, the old
-    // reference's: said until the table next changes.
+    // What the last reference chosen took away, as it was the old
+    // reference's (resolution tests, videos' ranges and leads): said until
+    // the table next changes.
     QString removed_note_;
     QString removed_note_tip_;
+    // The videos whose range or lead went with it, each with which, for
+    // that note.
+    QStringList lost_pairings_;
     // Start over is clicked twice (click_twice.h).
     ClickTwice* click_twice_ = nullptr;
     QCheckBox* highlight_check_ = nullptr;

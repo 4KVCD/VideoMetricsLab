@@ -586,6 +586,7 @@
   "Select reference video": "Seleziona video di riferimento",
   "Reading {name}...": "Lettura di {name}...",
   "Reading reference video...": "Lettura del video di riferimento...",
+  "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Cancellati, perché erano per il riferimento precedente. Impostali di nuovo se il nuovo riferimento li richiede:",
   "\n\nAdd them again to test the new source.": "\n\nAggiungili di nuovo per provare il nuovo originale.",
   "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nIl calcolo delle metriche richiede un intervallo compreso in entrambi i video (Intervallo, in Preparazione del video). Confronto video mostra la parte che hanno in comune.",
   "Ready.": "Pronto.",
@@ -1907,6 +1908,7 @@
   "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["{count} video tolto: ora è un test di risoluzione, il riferimento ridimensionato, senza un bitrate proprio.", "{count} video tolti: ora sono test di risoluzione, il riferimento ridimensionato, senza un bitrate proprio."],
   "{count} video not added; hover here for why.": ["{count} video non aggiunto; passa il puntatore qui per sapere perché.", "{count} video non aggiunti; passa il puntatore qui per sapere perché."],
   "{count} video taken out; hover here for why.": ["{count} video tolto; passa il puntatore qui per sapere perché.", "{count} video tolti; passa il puntatore qui per sapere perché."],
+  "{count} video's range or lead cleared: it was for the previous reference.": ["Intervallo o anticipo di {count} video cancellato: era per il riferimento precedente.", "Intervallo o anticipo di {count} video cancellato: era per il riferimento precedente."],
   "{count} resolution test removed: it was the previous reference's.": ["{count} test di risoluzione rimosso: era del riferimento precedente.", "{count} test di risoluzione rimossi: erano del riferimento precedente."],
   "Nothing calculated: {count} ticked video cannot be compared with the reference.": ["Niente calcolato: {count} video spuntato non è confrontabile con il riferimento.", "Niente calcolato: {count} video spuntati non sono confrontabili con il riferimento."],
   "Deleted {count} saved result.": [

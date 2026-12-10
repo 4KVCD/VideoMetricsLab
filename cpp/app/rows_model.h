@@ -77,7 +77,7 @@ struct RowAlignment {
     enum class State { checking, done, failed, stopped, needs_whole_read };
     State state = State::checking;
     std::filesystem::path reference;  // the reference file it is of
-    int id = 0;                       // the check's: an answer of an older one is dropped
+    int id = 0;                       // the check's: its answer is for the rows that hold it, an older one's dropped
     int percent = 0;
     std::optional<PairAlignment> found;  // done
     QString error;                       // failed: why
@@ -88,13 +88,12 @@ struct RowAlignment {
     // started again once the run ends.
     bool waiting_for_run = false;
     // The range it set the row to, its common length (once: a range the user
-    // changes afterwards stays theirs; cleared with a new reference while
-    // the row still has it).
+    // changes afterwards stays theirs).
     std::optional<ComparedRange> applied;
     // The leads it set with that range (an offset: one video's first frames
     // passed over), taken back with it.
     AlignmentLeads applied_leads;
-    // Cancels the check when the row, or this, goes.
+    // Cancels the check once the last row that holds it goes, or lets go of it.
     struct Stopper {
         CancelToken cancel;
         ~Stopper() { cancel.cancel(); }
@@ -113,6 +112,19 @@ struct RowData {
     // stores none): after a Cancel, only Calculate metrics asks again.
     bool frame_rate_asked = false;
     VmafOptions options;
+    // The reference its range and its leads in frames were set against, and
+    // that one's frame rate: they say how this video pairs with that one, so
+    // another reference file takes them away (settle_alignment). Nothing
+    // until the row has met a reference.
+    struct PairedReference {
+        std::filesystem::path path;
+        double fps = 0.0;
+    };
+    std::optional<PairedReference> paired_with;
+    // The range the app set: the common length lining up found, or a saved
+    // run's or a comparison file's range. The row's range was typed by the
+    // user where it is another one; a typed range outlives its reference.
+    std::optional<ComparedRange> given_range;
     // The range before the Range unit was last switched, restored where the
     // range is switched back with no edit (switch_range_unit).
     std::optional<ComparedRange> range_before_unit_switch;

@@ -719,8 +719,8 @@ void MainWindow::mark_row_length(int row) {
 
 void MainWindow::show_footer_note() {
     // The length note on Calculate metrics' line, as a warning (run_notice_);
-    // beside Start over, an armed button's line in the error colour, else the
-    // removed resolution tests, muted.
+    // beside Start over, an armed button's line in the error colour, else
+    // what a new reference took away, muted.
     if (run_notice_ != nullptr) {
         // Calculate metrics' refusal first: it answers the click.
         const bool refused = !refused_note_.isEmpty();

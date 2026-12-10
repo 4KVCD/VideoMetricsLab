@@ -320,23 +320,39 @@ void MainWindow::check_rows_against_new_source(const std::filesystem::path& path
         paths.push_back(rows_[static_cast<std::size_t>(row)]->path);
     }
     start_cache_lookup(paths);
-    // The resolution tests removed, the old reference's: in the footer, as
-    // the length note, until the table next changes.
-    removed_note_.clear();
-    removed_note_tip_.clear();
+    say_what_the_previous_source_took(dropped);
+}
+
+void MainWindow::say_what_the_previous_source_took(const std::vector<QString>& dropped) {
+    // The resolution tests `dropped`, the old reference's, and the ranges
+    // and leads that went with it (start_alignment_checks, as the scores
+    // above were taken away): in the footer, as the length note, until the
+    // table next changes.
+    QStringList notes;
+    QStringList tips;
     if (!dropped.empty()) {
         QStringList names;
         for (const QString& name : dropped) {
             names.append("  " + name);
         }
         const auto count = static_cast<long long>(dropped.size());
-        removed_note_ = ntr("{count} resolution test removed: it was the previous reference's.",
-                            "{count} resolution tests removed: they were the previous reference's.", count);
-        removed_note_tip_ =
-            ntr("{count} resolution test belonged to the previous source and has been removed:\n\n",
-                "{count} resolution tests belonged to the previous source and have been removed:\n\n", count) +
-            names.join("\n") + app::tr("\n\nAdd them again to test the new source.");
+        notes.append(ntr("{count} resolution test removed: it was the previous reference's.",
+                         "{count} resolution tests removed: they were the previous reference's.", count));
+        tips.append(ntr("{count} resolution test belonged to the previous source and has been removed:\n\n",
+                        "{count} resolution tests belonged to the previous source and have been removed:\n\n",
+                        count) +
+                    names.join("\n") + app::tr("\n\nAdd them again to test the new source."));
     }
+    if (const QStringList lost = std::exchange(lost_pairings_, {}); !lost.isEmpty()) {
+        const auto count = static_cast<long long>(lost.size());
+        notes.append(ntr("{count} video's range or lead cleared: it was for the previous reference.",
+                         "{count} videos' ranges or leads cleared: they were for the previous reference.", count));
+        tips.append(app::tr("Cleared, as they were for the previous reference. Set them again if the new reference "
+                            "needs them:") +
+                    "\n\n" + lost.join("\n"));
+    }
+    removed_note_ = notes.join(" ");
+    removed_note_tip_ = tips.join("\n\n");
     show_footer_note();
 }
 

@@ -186,6 +186,10 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
                                {{"name", name_of(result.distorted)}}))) {
         return;
     }
+    // A run of the very reference shown, scored as it is now: nothing of the rows' changes.
+    const bool same_reference =
+        !source_reading_ && rows_.reference() && same_file(rows_.reference()->path, result.source) &&
+        film_grain_route_identity(*rows_.reference()) == film_grain_route_identity(result.source_info);
     // The reference chosen: one still being read, or the one shown.
     const std::filesystem::path chosen = source_reading_      ? *source_reading_
                                          : rows_.reference() ? rows_.reference()->path
@@ -201,6 +205,10 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     } else if (!offer_to_take_reference_film_grain(result)) {
         return;
     }
+    // What the run's reference took from the rows is said after its own row is in, as a change of the table
+    // takes the note down.
+    const QString taken = same_reference ? QString() : removed_note_;
+    const QString taken_tip = same_reference ? QString() : removed_note_tip_;
     remove_replaced_row(result.distorted);
 
     run->label = QString::fromStdString(loaded.second);
@@ -208,12 +216,16 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     // joined by a second (Import run file... there names it so too).
     run->graph_identity = saved_run_identity(path);
     const int row = add_table_row(result.distorted);
+    removed_note_ = taken;
+    removed_note_tip_ = taken_tip;
+    show_footer_note();
     RowData& row_data = *rows_[static_cast<std::size_t>(row)];
     row_data.video_info = result.distorted_info;
     row_data.completed_run = run;
     row_data.analysis_status.reset();
     refresh_length_note();  // scored already: compared
     take_run_options(row_data.options, result);
+    row_data.given_range = row_data.options.compared_range();
     // A CVVDP score means something only with the display it was made for:
     // the row takes that display, so that the score and the row agree.
     if (const SequenceMetricResult* cvvdp = result.metric_results.sequence("cvvdp")) {

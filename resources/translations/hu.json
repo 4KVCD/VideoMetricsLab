@@ -586,6 +586,7 @@
   "Select reference video": "Referenciavideó kiválasztása",
   "Reading {name}...": "Olvasás: {name}...",
   "Reading reference video...": "A referenciavideó olvasása...",
+  "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Törölve, mert az előző referenciához tartoztak. Adja meg őket újra, ha az új referenciához szükség van rájuk:",
   "\n\nAdd them again to test the new source.": "\n\nAdja hozzá őket újra az új forrás teszteléséhez.",
   "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nA metrikák számításához mindkét videón belüli tartomány kell (Tartomány, a(z) Videó előkészítése alatt). A(z) Videó-összehasonlítás a közös részüket mutatja.",
   "Ready.": "Kész.",
@@ -1907,6 +1908,7 @@
   "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["{count} videó kivéve: most felbontásteszt, az átméretezett referencia, saját bitráta nélkül.", "{count} videó kivéve: most felbontástesztek, az átméretezett referencia, saját bitráta nélkül."],
   "{count} video not added; hover here for why.": ["{count} videó nincs hozzáadva; az okért vigye ide a mutatót.", "{count} videó nincs hozzáadva; az okokért vigye ide a mutatót."],
   "{count} video taken out; hover here for why.": ["{count} videó kivéve; az okért vigye ide a mutatót.", "{count} videó kivéve; az okokért vigye ide a mutatót."],
+  "{count} video's range or lead cleared: it was for the previous reference.": ["{count} videó tartománya vagy előtagja törölve: az előző referenciához tartozott.", "{count} videó tartománya vagy előtagja törölve: az előző referenciához tartozott."],
   "{count} resolution test removed: it was the previous reference's.": ["{count} felbontásteszt eltávolítva: az előző referenciáé volt.", "{count} felbontásteszt eltávolítva: az előző referenciáéi voltak."],
   "Nothing calculated: {count} ticked video cannot be compared with the reference.": ["Nincs számítás: {count} bejelölt videó nem hasonlítható össze a referenciával.", "Nincs számítás: {count} bejelölt videó nem hasonlítható össze a referenciával."],
   "Deleted {count} saved result.": [

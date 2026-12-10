@@ -584,6 +584,7 @@
   "Select reference video": "选择参考视频",
   "Reading {name}...": "正在读取 {name}...",
   "Reading reference video...": "正在读取参考视频...",
+  "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "已清除，因为它们是针对之前的参考视频的。如果新的参考视频需要，请重新设置：",
   "\n\nAdd them again to test the new source.": "\n\n如需测试新的源视频，请重新添加。",
   "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\n计算指标需要一个两段视频都包含的范围（视频准备 中的 范围）。视频对比 会显示两者共有的部分。",
   "Ready.": "就绪。",
@@ -1907,6 +1908,7 @@
   "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["已移出 {count} 个视频：它现在是分辨率测试（缩放后的参考视频），没有自己的码率。"],
   "{count} video not added; hover here for why.": ["{count} 个视频未添加；将指针悬停在此处查看原因。"],
   "{count} video taken out; hover here for why.": ["已移出 {count} 个视频；将指针悬停在此处查看原因。"],
+  "{count} video's range or lead cleared: it was for the previous reference.": ["已清除 {count} 个视频的范围或开头跳过：它是针对之前的参考视频的。"],
   "{count} resolution test removed: it was the previous reference's.": ["已移除 {count} 个分辨率测试：它们属于之前的参考视频。"],
   "Nothing calculated: {count} ticked video cannot be compared with the reference.": ["未计算任何内容：{count} 个已勾选的视频无法与参考视频比较。"],
   "Deleted {count} saved result.": [

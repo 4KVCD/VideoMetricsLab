@@ -241,6 +241,10 @@ void MainWindow::open_comparison(const std::filesystem::path& file) {
         }
         RowData& row_data = *rows_[static_cast<std::size_t>(*row)];
         take_entry(row_data, entry);
+        // The file's range and leads are its reference's: they go with it, also where another one is chosen
+        // before it is read.
+        row_data.given_range = entry.options.compared_range();
+        row_data.paired_with = {.path = opening_list_->list.reference, .fps = 0.0};
         row_data.film_grain_from_list = entry.with_film_grain;
         set_row_metrics(*row);
     }
@@ -312,7 +316,10 @@ void MainWindow::add_listed_variants() {
             opening.not_added.push_back(entry.path);  // its video could not be read, or was removed
             continue;
         }
-        add_companion_row(*row, entry);
+        const int added = add_companion_row(*row, entry);
+        if (const ComparedRange range = entry.options.compared_range(); !range.whole()) {
+            rows_[static_cast<std::size_t>(added)]->given_range = range;  // the file's own, as its video's
+        }
     }
     videos_->reorder(listed_order(
         opening.list, [this](const std::filesystem::path& path) { return row_index_of_path(path); },

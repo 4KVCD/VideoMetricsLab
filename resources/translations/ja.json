@@ -584,6 +584,7 @@
   "Select reference video": "参照動画を選択",
   "Reading {name}...": "{name} を読み込み中...",
   "Reading reference video...": "参照動画を読み込み中...",
+  "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "前の参照用のものだったため、クリアしました。新しい参照で必要な場合は設定し直してください:",
   "\n\nAdd them again to test the new source.": "\n\n新しいソースをテストするには、もう一度追加してください。",
   "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nメトリクスの計算には、両方の動画に収まる範囲が必要です（動画の準備 の 範囲）。動画比較 では両方に共通する部分が表示されます。",
   "Ready.": "準備完了。",
@@ -1907,6 +1908,7 @@
   "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["{count} 本の動画を外しました: 解像度テスト (リサイズしたリファレンス) になり、独自のビットレートがありません。"],
   "{count} video not added; hover here for why.": ["{count} 本の動画を追加しませんでした。理由はここにポインターを置くと表示されます。"],
   "{count} video taken out; hover here for why.": ["{count} 本の動画を外しました。理由はここにポインターを置くと表示されます。"],
+  "{count} video's range or lead cleared: it was for the previous reference.": ["{count} 件の動画の範囲または先頭スキップをクリアしました: 前の参照用のものでした。"],
   "{count} resolution test removed: it was the previous reference's.": ["解像度テストを {count} 件削除しました: 前の参照のものでした。"],
   "Nothing calculated: {count} ticked video cannot be compared with the reference.": ["何も計算されませんでした: チェックした動画 {count} 本は参照と比較できません。"],
   "Deleted {count} saved result.": [

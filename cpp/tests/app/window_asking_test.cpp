@@ -256,6 +256,9 @@ protected:
     static void add_files() { window_->on_add_distorted(); }
     static void browse() { window_->on_browse_source(); }
     static void import_run_file() { window_->on_load_saved_run(); }
+    static QString removed_note() { return window_->removed_note_; }
+    static QString removed_note_tip() { return window_->removed_note_tip_; }
+    static void refresh_length_note() { window_->refresh_length_note(); }
     static void open_comparison() { window_->on_open_comparison(); }
     static void import_run(const std::filesystem::path& file) { window_->load_saved_run(file); }
     static void open(const std::filesystem::path& file) { window_->open_comparison(file); }
@@ -458,6 +461,26 @@ TEST_F(WindowAskingTest, AnImportedRunKeepsItsReferenceWhileAnotherIsRead) {
     EXPECT_TRUE(question.contains("slow.mkv"));
     import_while_read("C:/clips/two.mkv", "C:/clips/two.mkv");  // its own: nothing to ask
     EXPECT_TRUE(question.isEmpty());
+}
+
+// A run of another reference imported: the lead of a video already listed goes
+// with the old one, which is still said once the run's own row is added.
+TEST_F(WindowAskingTest, AnImportedRunsReferenceSaysWhatItTook) {
+    const test::Folder folder;
+    const std::shared_ptr<RowData> listed = add_row("C:/clips/listed.mkv");
+    listed->options.set_compared_range({.start = 0, .end = 48, .unit = RangeUnit::frames});
+    listed->given_range = listed->options.compared_range();  // as a comparison file's
+    listed->options.test_lead_frames = 24;
+    refresh_length_note();  // as an edit does
+    dialogs().ask = [](const QString&, const QString&) { return true; };
+    save_run(result_of("C:/clips/other.mkv", "C:/clips/imported.mkv"), folder / "run.metrics.json", "");
+    import_run(folder / "run.metrics.json");
+    end_other_reads();
+    EXPECT_TRUE(listed_with_scores("imported"));
+    EXPECT_EQ(listed->options.test_lead_frames, 0);
+    EXPECT_EQ(removed_note(), "1 video's range or lead cleared: it was for the previous reference.");
+    EXPECT_TRUE(removed_note_tip().endsWith("listed.mkv (Range: 0 - 47, Lead: 0 / 24)"))
+        << removed_note_tip().toStdString();
 }
 
 // What waits for a run's end is done at any run's: one that only counts
