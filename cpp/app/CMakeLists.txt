@@ -67,6 +67,7 @@ add_library(vml_app STATIC
     main_window_source.cpp
     modern_style.cpp
     metric_list.cpp
+    metric_page.cpp
     metric_order.cpp
     popup_panel.cpp
     progress_panel.cpp
@@ -122,6 +123,7 @@ add_library(vml_app STATIC
     widgets.cpp
     label_widgets.cpp
     layout_widgets.cpp
+    line_statistics.cpp
     tab_widgets.cpp
     table_widgets.cpp
     window_reads.cpp
