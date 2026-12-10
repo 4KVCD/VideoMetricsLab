@@ -1187,7 +1187,8 @@ $run.videos[0].metrics.vmaf.score
 A file an option writes (`--json`, `--save-list`, `--scores-csv`,
 `--segments-report`, `--log-file`) cannot be one the command reads: a
 video, the `--list` file, the `--batch` list, the `--model` file or the
-`--settings` file, by any spelling of its path. Every command refuses
+`--settings` file, by any spelling of its path; nor can two of them be
+the same file, or both `-`. Every command refuses
 such an output before it reads anything, as a wrong command (exit code 2):
 `inspect`'s, `align`'s and `bitrate`'s `--json` naming one of their videos,
 `report`'s naming a run file, `bdrate`'s naming `--anchor` or `--test`,
@@ -1294,7 +1295,7 @@ that is not one. An error a command does not expect is 1 (it says
 "Error: ..."). A command without a 130 row stops on Ctrl+C as the system
 stops a program. Where a command can give more than one, every command
 first finds, in this order:
-a command that does not parse (2: an option or value it does not take, or one of its rules broken), then the --settings file not read, for a command that takes one (4), then an output that names one of its inputs (2).
+a command that does not parse (2: an option or value it does not take, or one of its rules broken), then the --settings file not read, for a command that takes one (4), then an output that names one of its inputs or another output (2).
 After those, the second table says which it gives: a ranking, or the order
 it finds them in where it stops at the first.
 

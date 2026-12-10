@@ -316,7 +316,7 @@ int bitrate(const BitrateArguments& arguments, const ChosenSettings& chosen) {
         inputs.emplace_back(path, "one of the videos");
     }
     add_settings_input(inputs, arguments.profile);
-    if (const std::optional<std::string> wrong = output_names_an_input({{"--json", arguments.json_path}}, inputs)) {
+    if (const std::optional<std::string> wrong = output_files_refusal({{"--json", arguments.json_path}}, inputs)) {
         print_error(*wrong);
         return exit_usage;
     }

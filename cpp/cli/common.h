@@ -101,11 +101,11 @@ using OutputFile = std::pair<std::string, std::optional<std::string>>;
 // A file a command reads: its path as given, and what it is to the user ("one of the videos", "the --anchor file").
 using InputFile = std::pair<std::filesystem::path, std::string>;
 
-// Why one of `outputs` is one of `inputs`, the same file as compare's resolved() tells them (links followed, case
-// ignored on Windows), so that writing it would replace what the command reads ("--json names one of the videos:
-// a.mkv"); or nothing. Every command that writes a file checks it before it reads or writes anything: a wrong
-// command (exit_usage).
-std::optional<std::string> output_names_an_input(const std::vector<OutputFile>& outputs,
+// Why one of `outputs` is one of `inputs`, so that writing it would replace what the command reads ("--json names
+// one of the videos: a.mkv"), or is another output too, so that the later would replace the earlier; or nothing. The
+// same file is as resolved() tells it (links followed, case ignored on Windows). Every command that writes a file
+// checks it before it reads or writes anything: a wrong command (exit_usage).
+std::optional<std::string> output_files_refusal(const std::vector<OutputFile>& outputs,
                                                  const std::vector<InputFile>& inputs);
 
 // `inputs` with the settings file the command reads (choose_settings): the --settings file `profile` names, else the

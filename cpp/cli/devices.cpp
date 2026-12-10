@@ -209,7 +209,7 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
 int devices(const DevicesArguments& arguments, const Settings& settings) {
     std::vector<InputFile> inputs;
     add_settings_input(inputs, arguments.profile);
-    if (const std::optional<std::string> wrong = output_names_an_input({{"--json", arguments.json_path}}, inputs)) {
+    if (const std::optional<std::string> wrong = output_files_refusal({{"--json", arguments.json_path}}, inputs)) {
         print_error(*wrong);
         return exit_usage;
     }

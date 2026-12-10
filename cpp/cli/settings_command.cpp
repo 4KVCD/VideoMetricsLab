@@ -35,7 +35,7 @@ int settings_command(const SettingsArguments& arguments, const ChosenSettings& c
     if (arguments.action != "import") {  // import writes the settings file it reads, as it is asked to
         std::vector<InputFile> inputs;
         add_settings_input(inputs, arguments.profile);
-        if (const std::optional<std::string> wrong = output_names_an_input({{"FILE", arguments.items.front()}}, inputs)) {
+        if (const std::optional<std::string> wrong = output_files_refusal({{"FILE", arguments.items.front()}}, inputs)) {
             print_error(*wrong);
             return exit_usage;
         }

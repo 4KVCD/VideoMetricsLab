@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <system_error>
@@ -138,17 +139,23 @@ bool write_answer(const std::optional<std::string>& json_path, const nlohmann::o
     return (!json_path || write_json_answer(*json_path, document)) && printed;
 }
 
-std::optional<std::string> output_names_an_input(const std::vector<OutputFile>& outputs,
+std::optional<std::string> output_files_refusal(const std::vector<OutputFile>& outputs,
                                                  const std::vector<InputFile>& inputs) {
+    std::map<std::string, std::string> written;  // each output met, and the option and value that name it
     for (const auto& [option, value] : outputs) {
-        if (!value || value->empty() || *value == "-") {
+        if (!value || value->empty()) {
             continue;
         }
-        const std::string file = resolved(python_path(*value));
+        const bool standard_output = *value == "-";
+        const std::string file = standard_output ? *value : resolved(python_path(*value));
         for (const auto& [path, what] : inputs) {
-            if (!path.empty() && resolved(path) == file) {
+            if (!standard_output && !path.empty() && resolved(path) == file) {
                 return option + " names " + what + ": " + *value;
             }
+        }
+        const std::string named = option + " " + *value;
+        if (const auto [earlier, first] = written.emplace(file, named); !first) {
+            return earlier->second + " and " + named + " name the same output";
         }
     }
     return std::nullopt;

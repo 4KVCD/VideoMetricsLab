@@ -1633,10 +1633,19 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     folder.write("a.mkv", "video");
     const std::string other_spelling = platform::path_text(folder / "sub" / ".." / "a.mkv");
     const std::vector<InputFile> videos{{folder / "a.mkv", "one of the videos"}};
-    EXPECT_EQ(output_names_an_input({{"--json", other_spelling}}, videos),
+    EXPECT_EQ(output_files_refusal({{"--json", other_spelling}}, videos),
               "--json names one of the videos: " + other_spelling);
-    EXPECT_EQ(output_names_an_input({{"--json", "-"}, {"--log-file", std::nullopt}}, videos), std::nullopt);
-    EXPECT_EQ(output_names_an_input({{"--json", platform::path_text(folder / "a.json")}}, videos), std::nullopt);
+    EXPECT_EQ(output_files_refusal({{"--json", "-"}, {"--log-file", std::nullopt}}, videos), std::nullopt);
+    EXPECT_EQ(output_files_refusal({{"--json", platform::path_text(folder / "a.json")}}, videos), std::nullopt);
+    // Nor another output, which the later of the two would replace.
+    const std::string file = platform::path_text(folder / "r.json");
+    const std::string file_again = platform::path_text(folder / "sub" / ".." / "r.json");
+    EXPECT_EQ(output_files_refusal({{"--json", file}, {"--segments-report", file_again}}, videos),
+              "--json " + file + " and --segments-report " + file_again + " name the same output");
+    EXPECT_EQ(output_files_refusal({{"--json", "-"}, {"--scores-csv", "-"}}, videos),
+              "--json - and --scores-csv - name the same output");
+    EXPECT_EQ(output_files_refusal({{"--json", file}, {"--scores-csv", std::nullopt}, {"--log-file", "r.log"}}, videos),
+              std::nullopt);
 
     // bdrate refuses before it reads, and the file is left as it was.
     folder.write("anchor.csv", "sequence,kbps,vmaf\n");
@@ -1653,15 +1662,15 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     shown.action = "show";
     shown.items = {platform::path_text(folder / "a.mkv")};
     shown.output.json_path = other_spelling;
-    EXPECT_TRUE(output_names_an_item(shown));
+    EXPECT_TRUE(saved_outputs_refusal(shown));
     SavedArguments compared;
     compared.action = "diff";
     compared.items = {"0123456789ab", platform::path_text(folder / "b.metrics.json")};
     compared.profile.settings_file = platform::path_text(folder / "s.json");
     compared.output.json_path = platform::path_text(folder / "s.json");
-    EXPECT_EQ(output_names_an_item(compared), "--json names the --settings file: " + *compared.output.json_path);
+    EXPECT_EQ(saved_outputs_refusal(compared), "--json names the --settings file: " + *compared.output.json_path);
     compared.output.json_path = platform::path_text(folder / "diff.json");
-    EXPECT_EQ(output_names_an_item(compared), std::nullopt);
+    EXPECT_EQ(saved_outputs_refusal(compared), std::nullopt);
 
     // compare's error document, written before the videos are checked (an unreadable --settings file), is not
     // written over a video on the command line: it once replaced the test video named as --json.
@@ -1738,7 +1747,7 @@ TEST(CommandLine, AnOutputCannotReplaceTheProfilesSettings) {
     ASSERT_FALSE(Settings::defaults().save_to(home / "settings.json"));
     const std::string named = platform::path_text(home / "settings.json");
     add_settings_input(inputs, profile);
-    EXPECT_EQ(output_names_an_input({{"FILE", named}}, inputs), "FILE names the profile's settings.json: " + named);
+    EXPECT_EQ(output_files_refusal({{"FILE", named}}, inputs), "FILE names the profile's settings.json: " + named);
     profile.no_settings = true;
     inputs.clear();
     add_settings_input(inputs, profile);

@@ -163,7 +163,7 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     platform::on_interrupt([] { platform::end_process_now(exit_cancelled); });
     std::vector<InputFile> inputs{{python_path(arguments.reference), "REFERENCE"}, {python_path(arguments.test), "TEST"}};
     add_settings_input(inputs, arguments.profile);
-    if (const std::optional<std::string> wrong = output_names_an_input({{"--json", arguments.json_path}}, inputs)) {
+    if (const std::optional<std::string> wrong = output_files_refusal({{"--json", arguments.json_path}}, inputs)) {
         print_error(*wrong);
         return exit_usage;
     }

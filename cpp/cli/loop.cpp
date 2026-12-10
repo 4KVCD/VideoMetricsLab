@@ -54,7 +54,7 @@ int target(const TargetArguments& arguments) {
     for (const std::filesystem::path& path : files) {
         inputs.emplace_back(path, "one of the --scores files");
     }
-    if (const std::optional<std::string> wrong = output_names_an_input({{"--json", arguments.json_path}}, inputs)) {
+    if (const std::optional<std::string> wrong = output_files_refusal({{"--json", arguments.json_path}}, inputs)) {
         print_error(*wrong);
         return exit_usage;
     }
@@ -125,7 +125,7 @@ int diff(const SavedArguments& arguments, const Settings& settings) {
     OutputArguments output = arguments.output;
     const std::string& old_item = arguments.items.at(0);
     const std::string& new_item = arguments.items.at(1);
-    if (const std::optional<std::string> wrong = output_names_an_item(arguments)) {
+    if (const std::optional<std::string> wrong = saved_outputs_refusal(arguments)) {
         print_error(*wrong);
         return exit_usage;
     }

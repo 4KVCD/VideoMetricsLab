@@ -29,7 +29,7 @@
       "const": "describe-1"
     },
     "exit_codes_order_before": {
-      "description": "What every command finds before its own exit_codes_order, in this order: a command that does not parse (2), then the --settings file not read (4), then an output that names one of its inputs (2).",
+      "description": "What every command finds before its own exit_codes_order, in this order: a command that does not parse (2), then the --settings file not read (4), then an output that names one of its inputs or another output (2).",
       "type": "string"
     },
     "commands": {

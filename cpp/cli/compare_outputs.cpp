@@ -68,8 +68,8 @@ std::vector<InputFile> files_read(const CompareArguments& arguments) {
 }
 
 // Why an output file the command names would replace one of the files it
-// reads, the videos compared among them, or nothing.
-std::optional<std::string> output_names_a_file_read(const CompareArguments& arguments,
+// reads, the videos compared among them, or another output; or nothing.
+std::optional<std::string> compare_outputs_refusal(const CompareArguments& arguments,
                                                     const Comparisons& comparisons) {
     std::vector<InputFile> inputs = files_read(arguments);
     for (const std::unique_ptr<Comparison>& comparison : comparisons) {
@@ -78,7 +78,7 @@ std::optional<std::string> output_names_a_file_read(const CompareArguments& argu
             inputs.emplace_back(test, "one of the videos");
         }
     }
-    return output_names_an_input(output_files(arguments), inputs);
+    return output_files_refusal(output_files(arguments), inputs);
 }
 
 // What the command asked for that no comparison used (unused_argument_notes),
@@ -516,7 +516,7 @@ void write_error_json(const CompareArguments& given, const std::string& error, c
                                           : "the videos could not be found";
         }
     }
-    if (const std::optional<std::string> wrong = output_names_an_input({{"--json", arguments.json_path}}, inputs)) {
+    if (const std::optional<std::string> wrong = output_files_refusal({{"--json", arguments.json_path}}, inputs)) {
         print_error(*wrong + "; the error document was not written");
         return;
     }

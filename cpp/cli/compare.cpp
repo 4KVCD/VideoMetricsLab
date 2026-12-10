@@ -403,7 +403,7 @@ std::optional<int> CompareCommand::find_comparisons() {
     {
         CompareArguments named = given_;
         if (!name_paths(named, {}, fields_)) {
-            if (const std::optional<std::string> wrong = output_names_an_input(output_files(named), files_read(named))) {
+            if (const std::optional<std::string> wrong = output_files_refusal(output_files(named), files_read(named))) {
                 print_error(*wrong);
                 return exit_usage;
             }
@@ -427,7 +427,7 @@ std::optional<int> CompareCommand::find_comparisons() {
         print_error(*wrong);
         return exit_usage;
     }
-    if (const std::optional<std::string> wrong = output_names_a_file_read(arguments_, comparisons_)) {
+    if (const std::optional<std::string> wrong = compare_outputs_refusal(arguments_, comparisons_)) {
         print_error(*wrong);
         return exit_usage;
     }

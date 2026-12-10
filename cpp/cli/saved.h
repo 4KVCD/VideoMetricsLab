@@ -83,8 +83,8 @@ int report(const SavedArguments& arguments, const Settings& settings);
 
 // Why a file saved, report or diff would write (--json, --segments-report;
 // audit's --csv) is one of its items (a run file, saved show's video path,
-// diff's OLD or NEW) or the settings file read (add_settings_input), or
-// nothing.
-std::optional<std::string> output_names_an_item(const SavedArguments& arguments);
+// diff's OLD or NEW), the settings file read (add_settings_input) or another
+// of those files, or nothing.
+std::optional<std::string> saved_outputs_refusal(const SavedArguments& arguments);
 
 }  // namespace vml::cli

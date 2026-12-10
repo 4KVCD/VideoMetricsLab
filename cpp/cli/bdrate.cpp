@@ -49,7 +49,7 @@ BdRateOptions bd_rate_options(const BdrateArguments& arguments) {
 
 int bdrate(const BdrateArguments& arguments) {
     if (const std::optional<std::string> wrong =
-            output_names_an_input({{"--json", arguments.json_path}},
+            output_files_refusal({{"--json", arguments.json_path}},
                                   {{python_path(arguments.anchor), "the --anchor file"},
                                    {python_path(arguments.test), "the --test file"}})) {
         print_error(*wrong);

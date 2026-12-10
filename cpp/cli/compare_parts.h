@@ -257,7 +257,7 @@ Comparisons comparisons_asked(const CompareArguments& arguments, const Settings&
 // --name paths, the --log-file and the --save-list.
 std::vector<OutputFile> output_files(const CompareArguments& arguments);
 std::vector<InputFile> files_read(const CompareArguments& arguments);
-std::optional<std::string> output_names_a_file_read(const CompareArguments& arguments,
+std::optional<std::string> compare_outputs_refusal(const CompareArguments& arguments,
                                                     const Comparisons& comparisons);
 std::vector<std::string> unused_argument_notes(const Comparisons& comparisons);
 bool write_results(const CompareArguments& arguments, const Settings& settings, const Comparisons& comparisons,

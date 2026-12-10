@@ -532,7 +532,7 @@ int audit(const SavedArguments& arguments, const Settings& settings, const std::
 
 }  // namespace
 
-std::optional<std::string> output_names_an_item(const SavedArguments& arguments) {
+std::optional<std::string> saved_outputs_refusal(const SavedArguments& arguments) {
     const OutputArguments& output = arguments.output;
     std::vector<OutputFile> outputs{{"--json", output.json_path}, {"--segments-report", output.segments_report}};
     if (arguments.action == "audit") {
@@ -554,7 +554,7 @@ std::optional<std::string> output_names_an_item(const SavedArguments& arguments)
         }
     }
     add_settings_input(inputs, arguments.profile);
-    return output_names_an_input(outputs, inputs);
+    return output_files_refusal(outputs, inputs);
 }
 
 namespace {
@@ -696,7 +696,7 @@ int saved_show(const SavedArguments& arguments, const Settings& settings, const 
 }  // namespace
 
 int saved(const SavedArguments& arguments, const Settings& settings) {
-    if (const std::optional<std::string> wrong = output_names_an_item(arguments)) {
+    if (const std::optional<std::string> wrong = saved_outputs_refusal(arguments)) {
         print_error(*wrong);
         return exit_usage;
     }
@@ -721,7 +721,7 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
 }
 
 int report(const SavedArguments& arguments, const Settings& settings) {
-    if (const std::optional<std::string> wrong = output_names_an_item(arguments)) {
+    if (const std::optional<std::string> wrong = saved_outputs_refusal(arguments)) {
         print_error(*wrong);
         return exit_usage;
     }
