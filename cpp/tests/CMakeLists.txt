@@ -231,7 +231,7 @@ if(TARGET vml_app)
         # Native playback, where it is built (app/CMakeLists.txt), with
         # FFmpeg's headers; no min and max macros from Windows' headers.
         target_sources(vml_app_tests PRIVATE app/frame_types_test.cpp app/native_pool_test.cpp app/native_probe_test.cpp
-                                             app/native_upload_test.cpp)
+                                             app/native_upload_test.cpp app/sound_queue_test.cpp)
         target_include_directories(vml_app_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include)
         target_compile_definitions(vml_app_tests PRIVATE NOMINMAX)
     endif()
@@ -243,7 +243,7 @@ if(TARGET vml_app)
         # Native playback on macOS, where FFmpeg's libraries are built
         # (app/CMakeLists.txt).
         target_sources(vml_app_tests PRIVATE app/frame_types_test.cpp app/native_pool_test.cpp app/native_probe_test.cpp app/soundtrack_test.cpp
-                                             app/native_upload_test.cpp)
+                                             app/native_upload_test.cpp app/sound_queue_test.cpp)
         target_include_directories(vml_app_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include)
     endif()
     if(WIN32 AND VML_DEPLOY_QT)

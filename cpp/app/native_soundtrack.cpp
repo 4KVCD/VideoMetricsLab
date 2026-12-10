@@ -18,13 +18,14 @@
 #include <chrono>
 #include <cstddef>
 #include <cmath>
-#include <cstring>
+#include <exception>
 #include <memory>
 #include <utility>
 #include <vector>
 
 #include "ffmpeg_api.h"
 #include "native_probe.h"
+#include "sound_queue.h"
 #include "vml/app_log.h"
 #include "vml/platform/system.h"
 #include "window_helpers.h"
@@ -409,20 +410,22 @@ public:
     }
     // Plays until stopped, or until the device or the file fails.
     void play();
+    void fail(const QString& why);
 
 private:
     bool open_file();
     bool open_device();
-    void fail(const QString& why);
-    std::size_t queued_frames() const { return (queue_.size() - queue_start_) / frame_bytes_; }
-    double queued_sound_ms() const { return static_cast<double>(queued_frames()) * 1000.0 / rate_; }
+    double queued_sound_ms() const { return static_cast<double>(queue_.frames()) * 1000.0 / rate_; }
+    // The device's frames in `ms` of sound, but for a damaged time no more
+    // than any count of them can be added to.
+    std::size_t frames_in(double ms) const {
+        return static_cast<std::size_t>(std::llround(std::clamp(ms * rate_ / 1000, 0.0, 1e15)));
+    }
     void make_seek(double position_ms);
     bool fill_queue();
     bool decode_some();
     void take_sound();
     bool feed_device(bool enabled);
-    std::size_t copy_queued(std::uint8_t* data, std::size_t given, bool enabled) const;
-    void drop_queued(std::size_t frames);
     void read_clock();
 
     FfmpegSoundtrack& soundtrack_;
@@ -483,8 +486,7 @@ private:
 #endif
 
     // The sound decoded, in the device's format, not yet given to it.
-    std::vector<std::uint8_t> queue_;
-    std::size_t queue_start_ = 0;  // bytes already given
+    SoundQueue queue_;
     // Where the first sample after the last seek is on the file's timeline
     // (ms); where the next sample decoded is; and the samples before the
     // seek's target, which are left out.
@@ -503,8 +505,15 @@ void FfmpegSoundtrack::run() {
     {
         // Freed before COM goes.
         Player player(*this);
-        if (player.open()) {
-            player.play();
+        try {
+            if (player.open()) {
+                player.play();
+            }
+        } catch (const std::exception& error) {
+            // Out of memory, say: the frames play on without sound. Let out
+            // of the thread, it would end the app.
+            player.fail(QStringLiteral("the reference's audio could not be read: %1")
+                            .arg(QString::fromLocal8Bit(error.what())));
         }
     }
 #ifdef _WIN32
@@ -682,6 +691,7 @@ bool FfmpegSoundtrack::Player::open_device() {
         }
     }
 #endif
+    queue_.reset(frame_bytes_);
     AVChannelLayout out_layout{};
 #ifdef _WIN32
     av_channel_layout_default(&out_layout, channels_);
@@ -884,7 +894,6 @@ void FfmpegSoundtrack::Player::make_seek(double position_ms) {
     starved_frames_ = 0;
 #endif
     queue_.clear();
-    queue_start_ = 0;
     reader_.draining = false;
     reader_.ended = false;
     avcodec_flush_buffers(reader_.codec);
@@ -991,11 +1000,7 @@ void FfmpegSoundtrack::Player::take_sound() {
     }
     if (!next_ms_ && stamp != AV_NOPTS_VALUE) {
         next_ms_ = av_q2d(reader_.time_base) * static_cast<double>(stamp) * 1000 - reader_.file_start_ms;
-        if (*next_ms_ > target_ms_) {
-            const auto gap =
-                static_cast<std::size_t>(std::llround((*next_ms_ - target_ms_) * rate_ / 1000)) * frame_bytes_;
-            queue_.insert(queue_.end(), gap, 0);
-        }
+        queue_.add_silence(frames_in(*next_ms_ - target_ms_));  // none for sound from before it
     }
     if (!next_ms_) {
         next_ms_ = target_ms_;
@@ -1010,39 +1015,10 @@ void FfmpegSoundtrack::Player::take_sound() {
         return;
     }
     // Left out up to the target.
-    std::size_t skip = 0;
-    if (*next_ms_ < target_ms_) {
-        skip = std::min(static_cast<std::size_t>(made_frames),
-                        static_cast<std::size_t>(std::llround((target_ms_ - *next_ms_) * rate_ / 1000)));
-    }
-    queue_.insert(queue_.end(), converted_.begin() + static_cast<std::ptrdiff_t>(skip * frame_bytes_),
-                  converted_.begin() + static_cast<std::ptrdiff_t>(made_frames) * static_cast<std::ptrdiff_t>(frame_bytes_));
+    const auto made = static_cast<std::size_t>(made_frames);
+    const std::size_t skip = std::min(made, frames_in(target_ms_ - *next_ms_));
+    queue_.add(converted_.data() + skip * frame_bytes_, made - skip);
     *next_ms_ += made_frames * 1000.0 / rate_;
-}
-
-// Writes `given` frames for the device into `data`: the queue's first, as
-// many as it has, then silence; silence alone while muted (not `enabled`).
-// Returns how many came from the queue, which drop_queued takes once the
-// device has them.
-std::size_t FfmpegSoundtrack::Player::copy_queued(std::uint8_t* data, std::size_t given, bool enabled) const {
-    const std::size_t from_queue = std::min(given, queued_frames());
-    if (enabled) {
-        std::memcpy(data, queue_.data() + queue_start_, from_queue * frame_bytes_);
-        std::memset(data + from_queue * frame_bytes_, 0, (given - from_queue) * frame_bytes_);
-    } else {
-        std::memset(data, 0, given * frame_bytes_);
-    }
-    return from_queue;
-}
-
-// The queue's first `frames` given to the device. The vector lets go of
-// what was played only once that is half of it, not at every buffer.
-void FfmpegSoundtrack::Player::drop_queued(std::size_t frames) {
-    queue_start_ += frames * frame_bytes_;
-    if (queue_start_ > queue_.size() / 2) {
-        queue_.erase(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(queue_start_));
-        queue_start_ = 0;
-    }
 }
 
 // Gives the device as much sound as it has room for: as far as decoded,
@@ -1055,12 +1031,12 @@ bool FfmpegSoundtrack::Player::feed_device(bool enabled) {
         if (queued_[index]) {
             continue;
         }
-        const std::size_t given = reader_.ended ? buffer_frames_ : std::min(buffer_frames_, queued_frames());
+        const std::size_t given = reader_.ended ? buffer_frames_ : std::min(buffer_frames_, queue_.frames());
         if (given == 0) {
             return true;
         }
         AudioQueueBufferRef buffer = buffers_[index];
-        const std::size_t from_queue = copy_queued(static_cast<std::uint8_t*>(buffer->mAudioData), given, enabled);
+        const std::size_t from_queue = queue_.copy(static_cast<std::uint8_t*>(buffer->mAudioData), given, enabled);
         buffer->mAudioDataByteSize = static_cast<UInt32>(given * frame_bytes_);
         // A queue that had nothing left to play has gone on in silence: this
         // buffer plays from where its clock is, not from where the last one
@@ -1076,7 +1052,7 @@ bool FfmpegSoundtrack::Player::feed_device(bool enabled) {
         }
         given_frames_ += static_cast<double>(given);
         queued_[index] = true;
-        drop_queued(from_queue);
+        queue_.drop(from_queue);
     }
     return true;
 #else
@@ -1086,7 +1062,7 @@ bool FfmpegSoundtrack::Player::feed_device(bool enabled) {
         return false;
     }
     const UINT32 room = buffer_frames_ - padding;
-    const auto given = static_cast<UINT32>(std::min<std::size_t>(room, reader_.ended ? room : queued_frames()));
+    const auto given = static_cast<UINT32>(std::min<std::size_t>(room, reader_.ended ? room : queue_.frames()));
     if (given == 0) {
         return true;
     }
@@ -1095,9 +1071,9 @@ bool FfmpegSoundtrack::Player::feed_device(bool enabled) {
         fail(QStringLiteral("the sound device can't play"));
         return false;
     }
-    const std::size_t from_queue = copy_queued(data, given, enabled);
+    const std::size_t from_queue = queue_.copy(data, given, enabled);
     render_->ReleaseBuffer(given, 0);
-    drop_queued(from_queue);
+    queue_.drop(from_queue);
     return true;
 #endif
 }

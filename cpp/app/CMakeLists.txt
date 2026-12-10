@@ -162,7 +162,7 @@ if(WIN32 AND MSVC)
     add_custom_target(vml_ffmpeg_imports DEPENDS ${vml_ffmpeg_imports})
     add_dependencies(vml_app vml_ffmpeg_imports)
     target_sources(vml_app PRIVATE native_common.cpp native_dav1d.cpp native_decoder.cpp native_device.cpp native_pool.cpp
-                                   native_presentation.cpp native_probe.cpp native_soundtrack.cpp)
+                                   native_presentation.cpp native_probe.cpp native_soundtrack.cpp sound_queue.cpp)
     # dav1d's and splot's structures as the app mirrors them (native_dav1d.h).
     target_include_directories(vml_app SYSTEM PRIVATE ${vml_ffmpeg}/include ${PROJECT_SOURCE_DIR}/../native/dav1d ${PROJECT_SOURCE_DIR}/../native)
     target_link_libraries(vml_app PUBLIC ${vml_ffmpeg_imports} delayimp d3d11 dxgi dxguid)
@@ -196,7 +196,7 @@ elseif(APPLE)
     enable_language(OBJCXX)
     set(vml_ffmpeg ${PROJECT_SOURCE_DIR}/../native/ffmpeg)
     target_sources(vml_app PRIVATE native_common.cpp native_dav1d.cpp native_decoder.cpp native_device_mac.mm native_pool.cpp
-                                   native_presentation_mac.mm native_probe.cpp native_soundtrack.cpp)
+                                   native_presentation_mac.mm native_probe.cpp native_soundtrack.cpp sound_queue.cpp)
     set_source_files_properties(native_device_mac.mm native_presentation_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     # The headers are Windows' build's (native/ffmpeg), the same for this
     # version: avconfig.h's endianness and alignment are the same on arm64.
