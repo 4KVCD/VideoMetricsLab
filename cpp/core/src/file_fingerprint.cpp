@@ -119,6 +119,13 @@ void add_colour(Sha256& hash, const VideoInfo& info) {
     }
 }
 
+// The decoder threads of each of a fingerprint's pictures, which are decoded
+// at once, beside a run's start. On as many as the PC has (FFmpeg's default,
+// "auto") the five take more CPU and end hardly sooner, and each keeps so
+// many pictures that a 4K HEVC film's took 5 GB on a PC of 24 threads. Not
+// VVC's: FFmpeg's decoder of it keeps as many on 4, and only ends later.
+const char* decoder_threads(const std::string& codec) { return codec == "vvc" ? "auto" : "4"; }
+
 // The SHA-256 (lower-case hex) of the picture shown at `time` seconds in
 // `file`'s video, decoded as stored (no scaling or conversion):
 // -ss before -i seeks and then decodes up to that time exactly. The raw
@@ -126,11 +133,12 @@ void add_colour(Sha256& hash, const VideoInfo& info) {
 // hash muxer, which would spare the pipe, gives another digest when run from
 // here). Nothing when it cannot be decoded, there is no picture there, or
 // `stop` ends it.
-std::optional<std::string> picture_digest(const std::string& ffmpeg, const std::filesystem::path& file, double time,
-                                          const std::function<bool()>& stop) {
+std::optional<std::string> picture_digest(const std::string& ffmpeg, const std::filesystem::path& file,
+                                          const std::string& codec, double time, const std::function<bool()>& stop) {
     const std::string stream = "0:" + std::string(video_stream);
     const std::vector<std::string> command{
-        ffmpeg, "-nostdin", "-v",       "error", "-ss",  python_repr(time), "-i",    platform::path_text(file),
+        ffmpeg, "-nostdin", "-v", "error", "-threads", decoder_threads(codec),
+        "-ss",  python_repr(time), "-i", platform::path_text(file),
         "-map", stream,     "-frames:v", "1",    "-f", "rawvideo", "-"};
     platform::ProcessOutput out;
     try {
@@ -170,7 +178,7 @@ std::optional<std::string> video_fingerprint(const std::filesystem::path& file, 
     std::vector<std::future<std::optional<std::string>>> pictures;
     for (const double time : times) {
         pictures.push_back(std::async(std::launch::async, [&, time] {
-            std::optional<std::string> digest = picture_digest(ffmpeg, file, time, stop);
+            std::optional<std::string> digest = picture_digest(ffmpeg, file, info.codec_name, time, stop);
             if (!digest) {
                 failed = true;
             }
