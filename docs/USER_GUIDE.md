@@ -2308,6 +2308,10 @@ files only.
 
 Settings and the default cache are under `~/.videometricslab/`. Back up that
 folder before maintenance; changing checkout should not require clearing it.
+A `settings.json` found damaged is kept beside it as `settings.json.unreadable`
+(an empty one has nothing to keep, and the first copy stays when another file
+is damaged later), and every setting is at its default: the
+window and the command line say so.
 A file replaced by another causes a cache miss. Use explicit saved-result
 loading when you need to inspect a portable result. Right-click recalculation
 forgets matching cached results, so do not use it just to refresh the display.

@@ -50,8 +50,8 @@ inline constexpr std::array<std::string_view, 10> temp_prefixes{
 // such as NUL, a pipe) is written in place instead, as an ordinary write: a
 // failure there can leave part of the file.
 // The files the app and the command line write (results, exports, saved
-// scores, stills) go through here; settings.json has its own (Settings::save_to,
-// made private before anything is in it), the log is written as it goes.
+// scores, stills) go through here, what cannot be had again through
+// write_file_durably; the log is written as it goes.
 void write_file_whole(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write);
 
 // Renames the file or folder `from` to `to`, where nothing is. One open for
@@ -76,6 +76,16 @@ void write_file_whole(const std::filesystem::path& path, std::string_view bytes)
 // flush when asked is written to as write_file_whole does, which the log says
 // once. Waits for the disk: not where the window waits.
 void write_file_durably(const std::filesystem::path& path, std::string_view bytes);
+
+// write_file_durably for settings.json, which can hold keys: the file is the
+// user's alone (0600), from before anything is in it. And which must never be
+// left cut off or empty: no link is written through. A symbolic link stays
+// one, the file it leads to replaced by a temporary file beside that one; a
+// file with other hard links becomes one of its own, the other names keeping
+// what they held. `contents` gives the bytes, again before each new try of a
+// rename refused while the file is open elsewhere: what they are made from
+// may have changed meanwhile.
+void replace_private_file(const std::filesystem::path& path, const std::function<std::string()>& contents);
 
 // `name`, one of temp_prefixes, followed by this process's id and a dash:
 // the start of a temporary file or folder name whose owner remove_leftovers

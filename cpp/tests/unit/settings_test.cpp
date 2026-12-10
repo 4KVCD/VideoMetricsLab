@@ -25,6 +25,7 @@
 #include <fcntl.h>
 #include <io.h>
 #include <share.h>
+#include <sys/locking.h>
 #endif
 
 namespace vml {
@@ -467,19 +468,92 @@ TEST(Settings, OneThereButNotOpenedIsNeverSavedOver) {
     const std::filesystem::path missing = folder / "missing" / "settings.json";
     const Settings fresh = Settings::load_from(missing, std::chrono::milliseconds(0));
     EXPECT_TRUE(fresh.unopened.empty());
+    EXPECT_TRUE(fresh.damaged.empty());
     EXPECT_EQ(fresh.save_to(missing), std::nullopt);
+}
+
+#ifdef _WIN32
+// A part of the file locked by another program is a read that fails on the
+// way: what came before it was taken for the whole file, a damaged one.
+TEST(Settings, OneReadInPartIsNotADamagedOne) {
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "settings.json";
+    ASSERT_EQ(Settings().save_to(file), std::nullopt);
+    int held = -1;
+    ASSERT_EQ(_wsopen_s(&held, file.c_str(), _O_RDWR | _O_BINARY, _SH_DENYNO, 0), 0);
+    ASSERT_EQ(_lseek(held, 4096, SEEK_SET), 4096);
+    ASSERT_EQ(_locking(held, _LK_NBLCK, 100), 0);
+    const Settings settings = Settings::load_from(file, std::chrono::milliseconds(0));
+    _close(held);
+    EXPECT_FALSE(settings.unopened.empty());
+    EXPECT_FALSE(std::filesystem::exists(folder / "settings.json.unreadable"));
+}
+#endif
+
+// --settings naming a folder: said as such. (Linux opens one, and gives the
+// largest number there is as its size.)
+TEST(Settings, AFolderIsNoSettingsFile) {
+    const test::Folder folder;
+    try {
+        Settings::load_checked(folder.path());
+        FAIL() << "a folder was read";
+    } catch (const std::runtime_error& error) {
+        EXPECT_TRUE(std::string(error.what()).ends_with(": it is not a settings file (a folder or a device)"))
+            << error.what();
+    }
+    EXPECT_FALSE(Settings::load_from(folder.path(), std::chrono::milliseconds(0)).unopened.empty());
+}
+
+// A damaged settings.json is the defaults, said, with what it held kept
+// beside it; one of nothing (a power cut's) has nothing to keep, and leaves
+// an earlier one's copy. Where no copy can be kept, it is not saved over.
+TEST(Settings, ADamagedOneIsSaidAndKept) {
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "settings.json";
+    const std::filesystem::path copy = folder / "settings.json.unreadable";
+    const auto read = [&file](const std::string& text) {
+        std::ofstream(file, std::ios::binary) << text;
+        return Settings::load_from(file, std::chrono::milliseconds(0));
+    };
+    for (const std::string text : {"null", R"({"theme": "light", "langu)"}) {
+        std::filesystem::remove(copy);
+        const Settings settings = read(text);
+        EXPECT_TRUE(settings.damaged.ends_with("kept as settings.json.unreadable")) << text << ": " << settings.damaged;
+        EXPECT_EQ(settings.text(), Settings().text());
+        EXPECT_EQ(platform::read_file(copy), text);
+    }
+    for (const std::string& nothing : {std::string(), std::string(300, '\0')}) {
+        EXPECT_EQ(read(nothing).damaged, "settings.json was empty: the defaults are used");
+        EXPECT_EQ(platform::read_file(copy), R"({"theme": "light", "langu)");
+    }
+    EXPECT_TRUE(read(R"({"theme": "light"})").damaged.empty());
+
+    // Damaged again: the first copy stays, as the defaults were in use since.
+    EXPECT_TRUE(read(R"({"theme": "da)").damaged.ends_with("stays the copy of the one damaged first"));
+    EXPECT_EQ(platform::read_file(copy), R"({"theme": "light", "langu)");
+
+    std::filesystem::remove(copy);
+    std::filesystem::create_directory(copy);
+    const Settings unkept = read("null");
+    EXPECT_FALSE(unkept.unopened.empty());
+    EXPECT_TRUE(unkept.save_to(file).has_value());
+    EXPECT_EQ(platform::read_file(file), "null");
 }
 
 // The settings can hold Settings > Notifications' keys as plain text (on
 // Linux and macOS, where they cannot be encrypted), so they are the user's
-// alone, whatever the umask: the folder 0700, the file and the copy kept of
-// one that could not be read 0600. On Windows (where the profile folder's
-// ACL does this) neither is left read-only, which would stop the next save.
+// alone, whatever the umask: the app's folder 0700, the file and the copy
+// kept of one that could not be read 0600, and a file elsewhere (--settings)
+// 0600 too, its folder left as it is. On Windows (where the
+// profile folder's ACL does this) none is left read-only, which would stop
+// the next save.
 TEST(Settings, KeptFromOtherUsers) {
     const test::Folder folder;
     const std::filesystem::path profile = folder / "profile";
     const std::filesystem::path file = profile / "settings.json";
-    ASSERT_EQ(Settings().save_to(file), std::nullopt);
+    const test::ScopedVariable home("VML_HOME", platform::path_text(profile));
+    ASSERT_EQ(Settings().save_to(Settings::file()), std::nullopt);
+    ASSERT_TRUE(std::filesystem::exists(file));
     std::filesystem::remove(file);
     std::ofstream(file, std::ios::binary) << R"({"discord_webhook": "https://discord.com/api/webh)";
     Settings::load_from(file);
@@ -491,6 +565,12 @@ TEST(Settings, KeptFromOtherUsers) {
     const auto permissions = [](const std::filesystem::path& path) {
         return std::filesystem::status(path).permissions() & perms::all;
     };
+    const std::filesystem::path own_folder = folder / "scripts";
+    std::filesystem::create_directory(own_folder);
+    const perms as_it_was = permissions(own_folder);
+    const std::filesystem::path mine = own_folder / "mine.json";
+    ASSERT_EQ(Settings().save_to(mine), std::nullopt);
+    EXPECT_EQ(permissions(own_folder), as_it_was);
 #ifdef _WIN32
     EXPECT_NE(permissions(file) & perms::owner_write, perms::none);
     EXPECT_NE(permissions(copy) & perms::owner_write, perms::none);
@@ -498,6 +578,7 @@ TEST(Settings, KeptFromOtherUsers) {
     EXPECT_EQ(permissions(profile), perms::owner_all);
     EXPECT_EQ(permissions(file), perms::owner_read | perms::owner_write);
     EXPECT_EQ(permissions(copy), perms::owner_read | perms::owner_write);
+    EXPECT_EQ(permissions(mine), perms::owner_read | perms::owner_write);
 #endif
 }
 

@@ -286,6 +286,8 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         // Read as the defaults, and not saved over (Settings::load): said, as
         // each save refused is after this.
         notify_failed(tr_message(QString::fromStdString(settings_.unopened)));
+    } else if (!settings_.damaged.empty()) {
+        notify_failed(tr_message(QString::fromStdString(settings_.damaged)));
     }
 }
 

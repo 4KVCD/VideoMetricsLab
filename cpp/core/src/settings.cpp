@@ -7,10 +7,8 @@
 #include <chrono>
 #include <cstdint>
 #include <fstream>
-#include <random>
 #include <set>
 #include <span>
-#include <sstream>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -21,6 +19,7 @@
 #include "vml/options.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
+#include "vml/temp_files.h"
 #include "vml/vship.h"
 
 namespace vml {
@@ -462,22 +461,15 @@ void hide_new_metrics(Settings& settings) {
 
 // Settings > Notifications' keys are kept as plain text where they cannot
 // be encrypted (secrets_can_be_encrypted: on Linux and macOS), so the
-// settings folder is the user's alone (0700) and so is each file written in
-// it (0600), whatever the umask: other users of the system cannot read the
-// keys. The folder is closed first, so a file is never open to others while
-// it is being written. On Windows the profile folder's ACL already keeps
+// app's own folder is the user's alone (0700) and so is each settings file
+// written (0600, replace_private_file), in whatever folder --settings names,
+// whatever the umask: other users of the system cannot read the keys. On Windows the profile folder's ACL already keeps
 // them to the user; there std::filesystem::permissions only sets or clears
 // the read-only attribute, and both leave it off.
 void keep_folder_private(const std::filesystem::path& folder) {
     std::error_code ignored;
     std::filesystem::permissions(folder, std::filesystem::perms::group_all | std::filesystem::perms::others_all,
                                  std::filesystem::perm_options::remove, ignored);
-}
-
-void keep_file_private(const std::filesystem::path& file) {
-    std::error_code ignored;
-    std::filesystem::permissions(file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-                                 std::filesystem::perm_options::replace, ignored);
 }
 
 // Where settings.json stops being JSON, by its line and column, for the
@@ -497,107 +489,77 @@ std::string where_unreadable(const std::string& text, const Json::exception& err
     return "it isn't JSON at line " + std::to_string(lines + 1) + ", column " + std::to_string(end - line_start + 1);
 }
 
-}  // namespace
-
-std::filesystem::path app_data_folder() {
-    const std::optional<std::string> chosen = platform::environment_variable(app_data_variable);
-    if (chosen && !chosen->empty()) {
-        std::error_code ignored;
-        const std::filesystem::path folder = platform::path_from_text(*chosen);
-        const std::filesystem::path whole = std::filesystem::absolute(folder, ignored);
-        return whole.empty() ? folder : whole;
+// All of an open file; none where a read fails on the way (a share gone, a
+// part of it locked): what came before that is not the file.
+std::optional<std::string> whole_text(std::ifstream& stream) {
+    stream.seekg(0, std::ios::end);
+    const std::streamoff size = stream.tellg();
+    if (size < 0) {
+        return std::nullopt;
     }
-    return platform::home_directory() / ".videometricslab";
+    stream.seekg(0);
+    std::string text(static_cast<std::size_t>(size), '\0');
+    stream.read(text.data(), size);
+    return stream.gcount() == size ? std::optional(std::move(text)) : std::nullopt;
 }
 
-std::filesystem::path Settings::file() { return app_data_folder() / "settings.json"; }
-
-Settings Settings::defaults() { return Settings{}; }
-
-Settings Settings::load_checked(const std::filesystem::path& path) {
-    std::ifstream stream(path, std::ios::binary);
-    if (!stream) {
-        throw std::runtime_error(platform::path_text(path) + ": it could not be read (no such file, or no access)");
-    }
-    std::stringstream contents;
-    contents << stream.rdbuf();
-    const std::string text = python_json_readable(contents.str());
-    try {
-        if (!Json::parse(text).is_object()) {
-            throw std::runtime_error(platform::path_text(path) + ": it is not a settings file (no JSON object)");
-        }
-    } catch (const Json::exception& error) {
-        throw std::runtime_error(platform::path_text(path) + ": " + where_unreadable(text, error));
-    }
-    return load_from(path);
-}
-
-Settings Settings::load() {
-    const std::filesystem::path path = file();
-    std::error_code ignored;
-    std::filesystem::create_directories(path.parent_path(), ignored);
-    keep_folder_private(path.parent_path());
-    return load_from(path);
-}
-
-Settings Settings::load_from(const std::filesystem::path& path, std::chrono::milliseconds patience) {
-    Settings settings = defaults();
-    // Not there: the defaults. There and not opened (another program holding
-    // it without sharing, as a backup or a virus scan may for a moment; no
-    // access): tried again, then the defaults for this session, the file left
-    // as it is (`unopened`). Status unknown counts as there.
-    const auto there = [&path] {
-        std::error_code error;
-        return std::filesystem::exists(path, error) || error;
+// A settings.json as it was found.
+struct FoundFile {
+    enum class State {
+        missing,
+        unreadable,  // there, and not opened or not read to its end
+        read,
     };
-    std::ifstream stream(path, std::ios::binary);
-    constexpr std::chrono::milliseconds step(100);
-    for (std::chrono::milliseconds waited(0); !stream && waited < patience && there(); waited += step) {
-        std::this_thread::sleep_for(step);
-        stream.open(path, std::ios::binary);
-    }
-    if (!stream) {
-        if (there()) {
-            settings.unopened = "settings.json could not be read as VideoMetricsLab started: the defaults are used, "
-                                "and it is not saved over until VideoMetricsLab is started again";
-            app_log::Logger("vml.settings")
-                .warning(platform::path_text(path) +
-                         " is there but could not be opened (in use by another program, or no access): the "
-                         "defaults are used, and the file is not saved over");
-        }
-        return settings;
-    }
-    std::stringstream contents;
-    contents << stream.rdbuf();
-    const std::string text = python_json_readable(contents.str());
-    Json data;
-    try {
-        data = Json::parse(text);
-    } catch (const Json::exception& error) {
-        // The defaults replace it at the next save: a copy for the user to look at.
-        std::filesystem::path copy = path;
-        copy += ".unreadable";
-        std::error_code ignored;
-        keep_folder_private(path.parent_path());
-        std::filesystem::copy_file(path, copy, std::filesystem::copy_options::overwrite_existing, ignored);
-        keep_file_private(copy);
-        app_log::Logger("vml.settings")
-            .warning("The settings could not be read, and the defaults are used (copy kept as " +
-                     platform::path_text(copy) + "): " + where_unreadable(text, error));
-        return settings;
-    }
-    return from_object_text(data.dump());
+    State state = State::missing;
+    std::string text;  // read: all it holds
+};
+
+// Whether `path` is there and no file: a folder, which Linux opens and gives
+// no end for, or a device.
+bool no_file(const std::filesystem::path& path) {
+    std::error_code error;
+    return std::filesystem::exists(path, error) && !std::filesystem::is_regular_file(path, error);
 }
 
-Settings Settings::from_object_text(const std::string& text) {
-    Settings settings = defaults();
-    Json data = Json::parse(python_json_readable(text), nullptr, false);
-    if (data.is_discarded()) {
-        return settings;
+// Reads the file `path`. One that can't be read (another program holding it
+// without sharing, as a backup or a virus scan may for a moment; no access)
+// is tried again for `patience`. Status unknown counts as there.
+FoundFile read_settings_file(const std::filesystem::path& path, std::chrono::milliseconds patience) {
+    constexpr std::chrono::milliseconds step(100);
+    for (std::chrono::milliseconds waited(0);; waited += step) {
+        if (std::ifstream stream(path, std::ios::binary); stream && !no_file(path)) {
+            if (std::optional<std::string> text = whole_text(stream)) {
+                return {FoundFile::State::read, std::move(*text)};
+            }
+        }
+        std::error_code error;
+        if (!std::filesystem::exists(path, error) && !error) {
+            return {FoundFile::State::missing, {}};
+        }
+        if (waited >= patience) {
+            return {FoundFile::State::unreadable, {}};
+        }
+        std::this_thread::sleep_for(step);
     }
-    if (!data.is_object()) {
-        return settings;
+}
+
+// The JSON object a settings file holds. Throws std::runtime_error saying
+// why there is none, for the log (where_unreadable).
+Json object_in(const std::string& file_text) {
+    const std::string text = python_json_readable(file_text);
+    try {
+        if (Json data = Json::parse(text); data.is_object()) {
+            return data;
+        }
+    } catch (const Json::exception& error) {
+        throw std::runtime_error(where_unreadable(text, error));
     }
+    throw std::runtime_error("it is not a settings file (no JSON object)");
+}
+
+// The settings `data`, a settings file's object, holds (Settings::from_object_text).
+Settings from_object(Json data) {
+    Settings settings = Settings::defaults();
     for (auto item = data.begin(); item != data.end(); ++item) {
         if (const std::optional<std::string> kind = misfit(item.key(), item.value())) {
             log_unfit(item.key(), item.value(), *kind);
@@ -631,6 +593,143 @@ Settings Settings::from_object_text(const std::string& text) {
         }
     }
     return settings;
+}
+
+// Whether a file holds nothing: empty, or all zeros, as a power cut can
+// leave one.
+bool holds_nothing(const std::string& file_text) {
+    constexpr std::string_view nothing(" \t\r\n\0", 5);
+    return file_text.find_first_not_of(nothing) == std::string::npos;
+}
+
+// What became of a damaged settings.json's text.
+enum class DamagedCopy {
+    kept,          // beside it, as settings.json.unreadable
+    none_to_keep,  // it held nothing
+    earlier_kept,  // an earlier damaged one's copy is there
+    failed,        // no copy could be made
+};
+
+// Keeps what the damaged settings.json `path` holds beside it, for the user
+// to look at, as the next save takes its place. The first one's copy stays:
+// it has the settings the user had made, a later one those made since over
+// the defaults.
+DamagedCopy keep_damaged(const std::filesystem::path& path, const std::string& file_text, const std::string& why) {
+    const app_log::Logger log("vml.settings");
+    if (holds_nothing(file_text)) {
+        log.warning("The settings could not be read, and the defaults are used: the file is empty");
+        return DamagedCopy::none_to_keep;
+    }
+    std::filesystem::path copy = path;
+    copy += ".unreadable";
+    if (const std::optional<std::string> earlier = platform::read_file(copy);
+        earlier && !holds_nothing(*earlier) && *earlier != file_text) {
+        log.warning("The settings could not be read, and the defaults are used (no copy kept, as " +
+                    platform::path_text(copy) + " has an earlier one's): " + why);
+        return DamagedCopy::earlier_kept;
+    }
+    try {
+        replace_private_file(copy, [&file_text] { return file_text; });
+    } catch (const std::runtime_error& error) {
+        log.warning("The settings could not be read, and the defaults are used: " + why +
+                    "; the file is left as it is, as no copy of it could be kept: " + error.what());
+        return DamagedCopy::failed;
+    }
+    log.warning("The settings could not be read, and the defaults are used (copy kept as " +
+                platform::path_text(copy) + "): " + why);
+    return DamagedCopy::kept;
+}
+
+}  // namespace
+
+std::filesystem::path app_data_folder() {
+    const std::optional<std::string> chosen = platform::environment_variable(app_data_variable);
+    if (chosen && !chosen->empty()) {
+        std::error_code ignored;
+        const std::filesystem::path folder = platform::path_from_text(*chosen);
+        const std::filesystem::path whole = std::filesystem::absolute(folder, ignored);
+        return whole.empty() ? folder : whole;
+    }
+    return platform::home_directory() / ".videometricslab";
+}
+
+std::filesystem::path Settings::file() { return app_data_folder() / "settings.json"; }
+
+Settings Settings::defaults() { return Settings{}; }
+
+Settings Settings::load_checked(const std::filesystem::path& path) {
+    if (no_file(path)) {
+        throw std::runtime_error(platform::path_text(path) + ": it is not a settings file (a folder or a device)");
+    }
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream) {
+        throw std::runtime_error(platform::path_text(path) + ": it could not be read (no such file, or no access)");
+    }
+    const std::optional<std::string> text = whole_text(stream);
+    if (!text) {
+        throw std::runtime_error(platform::path_text(path) + ": it could not be read to its end");
+    }
+    try {
+        return from_object(object_in(*text));
+    } catch (const std::runtime_error& error) {
+        throw std::runtime_error(platform::path_text(path) + ": " + error.what());
+    }
+}
+
+Settings Settings::load() {
+    const std::filesystem::path path = file();
+    std::error_code ignored;
+    std::filesystem::create_directories(path.parent_path(), ignored);
+    keep_folder_private(path.parent_path());
+    return load_from(path);
+}
+
+Settings Settings::load_from(const std::filesystem::path& path, std::chrono::milliseconds patience) {
+    constexpr const char* unopened_text =
+        "settings.json could not be read as VideoMetricsLab started: the defaults are used, and it is not saved "
+        "over until VideoMetricsLab is started again";
+    Settings settings = defaults();
+    const FoundFile file = read_settings_file(path, patience);
+    if (file.state == FoundFile::State::missing) {
+        return settings;
+    }
+    if (file.state == FoundFile::State::unreadable) {
+        settings.unopened = unopened_text;
+        app_log::Logger("vml.settings")
+            .warning(platform::path_text(path) +
+                     " is there but could not be opened (in use by another program, or no access): the "
+                     "defaults are used, and the file is not saved over");
+        return settings;
+    }
+    try {
+        return from_object(object_in(file.text));
+    } catch (const std::runtime_error& error) {
+        switch (keep_damaged(path, file.text, error.what())) {
+        case DamagedCopy::kept:
+            settings.damaged = "settings.json was damaged: the defaults are used, and what it held is kept as "
+                               "settings.json.unreadable";
+            break;
+        case DamagedCopy::none_to_keep:
+            settings.damaged = "settings.json was empty: the defaults are used";
+            break;
+        case DamagedCopy::earlier_kept:
+            settings.damaged = "settings.json was damaged again: the defaults are used, and settings.json.unreadable "
+                               "stays the copy of the one damaged first";
+            break;
+        case DamagedCopy::failed:
+            settings.unopened = unopened_text;
+            break;
+        }
+        return settings;
+    }
+}
+
+Settings Settings::from_object_text(const std::string& text) {
+    try {
+        return from_object(object_in(text));
+    } catch (const std::runtime_error&) {
+        return defaults();
+    }
 }
 
 std::string folder_setting_text(std::string_view text) {
@@ -708,29 +807,15 @@ std::optional<std::string> Settings::save_to(const std::filesystem::path& path) 
     if (!unopened.empty()) {
         return "Could not save settings: " + unopened;  // the defaults are not put over the user's settings
     }
-    std::error_code error;
-    std::filesystem::create_directories(path.parent_path(), error);
-    keep_folder_private(path.parent_path());
-    std::random_device random;
-    const std::filesystem::path temporary =
-        path.parent_path() /
-        platform::path_from_text(platform::path_text(path.filename()) + "." + std::to_string(random()) + ".tmp");
-    {
-        std::ofstream stream(temporary, std::ios::binary);
-        keep_file_private(temporary);  // before anything is in it
-        const std::string contents = text();
-        stream.write(contents.data(), static_cast<std::streamsize>(contents.size()));
-        stream.close();
-        if (!stream) {
-            std::filesystem::remove(temporary, error);
-            return "Could not save settings: could not write " + platform::path_text(temporary);
-        }
+    if (path == file()) {
+        std::error_code ignored;  // the write below says why
+        std::filesystem::create_directories(path.parent_path(), ignored);
+        keep_folder_private(path.parent_path());
     }
-    std::filesystem::rename(temporary, path, error);
-    if (error) {
-        std::error_code ignored;
-        std::filesystem::remove(temporary, ignored);
-        return "Could not save settings: " + error.message();
+    try {
+        replace_private_file(path, [this] { return text(); });
+    } catch (const std::exception& error) {
+        return std::string("Could not save settings: ") + error.what();
     }
     return std::nullopt;
 }

@@ -48,14 +48,21 @@ std::optional<cli::ChosenSettings> read_chosen_settings(const cli::Arguments& ar
     if (profile == nullptr) {
         return cli::ChosenSettings{};
     }
-    try {
-        return cli::choose_settings(*profile);
-    } catch (const cli::SettingsUnreadable& error) {
+    const auto say = [&arguments](const std::string& problem) {
         if (arguments.command == cli::Command::compare && arguments.compare.progress == "jsonl") {
-            cli::Progress(false, true).problem(error.what());  // every line an event
+            cli::Progress(false, true).problem(problem);  // every line an event
         } else {
-            platform::write_text(platform::Stream::error, std::string(error.what()) + "\n");
+            platform::write_text(platform::Stream::error, problem + "\n");
         }
+    };
+    try {
+        cli::ChosenSettings chosen = cli::choose_settings(*profile);
+        if (!chosen.settings.damaged.empty()) {
+            say(chosen.settings.damaged);  // else a run would score with the defaults, unsaid
+        }
+        return chosen;
+    } catch (const cli::SettingsUnreadable& error) {
+        say(error.what());
         if (arguments.command == cli::Command::compare) {
             cli::write_error_json(arguments.compare, error.what(), cli::codes::settings_unreadable);
         }

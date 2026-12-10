@@ -255,5 +255,63 @@ TEST(TempFiles, AFullDiskKeepsTheOldFileADriveThatDoesNotFlushIsWrittenTo) {
     EXPECT_EQ(held(path), "both");
 }
 
+// settings.json is never written in place, where a full disk or a crash would
+// leave it empty: one with another name is replaced, the other name keeping
+// what it held.
+TEST(TempFiles, APrivateFileWithAnotherNameIsReplaced) {
+    const test::Folder folder;
+    const std::filesystem::path file = folder.write("settings.json", "old");
+    const std::filesystem::path other = folder / "other.json";
+    std::filesystem::create_hard_link(file, other);
+    replace_private_file(file, [] { return "new"; });
+    EXPECT_EQ(platform::read_file(file), "new");
+    EXPECT_EQ(platform::read_file(other), "old");
+}
+
+// Nor through a symbolic link, which then leads to the new file: the old
+// one's other name keeps what it held.
+TEST(TempFiles, APrivateFileALinkLeadsToIsReplaced) {
+    const test::Folder folder;
+    const std::filesystem::path other = folder.write("other.json", "old");
+    const auto held = [](const std::filesystem::path& path) { return platform::read_file(path).value(); };
+    const auto saved = [](const std::filesystem::path& path, const std::string& text) {
+        replace_private_file(path, [&text] { return text; });
+    };
+    std::filesystem::create_directory(folder / "linked");
+    const std::filesystem::path link = folder / "linked" / "settings.json";
+    std::error_code no_link;  // Windows makes them only with Developer Mode or as admin
+    std::filesystem::create_symlink(std::filesystem::path("..") / "other.json", link, no_link);
+    if (no_link) {
+        GTEST_SKIP() << "no symbolic links here";
+    }
+    const std::filesystem::path third = folder / "third.json";
+    std::filesystem::create_hard_link(other, third);
+    saved(link, "newer");
+    EXPECT_TRUE(std::filesystem::is_symlink(link));
+    EXPECT_EQ(held(other), "newer");
+    EXPECT_EQ(held(third), "old");
+    std::filesystem::remove(other);
+    saved(link, "made");  // it led nowhere
+    EXPECT_EQ(held(other), "made");
+}
+
+#ifdef _WIN32
+// Held open elsewhere, the file is replaced once it is closed, by what
+// `contents` gives then: another program may have written it meanwhile.
+TEST(TempFiles, APrivateFilesContentsAreMadeAgainAfterAWait) {
+    const test::Folder folder;
+    const std::filesystem::path file = folder.write("settings.json", "old");
+    std::ifstream holder(file, std::ios::binary);
+    std::string now = "first";
+    replace_private_file(
+        file, [&now] { return now; }, [](const std::filesystem::path&) { return std::error_code(); },
+        [&](int) {
+            holder.close();
+            now = "second";
+        });
+    EXPECT_EQ(platform::read_file(file), "second");
+}
+#endif
+
 }  // namespace
 }  // namespace vml

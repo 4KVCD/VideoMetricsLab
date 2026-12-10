@@ -212,10 +212,17 @@ bool in_place(const std::filesystem::path& path) {
 }
 
 // Writes `write`'s bytes straight into `path`: why it could not, none when written.
-std::error_code write_to(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write) {
+std::error_code write_to(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
+                         bool user_alone) {
     errno = 0;
     std::ofstream file(path, std::ios::binary);
     const int opened = errno;
+    if (file && user_alone) {  // before anything is in it
+        std::error_code ignored;
+        std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+                                     std::filesystem::perm_options::replace, ignored);
+        errno = 0;
+    }
     if (file) {
         write(file);
     }
@@ -230,8 +237,8 @@ std::error_code write_to(const std::filesystem::path& path, const std::function<
 // One that does not flush when asked is said in the log, once while the
 // program runs, and is no failure.
 std::error_code write_and_flush(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
-                                const FlushFile& flush) {
-    if (const std::error_code unwritten = write_to(path, write)) {
+                                const FlushFile& flush, bool user_alone) {
+    if (const std::error_code unwritten = write_to(path, write, user_alone)) {
         return unwritten;
     }
     const std::error_code unflushed = flush ? flush(path) : std::error_code();
@@ -248,44 +255,87 @@ std::error_code write_and_flush(const std::filesystem::path& path, const std::fu
     return {};
 }
 
-// write_file_whole, with `wait` called before each new try of the rename; with
-// `flush`, as write_file_durably.
-void write_and_rename(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
-                      const std::function<void(int attempt)>& wait, const FlushFile& flush) {
-    if (in_place(path)) {
-        if (const std::error_code unwritten = write_and_flush(path, write, flush)) {
-            throw std::runtime_error(python_os_error(unwritten, path));
-        }
-        return;
-    }
+// How a file is written beside its place and renamed into it.
+struct Writing {
+    std::function<void(int attempt)> wait = sleep_to_replace;  // called before each new try of the rename
+    FlushFile flush = {};                                      // none: the disk is not asked
+    bool user_alone = false;                                   // nobody else may read it
+    bool made_again = false;                                   // what is written is asked for again after each wait
+};
+
+// Writes `write`'s bytes to a temporary file beside `path`, then renames it to that.
+void write_beside(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
+                  const Writing& how) {
     std::random_device random;
     const std::filesystem::path temp =
         path.parent_path() /
         platform::path_from_text("." + platform::path_text(path.filename()) + "." + std::to_string(random()) + ".tmp");
-    const auto failed = [&temp, &path](const std::error_code& why) {
-        std::error_code ignored;
-        std::filesystem::remove(temp, ignored);
-        return std::runtime_error(python_os_error(why, path));
+    const struct Removed {  // at the end, where a failure left it
+        const std::filesystem::path& file;
+        ~Removed() {
+            std::error_code ignored;
+            std::filesystem::remove(file, ignored);
+        }
+    } removed{temp};
+    const auto write_temp = [&] {
+        std::error_code unwritten = write_and_flush(temp, write, how.flush, how.user_alone);
+        if (unwritten == std::errc::no_such_file_or_directory || unwritten == std::errc::not_a_directory) {
+            // Made only now: they are mostly there, and looking costs 1 to 2 ms a file on Windows.
+            make_parent_folders(path);
+            unwritten = write_and_flush(temp, write, how.flush, how.user_alone);
+        }
+        if (unwritten) {
+            throw std::runtime_error(python_os_error(unwritten, path));
+        }
     };
-    std::error_code unwritten = write_and_flush(temp, write, flush);
-    if (unwritten == std::errc::no_such_file_or_directory || unwritten == std::errc::not_a_directory) {
-        // Made only now: they are mostly there, and looking costs 1 to 2 ms a file on Windows.
-        make_parent_folders(path);
-        unwritten = write_and_flush(temp, write, flush);
-    }
-    if (unwritten) {
-        throw failed(unwritten);
-    }
+    const auto wait = [&](int attempt) {
+        how.wait(attempt);
+        if (how.made_again) {
+            write_temp();
+        }
+    };
+    write_temp();
     if (const std::error_code refused = rename_again_while_open(temp, path, path, wait)) {
-        throw failed(refused);
+        throw std::runtime_error(python_os_error(refused, path));
     }
+}
+
+void write_straight(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
+                    const Writing& how) {
+    if (const std::error_code unwritten = write_and_flush(path, write, how.flush, how.user_alone)) {
+        throw std::runtime_error(python_os_error(unwritten, path));
+    }
+}
+
+// write_file_whole, done as `how` says.
+void write_whole(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
+                 const Writing& how) {
+    if (in_place(path)) {
+        write_straight(path, write, how);
+    } else {
+        write_beside(path, write, how);
+    }
+}
+
+// The file the symbolic link `path` leads to, there or not; `path` itself where it is none.
+std::filesystem::path linked_file(std::filesystem::path path) {
+    constexpr int most_links = 40;  // as Linux follows
+    std::error_code error;
+    for (int links = 0; links < most_links && std::filesystem::is_symlink(path, error); ++links) {
+        const std::filesystem::path target = std::filesystem::read_symlink(path, error);
+        if (error) {
+            break;
+        }
+        path = path.parent_path() / target;  // an absolute target alone
+    }
+    return path;
 }
 
 }  // namespace
 
 void write_file_whole(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
                       const std::function<void(int attempt)>& wait) {
-    write_and_rename(path, write, wait, {});
+    write_whole(path, write, {.wait = wait});
 }
 
 void write_file_durably(const std::filesystem::path& path, std::string_view bytes) {
@@ -293,7 +343,28 @@ void write_file_durably(const std::filesystem::path& path, std::string_view byte
 }
 
 void write_file_durably(const std::filesystem::path& path, std::string_view bytes, const FlushFile& flush) {
-    write_and_rename(path, writer_of(bytes), sleep_to_replace, flush);
+    write_whole(path, writer_of(bytes), {.flush = flush});
+}
+
+void replace_private_file(const std::filesystem::path& path, const std::function<std::string()>& contents) {
+    replace_private_file(path, contents, platform::flush_to_disk, sleep_to_replace);
+}
+
+void replace_private_file(const std::filesystem::path& path, const std::function<std::string()>& contents,
+                          const FlushFile& flush, const std::function<void(int attempt)>& wait) {
+    const Writing how{.wait = wait, .flush = flush, .user_alone = true, .made_again = true};
+    const auto write = [&contents](std::ostream& out) {
+        const std::string bytes = contents();
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    };
+    const std::filesystem::path file = linked_file(path);
+    std::error_code error;
+    const std::filesystem::file_type type = std::filesystem::symlink_status(file, error).type();
+    if (type == std::filesystem::file_type::regular || type == std::filesystem::file_type::not_found) {
+        write_beside(file, write, how);
+    } else {
+        write_straight(file, write, how);  // a device, a pipe
+    }
 }
 
 std::error_code rename_when_closed(const std::filesystem::path& from, const std::filesystem::path& to,

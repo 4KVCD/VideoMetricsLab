@@ -450,6 +450,10 @@ const char* const templates[] = {
     "Could not save settings: {error}",
     "settings.json could not be read as VideoMetricsLab started: the defaults are used, and it is not saved "
     "over until VideoMetricsLab is started again",
+    "settings.json was damaged: the defaults are used, and what it held is kept as settings.json.unreadable",
+    "settings.json was empty: the defaults are used",
+    "settings.json was damaged again: the defaults are used, and settings.json.unreadable stays the copy of the one "
+    "damaged first",
     "{tool} could not be run ({error}).",
     "not found",
     "exited with code {code}",

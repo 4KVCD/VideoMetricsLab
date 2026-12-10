@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <ostream>
+#include <string>
 #include <string_view>
 #include <system_error>
 
@@ -28,6 +29,11 @@ void write_file_whole(const std::filesystem::path& path, const std::function<voi
 // write_file_durably, with `flush` in place of platform::flush_to_disk.
 using FlushFile = std::function<std::error_code(const std::filesystem::path&)>;
 void write_file_durably(const std::filesystem::path& path, std::string_view bytes, const FlushFile& flush);
+
+// replace_private_file, with `flush` in place of platform::flush_to_disk and
+// `wait` called before each new try of the rename.
+void replace_private_file(const std::filesystem::path& path, const std::function<std::string()>& contents,
+                          const FlushFile& flush, const std::function<void(int attempt)>& wait);
 
 // rename_when_closed, with `wait` called before each new try.
 std::error_code rename_when_closed(const std::filesystem::path& from, const std::filesystem::path& to,

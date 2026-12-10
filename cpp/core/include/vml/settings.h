@@ -377,12 +377,13 @@ struct Settings {
     // metric and its score, in saved_details_column_keys()'s order.
     std::vector<std::string> saved_details_columns{"min", "max", "worst_1", "saved", "device", "made", "model"};
 
-    // The saved settings: defaults for a missing or unreadable file, and
-    // for each value of the wrong type (that setting alone); unknown keys
-    // are ignored. Reading makes the settings folder if it is missing, as
-    // the Python app did. A file there that can't be opened (held by another
-    // program without sharing, no access) is tried again for `patience`,
-    // then the defaults are used with `unopened` set: never saved over.
+    // The saved settings: defaults for a missing or damaged file (`damaged`,
+    // a copy kept), and for each value of the wrong type (that setting
+    // alone); unknown keys are ignored. Reading makes the settings folder if
+    // it is missing, as the Python app did. A file there that can't be read
+    // (held by another program without sharing, no access, a share gone on
+    // the way) is tried again for `patience`, then the defaults are used with
+    // `unopened` set: never saved over.
     static Settings load();
     // load() from a given file, for tests.
     static Settings load_from(const std::filesystem::path& file,
@@ -401,10 +402,10 @@ struct Settings {
     static std::filesystem::path file();
 
     // Saves the settings as the Python app did (json.dumps(asdict(self),
-    // indent=2)): every setting, in its order. The file is written whole
-    // beside the old one, then put in its place, so a crash or a full disk
-    // part-way through never leaves a cut-off file. Returns nothing on
-    // success, or a message to show the user.
+    // indent=2)): every setting, in its order, through
+    // replace_private_file: a crash, a full disk or a power cut leaves the old
+    // file or the new one, and one held open elsewhere is waited for, about 3 s at most. Returns
+    // nothing on success, or a message to show the user.
     std::optional<std::string> save() const;
     // save() to a given file, for tests.
     std::optional<std::string> save_to(const std::filesystem::path& file) const;
@@ -439,6 +440,10 @@ struct Settings {
     // session, and save() refuses to write them over the file, which still
     // holds the user's settings. Empty: read, or not there.
     std::string unopened;
+    // Not a setting either: set by load() when settings.json was damaged (cut
+    // off, empty, no settings at all), saying so and what its copy is named.
+    // The defaults are used, and the next save puts them in its place.
+    std::string damaged;
 };
 
 // A folder setting's text as the folder it names: the spaces around it off
