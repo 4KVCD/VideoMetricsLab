@@ -418,6 +418,14 @@ private:
     CancelToken cancel_;
     const std::shared_ptr<Progress> progress_;
     const std::shared_ptr<std::atomic<RunStage>> stage_;
+    // The saved scores' lookups may read a test video's or a reference's
+    // whole stream to tell a remux of a saved one, or confirm a file moved,
+    // renamed or copied (said first): a run saved by it takes longer than the
+    // reading. The comparisons' planners refer to it.
+    StreamReads whole_streams_{cancel_, true, [progress = progress_](const std::filesystem::path& file) {
+        progress->message("Checking whether " + platform::path_text(file.filename()) +
+                          " is a video already scored (moved, renamed or remuxed): reading its stream...");
+    }};
 
     std::vector<BatchGroup> groups_;  // --batch's rows, which the comparisons point to
     Comparisons comparisons_;
@@ -678,18 +686,10 @@ std::optional<int> CompareCommand::refuse_wrong_arguments() {
 
 // Each comparison's videos read, and their jobs planned, or the videos answered by saved scores.
 std::optional<int> CompareCommand::plan_comparisons(ComparisonReads& reads) {
-    // The saved scores' lookups may read a test video's or a reference's
-    // whole stream to tell a remux of a saved one, or confirm a file
-    // moved, renamed or copied (said first): a run saved by it takes
-    // longer than the reading.
-    StreamReads whole_streams{cancel_, true, [progress = progress_](const std::filesystem::path& file) {
-        progress->message("Checking whether " + platform::path_text(file.filename()) +
-                          " is a video already scored (moved, renamed or remuxed): reading its stream...");
-    }};
     for (std::size_t index = 0; index < comparisons_.size(); ++index) {
         if (const std::optional<int> wrong =
                 plan_comparison(*comparisons_[index], index, reads, arguments_, settings_, tools_, displays_, asked_,
-                                scores_, *progress_, whole_streams, cancel_, stage_)) {
+                                scores_, *progress_, whole_streams_, cancel_, stage_)) {
             return *wrong;
         }
     }

@@ -47,9 +47,10 @@ nlohmann::json context_json(const ComparisonResult& result, const std::string& l
 ScaleDirection saved_scale_direction(const nlohmann::json& context, std::optional<ScaleDirection> unsaved);
 
 // What the rules on its scores ask of a comparison's pair, from its context.json
-// (anything but an object: none is known). Asked once its videos' profiles are
-// filled in (with_profiles_read_now): H.264 of no known profile counts as maybe
-// lossless.
+// (anything but an object: none is known). H.264 of no known profile counts as
+// maybe lossless: a lookup, which has the videos read, fills in the profiles a
+// comparison saved before 2.3 lacks first (with_profiles_read_now); Saved
+// Results and its reports have context.json alone.
 PairFacts pair_facts(const nlohmann::json& context);
 
 // The size a comparison's frames are compared at, from its context.json.
