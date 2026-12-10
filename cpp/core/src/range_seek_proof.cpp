@@ -1,8 +1,8 @@
-// Whether a range late in a video may be read from a seek (gpu_frames.h,
+// Whether a range late in a video may be read from a seek (range_seek_proof.h,
 // range_seek.h): the proofs that a file's pictures have the numbers their
 // timestamps give, where a seek lands, and the proofs started ahead.
 
-#include "vml/gpu_frames.h"
+#include "vml/range_seek_proof.h"
 
 #include <algorithm>
 #include <array>
@@ -17,8 +17,10 @@
 #include <system_error>
 #include <tuple>
 
-#include "gpu_frames_parts.h"
+#include "packet_reader.h"
+#include "vml/annex_b.h"
 #include "vml/app_log.h"
+#include "vml/decoding_trust.h"
 #include "vml/ffprobe.h"
 #include "vml/film_grain_detect.h"
 #include "vml/film_grain_scoring.h"

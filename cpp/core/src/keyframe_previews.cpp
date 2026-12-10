@@ -1,13 +1,15 @@
-// The software decoder's keyframe previews and packet listing (gpu_frames.h):
+// The software decoder's keyframe previews and packet listing:
 // a keyframe's luma, a preview's frames' lumas and a video's packets, read
 // by the software decoder's library with libavformat handed to it.
 
-#include "vml/gpu_frames.h"
+#include "vml/keyframe_previews.h"
 
 #include <array>
 #include <mutex>
 
 #include "gpu_frames_parts.h"
+#include "vml/decode_errors.h"
+#include "vml/packet_listing.h"
 #include "vml/platform/library.h"
 #include "vml/platform/system.h"
 

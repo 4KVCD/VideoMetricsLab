@@ -1,8 +1,8 @@
-// The checks of a stream's packets and decoded pictures (gpu_frames.h): a
+// The checks of a stream's packets and decoded pictures (picture_checks.h): a
 // configuration inserted into a packet, leading pictures passed over, the
 // pictures each packet should give.
 
-#include "vml/gpu_frames.h"
+#include "vml/picture_checks.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -13,6 +13,7 @@
 
 #include <miniz.h>
 
+#include "vml/decode_errors.h"
 #include "vml/hevc.h"
 #include "vml/vvc.h"
 

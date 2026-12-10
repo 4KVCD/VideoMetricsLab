@@ -1,0 +1,36 @@
+// What the app learns of a file's decoding and keeps for the process: whether its
+// packets repeat timestamps, and the pairs its own decoders refused.
+#pragma once
+
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace vml {
+
+// A pair whose packets repeat timestamps (a file cut by a stream copy that left them broken): the app's own
+// decoders can't match their pictures to them and fail where they meet one, after whatever came before
+// (a whole film's start, where the other video can't be sought). Once one has, the pair's later passes in
+// this process decode through FFmpeg at once; a pass in a process of its own is told (Vship's request).
+// Not the GPU's fault: its decoding stays trusted. These answers, and the ones below, hold for the files as
+// they were (file_identity): a file replaced under the same name since is asked again.
+bool says_timestamps_repeat(std::string_view message);
+void note_app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted);
+bool app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted);
+// Whether a video's first packets repeat a timestamp (ffprobe, once per file in this process): the usual
+// mark of such a cut, seen before a decoder of the app's is opened on it (and before the other video is
+// decoded up to the range). Nothing where ffprobe can't say.
+// `ffprobe` may be FFmpeg instead (its framecrc of a stream copy), where only it is at hand. `stop`: where
+// given, asked as it reads; true ends the read, with no answer (asked again next time).
+bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file,
+                             const std::function<bool()>& stop = nullptr);
+// Its answer where it was given already, without asking ffprobe (the window's thread; it reads the file's
+// size and time): nothing where it wasn't.
+std::optional<bool> timestamps_repeat_known(const std::filesystem::path& file);
+// Notes the answer for `file`, given by the process that started this one (a pass's request), so that
+// timestamps_repeat_early does not ask ffprobe again here.
+void note_timestamps_repeat(const std::filesystem::path& file, bool repeats);
+
+}  // namespace vml

@@ -1,15 +1,15 @@
-// A stream's packets as FFmpeg copies them out of the file (gpu_frames.h):
+// A stream's packets as FFmpeg copies them out of the file:
 // the stream's configuration and its parameter sets, which the reader
-// (PacketReader, gpu_frames_parts.h) gives the decoder.
+// (PacketReader, packet_reader.h) gives the decoder.
 
-#include "vml/gpu_frames.h"
+#include "packet_reader.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
 
-#include "gpu_frames_parts.h"
+#include "vml/annex_b.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
 #include "vml/hevc.h"

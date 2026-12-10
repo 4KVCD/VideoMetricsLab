@@ -1,10 +1,10 @@
 // What the app learns of a file's decoding and keeps for the process
-// (gpu_frames.h): whether its packets repeat timestamps, and the pairs the
+// (decode_facts.h): whether its packets repeat timestamps, and the pairs the
 // app's own decoding refused. Each is kept with the file as it was then
 // (file_identity: path, size and time): a file replaced under the same name
 // (a test video encoded again) is asked again, not given the old file's.
 
-#include "vml/gpu_frames.h"
+#include "vml/decode_facts.h"
 
 #include <algorithm>
 #include <chrono>

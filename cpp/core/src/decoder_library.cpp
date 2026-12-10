@@ -1,8 +1,8 @@
-// The decoder libraries (gpu_frames.h): each loaded once and kept for the
+// The decoder libraries (gpu_frames_parts.h): each loaded once and kept for the
 // life of the process, with the software decoder's own libraries handed to
 // it, and a decoder closed on a thread of its own, waited for only so long.
 
-#include "vml/gpu_frames.h"
+#include "vml/decoder_choice.h"
 
 #include <algorithm>
 #include <array>
@@ -19,6 +19,7 @@
 
 #include "gpu_frames_parts.h"
 #include "vml/app_log.h"
+#include "vml/decode_errors.h"
 #include "vml/model_select.h"
 #include "vml/platform/library.h"
 #include "vml/platform/system.h"

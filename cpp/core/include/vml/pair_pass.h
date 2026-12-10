@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "vml/cancel.h"
+#include "vml/decode_plan.h"
 #include "vml/frame_range.h"
 #include "vml/gpu_frames.h"
 #include "vml/pair_transport.h"
@@ -40,6 +41,58 @@ struct PairRequest {
     std::function<void(long long, long long, double)> on_progress;
     const CancelToken& cancel;
 };
+
+// Throws GpuDecodeUnavailableError when one video is full range and the
+// other limited (VideoInfo::full_range): the app's decoders give samples as
+// they are, and FFmpeg brings the test video's to the source's range
+// (ffmpeg_run.cpp's video_chains).
+void require_same_range(const VideoInfo& source, const VideoInfo& distorted);
+
+// Readies `plan` for frames compared at `bit_depth` bits: an 8-bit video is
+// widened as FFmpeg converts it, full-range luma with its top bits repeated
+// in the bottom ones. Throws GpuDecodeUnavailableError for a video deeper
+// than the comparison.
+void widen_to(DecodePlan& plan, const VideoInfo& info, int bit_depth);
+
+// Both videos' plans, the test video's first: at `size` and `bit_depth`, the
+// size and depth compared at, 10-bit samples in the low bits as FFmpeg's
+// yuv420p10le has them, the luma alone or whole frames. `decoders` are the
+// source's and the test video's. Throws GpuDecodeUnavailableError with the
+// reason where a decoder cannot do its plan.
+std::vector<DecodePlan> plan_pair(const VideoInfo& source, const VideoInfo& distorted,
+                                  const std::optional<CropBox>& source_crop,
+                                  const std::optional<CropBox>& distorted_crop, std::pair<int, int> size,
+                                  int bit_depth, bool luma_only, const std::string& scale_algorithm,
+                                  const std::pair<std::string, std::string>& decoders);
+
+// Throws GpuDecodeUnavailableError unless each plan's frames are of `size` and
+// `bit_depth` (its luma planes, or its whole 4:2:0 frames, as it decodes),
+// which the memory they are written into is made for.
+void require_frames_of_size(const std::vector<DecodePlan>& plans, std::pair<int, int> size, int bit_depth);
+
+// How the slots of the pairs scored are given back: each to its decoder, by
+// default, as soon as no later pair uses it; or, for VMAF v1 reading the
+// pictures where they are, once the GPU has read them
+// (MultiScorer::release_later).
+struct SlotReleases {
+    std::function<void(int)> test;       // nothing: the test video's decoder's release()
+    std::function<void(int)> reference;  // nothing: the source's decoder's release()
+};
+
+// Scores two videos decoded in the app pair by pair, as the Python app's
+// frame_sync.decoded_frame_pairs pairs them: frame N of the test video with
+// frame N of the source, until either video ends, those `range` decodes
+// (the frames before them, and each video's lead, passed over in both videos
+// at once; `score`
+// counts its pairs from 0 at range.decode_start). `score` is called with each
+// pair's slots (the test video's, then the source's), which are given back
+// (`releases`) once it returns. Progress, of `total_frames` pairs and the
+// frames passed over before them, goes to `on_progress` every quarter of a
+// second.
+void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const FrameRange& range,
+                       long long total_frames, const std::function<void(int, int)>& score,
+                       const std::function<void(long long, long long, double)>& on_progress,
+                       const CancelToken& cancel, const SlotReleases& releases = {});
 
 // Both videos' plans, the test video's first (require_same_range, then plan_pair at the request's size and depth).
 std::vector<DecodePlan> pair_plans(const PairRequest& request, bool luma_only);

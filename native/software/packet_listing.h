@@ -22,7 +22,7 @@
 // file (-1 where unknown), its size, its flags (AV_PKT_FLAG_KEY, _DISCARD,
 // _CORRUPT, ffprobe's K, D and C), its stream and that stream's time base,
 // and how many pieces of side data it carries (ffprobe lists them).
-// Mirrored by the app (vml::PacketFacts, gpu_frames.h).
+// Mirrored by the app (vml::PacketFacts, vml/packet_listing.h).
 struct PacketFacts {
     long long pts, dts, duration, pos;
     int size, flags, stream_index, time_base_num, time_base_den, side_data;
@@ -32,7 +32,7 @@ static_assert(sizeof(PacketFacts) == 56, "PacketFacts");
 using PacketSink = int (*)(void *context, const PacketFacts *packets, int count);
 
 // Which packets an ffprobe command lists, its options as nvf_list_packets
-// takes them. Mirrored by the app (vml::PacketQuery, gpu_frames.h).
+// takes them. Mirrored by the app (vml::PacketQuery, vml/packet_listing.h).
 struct PacketQuery {
     int size;     // sizeof(PacketQuery), so that a library and app of other builds refuse each other
     int streams;  // packet_streams_*: no -select_streams, v:0 or V:0

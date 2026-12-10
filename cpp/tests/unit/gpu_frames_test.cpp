@@ -19,6 +19,7 @@
 #include <string_view>
 #include <vector>
 
+#include "packet_reader.h"
 #include "reference.h"
 #include "test_videos.h"
 #include "vml/append.h"

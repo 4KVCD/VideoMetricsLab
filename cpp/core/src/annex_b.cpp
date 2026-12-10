@@ -1,8 +1,8 @@
-// H.264's NAL units read from an Annex B packet (gpu_frames.h): its
+// H.264's NAL units read from an Annex B packet (annex_b.h): its
 // recovery points, whether a picture opens cleanly, and what kind of
 // keyframe a packet holds.
 
-#include "vml/gpu_frames.h"
+#include "vml/annex_b.h"
 
 #include <algorithm>
 #include <cstdint>

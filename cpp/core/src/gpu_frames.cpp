@@ -20,6 +20,7 @@
 #include <tuple>
 
 #include "gpu_frames_parts.h"
+#include "packet_reader.h"
 #include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/av2_stream.h"
