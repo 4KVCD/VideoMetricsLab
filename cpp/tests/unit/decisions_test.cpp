@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "reference.h"
+#include "test_data.h"
 #include "vml/crop_detect.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_detect.h"
@@ -39,6 +40,8 @@
 
 namespace vml {
 namespace {
+
+using test::video;
 
 using Json = nlohmann::json;
 
@@ -693,15 +696,9 @@ TEST(Decisions, BeforeARunBarsAreToldByThePicturesShapes) {
 }
 
 TEST(Decisions, AScaledTestVideosBoxLinesUpWithTheSourcesRowForRow) {
-    const auto frame = [](int width, int height) {
-        VideoInfo info;
-        info.width = width;
-        info.height = height;
-        return info;
-    };
     // 2/3 of the size: each box rounded on its own put the test picture's top at row 46, the source's row 69, not
     // 68; on one grid both are cut to rows the scaling maps onto each other.
-    const auto [source, test] = common_picture(frame(3840, 2160), frame(2560, 1440), CropBox{3840, 2024, 0, 68},
+    const auto [source, test] = common_picture(video(3840, 2160), video(2560, 1440), CropBox{3840, 2024, 0, 68},
                                                CropBox{2560, 1352, 0, 44});
     const CropBox source_rows{3840, 2016, 0, 72};
     const CropBox test_rows{2560, 1344, 0, 48};
@@ -710,7 +707,7 @@ TEST(Decisions, AScaledTestVideosBoxLinesUpWithTheSourcesRowForRow) {
     // Sizes only nearly one ratio apart: each box rounded on its own, as before.
     const CropBox bars{1920, 800, 0, 140};
     const auto [near_source, near_test] =
-        common_picture(frame(1920, 1080), frame(1366, 768), bars, CropBox{1366, 570, 0, 99});
+        common_picture(video(1920, 1080), video(1366, 768), bars, CropBox{1366, 570, 0, 99});
     const CropBox near_rows{1366, 568, 0, 100};
     EXPECT_EQ(near_source, bars);
     EXPECT_EQ(near_test, near_rows);
@@ -720,16 +717,10 @@ TEST(Decisions, AScaledTestVideosBoxLinesUpWithTheSourcesRowForRow) {
 // the same size, though its frame is a fraction of a percent from the source's in shape: compared as it is, never
 // read as the source scaled.
 TEST(Decisions, AnEncodeCroppedWhenItWasMadeIsComparedAtItsOwnSize) {
-    const auto frame = [](int width, int height) {
-        VideoInfo info;
-        info.width = width;
-        info.height = height;
-        return info;
-    };
-    const VideoInfo hd = frame(1920, 1080);
+    const VideoInfo hd = video(1920, 1080);
     // A 1-row line at the bottom, cut to HandBrake's 0/2/0/0: the test's whole frame, not 1920x1076.
     const CropBox picture{1920, 1078, 0, 0};
-    const VideoInfo cut = frame(1920, 1078);
+    const VideoInfo cut = video(1920, 1078);
     EXPECT_EQ(common_picture(hd, cut, picture, picture), std::pair(std::optional(picture), std::optional(picture)));
     // As black bars Source only cuts it, so the two share their saved scores (auto_folder_for_source_only).
     EXPECT_EQ(test_crop_beside_source_box(picture, cut), std::nullopt);
@@ -746,15 +737,8 @@ TEST(Decisions, AnEncodeCroppedWhenItWasMadeIsComparedAtItsOwnSize) {
 // Frame Compare's crops for a pair not scored yet (crops_of_files): a file's
 // box may be unknown, its detection failed; nothing here needs pictures.
 TEST(Decisions, CropsOfFilesWithABoxUnknown) {
-    const auto frame = [](const char* path, int width, int height) {
-        VideoInfo info;
-        info.path = path;
-        info.width = width;
-        info.height = height;
-        return info;
-    };
-    const VideoInfo source = frame("source.mkv", 1920, 1080);
-    const VideoInfo test = frame("test.mkv", 1280, 720);
+    const VideoInfo source = video(1920, 1080, "source.mkv");
+    const VideoInfo test = video(1280, 720, "test.mkv");
     const CropBox bars{1920, 800, 0, 140};
     const CropBox test_bars{1280, 534, 0, 93};
     using Crops = std::pair<std::optional<CropBox>, std::optional<CropBox>>;
@@ -779,65 +763,53 @@ TEST(Decisions, CropsOfFilesWithABoxUnknown) {
 // detected, never the source's bars cut from it again. A whole-frame scale still has them cut, and one that cannot
 // be told from a cut (its frame within a sample of the source's) is read so.
 TEST(Decisions, AnEncodeCutToTheSourcesBarsAndScaledShowsTheSourcesBox) {
-    const auto frame = [](int width, int height) {
-        VideoInfo info;
-        info.width = width;
-        info.height = height;
-        return info;
-    };
     const auto kept = [](const CropBox& source, const CropBox& test) {
         return std::pair(std::optional(source), std::optional(test));
     };
     const CropBox thin{1920, 1078, 0, 0};
     const CropBox scaled{1280, 718, 0, 0};
-    EXPECT_EQ(common_picture(frame(1920, 1080), frame(1280, 718), thin, scaled), kept(thin, scaled));
+    EXPECT_EQ(common_picture(video(1920, 1080), video(1280, 718), thin, scaled), kept(thin, scaled));
     const CropBox uhd{3840, 2156, 0, 2};
     const CropBox hd{1920, 1078, 0, 0};
-    EXPECT_EQ(common_picture(frame(3840, 2160), frame(1920, 1078), uhd, hd), kept(uhd, hd));
+    EXPECT_EQ(common_picture(video(3840, 2160), video(1920, 1078), uhd, hd), kept(uhd, hd));
     const CropBox pillars{1912, 1080, 4, 0};
     const CropBox narrow{1276, 720, 0, 0};
-    EXPECT_EQ(common_picture(frame(1920, 1080), frame(1276, 720), pillars, narrow), kept(pillars, narrow));
+    EXPECT_EQ(common_picture(video(1920, 1080), video(1276, 720), pillars, narrow), kept(pillars, narrow));
     // Cut to the bars at the same size, its own dark row found too: that row cut from the source as well.
-    const auto [source_rows, test_rows] = common_picture(frame(1920, 1080), frame(1920, 800), CropBox{1920, 800, 0, 140},
+    const auto [source_rows, test_rows] = common_picture(video(1920, 1080), video(1920, 800), CropBox{1920, 800, 0, 140},
                                                          CropBox{1920, 798, 0, 2});
     EXPECT_EQ(source_rows, (CropBox{1920, 798, 0, 142}));
     EXPECT_EQ(test_rows, (CropBox{1920, 798, 0, 2}));
     // The whole frame scaled: the source's thin bars cut from the test video too.
     const CropBox thin_bars{1920, 1076, 0, 2};
-    EXPECT_NE(common_picture(frame(1920, 1080), frame(1280, 720), thin_bars, CropBox{1280, 720, 0, 0}).second,
+    EXPECT_NE(common_picture(video(1920, 1080), video(1280, 720), thin_bars, CropBox{1280, 720, 0, 0}).second,
               std::optional(CropBox{1280, 720, 0, 0}));
-    EXPECT_NE(common_picture(frame(1920, 1080), frame(720, 404), thin_bars, CropBox{720, 404, 0, 0}).second,
+    EXPECT_NE(common_picture(video(1920, 1080), video(720, 404), thin_bars, CropBox{720, 404, 0, 0}).second,
               std::optional(CropBox{720, 404, 0, 0}));
 }
 
 // Issue #20: a thin dark edge of the source, cut 2 columns wide, that an encode cut to the bars kept (1920x816
 // beside a 1918x816 box): both compared at the source's box column for column, never 1918 columns scaled to 1920.
 TEST(Decisions, AnEncodeThatKeptTheSourcesThinEdgeIsComparedColumnForColumn) {
-    const auto frame = [](int width, int height) {
-        VideoInfo info;
-        info.width = width;
-        info.height = height;
-        return info;
-    };
     const CropBox whole_test{1920, 816, 0, 0};
     const auto [source_box, test_box] =
-        common_picture(frame(1920, 1080), frame(1920, 816), CropBox{1918, 816, 0, 132}, whole_test);
+        common_picture(video(1920, 1080), video(1920, 816), CropBox{1918, 816, 0, 132}, whole_test);
     EXPECT_EQ(source_box, (CropBox{1918, 816, 0, 132}));
     EXPECT_EQ(test_box, (CropBox{1918, 816, 0, 0}));
     // The edge at the left, and a thin edge on both sides of a frame as wide as the test.
-    EXPECT_EQ(common_picture(frame(1920, 1080), frame(1920, 816), CropBox{1918, 816, 2, 132}, whole_test).second,
+    EXPECT_EQ(common_picture(video(1920, 1080), video(1920, 816), CropBox{1918, 816, 2, 132}, whole_test).second,
               std::optional(CropBox{1918, 816, 2, 0}));
-    EXPECT_EQ(common_picture(frame(1920, 1080), frame(1920, 816), CropBox{1916, 816, 2, 132}, whole_test).second,
+    EXPECT_EQ(common_picture(video(1920, 1080), video(1920, 816), CropBox{1916, 816, 2, 132}, whole_test).second,
               std::optional(CropBox{1916, 816, 2, 0}));
     // Pillars at the left and a thin edge at the right: the box at no edge of the frame on that axis is not
     // grown, as it could grow either way.
     const CropBox pillar_box{1638, 816, 140, 132};
     const auto [pillar_source, pillar_test] =
-        common_picture(frame(1920, 1080), frame(1640, 816), pillar_box, CropBox{1640, 816, 0, 0});
+        common_picture(video(1920, 1080), video(1640, 816), pillar_box, CropBox{1640, 816, 0, 0});
     EXPECT_EQ(pillar_source, std::optional(pillar_box));
     EXPECT_EQ(pillar_test, std::optional(CropBox{1640, 816, 0, 0}));
     // A thick edge (4 columns) is not one dark line rounded up: not grown.
-    EXPECT_EQ(common_picture(frame(1920, 1080), frame(1920, 816), CropBox{1916, 816, 0, 132}, whole_test).second,
+    EXPECT_EQ(common_picture(video(1920, 1080), video(1920, 816), CropBox{1916, 816, 0, 132}, whole_test).second,
               std::optional(whole_test));
 }
 
@@ -845,22 +817,16 @@ TEST(Decisions, AnEncodeThatKeptTheSourcesThinEdgeIsComparedColumnForColumn) {
 // the source's box those rows scaled to its size, so the two show the same rows. Each rounded on its own, the
 // source's box was 8 rows taller than the test's showed, and the pair was refused for its shapes.
 TEST(Decisions, SizesNotOneFractionApartStillShowTheSameRows) {
-    const auto frame = [](int width, int height) {
-        VideoInfo info;
-        info.width = width;
-        info.height = height;
-        return info;
-    };
     const auto [source, test] =
-        common_picture(frame(1920, 1080), frame(854, 480), CropBox{1920, 800, 0, 140}, CropBox{854, 356, 0, 62});
+        common_picture(video(1920, 1080), video(854, 480), CropBox{1920, 800, 0, 140}, CropBox{854, 356, 0, 62});
     EXPECT_EQ(source, (CropBox{1920, 792, 0, 144}));  // the test's rows 64 to 416 at the source's size
     EXPECT_EQ(test, (CropBox{854, 352, 0, 64}));
-    EXPECT_FALSE(shape_problem(frame(1920, 1080), frame(854, 480), source, test));
+    EXPECT_FALSE(shape_problem(video(1920, 1080), video(854, 480), source, test));
     const auto [uhd_source, uhd_test] =
-        common_picture(frame(3840, 2160), frame(854, 480), CropBox{3840, 1600, 0, 280}, CropBox{854, 356, 0, 62});
+        common_picture(video(3840, 2160), video(854, 480), CropBox{3840, 1600, 0, 280}, CropBox{854, 356, 0, 62});
     EXPECT_EQ(uhd_source, (CropBox{3840, 1584, 0, 288}));
     EXPECT_EQ(uhd_test, (CropBox{854, 352, 0, 64}));
-    EXPECT_FALSE(shape_problem(frame(3840, 2160), frame(854, 480), uhd_source, uhd_test));
+    EXPECT_FALSE(shape_problem(video(3840, 2160), video(854, 480), uhd_source, uhd_test));
 }
 
 // Black bars Source only takes Auto's saved scores where Auto kept the test
@@ -916,18 +882,12 @@ TEST(Decisions, AWholeFrameBoxIsNoBoxOnEveryRoute) {
 }
 
 TEST(Decisions, SourceOnlyCutsOnlyTheTestVideosOddLine) {
-    const auto frame = [](int width, int height) {
-        VideoInfo info;
-        info.width = width;
-        info.height = height;
-        return info;
-    };
     const CropBox whole_on_even_samples{852, 480, 0, 0};
     const CropBox letterboxed{852, 400, 0, 40};
-    EXPECT_EQ(test_crop_beside_source_box(whole_on_even_samples, frame(853, 481)), whole_on_even_samples);
-    EXPECT_EQ(test_crop_beside_source_box(letterboxed, frame(853, 401)), (CropBox{852, 400, 0, 0}));
-    EXPECT_EQ(test_crop_beside_source_box(letterboxed, frame(852, 400)), std::nullopt);
-    EXPECT_EQ(test_crop_beside_source_box(letterboxed, frame(853, 481)), std::nullopt);
+    EXPECT_EQ(test_crop_beside_source_box(whole_on_even_samples, video(853, 481)), whole_on_even_samples);
+    EXPECT_EQ(test_crop_beside_source_box(letterboxed, video(853, 401)), (CropBox{852, 400, 0, 0}));
+    EXPECT_EQ(test_crop_beside_source_box(letterboxed, video(852, 400)), std::nullopt);
+    EXPECT_EQ(test_crop_beside_source_box(letterboxed, video(853, 481)), std::nullopt);
 }
 
 // The black bars of a video whose codec the app's own decoder decodes

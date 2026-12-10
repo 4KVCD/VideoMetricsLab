@@ -38,6 +38,7 @@
 #include "worst_frames_tab.h"
 
 #include "quick_save.h"
+#include "test_data.h"
 #include "vml/results.h"
 #include "vml/segment_profiles.h"
 #include "vml/settings.h"
@@ -57,17 +58,8 @@ QString refused(const InPlaceName* field) { return field->problem_line()->text()
 
 // A result with VMAF's `values`, a frame each at 30 a second.
 std::shared_ptr<const ComparisonResult> vmaf_result(const std::string& name, const std::vector<float>& values) {
-    ComparisonResult result;
-    result.source = "source.mkv";
-    result.distorted = name;
-    result.fps = 30.0;
-    FrameMetricResult vmaf{"vmaf", {}, {}, values, current_ffmpeg_provenance("vmaf", "9.0.1")};
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        vmaf.frame.push_back(static_cast<int>(i));
-        vmaf.time.push_back(static_cast<double>(i) / 30.0);
-    }
-    result.metric_results.add(std::move(vmaf));
-    return std::make_shared<const ComparisonResult>(std::move(result));
+    return std::make_shared<const ComparisonResult>(
+        test::comparison("source.mkv", name, {test::scores("vmaf", values)}));
 }
 
 QString header(const QTableWidget& table, int column) { return table.horizontalHeaderItem(column)->text(); }
@@ -879,13 +871,9 @@ TEST(WorstFramesTab, TakesTheProfilesConditionsOnTheMetricsOfTheVideoPicked) {
     Bench bench(settings);
     WorstFramesTab& tab = bench.tab;
     auto b = std::make_shared<ComparisonResult>(*vmaf_result("b.mkv", std::vector<float>(30, 95.0F)));
-    FrameMetricResult ssimulacra2{"ssimulacra2", {}, {}, {}, current_ffmpeg_provenance("ssimulacra2", "9.0.1")};
-    for (int i = 0; i < 30; ++i) {
-        ssimulacra2.frame.push_back(i);
-        ssimulacra2.time.push_back(i / 30.0);
-        ssimulacra2.values.push_back(i >= 10 && i < 15 ? 50.0F : 80.0F);
-    }
-    b->metric_results.add(ssimulacra2);
+    std::vector<float> with_a_dip(30, 80.0F);
+    std::fill(with_a_dip.begin() + 10, with_a_dip.begin() + 15, 50.0F);
+    b->metric_results.add(test::scores("ssimulacra2", with_a_dip));
     tab.set_videos({{"row:a", "a", vmaf_result("a.mkv", std::vector<float>(30, 95.0F))}, {"row:b", "b", b}});
     EXPECT_EQ(condition_texts(tab.rules().conditions), (std::vector<std::string>{"vmaf<90"}));
 
@@ -936,9 +924,7 @@ TEST(WorstFramesTab, KeepsTheChosenVideoWhenItIsScoredAgain) {
 
     // Scored again with SSIMULACRA2 too: a new line of the same file.
     auto again = std::make_shared<ComparisonResult>(*vmaf_result("b.mkv", {95, 55, 95}));
-    FrameMetricResult ssimulacra2{"ssimulacra2", {0, 1, 2}, {0.0, 1.0 / 30, 2.0 / 30}, {80, 30, 80},
-                                  current_ffmpeg_provenance("ssimulacra2", "9.0.1")};
-    again->metric_results.add(ssimulacra2);
+    again->metric_results.add(test::scores("ssimulacra2", {80, 30, 80}));
     tab.set_videos({a, {"run:3", "b", again}});
     ASSERT_NE(tab.chosen_video(), nullptr);
     EXPECT_EQ(tab.chosen_video()->identity, "run:3");
@@ -980,8 +966,7 @@ TEST(WorstFramesTab, AMetricPreferredIsShownWhereAVideoHasIt) {
     std::vector<std::string> chosen;
     QObject::connect(&tab, &WorstFramesTab::metric_chosen, [&chosen](const std::string& key) { chosen.push_back(key); });
     auto both = std::make_shared<ComparisonResult>(*vmaf_result("b.mkv", {95, 55, 95}));
-    both->metric_results.add(FrameMetricResult{"ssimulacra2", {0, 1, 2}, {0.0, 1.0 / 30, 2.0 / 30}, {80, 30, 80},
-                                               current_ffmpeg_provenance("ssimulacra2", "9.0.1")});
+    both->metric_results.add(test::scores("ssimulacra2", {80, 30, 80}));
     tab.set_videos({{"run:1", "a", vmaf_result("a.mkv", {95, 40, 95})}, {"run:2", "b", both}});
     tab.videos_table()->setCurrentCell(0, 0);
     tab.prefer_metric("ssimulacra2");
@@ -1011,8 +996,7 @@ TEST(WorstFramesTab, AChartMadeAnewKeepsTheFocus) {
     tab.activateWindow();
     ASSERT_TRUE(QTest::qWaitForWindowActive(&tab));
     auto both = std::make_shared<ComparisonResult>(*vmaf_result("b.mkv", {95, 55, 95}));
-    both->metric_results.add(FrameMetricResult{"ssimulacra2", {0, 1, 2}, {0.0, 1.0 / 30, 2.0 / 30}, {80, 30, 80},
-                                               current_ffmpeg_provenance("ssimulacra2", "9.0.1")});
+    both->metric_results.add(test::scores("ssimulacra2", {80, 30, 80}));
     tab.set_videos({{"run:1", "b", both}});
     tab.metric_bar()->setCurrentIndex(1);  // SSIMULACRA2
     QApplication::processEvents();
@@ -1145,8 +1129,7 @@ TEST(WorstFramesTab, TabReachesTheGraphBeforeTheListsUnderIt) {
     tab.resize(1400, 900);
     tab.show();
     auto both = std::make_shared<ComparisonResult>(*vmaf_result("b.mkv", {95, 55, 95}));
-    both->metric_results.add(FrameMetricResult{"ssimulacra2", {0, 1, 2}, {0.0, 1.0 / 30, 2.0 / 30}, {80, 30, 80},
-                                               current_ffmpeg_provenance("ssimulacra2", "9.0.1")});
+    both->metric_results.add(test::scores("ssimulacra2", {80, 30, 80}));
     tab.set_videos({{"run:1", "b", both}});
     QApplication::processEvents();
     QPushButton* save_graph = nullptr;

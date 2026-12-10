@@ -221,6 +221,7 @@ if(TARGET vml_app)
         app/vship_names_test.cpp
         app/wrapping_label_test.cpp
         unit/reference.cpp
+        unit/saved_scores.cpp
         unit/test_videos.cpp
     )
     target_include_directories(vml_app_tests PRIVATE unit)

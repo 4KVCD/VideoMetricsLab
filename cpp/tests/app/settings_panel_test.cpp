@@ -50,10 +50,10 @@
 #include "settings_panel.h"
 #include "fake_hosts.h"
 #include "app_dialog.h"
+#include "saved_scores.h"
+#include "test_data.h"
 #include "test_videos.h"
-#include "vml/analysis_request.h"
 #include "vml/ffmpeg_tools.h"
-#include "vml/metric_cache.h"
 #include "vml/segment_presets.h"
 #include "vml/segment_profiles.h"
 #include "vml/notifications.h"
@@ -61,10 +61,21 @@
 #include "vml/settings_transfer.h"
 #include "widgets.h"
 #include "window_helpers.h"
-#include "test_session.h"
+#include "test_window.h"
 
 namespace vml::app {
 namespace {
+
+// The panel on a test's `settings`, with what the window gives it; `dialogs`
+// are the test's to answer.
+struct Bench {
+    explicit Bench(Settings& settings) : panel(settings, writes, dialogs, host) {}
+
+    FileWrites writes{test_session().writes()};
+    Dialogs dialogs = standard_dialogs(nullptr);
+    FakeSettingsHost host;
+    SettingsPanel panel;
+};
 
 // A name typed in the profile field and Enter pressed (in_place_name.h).
 void type_name(InPlaceName* field, const QString& name) {
@@ -83,10 +94,8 @@ QString refused(const InPlaceName* field) { return field->problem_line()->text()
 // not the run's.
 TEST(SettingsPanel, ARunLocksOnlyWhatItUsesAndSaysSo) {
     Settings settings;
-    FileWrites writes(test_session().writes());
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     auto* ffmpeg = panel.findChild<QLineEdit*>("ffmpegFolder");
     auto* saved_results = panel.findChild<QLineEdit*>("savedResultsFolder");
     auto* clear = panel.findChild<QPushButton*>("deleteSavedResults");
@@ -160,37 +169,23 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
     settings.cache_dir = (folder / "cache").string();
     std::map<std::string, std::filesystem::path> saved;
     for (const char* name : {"old", "new"}) {
-        std::ofstream(folder / (std::string(name) + ".mkv")) << name;
-        std::ofstream(folder / "t.mkv") << "t";
-        ComparisonResult result;
-        result.source = folder / (std::string(name) + ".mkv");
-        result.distorted = folder / "t.mkv";
-        result.fps = 24.0;
-        FrameMetricResult vmaf;
-        vmaf.key = "vmaf";
-        vmaf.frame = {0, 1};
-        vmaf.time = {0.0, 1.0 / 24.0};
-        vmaf.values = {90.0F, 80.0F};
-        result.metric_results.add(std::move(vmaf));
-        const AnalysisRequest request =
-            analysis_request(VmafOptions{}, {"vmaf"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-        saved[name] = store_result(folder / "cache", result.source, result.distorted, request.recipe, result, name,
-                                   request.metrics);
+        saved[name] = test::save(folder / "cache",
+                                 test::comparison(folder / (std::string(name) + ".mkv"), folder / "t.mkv",
+                                                  {test::scores("vmaf", {90.0F, 80.0F})}),
+                                 name);
     }
     std::filesystem::remove(folder / "old.mkv");  // its reference gone: not to be scored again
     for (const auto& entry : std::filesystem::directory_iterator(saved["old"])) {
         std::filesystem::last_write_time(entry.path(),
                                          std::filesystem::last_write_time(entry.path()) - std::chrono::days(40));
     }
-    FileWrites writes(test_session().writes());
-    Dialogs dialogs = standard_dialogs(nullptr);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     Message asked;
-    dialogs.message = [&asked](const Message& message) {
+    bench.dialogs.message = [&asked](const Message& message) {
         asked = message;
         return MessageAnswer{0, false};  // Delete saved results
     };
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
     panel.refresh_status();
     panel.wait_for_count();
     auto* summary = panel.findChild<QLabel*>("savedResultsSummary");
@@ -209,7 +204,7 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
     EXPECT_TRUE(panel.delete_from->isHidden());
     EXPECT_EQ(panel.delete_button->property("vmlRole").toString(), "danger");
 
-    QSignalSpy idle(&writes, &FileWrites::became_idle);
+    QSignalSpy idle(&bench.writes, &FileWrites::became_idle);
     panel.delete_button->click();
     panel.wait_for_deletion_count();
     EXPECT_EQ(asked.kind, MessageKind::danger);
@@ -248,10 +243,8 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
 // one of them, so it shows whichever is open.
 TEST(SettingsPanel, SubTabsHoldTheSettings) {
     Settings settings;
-    FileWrites writes(test_session().writes());
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     ASSERT_NE(panel.sections, nullptr);
     std::vector<QString> names;
     for (int index = 0; index < panel.sections->count(); ++index) {
@@ -290,10 +283,8 @@ TEST(SettingsPanel, SubTabsHoldTheSettings) {
 // a scrolling page reads: the minimum, and the height for its width.
 TEST(SettingsPanel, ASubTabIsAsTallAsItsOwnPage) {
     Settings settings;
-    FileWrites writes(test_session().writes());
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     const int width = 900;
     const auto open = [&panel](const QString& name) {
         for (int index = 0; index < panel.sections->count(); ++index) {
@@ -324,10 +315,8 @@ TEST(SettingsPanel, ASubTabIsAsTallAsItsOwnPage) {
 // a preset sets the three templates, and the preview follows them.
 TEST(SettingsPanel, NotificationsStoreKeysAsChosenAndPreviewTheMessage) {
     Settings settings;
-    FileWrites writes(test_session().writes());
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     // Every key field stores its setting of secret_settings, the one list
     // of them (#221's review: the panel kept a list of its own).
     const QList<QLineEdit*> keys = panel.findChildren<QLineEdit*>();
@@ -367,10 +356,8 @@ TEST(SettingsPanel, NotificationsStoreKeysAsChosenAndPreviewTheMessage) {
 TEST(SettingsPanel, NotificationServicesAreListedAndTickedEitherWay) {
     Settings settings;
     settings.gotify_url = "http://gotify.lan";
-    FileWrites writes(test_session().writes());
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     ASSERT_EQ(panel.notify_services->count(), static_cast<int>(notification_services().size()));
     QListWidgetItem* gotify = panel.notify_services->item(2);
     EXPECT_EQ(gotify->text(), "Gotify");
@@ -405,11 +392,9 @@ TEST(SettingsPanel, NotificationServicesAreListedAndTickedEitherWay) {
 // the tab's foot; a setting that shows only after a restart asks for one.
 TEST(SettingsPanel, SaysWhatAnEditDidAndWhenARestartIsNeeded) {
     Settings settings;
-    FileWrites writes(test_session().writes());
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
-    const QStringList& said = host.said;
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
+    const QStringList& said = bench.host.said;
     QSignalSpy restart(&panel, &SettingsPanel::restart_needed);
     panel.use_cache->toggle();
     EXPECT_EQ(said, QStringList{"Settings saved."});
@@ -428,10 +413,8 @@ TEST(SettingsPanel, SaysWhatAnEditDidAndWhenARestartIsNeeded) {
 TEST(SettingsPanel, AppearanceSavesEachChoice) {
     Settings settings;
     settings.accent_colour = "#4f8fe8";
-    FileWrites writes(test_session().writes());
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     ASSERT_NE(panel.accent_buttons->checkedButton(), nullptr);
     EXPECT_EQ(panel.accent_buttons->checkedButton()->property("hex").toString(), "#4f8fe8");
     EXPECT_EQ(panel.accent_hex->text(), "#4F8FE8");
@@ -533,31 +516,29 @@ TEST(SettingsPanel, AppearanceSavesEachChoice) {
 // settings read in again) save nothing.
 TEST(SettingsPanel, AppearanceChoicesPressedByAScreenReaderAreSavedOnce) {
     Settings settings;
-    FileWrites writes(test_session().writes());
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     const auto press = [](QAbstractButton* button) {
         QAccessibleInterface* accessible = QAccessible::queryAccessibleInterface(button);
         ASSERT_NE(accessible, nullptr);
         ASSERT_NE(accessible->actionInterface(), nullptr);
         accessible->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
     };
-    const int saves = host.saves;
+    const int saves = bench.host.saves;
     press(panel.theme_buttons->buttons()[2]);
     EXPECT_EQ(settings.theme, "dark");
-    EXPECT_EQ(host.saves, saves + 1);
+    EXPECT_EQ(bench.host.saves, saves + 1);
     QAbstractButton* swatch = panel.accent_buttons->buttons()[1];  // a preset's disc
     press(swatch);
     EXPECT_EQ(settings.accent_colour, swatch->property("hex").toString().toStdString());
-    EXPECT_EQ(host.saves, saves + 2);  // not again as the disc is ticked (set_accent)
+    EXPECT_EQ(bench.host.saves, saves + 2);  // not again as the disc is ticked (set_accent)
     press(panel.palette_buttons->buttons()[1]);
     EXPECT_EQ(settings.graph_palette, "colorblind");
-    EXPECT_EQ(host.saves, saves + 3);
+    EXPECT_EQ(bench.host.saves, saves + 3);
     settings.graph_palette = "standard";  // as a settings file read in
     panel.show_readout_settings();
     EXPECT_TRUE(panel.palette_buttons->buttons()[0]->isChecked());
-    EXPECT_EQ(host.saves, saves + 3);
+    EXPECT_EQ(bench.host.saves, saves + 3);
 }
 
 // Settings > Appearance > Readout: Metric Graphs' readout, each choice saved
@@ -565,10 +546,8 @@ TEST(SettingsPanel, AppearanceChoicesPressedByAScreenReaderAreSavedOnce) {
 // shown again when the settings change elsewhere (a settings file read in).
 TEST(SettingsPanel, AppearanceGraphsSavesTheReadoutsChoices) {
     Settings settings;
-    FileWrites writes(test_session().writes());
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     const QList<QAbstractButton*> modes = panel.readout_mode_buttons->buttons();
     const QList<QAbstractButton*> corners = panel.readout_corner_buttons->buttons();
     ASSERT_EQ(modes.size(), 2);    // Every metric, Chosen metric
@@ -621,10 +600,8 @@ TEST(SettingsPanel, AppearanceGraphsSavesTheReadoutsChoices) {
 // another is chosen, and a "custom" without a colour shown as the default.
 TEST(SettingsPanel, AppearanceReadoutTextColor) {
     Settings settings;
-    FileWrites writes(test_session().writes());
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     const QList<QAbstractButton*> choices = panel.readout_text_buttons->buttons();
     ASSERT_EQ(choices.size(), 3);  // Default, Accent, Custom
     EXPECT_TRUE(choices[0]->isChecked());
@@ -660,10 +637,8 @@ TEST(SettingsPanel, AppearanceReadoutTextColor) {
 // saved as clicked and reached with Tab after the readout's text colour.
 TEST(SettingsPanel, AppearanceGraphsSavesThePaletteAndTheLineWidth) {
     Settings settings;
-    FileWrites writes(test_session().writes());
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     const QList<QAbstractButton*> palettes = panel.palette_buttons->buttons();
     const QList<QAbstractButton*> widths = panel.line_width_buttons->buttons();
     ASSERT_EQ(palettes.size(), 2);  // Standard, Color-blind safe
@@ -691,10 +666,8 @@ TEST(SettingsPanel, ExportsAreChosenOneByOne) {
     Settings settings;
     settings.export_items = {"graphs"};
     settings.export_formats = {"json"};
-    FileWrites writes(test_session().writes());
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     ASSERT_EQ(panel.export_item_boxes.size(), export_item_keys().size());
     EXPECT_TRUE(panel.export_item_boxes.at("graphs")->isChecked());
     EXPECT_FALSE(panel.export_item_boxes.at("results")->isChecked());
@@ -729,12 +702,10 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     Settings settings;
     settings.weak_segment_conditions = {"vmaf<90", "butteraugli>2.5"};
     settings.weak_segment_merge_frames = 4;
-    FileWrites writes(test_session().writes());
-    Dialogs dialogs = standard_dialogs(nullptr);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     QStringList answers{"Film", "default", "Film, 35mm", "Grain", "Film"};
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
-    const int& saves = host.saves;  // edits handed to the window to save
+    const int& saves = bench.host.saves;  // edits handed to the window to save
     EXPECT_EQ(panel.weak_profile->currentText(), "Default");
     EXPECT_FALSE(panel.weak_profile_rename->isEnabled());
     EXPECT_FALSE(panel.weak_profile_delete->isEnabled());
@@ -848,10 +819,8 @@ constexpr const char* absolute_folder = "/Volumes/vml exports";
 // from a shortcut), and a trailing space or the quotes failed every save.
 TEST(SettingsPanel, TheExportFolderIsTakenAsAFolder) {
     Settings settings;
-    FileWrites writes(test_session().writes());
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     const auto typed = [&panel, &settings](const QString& text) {
         panel.export_edit->setText(text);
         emit panel.export_edit->editingFinished();
@@ -884,10 +853,8 @@ TEST(SettingsPanel, TheExportFolderSavedIsUsedAsTheBoxTakesIt) {
 
     Settings settings;
     settings.export_dir = "exports";
-    FileWrites writes(test_session().writes());
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, standard_dialogs(nullptr), host);
-    EXPECT_EQ(panel.export_edit->text(), documents_exports);
+    const Bench bench(settings);
+    EXPECT_EQ(bench.panel.export_edit->text(), documents_exports);
 }
 
 // settings.json there but not read as the app started (Settings::load):
@@ -898,20 +865,18 @@ TEST(SettingsPanel, ImportSettingsIsRefusedWhenSettingsWereNotOpened) {
     Settings settings;
     settings.unopened = "settings.json could not be read as VideoMetricsLab started: the defaults are used, "
                         "and it is not saved over until VideoMetricsLab is started again";
-    FileWrites writes(test_session().writes());
-    Dialogs dialogs = standard_dialogs(nullptr);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     int files_asked = 0;
-    dialogs.open_file = [&files_asked](const QString&, const QString&) {
+    bench.dialogs.open_file = [&files_asked](const QString&, const QString&) {
         ++files_asked;
         return QString();  // cancelled
     };
     std::vector<Message> said;
-    dialogs.message = [&said](const Message& message) {
+    bench.dialogs.message = [&said](const Message& message) {
         said.push_back(message);
         return MessageAnswer{};
     };
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
 
     panel.import_file(false);
     EXPECT_EQ(files_asked, 0);
@@ -932,27 +897,23 @@ TEST(SettingsPanel, SettingsAreNotImportedUnderARunThatStartedMeanwhile) {
     std::ofstream(folder / "settings.json", std::ios::binary) << export_settings(incoming, SettingsExport::complete);
     Settings settings;
     settings.theme = "light";
-    FileWrites writes(test_session().writes());
-    Dialogs dialogs = standard_dialogs(nullptr);
-    dialogs.open_file = [&folder](const QString&, const QString&) {
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
+    bench.dialogs.open_file = [&folder](const QString&, const QString&) {
         return QString::fromStdString((folder / "settings.json").string());
     };
-    SettingsPanel* asking = nullptr;
     int asked = 0;
-    dialogs.message = [&](const Message&) {
+    bench.dialogs.message = [&](const Message&) {
         ++asked;
-        asking->set_run_active(true);
+        panel.set_run_active(true);
         return MessageAnswer{0, false};  // Import and restart
     };
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
-    asking = &panel;
     QSignalSpy restarted(&panel, &SettingsPanel::import_restart_requested);
     panel.import_file(false);
     EXPECT_EQ(asked, 1);
     EXPECT_EQ(settings.theme, "light");
     EXPECT_EQ(restarted.count(), 0);
-    EXPECT_EQ(host.said.back(), not_during_a_run_text());
+    EXPECT_EQ(bench.host.said.back(), not_during_a_run_text());
 }
 
 // Building the editor shows no window: its "No condition yet" label was
@@ -1100,19 +1061,12 @@ TEST(SettingsPanel, FoldersAreKeptInOneForm) {
     const std::string kept = platform::path_text(normal_folder(path_of(qt_form)));  // as Locate keeps it
     Settings settings;
     settings.ffmpeg_dir = qt_form.toStdString();  // saved before by Browse
-    FileWrites writes(test_session().writes());
-    Dialogs dialogs = standard_dialogs(nullptr);
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
     QString answer;
-    dialogs.choose_program_folder = [&answer](const QString&, const QString&) { return answer; };
-    FakeSettingsHost host;
-    SettingsPanel panel(settings, writes, dialogs, host);
+    bench.dialogs.choose_program_folder = [&answer](const QString&, const QString&) { return answer; };
     QSignalSpy changed(&panel, &SettingsPanel::ffmpeg_folder_changed);
-    QPushButton* browse = nullptr;
-    for (QPushButton* button : panel.ffmpeg_edit->parentWidget()->findChildren<QPushButton*>()) {
-        if (button->text() == "Browse") {
-            browse = button;
-        }
-    }
+    QPushButton* browse = button_saying(panel.ffmpeg_edit->parentWidget(), "Browse");
     ASSERT_NE(browse, nullptr);
 
     emit panel.cache_edit->editingFinished();  // another setting edited

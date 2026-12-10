@@ -9,17 +9,10 @@
 #include <vector>
 
 #include "row_additions.h"
+#include "test_data.h"
 
 namespace vml::app {
 namespace {
-
-VideoInfo video(const char* path, int width, int height) {
-    VideoInfo info;
-    info.path = path;
-    info.width = width;
-    info.height = height;
-    return info;
-}
 
 ComparisonEntry entry_for(const VideoInfo& info) {
     ComparisonEntry entry;
@@ -41,8 +34,8 @@ std::string reason(const RowAddition& addition) {
 // whose other direction is in the list is "already added", and so is the
 // other direction's own row.
 TEST(RowAdditions, TestBothSaysWhyItAddsNothing) {
-    const VideoInfo reference = video("ref.mkv", 3840, 2160);
-    const VideoInfo test = video("test.mkv", 1920, 1080);
+    const VideoInfo reference = test::video(3840, 2160, "ref.mkv");
+    const VideoInfo test = test::video(1920, 1080, "test.mkv");
     const ComparisonEntry own = entry_for(test);
     const InList empty = list_of({});
 
@@ -66,7 +59,7 @@ TEST(RowAdditions, TestBothSaysWhyItAddsNothing) {
 // The row's own display is "its own display", one it scores already
 // "already scored".
 TEST(RowAdditions, AlsoScoreCvvdpSaysWhyItAddsNothing) {
-    const ComparisonEntry own = entry_for(video("test.mkv", 1920, 1080));
+    const ComparisonEntry own = entry_for(test::video(1920, 1080, "test.mkv"));
     CvvdpPreset same;
     same.name = "Office";
     same.settings = own.cvvdp;

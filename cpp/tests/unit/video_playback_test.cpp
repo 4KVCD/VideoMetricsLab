@@ -39,16 +39,12 @@ VideoInfo video_from(const Json& data) {
     return info;
 }
 
-std::optional<CropBox> crop_from(const Json& data) {
-    return data.is_null() ? std::nullopt : std::optional(CropBox{data[0], data[1], data[2], data[3]});
-}
-
 FrameComparison comparison_from(const Json& data) {
     FrameComparison comparison;
     comparison.source_info = video_from(data.at("source"));
     comparison.distorted_info = video_from(data.at("distorted"));
-    comparison.source_crop = crop_from(data.at("source_crop"));
-    comparison.distorted_crop = crop_from(data.at("distorted_crop"));
+    comparison.source_crop = test::crop_from(data.at("source_crop"));
+    comparison.distorted_crop = test::crop_from(data.at("distorted_crop"));
     comparison.scale_direction = data.at("scale_direction") == "distorted_to_source"
                                      ? ScaleDirection::distorted_to_source
                                      : ScaleDirection::source_to_distorted;

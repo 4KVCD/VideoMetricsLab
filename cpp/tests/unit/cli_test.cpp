@@ -46,6 +46,17 @@ namespace {
 
 using Json = nlohmann::json;
 
+// What a command line refused says, from its "error: "; "no error": it was taken.
+std::string error_of(const std::vector<std::string>& arguments) {
+    try {
+        parse_arguments(arguments);
+    } catch (const UsageError& error) {
+        const std::string text = error.what();
+        return text.substr(text.find("error: "));
+    }
+    return "no error";
+}
+
 // What a command line read, as the Python app's argparse namespace holds
 // it.
 Json values_of(const Arguments& parsed) {
@@ -295,15 +306,6 @@ TEST(CommandLine, ReadsWorstFramesAndSegments) {
     EXPECT_EQ(read.segment_min_frames, 3);
     EXPECT_EQ(read.segment_merge_frames, 0);
     EXPECT_EQ(read.segments_dir, "out");
-    const auto error_of = [](const std::vector<std::string>& arguments) {
-        try {
-            parse_arguments(arguments);
-        } catch (const UsageError& error) {
-            const std::string text = error.what();
-            return text.substr(text.find("error: "));
-        }
-        return std::string("no error");
-    };
     EXPECT_EQ(error_of({"compare", "ref.mkv", "a.mkv", "--segments-dir", "out"}),
               "error: argument --segments-dir: only with --segments, whose segments it shapes");
     EXPECT_EQ(error_of({"compare", "ref.mkv", "a.mkv", "--segments", "vmaf=90"}),
@@ -1018,15 +1020,6 @@ TEST(CommandLine, NamesEachVideosFilesAfterTheTemplate) {
     EXPECT_EQ(read.name, "{test}-VML-{version}");
     EXPECT_EQ(read.run_dir, "runs");
     EXPECT_EQ(read.log_file, "run.log");
-    const auto error_of = [](const std::vector<std::string>& arguments) {
-        try {
-            parse_arguments(arguments);
-        } catch (const UsageError& error) {
-            const std::string text = error.what();
-            return text.substr(text.find("error: "));
-        }
-        return std::string("no error");
-    };
     EXPECT_EQ(error_of({"compare", "ref.mkv", "a.mkv", "--name", "{tset}"}),
               "error: argument --name: {tset} is not a field: use {test}, {reference}, {version}, {date}, {time} or "
               "{sequence}");
@@ -1145,15 +1138,6 @@ TEST(CommandLine, SegmentsChangeAProfileOrPresetFromTheCommandLine) {
     EXPECT_FALSE(taken({"--segments", "saved", "--segments-any"}, {"vmaf", "ssimulacra2"}).segments_all);
     EXPECT_TRUE(taken({"--segments", "preset:cgi", "--segments-all"}, {"vmaf", "ssimulacra2"}).segments_all);
 
-    const auto error_of = [](const std::vector<std::string>& arguments) {
-        try {
-            parse_arguments(arguments);
-        } catch (const UsageError& error) {
-            const std::string text = error.what();
-            return text.substr(text.find("error: "));
-        }
-        return std::string("no error");
-    };
     EXPECT_EQ(error_of({"compare", "ref.mkv", "a.mkv", "--segments", "preset:hdr,profile:Film"}),
               "error: argument --segments: give one of saved, profile:NAME and preset:KEY, not preset:hdr and "
               "profile:Film");

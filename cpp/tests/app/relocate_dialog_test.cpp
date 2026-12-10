@@ -11,11 +11,10 @@
 #include <fstream>
 #include <map>
 #include <string>
-#include <utility>
 
+#include "saved_scores.h"
+#include "test_data.h"
 #include "test_videos.h"
-#include "vml/analysis_request.h"
-#include "vml/metric_cache.h"
 #include "window_helpers.h"
 
 namespace vml::app {
@@ -30,25 +29,11 @@ TEST(RelocateDialog, SaysWhyAResultWasLeftAsItIs) {
     const std::filesystem::path before = folder / "old";
     const std::filesystem::path after = folder / "new";
     std::filesystem::create_directories(before);
-    std::ofstream(before / "r.mkv") << "r";
     std::map<std::string, std::filesystem::path> saved;
     for (const char* name : {"moved", "changed", "locked"}) {
         const std::filesystem::path test = before / (std::string(name) + ".mkv");
-        std::ofstream(test) << name;
-        ComparisonResult result;
-        result.source = before / "r.mkv";
-        result.distorted = test;
-        result.fps = 24.0;
-        FrameMetricResult vmaf;
-        vmaf.key = "vmaf";
-        vmaf.frame = {0};
-        vmaf.time = {0.0};
-        vmaf.values = {90.0F};
-        result.metric_results.add(std::move(vmaf));
-        const AnalysisRequest request =
-            analysis_request(VmafOptions{}, {"vmaf"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-        saved[name] = store_result(folder / "cache", result.source, result.distorted, request.recipe, result, name,
-                                   request.metrics);
+        saved[name] = test::save(folder / "cache",
+                                 test::comparison(before / "r.mkv", test, {test::scores("vmaf", {90.0F})}), name);
     }
     std::filesystem::rename(before, after);  // moved, their times kept
 

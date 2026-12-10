@@ -35,13 +35,6 @@ VideoInfo video_from(const nlohmann::json& data) {
     return info;
 }
 
-std::optional<CropBox> crop_from(const nlohmann::json& data) {
-    if (data.is_null()) {
-        return std::nullopt;
-    }
-    return CropBox{data[0], data[1], data[2], data[3]};
-}
-
 std::optional<std::string> text_or_none(const nlohmann::json& data) {
     if (data.is_null()) {
         return std::nullopt;
@@ -108,6 +101,13 @@ std::vector<float> floats_from(const nlohmann::json& list) {
         values.push_back(static_cast<float>(value));
     }
     return values;
+}
+
+std::optional<CropBox> crop_from(const nlohmann::json& data) {
+    if (data.is_null()) {
+        return std::nullopt;
+    }
+    return CropBox{data[0], data[1], data[2], data[3]};
 }
 
 ComparisonResult result_from(const nlohmann::json& data) {

@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "test_data.h"
 #include "vml/device.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_detect.h"
@@ -49,6 +50,13 @@ std::vector<MetricTask> plan_tasks_of(const VideoInfo& source, const VideoInfo& 
                        .saved = saved,
                        .share_decode = false,
                        .gpu = {}});
+}
+
+// A 1080p video.
+VideoInfo full_hd(const std::string& path, const std::string& pix_fmt = "yuv420p") {
+    VideoInfo info = test::video(1920, 1080, path);
+    info.pix_fmt = pix_fmt;
+    return info;
 }
 
 // A result with these metrics, each scored on these frames, and this VMAF
@@ -1277,13 +1285,8 @@ MetricResultSet saved_scores(const std::vector<std::string>& keys) {
 // Each saved score a run keeps is left out of its tasks: FFmpeg's metrics
 // as SSIMULACRA2, Butteraugli and CVVDP are.
 TEST(JobRunner, SavedScoresAreNotCalculatedAgain) {
-    VideoInfo source;
-    source.path = "reference.mkv";
-    source.width = 1920;
-    source.height = 1080;
-    source.pix_fmt = "yuv420p";
-    VideoInfo test = source;
-    test.path = "encode.mkv";
+    VideoInfo source = full_hd("reference.mkv");
+    VideoInfo test = full_hd("encode.mkv");
     VmafOptions options;
     options.vmaf_on_gpu = false;  // VMAF with FFmpeg's other metrics
     const std::vector<std::string> asked{"vmaf", "psnr", "ssimulacra2", "butteraugli"};
@@ -1328,13 +1331,8 @@ TEST(JobRunner, SavedScoresAreNotCalculatedAgain) {
 // for it alone are kept, to be saved with it, and a failure of theirs is
 // VMAF YUV's.
 TEST(JobRunner, VmafYuvIsMadeFromVmafAndItsChromaPlanes) {
-    VideoInfo source;
-    source.path = "reference.mkv";
-    source.width = 1920;
-    source.height = 1080;
-    source.pix_fmt = "yuv420p";
-    VideoInfo test = source;
-    test.path = "encode.mkv";
+    VideoInfo source = full_hd("reference.mkv");
+    VideoInfo test = full_hd("encode.mkv");
     VmafJob job;
     job.source_info = source;
     job.distorted_info = test;
@@ -1403,13 +1401,8 @@ TEST(JobRunner, VmafYuvIsMadeFromVmafAndItsChromaPlanes) {
 // three planes makes it (yuv_score), its Y PSNR's; SSIM YUV, whose SSIM was
 // saved without such scores (before they were saved), is calculated whole.
 TEST(JobRunner, PsnrYuvTakesASavedPsnrAndCalculatesOnlyItsChroma) {
-    VideoInfo source;
-    source.path = "reference.mkv";
-    source.width = 1920;
-    source.height = 1080;
-    source.pix_fmt = "yuv420p";
-    VideoInfo test = source;
-    test.path = "encode.mkv";
+    VideoInfo source = full_hd("reference.mkv");
+    VideoInfo test = full_hd("encode.mkv");
     VmafJob job;
     job.source_info = source;
     job.distorted_info = test;
@@ -1478,13 +1471,8 @@ TEST(JobRunner, AYuvMetricKeepsItsSavedPlainMetricAsItsY) {
 // A YUV metric that is calculated has its planes calculated with it, asked
 // for or not, to be saved; one already saved does not bring them in.
 TEST(JobRunner, PlanesAreCalculatedWithTheirMetric) {
-    VideoInfo source;
-    source.path = "reference.mkv";
-    source.width = 1920;
-    source.height = 1080;
-    source.pix_fmt = "yuv420p";
-    VideoInfo test = source;
-    test.path = "encode.mkv";
+    VideoInfo source = full_hd("reference.mkv");
+    VideoInfo test = full_hd("encode.mkv");
     const VmafOptions options;
     const std::vector<std::string> asked{"psnr_yuv", "ssim_yuv"};
     std::vector<MetricTask> planned = plan_tasks_of(source, test, options, asked, {}, {});
@@ -1506,13 +1494,8 @@ TEST(JobRunner, PlanesAreCalculatedWithTheirMetric) {
 // and Butteraugli share their task, scored one at a time in it. Where the GPU
 // takes them, the plan is one task, as before.
 TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
-    VideoInfo source;
-    source.path = "reference.mkv";
-    source.width = 1920;
-    source.height = 1080;
-    source.pix_fmt = "yuv420p";
-    VideoInfo test = source;
-    test.path = "encode.mkv";
+    VideoInfo source = full_hd("reference.mkv");
+    VideoInfo test = full_hd("encode.mkv");
     using Keys = std::vector<std::string>;
     const auto shape = [](const std::vector<MetricTask>& tasks) {
         std::vector<std::tuple<TaskKind, Keys, bool, bool>> made;
@@ -1593,13 +1576,8 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
 // the CPU-only metrics, and so do those it cannot take at a size known before the run (odd: MS-SSIM YUV, with
 // MS-SSIM, and CIEDE2000).
 TEST(JobRunner, EnginesMetricsAreAGpuPassOfTheirOwn) {
-    VideoInfo source;
-    source.path = "reference.mkv";
-    source.width = 1920;
-    source.height = 1080;
-    source.pix_fmt = "yuv420p";
-    VideoInfo test = source;
-    test.path = "encode.mkv";
+    VideoInfo source = full_hd("reference.mkv");
+    VideoInfo test = full_hd("encode.mkv");
     using Keys = std::vector<std::string>;
     using Shape = std::vector<std::pair<Keys, bool>>;
     const auto shape = [](const std::vector<MetricTask>& tasks) {
@@ -1651,13 +1629,8 @@ TEST(JobRunner, EnginesMetricsAreAGpuPassOfTheirOwn) {
 // source: its enc_bitdepth; CIEDE2000 at an odd size), stays with the CPU-only metrics and makes their task heavy,
 // as when it is set to the CPU: libvmaf calculates it on the CPU, and in the engine's lane it would hold the GPU.
 TEST(JobRunner, AMetricTheEngineRefusesIsAHeavyCpuMetric) {
-    VideoInfo source;
-    source.path = "reference.mkv";
-    source.width = 1920;
-    source.height = 1080;
-    source.pix_fmt = "yuv420p10le";
-    VideoInfo test = source;
-    test.path = "encode.mkv";
+    VideoInfo source = full_hd("reference.mkv", "yuv420p10le");
+    VideoInfo test = full_hd("encode.mkv", "yuv420p10le");
     using Keys = std::vector<std::string>;
     using Shape = std::vector<std::tuple<Keys, bool, bool>>;  // keys, engine lane, heavy
     const auto shape = [](const std::vector<MetricTask>& tasks) {

@@ -7,18 +7,14 @@
 #include <optional>
 #include <vector>
 
+#include "test_data.h"
 #include "vml/crop_detect.h"
 #include "vml/picture_placement.h"
 
 namespace vml {
 namespace {
 
-VideoInfo frame(int width, int height) {
-    VideoInfo info;
-    info.width = width;
-    info.height = height;
-    return info;
-}
+using test::video;
 
 // A picture of detail: every sample its own value (a fixed pseudo-random
 // sequence), so a picture moved by a line is far from itself.
@@ -77,8 +73,8 @@ TEST(PicturePlacement, TheBoxesLeaveEachPlaceTheEncodeCouldHaveBeenCutFrom) {
     EXPECT_TRUE(unscaled_places(1920, 1080, 1920, 700, bars, CropBox{1920, 700, 0, 0}).empty());
     EXPECT_TRUE(unscaled_places(1920, 1080, 1920, 1080, bars, bars).empty());
     // Source only, a test frame 2 rows taller than the source's box: decided by the pictures.
-    EXPECT_TRUE(placed_by_content(CropMode::source_only, frame(1920, 1080), frame(1920, 802), bars, std::nullopt));
-    EXPECT_FALSE(placed_by_content(CropMode::source_only, frame(1920, 1080), frame(1920, 800), bars, std::nullopt));
+    EXPECT_TRUE(placed_by_content(CropMode::source_only, video(1920, 1080), video(1920, 802), bars, std::nullopt));
+    EXPECT_FALSE(placed_by_content(CropMode::source_only, video(1920, 1080), video(1920, 800), bars, std::nullopt));
 }
 
 // Scaled encodes: one cut to a box that kept a thin dark column, and a whole frame whose bars are thinner than a
@@ -92,7 +88,7 @@ TEST(PicturePlacement, AScaledEncodeMayShowTheBoxGrownByAThinEdge) {
     EXPECT_TRUE(scaled_places(1920, 1080, 1280, 720, CropBox{1920, 800, 0, 140}).empty());
     EXPECT_TRUE(scaled_places(1920, 1080, 960, 400, CropBox{1920, 800, 0, 140}).empty());
     // Source only takes the test's whole frame as its picture, as Auto does when it finds no bars in the test.
-    EXPECT_TRUE(placed_by_content(CropMode::source_only, frame(1920, 1080), frame(960, 400), CropBox{1918, 800, 0, 140},
+    EXPECT_TRUE(placed_by_content(CropMode::source_only, video(1920, 1080), video(960, 400), CropBox{1918, 800, 0, 140},
                                   std::nullopt));
 }
 

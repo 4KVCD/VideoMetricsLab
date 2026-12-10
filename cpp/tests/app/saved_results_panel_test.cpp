@@ -36,18 +36,19 @@
 #include "dev_tools.h"
 #include "dialogs.h"
 #include "saved_audit_dialog.h"
+#include "saved_scores.h"
 #include "saved_results_panel.h"
 #include "fake_hosts.h"
 #include "quick_save.h"
 #include "saved_score_details.h"
+#include "test_data.h"
 #include "test_names.h"
 #include "test_videos.h"
-#include "vml/analysis_request.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/segment_presets.h"
-#include "test_session.h"
+#include "test_window.h"
 
 namespace vml::app {
 namespace {
@@ -62,17 +63,16 @@ void wait_for_reads(SavedResultsPanel& panel) {
     QCoreApplication::sendPostedEvents();
 }
 
-FrameMetricResult frame_metric(const std::string& key, std::vector<float> values) {
-    FrameMetricResult metric;
-    metric.key = key;
-    for (int frame = 0; frame < static_cast<int>(values.size()); ++frame) {
-        metric.frame.push_back(frame);
-        metric.time.push_back(frame / 24.0);
-    }
-    metric.values = std::move(values);
-    metric.provenance = current_ffmpeg_provenance(key, "9.0.2");
-    return metric;
-}
+// The tab on a test's `settings`, with what the window gives it; `dialogs`
+// and `host` are the test's to answer.
+struct Bench {
+    explicit Bench(const Settings& settings) : panel(settings, dialogs, writes, host) {}
+
+    Dialogs dialogs = standard_dialogs(nullptr);
+    FileWrites writes{test_session().writes()};
+    FakeSavedResultsHost host;
+    SavedResultsPanel panel;
+};
 
 // A comparison saved under film-length names (test_names.h), in Japanese
 // and Arabic: listed with its names as they are, its row shown whole, not
@@ -81,23 +81,12 @@ TEST(SavedResultsPanel, AFilmLengthNameIsListedWholeInItsRow) {
     const test::Folder folder;
     const std::filesystem::path source = folder.path() / platform::path_from_text(test_names::varied[5]);
     const std::filesystem::path test = folder.path() / platform::path_from_text(test_names::varied[3]);
-    std::ofstream(source) << "s";
-    std::ofstream(test) << "t";
     Settings settings;
     settings.cache_dir = (folder / "cache").string();
-    ComparisonResult result;
-    result.source = source;
-    result.distorted = test;
-    result.fps = 24.0;
-    result.metric_results.add(frame_metric("vmaf", {95.0F, 60.0F}));
-    const AnalysisRequest request =
-        analysis_request(VmafOptions{}, {"vmaf"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-    store_result(folder / "cache", result.source, result.distorted, request.recipe, result,
-                 test_names::stem(test_names::varied[3]).toStdString(), request.metrics);
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(settings, dialogs, writes, host);
+    test::save(folder / "cache", test::comparison(source, test, {test::scores("vmaf", {95.0F, 60.0F})}),
+               test_names::stem(test_names::varied[3]).toStdString());
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
     panel.resize(1280, 800);
     panel.show();
     panel.show_list(list_saved_comparisons(folder / "cache"));
@@ -111,26 +100,16 @@ TEST(SavedResultsPanel, AFilmLengthNameIsListedWholeInItsRow) {
 
 TEST(SavedResultsPanel, ListsReadsAndDeletesTheSavedComparisons) {
     const test::Folder folder;
-    std::ofstream(folder / "s.mp4") << "s";
-    std::ofstream(folder / "t.mp4") << "t";
     Settings settings;
     settings.cache_dir = (folder / "cache").string();
-    ComparisonResult result;
-    result.source = folder / "s.mp4";
-    result.distorted = folder / "t.mp4";
-    result.fps = 24.0;
-    result.metric_results.add(frame_metric("vmaf", {95.0F, 60.0F, 95.0F}));
-    result.metric_results.add(frame_metric("psnr", {40.0F, 30.0F, 40.0F}));
-    const AnalysisRequest request =
-        analysis_request(VmafOptions{}, {"vmaf", "psnr"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-    const std::filesystem::path saved =
-        store_result(folder / "cache", result.source, result.distorted, request.recipe, result, "t", request.metrics);
+    const ComparisonResult result =
+        test::comparison(folder / "s.mp4", folder / "t.mp4",
+                         {test::scores("vmaf", {95.0F, 60.0F, 95.0F}), test::scores("psnr", {40.0F, 30.0F, 40.0F})});
+    const std::filesystem::path saved = test::save(folder / "cache", result, "t");
 
-    Dialogs dialogs = standard_dialogs(nullptr);
-    dialogs.message = [](const Message&) { return MessageAnswer{0, false}; };  // Delete saved results
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(settings, dialogs, writes, host);
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
+    bench.dialogs.message = [](const Message&) { return MessageAnswer{0, false}; };  // Delete saved results
     panel.show_list(list_saved_comparisons(folder / "cache"));
     QTableWidget& table = *panel.table();
     ASSERT_EQ(table.rowCount(), 1);
@@ -267,12 +246,7 @@ TEST(SavedResultsPanel, ListsReadsAndDeletesTheSavedComparisons) {
     // its scores there, and of any until the run's folders are known; open
     // during a run of other pairs, of its reference or its test video with
     // another too; else, asked and done.
-    QPushButton* remove = nullptr;
-    for (QPushButton* button : panel.findChildren<QPushButton*>()) {
-        if (button->text() == "Delete...") {
-            remove = button;
-        }
-    }
+    QPushButton* remove = button_saying(&panel, "Delete...");
     ASSERT_NE(remove, nullptr);
     const std::filesystem::path elsewhere = saved.parent_path() / "another";  // another comparison's folder
     panel.set_run_active(true, {{folder / "s.mp4", folder / "other.mp4"}, {folder / "s.mp4", folder / "t.mp4"}});
@@ -329,26 +303,17 @@ TEST(SavedResultsPanel, ListsReadsAndDeletesTheSavedComparisons) {
 // opened and exported as valid. It is marked, and left out.
 TEST(SavedResultsPanel, ScoresTheVideosTabRefusesAreMarkedAndLeftOut) {
     const test::Folder folder;
-    std::ofstream(folder / "s.mkv") << "s";
-    std::ofstream(folder / "t.mkv") << "t";
     Settings settings;
     settings.cache_dir = (folder / "cache").string();
-    ComparisonResult result;
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
+    ComparisonResult result =
+        test::comparison(folder / "s.mkv", folder / "t.mkv",
+                         {test::scores("vmaf", {95.0F, 60.0F, 95.0F}), test::scores("xpsnr", {40.0F, 30.0F, 40.0F})});
     result.source_info.pix_fmt = "yuv420p10le";
     result.distorted_info.pix_fmt = "yuv420p10le";
-    result.fps = 24.0;
-    result.metric_results.add(frame_metric("vmaf", {95.0F, 60.0F, 95.0F}));
-    result.metric_results.add(frame_metric("xpsnr", {40.0F, 30.0F, 40.0F}));
-    const AnalysisRequest request =
-        analysis_request(VmafOptions{}, {"vmaf", "xpsnr"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-    store_result(folder / "cache", result.source, result.distorted, request.recipe, result, "t", request.metrics);
+    test::save(folder / "cache", result, "t");
 
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(settings, dialogs, writes, host);
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
     panel.show_list(list_saved_comparisons(folder / "cache"));
     ASSERT_EQ(panel.table()->rowCount(), 1);
     ASSERT_TRUE(panel.table()->item(0, 3)->text().contains("XPSNR"));  // saved
@@ -371,23 +336,13 @@ TEST(SavedResultsPanel, ScoresTheVideosTabRefusesAreMarkedAndLeftOut) {
 // meanwhile, and what was read is what Open takes.
 TEST(SavedResultsPanel, ScoresAreReadOffTheWindowsThreadAndKept) {
     const test::Folder folder;
-    std::ofstream(folder / "s.mkv") << "s";
-    std::ofstream(folder / "t.mkv") << "t";
     Settings settings;
     settings.cache_dir = (folder / "cache").string();
-    ComparisonResult result;
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
-    result.fps = 24.0;
-    result.metric_results.add(frame_metric("vmaf", {95.0F, 60.0F, 95.0F}));
-    const AnalysisRequest request =
-        analysis_request(VmafOptions{}, {"vmaf"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-    const std::filesystem::path saved =
-        store_result(folder / "cache", result.source, result.distorted, request.recipe, result, "t", request.metrics);
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(settings, dialogs, writes, host);
+    const std::filesystem::path saved = test::save(
+        folder / "cache",
+        test::comparison(folder / "s.mkv", folder / "t.mkv", {test::scores("vmaf", {95.0F, 60.0F, 95.0F})}), "t");
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
     panel.show_list(list_saved_comparisons(folder / "cache"));
     const auto texts = [&panel] {
         QStringList found;
@@ -419,25 +374,14 @@ TEST(SavedResultsPanel, ScoresAreReadOffTheWindowsThreadAndKept) {
 // the rows still shown only). A row the filter hides is no longer selected.
 TEST(SavedResultsPanel, ARowTheFilterHidesIsNoLongerSelected) {
     const test::Folder folder;
-    std::ofstream(folder / "s.mkv") << "s";
     Settings settings;
     settings.cache_dir = (folder / "cache").string();
-    const AnalysisRequest request =
-        analysis_request(VmafOptions{}, {"vmaf"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
     for (const char* name : {"first.mkv", "second.mkv"}) {
-        std::ofstream(folder / name) << name;
-        ComparisonResult result;
-        result.source = folder / "s.mkv";
-        result.distorted = folder / name;
-        result.fps = 24.0;
-        result.metric_results.add(frame_metric("vmaf", {95.0F, 60.0F}));
-        store_result(folder / "cache", result.source, result.distorted, request.recipe, result, name,
-                     request.metrics);
+        test::save(folder / "cache",
+                   test::comparison(folder / "s.mkv", folder / name, {test::scores("vmaf", {95.0F, 60.0F})}), name);
     }
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(settings, dialogs, writes, host);
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
     panel.show_list(list_saved_comparisons(folder / "cache"));
     QTableWidget& table = *panel.table();
     ASSERT_EQ(table.rowCount(), 2);
@@ -449,14 +393,7 @@ TEST(SavedResultsPanel, ARowTheFilterHidesIsNoLongerSelected) {
         }
         return -1;
     };
-    const auto button = [&panel](const QString& text) {
-        for (QPushButton* found : panel.findChildren<QPushButton*>()) {
-            if (found->text() == text) {
-                return found;
-            }
-        }
-        return static_cast<QPushButton*>(nullptr);
-    };
+    const auto button = [&panel](const QString& text) { return button_saying(&panel, text); };
     // The comparison the scores' column names, over its cards.
     const auto title = [&panel] {
         QStringList names;
@@ -516,20 +453,16 @@ TEST(SavedResultsPanel, DeleteDeletesWhatWasSelectedWhenTheListChangesUnderItsQu
         std::filesystem::create_directories(list[i].folder);
         std::ofstream(list[i].folder / "context.json") << "{}";
     }
-    Dialogs dialogs = standard_dialogs(nullptr);
-    SavedResultsPanel* shown = nullptr;
-    dialogs.message = [&shown, &list](const Message&) {
-        shown->show_list({list[1], list[0]});  // the listing done while asked
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
+    bench.dialogs.message = [&panel, &list](const Message&) {
+        panel.show_list({list[1], list[0]});  // the listing done while asked
         return MessageAnswer{0, false};
     };
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(settings, dialogs, writes, host);
-    shown = &panel;
     panel.show_list({list[0]});
     panel.table()->selectRow(0);
     panel.delete_selected();
-    ASSERT_TRUE(writes.wait_until_idle(std::chrono::seconds(30)));
+    ASSERT_TRUE(bench.writes.wait_until_idle(std::chrono::seconds(30)));
     EXPECT_FALSE(std::filesystem::exists(list[0].folder));
     EXPECT_TRUE(std::filesystem::exists(list[1].folder));
 }
@@ -554,15 +487,13 @@ TEST(SavedResultsPanel, ReferencesAreMarkedAfterTheListIsShown) {
         std::filesystem::create_directories(list[i].folder);
         std::ofstream(list[i].folder / "context.json") << "{}";
     }
-    Dialogs dialogs = standard_dialogs(nullptr);
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
     QString asked;
-    dialogs.message = [&asked](const Message& message) {
+    bench.dialogs.message = [&asked](const Message& message) {
         asked = message.text;
         return MessageAnswer{1, false};  // not deleted
     };
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(settings, dialogs, writes, host);
     QSignalSpy checked(&panel, &SavedResultsPanel::references_checked);
     panel.show_list(list);
     const auto reference_text = [&panel](const char* label) {
@@ -600,16 +531,14 @@ TEST(SavedResultsPanel, DeleteWaitsForTheSavesQueuedBeforeIt) {
     saved.label = "t";
     std::filesystem::create_directories(saved.folder);
     std::ofstream(saved.folder / "context.json") << "{}";
-    Dialogs dialogs = standard_dialogs(nullptr);
-    dialogs.message = [](const Message&) { return MessageAnswer{0, false}; };
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(settings, dialogs, writes, host);
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
+    bench.dialogs.message = [](const Message&) { return MessageAnswer{0, false}; };
     panel.show_list({saved});
     panel.table()->selectRow(0);
     // A run's save, still queued: it writes once let go.
     std::promise<void> let_go;
-    writes.submit(QStringLiteral("save"), [held = let_go.get_future().share(), into = saved.folder] {
+    bench.writes.submit(QStringLiteral("save"), [held = let_go.get_future().share(), into = saved.folder] {
         held.wait();
         std::filesystem::create_directories(into);
         std::ofstream(into / "vmaf_0.npz") << "score";
@@ -639,10 +568,8 @@ TEST(SavedResultsPanel, ClickingARowKeepsTheListWhereItWas) {
         }
     }
     Settings settings;
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(settings, dialogs, writes, host);
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
     panel.show_list(list);
     panel.resize(900, 700);
     panel.show();
@@ -675,10 +602,8 @@ TEST(SavedResultsPanel, AQuickSecondClickOnAHeadingSortsAgain) {
         list[i].label = labels[i];
     }
     Settings settings;
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(settings, dialogs, writes, host);
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
     panel.show_list(list);
     panel.resize(900, 500);
     panel.show();
@@ -721,23 +646,16 @@ struct TwoOfVmaf {
     std::filesystem::path newer;  // its second, saved later: the one used unless another is picked
 
     TwoOfVmaf() {
-        std::ofstream(folder / "s.mkv") << "s";
-        std::ofstream(folder / "t.mkv") << "t";
         settings.cache_dir = (folder / "cache").string();
         // Saved twice, the first VMAF score kept as a file of its own, saved
         // a day earlier (a score made another way has a file of its own).
         for (const bool first : {true, false}) {
-            ComparisonResult result;
-            result.source = folder / "s.mkv";
-            result.distorted = folder / "t.mkv";
-            result.fps = 24.0;
-            result.metric_results.add(
-                frame_metric("vmaf", first ? std::vector<float>{90.0F, 80.0F} : std::vector<float>{70.0F, 60.0F}));
-            result.metric_results.add(frame_metric("psnr", {40.0F, 30.0F}));
-            const AnalysisRequest request =
-                analysis_request(VmafOptions{}, {"vmaf", "psnr"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-            const std::filesystem::path stored = store_result(folder / "cache", result.source, result.distorted,
-                                                              request.recipe, result, "t", request.metrics);
+            const std::vector<float> vmaf = first ? std::vector{90.0F, 80.0F} : std::vector{70.0F, 60.0F};
+            const std::filesystem::path stored =
+                test::save(folder / "cache",
+                           test::comparison(folder / "s.mkv", folder / "t.mkv",
+                                            {test::scores("vmaf", vmaf), test::scores("psnr", {40.0F, 30.0F})}),
+                           "t");
             if (first) {
                 for (const auto& file : std::filesystem::directory_iterator(stored)) {
                     const std::string name = file.path().filename().string();
@@ -772,10 +690,8 @@ struct TwoOfVmaf {
 // statistics, marks the one used, and a click on another row picks it.
 TEST(SavedResultsPanel, SeveralScoresOfAMetricAreCountedAndPicked) {
     TwoOfVmaf saved;
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(saved.settings, dialogs, writes, host);
+    Bench bench(saved.settings);
+    SavedResultsPanel& panel = bench.panel;
     panel.show_list(list_saved_comparisons(saved.folder / "cache"));
     panel.resize(1200, 800);
     panel.show();
@@ -858,24 +774,16 @@ TEST(SavedResultsPanel, SeveralScoresOfAMetricAreCountedAndPicked) {
 TEST(SavedResultsPanel, TabGoesInReadingOrder) {
     TwoOfVmaf saved;
     saved.settings.saved_score_versions = "each";  // a pick on each of VMAF's cards
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    host.formats = {"csv"};  // Save results enabled
-    SavedResultsPanel panel(saved.settings, dialogs, writes, host);
+    Bench bench(saved.settings);
+    SavedResultsPanel& panel = bench.panel;
+    bench.host.formats = {"csv"};  // Save results enabled
     panel.show_list(list_saved_comparisons(saved.folder / "cache"));
     panel.resize(1200, 800);
     panel.show();
     panel.table()->selectRow(0);
     panel.wait_for_details();
     QCoreApplication::processEvents();
-    const auto button = [&](const QString& text) {
-        QPushButton* found = nullptr;
-        for (QPushButton* each : panel.findChildren<QPushButton*>()) {
-            found = each->text() == text ? each : found;
-        }
-        return found;
-    };
+    const auto button = [&panel](const QString& text) { return button_saying(&panel, text); };
     const QList<QRadioButton*> picks = panel.findChildren<QRadioButton*>("pick_vmaf");
     ASSERT_EQ(picks.size(), 2);
     std::vector<QWidget*> expected{panel.filter(), button("Refresh"), panel.findChild<SaveButton*>(), panel.table(),
@@ -915,10 +823,8 @@ TEST(SavedResultsPanel, TheScoresColumnHoldsEveryScoreThreeCardsARow) {
         }
     }
     Settings settings;
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(settings, dialogs, writes, host);
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
     panel.show_list({many});
     panel.resize(1200, 700);
     panel.show();
@@ -952,10 +858,8 @@ TEST(SavedResultsPanel, TheScoresColumnHoldsEveryScoreThreeCardsARow) {
 // unticked.
 TEST(SavedResultsPanel, TheHeaderMenuHidesAndShowsColumns) {
     Settings settings;
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(settings, dialogs, writes, host);
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
     QSignalSpy changed(&panel, &SavedResultsPanel::columns_changed);
     QTableWidget& table = *panel.table();
     QMenu menu;
@@ -997,10 +901,8 @@ TEST(SavedResultsPanel, TheColumnsAreKeptInSettings) {
     settings.saved_results_column_widths = {310, 250, 140, 230, 90};
     ASSERT_EQ(settings.save_to(folder / "settings.json"), std::nullopt);
     const Settings loaded = Settings::load_from(folder / "settings.json");
-    const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes(test_session().writes());
-    FakeSavedResultsHost host;
-    SavedResultsPanel panel(loaded, dialogs, writes, host);
+    Bench bench(loaded);
+    SavedResultsPanel& panel = bench.panel;
     QTableWidget& table = *panel.table();
     EXPECT_FALSE(table.isColumnHidden(0));
     EXPECT_TRUE(table.isColumnHidden(1));
@@ -1019,8 +921,8 @@ TEST(SavedResultsPanel, TheColumnsAreKeptInSettings) {
     EXPECT_EQ(table.columnWidth(1), 250);
 
     const Settings old = Settings::load_from(folder / "missing.json");
-    FakeSavedResultsHost fitted_host;
-    SavedResultsPanel fitted(old, dialogs, writes, fitted_host);
+    const Bench fitted_bench(old);
+    const SavedResultsPanel& fitted = fitted_bench.panel;
     EXPECT_TRUE(fitted.hidden_columns().empty());
     EXPECT_TRUE(fitted.column_widths().empty());
     for (int column = 0; column < fitted.table()->columnCount(); ++column) {

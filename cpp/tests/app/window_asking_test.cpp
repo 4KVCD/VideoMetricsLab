@@ -30,6 +30,7 @@
 #include "main_window.h"
 #include "options_panel.h"
 #include "table_widgets.h"
+#include "test_data.h"
 #include "test_videos.h"
 #include "test_window.h"
 #include "vml/comparison_list_file.h"
@@ -107,14 +108,9 @@ protected:
         return data;
     }
     static ComparisonResult result_of(const std::filesystem::path& source, const std::filesystem::path& test) {
-        ComparisonResult result;
-        result.source = source;
-        result.distorted = test;
+        ComparisonResult result = test::comparison(source, test, {test::scores("psnr", {40.0F, 41.0F})});
         result.source_info = video(source);
         result.distorted_info = video(test);
-        result.fps = 30;
-        result.metric_results.add(FrameMetricResult{
-            "psnr", {0, 1}, {0, 1 / 30.0}, {40.0F, 41.0F}, current_ffmpeg_provenance("psnr", "9.0")});
         return result;
     }
     static void score(const std::shared_ptr<RowData>& row) {

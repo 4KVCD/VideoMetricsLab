@@ -53,13 +53,6 @@ VideoInfo plain_video(const std::string& pix_fmt, const std::string& color_range
     return video;
 }
 
-std::optional<CropBox> crop_from(const Json& crop) {
-    if (crop.is_null()) {
-        return std::nullopt;
-    }
-    return CropBox{crop[0].get<int>(), crop[1].get<int>(), crop[2].get<int>(), crop[3].get<int>()};
-}
-
 void expect_image(const Json& expected, const VshipImageFormat& image) {
     EXPECT_EQ(image.pixel_format, expected["pixel_format"].get<std::string>());
     EXPECT_EQ(image.family, expected["family"].get<int>());
@@ -193,7 +186,7 @@ TEST(Vship, PlansFfmpegAndSizesAsThePythonApp) {
         SCOPED_TRACE(expected["name"].get<std::string>());
         const Rational numbered_at{expected["numbered_at"][0].get<long long>(),
                                    expected["numbered_at"][1].get<long long>()};
-        EXPECT_EQ(vship_filter_chain(video_from(expected["info"]), crop_from(expected["crop"]),
+        EXPECT_EQ(vship_filter_chain(video_from(expected["info"]), test::crop_from(expected["crop"]),
                                      std::pair(expected["target"][0].get<int>(), expected["target"][1].get<int>()),
                                      expected["pixel_format"].get<std::string>(), expected["step"].get<int>(),
                                      expected["algorithm"].get<std::string>(), text_or_none(expected["hwaccel"]),
@@ -214,7 +207,7 @@ TEST(Vship, PlansFfmpegAndSizesAsThePythonApp) {
         const auto [source_size, test_size] = vship_scaled_sizes(
             source, test,
             expected["to_source"].get<bool>() ? ScaleDirection::distorted_to_source : ScaleDirection::source_to_distorted,
-            crop_from(expected["source_crop"]), crop_from(expected["test_crop"]));
+            test::crop_from(expected["source_crop"]), test::crop_from(expected["test_crop"]));
         EXPECT_EQ((std::vector<int>{source_size.first, source_size.second}), expected["sizes"][0].get<std::vector<int>>());
         EXPECT_EQ((std::vector<int>{test_size.first, test_size.second}), expected["sizes"][1].get<std::vector<int>>());
     }

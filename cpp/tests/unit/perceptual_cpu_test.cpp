@@ -57,13 +57,6 @@ VideoInfo video_from(const Json& info) {
     return video;
 }
 
-std::optional<CropBox> crop_from(const Json& crop) {
-    if (crop.is_null()) {
-        return std::nullopt;
-    }
-    return CropBox{crop[0].get<int>(), crop[1].get<int>(), crop[2].get<int>(), crop[3].get<int>()};
-}
-
 std::string bytes_from_hex(const std::string& hex) {
     std::string bytes;
     for (std::size_t at = 0; at + 1 < hex.size(); at += 2) {
@@ -95,7 +88,7 @@ TEST(PerceptualCpu, MakesThePicturesAsThePythonApp) {
                                                                      : ScaleDirection::source_to_distorted;
         options.scale_algorithm = expected["algorithm"].get<std::string>();
         EXPECT_EQ(image_filtergraph(video_from(expected["source"]), video_from(expected["test"]), options,
-                                    crop_from(expected["source_crop"]), crop_from(expected["test_crop"]),
+                                    test::crop_from(expected["source_crop"]), test::crop_from(expected["test_crop"]),
                                     expected["step"].get<int>()),
                   expected["graph"].get<std::string>());
     }

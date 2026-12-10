@@ -28,6 +28,9 @@ bool same_number(double expected, double actual);
 // float.hex().
 ComparisonResult result_from(const nlohmann::json& data);
 
+// A crop box as it was written, [width, height, x, y]; null is none.
+std::optional<CropBox> crop_from(const nlohmann::json& data);
+
 // A provenance as provenance_to_dict writes it.
 MetricProvenance provenance_from(const nlohmann::json& data);
 
