@@ -172,6 +172,10 @@ protected:
         window_->read_batches_.clear();
         window_->remove_all_rows();
         window_->rows_.clear_reference();
+        // What else the window keeps for the next test: a path typed, which its click would read, and a lookup of
+        // saved scores still under way, which its run would wait for.
+        window_->source_edit_->clear();
+        (void)window_->interrupt_lookups();
         window_->dialogs_ = dialogs_;
         window_->settings_.use_cache = use_cache_;
         window_->settings_.align_by_content = align_by_content_;
