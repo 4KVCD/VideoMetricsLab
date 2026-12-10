@@ -15,12 +15,12 @@ namespace {
 // A NAL unit: a start code, its header, and a payload whose first bit says
 // whether a picture starts with it (VVC's sh_picture_header_in_slice_header,
 // HEVC's first_slice_segment_in_pic); the payload's 00 00 is no start code.
-void add_nal(Bytes& stream, RawCodec codec, int type, bool starts_picture = true) {
+void add_nal(Bytes& stream, RawCodec codec, int type, bool starts_picture = true, int layer = 0) {
     stream.insert(stream.end(), {0, 0, 1});
     if (codec == RawCodec::vvc) {
-        stream.insert(stream.end(), {0, static_cast<std::uint8_t>(type << 3 | 1)});
+        stream.insert(stream.end(), {static_cast<std::uint8_t>(layer), static_cast<std::uint8_t>(type << 3 | 1)});
     } else {
-        stream.insert(stream.end(), {static_cast<std::uint8_t>(type << 1), 1});
+        stream.insert(stream.end(), {static_cast<std::uint8_t>(type << 1), static_cast<std::uint8_t>(layer << 3 | 1)});
     }
     stream.insert(stream.end(), {static_cast<std::uint8_t>(starts_picture ? 0x80 : 0x00), 0, 0, 2, 0x55});
 }
@@ -99,13 +99,44 @@ TEST(RawKeyframesTest, KeyframesAreNumberedAsADecoderStartingAtThemGivesFrames) 
               (std::vector<std::pair<std::int64_t, std::int64_t>>{{0, 0}, {cra, 3}, {after_end, 5}, {bla, 7}}));
 }
 
+// A 3D stream (MV-HEVC), as NVENC writes it: each access unit the left eye's
+// picture, then the right eye's in layer 1, which no decoder here shows nor is
+// counted; nor is an end of that layer's sequence the stream's.
+TEST(RawKeyframesTest, OnlyTheBaseLayersPicturesAreCounted) {
+    for (const RawCodec codec : {RawCodec::hevc, RawCodec::vvc}) {
+        const bool hevc = codec == RawCodec::hevc;
+        const int keyframe = hevc ? 21 : 9;  // a CRA
+        const int rasl = hevc ? 8 : 3;
+        const int end_of_sequence = hevc ? 36 : 21;
+        Bytes stream;
+        const auto add_both_eyes = [&](int type) {
+            add_nal(stream, codec, type);
+            add_nal(stream, codec, type, true, 1);
+        };
+        add_both_eyes(keyframe);
+        add_both_eyes(1);
+        add_nal(stream, codec, end_of_sequence, false, 1);
+        const auto second = static_cast<std::int64_t>(stream.size());
+        add_both_eyes(keyframe);  // after 2 pictures, its RASL shown before it: frame 3
+        add_both_eyes(rasl);
+        add_both_eyes(1);
+        EXPECT_EQ(keyframes_of(stream, codec, stream.size()),
+                  (std::vector<std::pair<std::int64_t, std::int64_t>>{{0, 0}, {second, 3}}));
+    }
+}
+
 // The same counting, fed a container's packets (each an access unit, known by
 // its place in the file), as the native player does for a file whose packets
 // repeat timestamps.
 TEST(RawKeyframesTest, AContainersPacketsAreCountedAsARawStreamIs) {
     RawKeyframes map("", RawCodec::hevc);
-    const auto unit = [&map](std::int64_t place, std::vector<std::pair<int, std::uint8_t>> nals) {
-        map.add_unit(place, nals);
+    // Each NAL unit its type and first payload byte, after a length of two bytes.
+    const auto unit = [&map](std::int64_t place, const std::vector<std::pair<int, std::uint8_t>>& nals) {
+        Bytes packet;
+        for (const auto& [type, first_payload_byte] : nals) {
+            packet.insert(packet.end(), {0, 4, static_cast<std::uint8_t>(type << 1), 1, first_payload_byte, 0x55});
+        }
+        map.add_packet(place, packet.data(), packet.size(), 2);
     };
     unit(100, {{32, 0x01}, {33, 0x01}, {21, 0x80}});  // VPS, SPS, CRA: the first keyframe
     unit(200, {{8, 0x80}});                          // its RASL picture, which no decoder shows

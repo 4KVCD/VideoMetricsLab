@@ -582,7 +582,8 @@ private:
                 if (codec_ == CountedCodec::h264) {
                     count_h264();
                 } else {
-                    count_nal_headers();
+                    counting_.add_packet(packet_->pos, packet_->data, static_cast<std::size_t>(packet_->size),
+                                         length_size_);
                 }
             }
         }
@@ -615,31 +616,6 @@ private:
             at += length;
         }
         h264_.add_packet(packet_->pos, packet_->pts, annex_b);
-    }
-
-    // An HEVC or VVC packet's NAL headers, as RawKeyframes counts them.
-    void count_nal_headers() {
-        std::vector<std::pair<int, std::uint8_t>> nals;
-        const std::uint8_t* data = packet_->data;
-        const std::size_t size = static_cast<std::size_t>(packet_->size);
-        std::size_t at = 0;
-        while (at + static_cast<std::size_t>(length_size_) <= size) {
-            std::size_t length = 0;
-            for (int byte = 0; byte < length_size_; ++byte) {
-                length = length << 8 | data[at + static_cast<std::size_t>(byte)];
-            }
-            at += static_cast<std::size_t>(length_size_);
-            if (length < 3 || at + length > size) {
-                break;
-            }
-            // HEVC's header: forbidden zero, type (6 bits), layer and
-            // temporal id; VVC's: forbidden zero, reserved, layer, then
-            // type (5 bits) and temporal id. Then the payload.
-            const int type = codec_ == CountedCodec::vvc ? data[at + 1] >> 3 : (data[at] >> 1) & 0x3F;
-            nals.emplace_back(type, data[at + 2]);
-            at += length;
-        }
-        counting_.add_unit(packet_->pos, nals);
     }
 
     std::filesystem::path path_;

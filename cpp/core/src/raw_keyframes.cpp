@@ -7,7 +7,9 @@
 #include <utility>
 
 #include "vml/gpu_frames.h"
+#include "vml/hevc.h"
 #include "vml/platform/system.h"
+#include "vml/vvc.h"
 
 namespace vml {
 
@@ -85,11 +87,7 @@ void RawKeyframes::scan_buffer(std::size_t added) {
         } else if (bytes[at] != 0 || bytes[at + 2] != 1) {
             at += 1;
         } else {
-            // VVC's header: forbidden zero, reserved, layer (6 bits), then
-            // type (5 bits) and temporal id (3); HEVC's: forbidden zero, type
-            // (6 bits), layer and temporal id.
-            const int type = codec_ == RawCodec::vvc ? bytes[at + 4] >> 3 : (bytes[at + 3] >> 1) & 0x3F;
-            on_nal(base + static_cast<std::int64_t>(at), type, bytes[at + 5]);
+            on_header(base + static_cast<std::int64_t>(at), bytes + at + 3, bytes[at + 5]);
             at += 3;
         }
     }
@@ -100,10 +98,29 @@ void RawKeyframes::scan_buffer(std::size_t added) {
     std::memmove(buffer_.data(), bytes + at, carried_);
 }
 
-void RawKeyframes::add_unit(std::int64_t offset, const std::vector<std::pair<int, std::uint8_t>>& nals) {
-    for (const auto& [type, first_payload_byte] : nals) {
-        on_nal(offset, type, first_payload_byte);
+void RawKeyframes::add_packet(std::int64_t offset, const std::uint8_t* packet, std::size_t size, int length_size) {
+    const auto length_bytes = static_cast<std::size_t>(length_size);
+    std::size_t at = 0;
+    while (at + length_bytes <= size) {
+        std::size_t length = 0;
+        for (std::size_t byte = 0; byte < length_bytes; ++byte) {
+            length = length << 8 | packet[at + byte];
+        }
+        at += length_bytes;
+        if (length < 3 || at + length > size) {
+            break;
+        }
+        on_header(offset, packet + at, packet[at + 2]);
+        at += length;
     }
+}
+
+void RawKeyframes::on_header(std::int64_t offset, const std::uint8_t* header, std::uint8_t first_payload_byte) {
+    const bool vvc = codec_ == RawCodec::vvc;
+    if ((vvc ? vvc_unit::layer_of(header[0]) : hevc_unit::layer_of(header[0], header[1])) != 0) {
+        return;  // another layer's, which no decoder here shows
+    }
+    on_nal(offset, vvc ? vvc_unit::type_of(header[1]) : hevc_unit::type_of(header[0]), first_payload_byte);
 }
 
 void RawKeyframes::on_nal(std::int64_t offset, int type, std::uint8_t first_payload_byte) {

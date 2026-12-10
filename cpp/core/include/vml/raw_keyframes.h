@@ -16,6 +16,9 @@
 // number is the count of both. A decoder starting at it drops its RASL
 // pictures (they need pictures before it) and shows its RADL ones, so the
 // first frame it gives is the keyframe's number less its RADL pictures.
+//
+// Only the base layer (layer 0) is counted, as decoders show: a 3D (MV-HEVC)
+// stream has the other eye's pictures in a layer of their own.
 #pragma once
 
 #include <cstdint>
@@ -25,7 +28,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <utility>
 #include <vector>
 
 namespace vml {
@@ -53,13 +55,13 @@ public:
     void scan(const std::uint8_t* bytes, std::size_t size);
     const std::vector<RawKeyframe>& keyframes() const { return keyframes_; }
 
-    // The same counting for a stream read from a container (an MP4's or a
-    // Matroska file's packets, whose NAL units follow length fields, not
-    // start codes): one access unit's NAL units, each its type and its first
-    // byte after the NAL header, the unit known by `offset` (its packet's
-    // place in the file), which a keyframe found there takes. Then `finish`
-    // at the stream's end. Not with start_for, which reads `path` itself.
-    void add_unit(std::int64_t offset, const std::vector<std::pair<int, std::uint8_t>>& nals);
+    // The same counting for a stream read from a container: an MP4's or a
+    // Matroska file's packet, one access unit whose NAL units follow length
+    // fields of `length_size` bytes, not start codes. It is known by `offset`
+    // (its place in the file), which a keyframe found there takes. Then
+    // `finish` at the stream's end. Not with start_for, which reads `path`
+    // itself.
+    void add_packet(std::int64_t offset, const std::uint8_t* packet, std::size_t size, int length_size);
     void finish() { close_keyframe(); }
     // False where the stream starts with pictures a decoder drops (no
     // keyframe first): its frames cannot be numbered from the headers.
@@ -71,6 +73,8 @@ private:
     // Reads the headers in buffer_: the bytes carried from the block before
     // and `added` new ones after them.
     void scan_buffer(std::size_t added);
+    // A NAL unit at `offset`: its two-byte header, and the first byte after it.
+    void on_header(std::int64_t offset, const std::uint8_t* header, std::uint8_t first_payload_byte);
     void on_nal(std::int64_t offset, int type, std::uint8_t first_payload_byte);
     void on_picture(std::int64_t offset, int type);
     // Ends the counting of the open keyframe's leading pictures and keeps it.
