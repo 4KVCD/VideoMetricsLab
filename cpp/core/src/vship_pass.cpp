@@ -8,7 +8,6 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <future>
@@ -19,16 +18,14 @@
 
 #include "vship_frames.h"
 #include "vship_lanes.h"
+#include "vship_pass_parts.h"
 #include "vship_run_parts.h"
 #include "vml/app_log.h"
 #include "vml/append.h"
-#include "vml/build_info.h"
-#include "vml/colour.h"
 #include "vml/decode_fallback.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/frame_sync.h"
-#include "vml/geometry.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/grain_feed.h"
@@ -41,7 +38,6 @@
 #include "vml/run_json.h"
 #include "vml/size_changes.h"
 #include "vml/threads.h"
-#include "vml/score_identity.h"
 
 namespace vml {
 
@@ -50,20 +46,6 @@ using namespace vship_parts;
 namespace {
 
 // ------------------------------------------------------------------- a pass
-
-// How one video of a pass is decoded and handed to Vship.
-struct VideoPlan {
-    VideoInfo info;
-    std::optional<CropBox> crop;
-    std::string side;   // "source" or "distorted"
-    std::string label;  // "reference" or "test video", for messages
-    std::optional<std::string> hwaccel;  // how FFmpeg decodes it; nothing for software
-    std::optional<std::pair<VshipImageFormat, std::string>> passthrough;
-    VshipImageFormat image;
-    std::pair<int, int> size;  // the size it is compared at
-    vship_api::Colorspace colour;
-    VshipImageFormat::Layout layout;
-};
 
 // One pass of Vship's metrics over a pair of videos (the Python app's
 // _VshipPass): both videos are decoded once, their frames paired, and each
@@ -89,13 +71,8 @@ public:
         }
         validate_pair(request.source, request.distorted, request.options);
         cancel.throw_if_cancelled();
-        plan_videos();
-        step_ = request.step_of(plan.keys.front());
-        for (const std::string& key : plan.keys) {
-            if (request.step_of(key) != step_) {
-                throw VshipUnavailableError("Perceptual metrics in one task must use the same frame coverage.");
-            }
-        }
+        videos_ = plan_videos(request, plan);
+        frames_ = plan_frames(request, plan.keys);
         for (const std::string& key : plan.keys) {
             if (key == "cvvdp") {
                 // The display as a saved score says it was scored on: its
@@ -105,20 +82,10 @@ public:
                 frame_keys_.push_back(key);
             }
         }
-        if (cvvdp_ && step_ != 1) {
-            throw VshipUnavailableError("CVVDP scores every frame; it cannot be subsampled.");
-        }
         // Both videos' frames are numbered at the test video's frame rate
         // (frame_sync.h) and both are kept to the same range's, so they keep
         // the same frames.
         numbering_rate_ = frame_rate(request.distorted);
-        const VshipRanges ranges =
-            vship_ranges(request.options, request.source, request.distorted, step_, cvvdp_.has_value());
-        range_ = ranges.pass;
-        cvvdp_range_ = ranges.cvvdp;
-        const long long frames = pair_frames(request.options, request.source, request.distorted);
-        expected_frames_ = std::max(1LL, std::min(frames, range_.decode_end.value_or(frames)) - range_.decode_start);
-        total_units_ = std::max(1LL, (expected_frames_ + step_ - 1) / step_) * step_;
         for (const std::string& key : frame_keys_) {
             scores_.emplace(key, std::make_unique<ScoreArray>());
         }
@@ -180,50 +147,6 @@ public:
     }
 
 private:
-    // How each video is decoded, sized and laid out for Vship. Decoding
-    // follows the run's GPU decode setting, per video and per codec;
-    // hardware decoding is bit-exact, so it changes only the speed. A video
-    // without chroma siting is read with the other's (shared_chroma_location),
-    // one without colour tags with the other's, and one without a colour
-    // matrix with the other's or the reference's guess (with_shared_colours).
-    void plan_videos() {
-        const auto [source_size, distorted_size] =
-            vship_scaled_sizes(request_.source, request_.distorted, request_.options.scale_direction,
-                               plan_.source_crop, plan_.distorted_crop);
-        const auto [source_siting, distorted_siting] =
-            shared_chroma_location(request_.source.chroma_location, request_.distorted.chroma_location);
-        if (chroma_location_shared(request_.source.chroma_location, request_.distorted.chroma_location)) {
-            logger.info("Vship: one video gives no chroma siting; both are read as " + source_siting);
-        }
-        const auto [source_read, distorted_read] = with_shared_colours(request_.source, request_.distorted);
-        if (matrix_shared(request_.source, request_.distorted)) {
-            logger.info("Vship: the videos are read with one colour matrix, " + source_read.color_space);
-        }
-        for (const bool source : {true, false}) {
-            VideoPlan& video = videos_[source ? 0 : 1];
-            video.info = source ? source_read : distorted_read;
-            video.crop = source ? plan_.source_crop : plan_.distorted_crop;
-            video.side = source ? "source" : "distorted";
-            video.label = source ? "reference" : "test video";
-            video.hwaccel = source ? plan_.decoding.source : plan_.decoding.distorted;
-            video.size = source ? source_size : distorted_size;
-            video.passthrough = passthrough_format(video.info, video.hwaccel);
-            // NV12 only where FFmpeg does not scale the video: swscale scales
-            // 8-bit 4:2:0 into NV12 otherwise than into the planes every other
-            // decoding scales it into (other pictures, other scores). P010
-            // comes out of it the same as planes.
-            if (video.passthrough && video.passthrough->second == "nv12" &&
-                (video.info.resample_via || content_size(video.info, video.crop) != video.size)) {
-                video.passthrough.reset();
-            }
-            video.image = video.passthrough ? video.passthrough->first : vship_image_format(video.info);
-            video.layout = video.image.frame_layout(video.size.first, video.size.second);
-            VideoInfo described = video.info;
-            described.chroma_location = source ? source_siting : distorted_siting;
-            video.colour = vship_colorspace(described, video.image, video.size.first, video.size.second);
-        }
-    }
-
     PerceptualTaskOutput run_pass(std::chrono::steady_clock::time_point started) {
         // One at a time, so that if the test video's buffers cannot be
         // allocated, the source's stream is already kept and freed.
@@ -240,7 +163,7 @@ private:
             stream->start();
         }
         start_lanes();
-        PassRate rate(step_);
+        PassRate rate(frames_.step);
         const long long frames = feed_pairs(rate);
         stop_lanes();
         return finish(frames, rate, started);
@@ -307,9 +230,11 @@ private:
 
     // A video's own frames of the range (moved by the leads) and how far they are moved.
     FrameRange own_range(const VideoPlan& video) const {
-        return video.side == "source" ? source_frames(range_) : test_frames(range_);
+        return video.side == VideoSide::source ? source_frames(frames_.range) : test_frames(frames_.range);
     }
-    long long own_lead(const VideoPlan& video) const { return video.side == "source" ? 0 : range_.test_shift(); }
+    long long own_lead(const VideoPlan& video) const {
+        return video.side == VideoSide::source ? 0 : frames_.range.test_shift();
+    }
 
     // `backend`'s decoder for the video, as plan_decode laid its frames out;
     // GpuDecodeUnavailableError where it cannot decode it.
@@ -400,7 +325,7 @@ private:
                 if (std::unique_ptr<GpuFrameStream> decoder = native_decoder(video, *backend)) {
                     std::unique_ptr<DeviceSlots> device = device_slots(video, *decoder);
                     return std::make_unique<NativeFrameStream>(library_, video.layout.frame_bytes, std::move(decoder),
-                                                               std::move(device), step_, own_range(video),
+                                                               std::move(device), frames_.step, own_range(video),
                                                                own_lead(video), plan_.device.gpu_id);
                 }
             }
@@ -409,7 +334,7 @@ private:
         // every one it takes) is fed to FFmpeg by it (grain_feed.h); the
         // feeding is made from the file's own details, not the colours the
         // other video lent it (with_shared_colours).
-        const VideoInfo& file = video.side == "source" ? request_.source : request_.distorted;
+        const VideoInfo& file = video.side == VideoSide::source ? request_.source : request_.distorted;
         std::unique_ptr<PictureFeed> feed;
         if (fed_to_ffmpeg(file)) {
             feed = std::make_unique<PictureFeed>(file, request_.environment.ffmpeg, request_.environment.ffprobe,
@@ -429,14 +354,12 @@ private:
             split = InterleavedChroma{video.layout.plane_bytes[0], video.layout.plane_bytes[1], video.image.wide()};
         }
         const std::string pixel_format = video.passthrough ? video.passthrough->second : video.image.pixel_format;
-        const std::string side = video.side;
         std::vector<std::vector<std::string>> commands = ffmpeg_commands(video, pixel_format, feed.get());
         return std::make_unique<FrameStream>(library_, video.layout.frame_bytes, std::move(commands), video.info.path,
                                              video.label, split,
-                                             [this, side] { decoded_in_software(side); }, plan_.device.gpu_id,
-                                             std::move(feed));
+                                             [this, side = video.side] { decoded_in_software(side); },
+                                             plan_.device.gpu_id, std::move(feed));
     }
-
 
     // The FFmpeg commands to try for one video, keeping every step-th frame,
     // cut to the range: with hardware decoding first if it has any,
@@ -458,7 +381,7 @@ private:
         std::vector<std::vector<std::string>> commands;
         for (const std::optional<std::string>& accel : attempts) {
             std::string chain =
-                vship_filter_chain(video.info, video.crop, video.size, pixel_format, step_,
+                vship_filter_chain(video.info, video.crop, video.size, pixel_format, frames_.step,
                                    request_.options.scale_algorithm, accel, numbering_rate_,
                                    video.colour.colorFamily == 0 && video.colour.range == 1);
             if (const std::optional<std::string> trim = range_trim_filter(own_range(video), seek)) {
@@ -486,12 +409,13 @@ private:
 
     // Reports a video falling back to software decoding. The two videos'
     // threads can both fall back.
-    void decoded_in_software(const std::string& side) {
+    void decoded_in_software(VideoSide side) {
+        const bool source = side == VideoSide::source;
         const std::lock_guard lock(decode_mutex_);
-        (side == "source" ? decode_.source : decode_.distorted).reset();
+        (source ? decode_.source : decode_.distorted).reset();
         if (on_status_) {
             on_status_(decoding_status("GPU decode failed for the " +
-                                           std::string(side == "distorted" ? "test video" : side) +
+                                           std::string(source ? "source" : "test video") +
                                            ", decoding it in software",
                                        decode_, StatusKind::step, "\xE2\x80\xA6"));
         }
@@ -519,7 +443,8 @@ private:
                              abort_};
         };
         if (cvvdp_) {
-            cvvdp_lane_ = std::make_unique<CvvdpLane>(setup(), *cvvdp_, request_.source.fps, range_.decode_start);
+            cvvdp_lane_ = std::make_unique<CvvdpLane>(setup(), *cvvdp_, request_.source.fps,
+                                                      frames_.range.decode_start);
         }
         for (const std::string& key : frame_keys_) {
             for (std::size_t lane = 0; lane < lanes_per_metric; ++lane) {
@@ -653,7 +578,7 @@ private:
         if (cvvdp_lane_) {
             cvvdp_lane_->give({frame, source_slot, distorted_slot});
         }
-        report_progress(std::min((frame + 1) * step_, total_units_), rate.frames_per_second(frame + 1));
+        report_progress(std::min((frame + 1) * frames_.step, frames_.total_units), rate.frames_per_second(frame + 1));
     }
 
     // Hands every pair to each metric's lanes: each test frame with the
@@ -695,25 +620,27 @@ private:
             return;
         }
         const auto now = std::chrono::steady_clock::now();
-        if (last_report_ && done < total_units_ && now - *last_report_ < std::chrono::milliseconds(100)) {
+        if (last_report_ && done < frames_.total_units && now - *last_report_ < std::chrono::milliseconds(100)) {
             return;
         }
         last_report_ = now;
-        on_progress_(done, total_units_, fps);
+        on_progress_(done, frames_.total_units, fps);
     }
 
     // ------------------------------------------------------------ results
 
-    PerceptualTaskOutput finish(long long frames, PassRate& rate, std::chrono::steady_clock::time_point started) {
-        if (frames == 0) {
+    PerceptualTaskOutput finish(long long pairs, PassRate& rate, std::chrono::steady_clock::time_point started) {
+        if (pairs == 0) {
             throw VshipUnavailableError("FFmpeg produced no frame pairs for Vship.");
         }
+        const FrameRange& range = frames_.range;
+        const long long scored = pairs * frames_.step;  // frames
         if (const std::optional<std::string> short_run =
-                short_of_its_videos(expected_frames_, frames * step_, range_.decode_start, request_.source.fps, step_,
-                                    range_, compares_to_the_end(request_.options, request_.source, request_.distorted),
+                short_of_its_videos(frames_.expected, scored, range.decode_start, request_.source.fps, frames_.step,
+                                    range, compares_to_the_end(request_.options, request_.source, request_.distorted),
                                     request_.source, &request_.distorted, request_.environment.ffprobe, cancel_)) {
             // (Not once seeking is off: this pass is then the one from the start.)
-            if (read_near_range_ && range_may_seek(range_.decode_start, frame_rate(request_.source))) {
+            if (read_near_range_ && range_may_seek(range.decode_start, frame_rate(request_.source))) {
                 throw SeekRefused(*short_run);  // a video really cut short, or a seek short of its promise: to tell
             }
             throw ComparisonCutShortError(*short_run);
@@ -729,17 +656,17 @@ private:
             set_failure(failures, key, message_of(error));
         }
         PerceptualTaskOutput output;
-        output.metrics = results(frames, failures);
+        output.metrics = pass_results(request_, plan_, frames_, build_name(), lane_scores(pairs, failures));
         output.source_crop = videos_[0].crop;
         output.distorted_crop = videos_[1].crop;
-        const auto [first, last] = pairs_in_range(frames);
-        output.compared_frame_count = (last - first) * step_;
+        const auto [first, last] = pairs_in_range(frames_, pairs);
+        output.compared_frame_count = (last - first) * frames_.step;
         output.failures = failures;
         const double elapsed =
             std::max(std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(), 1e-6);
         logger.info("Vship pass (" + metric_labels(plan_.keys, ", ") + ") on " + plan_.device.name + ": " +
-                    std::to_string(frames) + " frame pairs in " + format_fixed(elapsed, 1) + " s, " +
-                    format_fixed(static_cast<double>(frames) / elapsed, 1) + " pairs/s");
+                    std::to_string(pairs) + " frame pairs in " + format_fixed(elapsed, 1) + " s, " +
+                    format_fixed(static_cast<double>(pairs) / elapsed, 1) + " pairs/s");
         for (const auto& [key, error] : errors) {
             logger.error("Vship " + std::string(metric_definition(key).label) + " failed in its pass: " +
                          message_of(error));
@@ -747,53 +674,25 @@ private:
         if (on_progress_) {
             // A pass too short to time from its first frame is timed over its
             // whole length instead.
-            const double fps = rate.frames_per_second(frames);
-            on_progress_(frames * step_, frames * step_,
-                         fps != 0.0 ? fps : static_cast<double>(frames * step_) / elapsed);
+            const double fps = rate.frames_per_second(pairs);
+            on_progress_(scored, scored, fps != 0.0 ? fps : static_cast<double>(scored) / elapsed);
         }
         return output;
     }
 
-    // Each metric's scores that did not fail: per frame, and CVVDP's per
-    // second of video.
-    MetricResultSet results(long long frames, const PerceptualFailures& failures) const {
-        const VshipDevice& device = plan_.device;
-        const auto [first, last] = pairs_in_range(frames);
-        std::vector<int> frame_numbers;
-        std::vector<double> times;
-        for (long long index = first; index < last; ++index) {
-            const auto number = static_cast<int>(range_.decode_start + index * step_);
-            frame_numbers.push_back(number);
-            times.push_back(static_cast<double>(number) / std::max(request_.source.fps, 1.0));
-        }
-        // How the frames reached Vship and how the videos' colour tags were
-        // read, as the Python app records it (its values as JSON text).
-        const std::map<std::string, std::string> parameters{
-            {"gpu_backend", nlohmann::json(device.backend).dump()},
-            {"gpu_name", nlohmann::json(device.name).dump()},
-            {"input", nlohmann::json("ffmpeg frames (hardware-decoded NV12/P010 split into planes); "
-                                     "native range/transfer and primaries")
-                          .dump()},
-            {"coverage_step", std::to_string(step_)},
-            {"butteraugli_norm", nlohmann::json("3-norm").dump()},
-            {"color_tags", nlohmann::json(score_identity::vship_colour_tags).dump()},
-        };
-        MetricResultSet found;
+    // The scores of every one of the `pairs` pairs, and CVVDP's seconds, of the metrics that did not fail.
+    PassScores lane_scores(long long pairs, const PerceptualFailures& failures) const {
+        PassScores scores;
+        scores.pairs = pairs;
         for (const std::string& key : frame_keys_) {
-            if (failure_of(failures, key) != nullptr) {
-                continue;
+            if (failure_of(failures, key) == nullptr) {
+                scores.by_metric.emplace_back(key, scores_.at(key)->values(pairs));
             }
-            MetricProvenance provenance{"Vship/" + key, build_name(), "gpu", score_id(key), parameters,
-                                        build_stamp()};
-            mark_range(provenance, range_);
-            std::vector<float> values = scores_.at(key)->values(frames);
-            values = std::vector<float>(values.begin() + first, values.begin() + last);
-            found.add(FrameMetricResult{key, frame_numbers, times, std::move(values), std::move(provenance)});
         }
         if (cvvdp_lane_ && !cvvdp_lane_->error()) {
-            found.add(cvvdp_result());
+            scores.cvvdp = PassScores::Cvvdp{*cvvdp_, cvvdp_lane_->windows()};
         }
-        return found;
+        return scores;
     }
 
     // The build that calculated the scores, as their provenance names it:
@@ -808,85 +707,6 @@ private:
                std::to_string(version.minorMinor) + api;
     }
 
-    // The id a score of `key` is saved under (score_identity.h): Vship-fast's,
-    // or Vship 5.1's for stock Vship's builds.
-    std::string score_id(const std::string& key) const {
-        const bool vship51 = plan_.build != VshipBuild::fast;
-        if (key == "cvvdp") {
-            return std::string(vship51 ? score_identity::vship51_cvvdp : score_identity::cvvdp);
-        }
-        return vship51 ? score_identity::vship51_gpu(key) : score_identity::vship_gpu(key);
-    }
-
-    // The pairs (by their place, `frames` in all) whose frames are in range:
-    // [first, last). A ranged run with CVVDP decodes frames before them for
-    // its look back, and one after (frame_range's looks_around, for VMAF's
-    // look ahead), which no Vship metric needs.
-    std::pair<long long, long long> pairs_in_range(long long frames) const {
-        const auto place_of = [this](long long frame) {
-            return std::max(0LL, (frame - range_.decode_start + step_ - 1) / step_);  // the first pair at or after it
-        };
-        const long long first = std::min(frames, place_of(range_.start));
-        const long long last = range_.end ? std::min(frames, place_of(*range_.end)) : frames;
-        return {first, std::max(first, last)};
-    }
-
-    // CVVDP's score, with each second's JOD at the second's first frame. A
-    // ranged run's seconds before the range (its warm-up) are left out, and
-    // its score is pooled from its seconds' JODs as they are saved (float),
-    // as a range cut from a saved result is pooled: the same score either
-    // way. Its frames are saved with it (range_frames; a whole run's reach
-    // in cvvdp_frames_reached).
-    SequenceMetricResult cvvdp_result() const {
-        const VshipDevice& device = plan_.device;
-        std::vector<CvvdpWindow> windows;
-        for (const CvvdpWindow& window : cvvdp_lane_->windows()) {
-            if (window.first >= cvvdp_range_.start && (!cvvdp_range_.end || window.first < *cvvdp_range_.end)) {
-                windows.push_back(window);
-            }
-        }
-        if (!cvvdp_range_.whole()) {
-            for (CvvdpWindow& window : windows) {
-                window.jod = static_cast<float>(window.jod);
-            }
-        }
-        SequenceMetricResult result;
-        result.key = "cvvdp";
-        result.score = windows.empty() ? std::nan("") : pool_cvvdp_windows(windows);
-        result.provenance = {"Vship/cvvdp",
-                             build_name(),
-                             "gpu",
-                             score_id("cvvdp"),
-                             {{"gpu_backend", nlohmann::json(device.backend).dump()},
-                              {"gpu_name", nlohmann::json(device.name).dump()},
-                              {"display", cvvdp_->display.identity().dump()},
-                              {"resize_to_display", nlohmann::json(cvvdp_->resize_to_display).dump()},
-                              {"timeline", nlohmann::json("JOD of each second of video").dump()},
-                              {"color_tags", nlohmann::json(score_identity::vship_colour_tags).dump()}},
-                             build_stamp()};
-        if (!windows.empty()) {
-            // Where its run reached, which the length of its last second
-            // needs: a ranged run's in its range_frames, a whole run's on its
-            // own, for a range to be cut from it (metric_cache.cpp).
-            const long long reached = windows.back().first + windows.back().frames;
-            if (request_.options.compared_range().whole()) {
-                result.provenance.parameters["cvvdp_frames_reached"] = nlohmann::json(reached).dump();
-            } else {
-                // A range's score, marked as one even where its nearest
-                // seconds are the whole videos' ("frame 5 to the end" at 24
-                // fps): a range's saved scores are only taken marked.
-                mark_range(result.provenance, FrameRange{cvvdp_range_.start, reached, 0, std::nullopt}, reached);
-            }
-        }
-        for (const CvvdpWindow& window : windows) {
-            result.frame.push_back(static_cast<int>(window.first));
-            result.time.push_back(static_cast<double>(static_cast<int>(window.first)) /
-                                  std::max(request_.source.fps, 1.0));
-            result.values.push_back(static_cast<float>(window.jod));
-        }
-        return result;
-    }
-
     const PerceptualRequest& request_;
     const PassPlan& plan_;
     bool native_;
@@ -895,17 +715,11 @@ private:
     const CancelToken& cancel_;
     const VshipLibrary& library_;
     std::array<VideoPlan, 2> videos_;
-    int step_ = 1;
+    PassFrames frames_;
     std::vector<std::string> frame_keys_;  // the metrics scored per frame: all but CVVDP
     std::optional<CvvdpSettings> cvvdp_;   // with CVVDP, the display it models
     Rational numbering_rate_;
-    // The frames compared and decoded; and CVVDP's, its whole seconds (of a
-    // range of frames, the nearest: range_ then decodes both).
-    FrameRange range_;
-    FrameRange cvvdp_range_;
-    long long expected_frames_ = 0;
     bool read_near_range_ = false;  // a video of the pass starts near the range, not at its start
-    long long total_units_ = 1;
     std::mutex decode_mutex_;
     HardwareDecoding decode_;  // where each video is decoded, as statuses report it
     std::vector<std::unique_ptr<FrameRing>> streams_;  // the source's, then the test video's

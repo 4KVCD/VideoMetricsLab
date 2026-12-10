@@ -1,7 +1,7 @@
 // What the files of vship_run (vship_run.h) share: vship_run.cpp, a task's
 // Vship metrics in one pass or several (VshipTask); vship_pass.cpp, one
-// pass over a pair of videos (VshipPass, with vship_frames.h and
-// vship_lanes.h); perceptual_routing.cpp, where each metric of a task is
+// pass over a pair of videos (VshipPass, with vship_frames.h,
+// vship_lanes.h and vship_pass_parts.h); perceptual_routing.cpp, where each metric of a task is
 // calculated (MetricRouting). Private to vml_core: in a namespace of its
 // own, so that no name here meets another file's own helper of the same
 // name.
