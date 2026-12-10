@@ -1,9 +1,11 @@
 #include "vml/settings.h"
+#include "settings_parts.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <fstream>
 #include <random>
 #include <set>
@@ -183,38 +185,49 @@ const std::unordered_map<std::string, Field>& fields() {
     return by_key;
 }
 
-// Sets a setting from its value in the file when the value is of its type
-// (as Python's _fits checks it: a bool is not an int); otherwise leaves the
-// default, and returns the type, as Python names it, for the log.
-std::optional<std::string> set_if_it_fits(Settings& settings, const Field& field, const Json& value) {
-    if (const auto* flag = std::get_if<bool Settings::*>(&field)) {
-        if (!value.is_boolean()) {
-            return "<class 'bool'>";
-        }
-        settings.*(*flag) = value.get<bool>();
-    } else if (const auto* number = std::get_if<int Settings::*>(&field)) {
-        if (!value.is_number_integer()) {
-            return "<class 'int'>";
-        }
-        settings.*(*number) = value.get<int>();
-    } else if (const auto* text = std::get_if<std::string Settings::*>(&field)) {
-        if (!value.is_string()) {
-            return "<class 'str'>";
-        }
-        settings.*(*text) = value.get<std::string>();
-    } else if (const auto* list = std::get_if<std::vector<std::string> Settings::*>(&field)) {
-        if (!value.is_array() || !std::all_of(value.begin(), value.end(), [](const Json& v) { return v.is_string(); })) {
-            return "list[str]";
-        }
-        settings.*(*list) = value.get<std::vector<std::string>>();
-    } else if (const auto* numbers = std::get_if<std::vector<int> Settings::*>(&field)) {
-        if (!value.is_array() ||
-            !std::all_of(value.begin(), value.end(), [](const Json& v) { return v.is_number_integer(); })) {
-            return "list[int]";
-        }
-        settings.*(*numbers) = value.get<std::vector<int>>();
+// Whether `value` is a list whose every item `fits`.
+bool is_list_of(const Json& value, bool (*fits)(const Json&)) {
+    return value.is_array() && std::all_of(value.begin(), value.end(), fits);
+}
+
+// What `value` should be and is not, to be the setting `key`'s in a settings
+// file, for the log: its type, as Python names it (as Python's _fits checks
+// it: a bool is not an int). None where it is, or where `key` is no setting.
+std::optional<std::string> misfit(const std::string& key, const Json& value) {
+    if (key == "weak_segment_profiles" || key == "cvvdp_presets") {
+        const bool fits = is_list_of(value, [](const Json& item) { return item.is_object(); });
+        return fits ? std::nullopt : std::optional<std::string>("list[dict]");
     }
-    return std::nullopt;
+    if (key == "key_bindings" || key == "mouse_bindings") {
+        return value.is_object() ? std::nullopt : std::optional<std::string>("dict");
+    }
+    const auto found = fields().find(key);
+    if (found == fields().end()) {
+        return std::nullopt;
+    }
+    const Field& field = found->second;
+    if (std::holds_alternative<bool Settings::*>(field)) {
+        return value.is_boolean() ? std::nullopt : std::optional<std::string>("<class 'bool'>");
+    }
+    if (std::holds_alternative<int Settings::*>(field)) {
+        if (value.is_number_integer() && !fits_int(value)) {
+            return "number this app can hold";
+        }
+        return fits_int(value) ? std::nullopt : std::optional<std::string>("<class 'int'>");
+    }
+    if (std::holds_alternative<std::string Settings::*>(field)) {
+        return value.is_string() ? std::nullopt : std::optional<std::string>("<class 'str'>");
+    }
+    if (std::holds_alternative<std::vector<std::string> Settings::*>(field)) {
+        const bool fits = is_list_of(value, [](const Json& item) { return item.is_string(); });
+        return fits ? std::nullopt : std::optional<std::string>("list[str]");
+    }
+    return is_list_of(value, fits_int) ? std::nullopt : std::optional<std::string>("list[int]");
+}
+
+// Sets a setting from its value in the file, which fits it (misfit).
+void set_field(Settings& settings, const Field& field, const Json& value) {
+    std::visit([&](auto member) { value.get_to(settings.*member); }, field);
 }
 
 // A setting of secret_settings: never written to the log.
@@ -228,7 +241,7 @@ bool holds_a_key(const std::string& name) {
 void log_unfit(const std::string& name, const Json& value, const std::string& kind) {
     const std::string held = holds_a_key(name) ? std::string("a JSON ") + value.type_name() : python_repr_of(value);
     app_log::write(app_log::Level::warning, "vml.settings",
-                   "Settings: " + name + " is " + held + ", not a " + kind + "; using its default");
+                   "Settings: " + name + " is " + held + ", not a " + kind + "; left out");
 }
 
 // mouse_bindings_without_clash's rule on a read object: whether it dropped
@@ -249,6 +262,15 @@ bool drop_click_play_pause(Json& bindings) {
 }
 
 }  // namespace
+
+bool fits_int(const nlohmann::ordered_json& value) {
+    if (value.is_number_unsigned()) {
+        return std::in_range<int>(value.get<std::uint64_t>());
+    }
+    return value.is_number_integer() && std::in_range<int>(value.get<std::int64_t>());
+}
+
+bool setting_fits(const std::string& key, const nlohmann::ordered_json& value) { return !misfit(key, value); }
 
 std::string mouse_bindings_without_clash(const std::string& json) {
     Json data = Json::parse(json, nullptr, false);
@@ -508,44 +530,19 @@ Settings Settings::from_object_text(const std::string& text) {
         return settings;
     }
     for (auto item = data.begin(); item != data.end(); ++item) {
-        if (item.key() == "weak_segment_profiles") {
-            // A list of objects; kept as JSON, as the CVVDP presets are.
-            if (item.value().is_array() &&
-                std::all_of(item.value().begin(), item.value().end(), [](const Json& v) { return v.is_object(); })) {
-                settings.weak_segment_profiles_json = item.value().dump();
-            } else {
-                log_unfit(item.key(), item.value(), "list[dict]");
-            }
-            continue;
-        }
-        if (item.key() == "key_bindings" || item.key() == "mouse_bindings") {
-            // Objects; kept as JSON for the window to read (key_bindings.h).
-            if (item.value().is_object()) {
-                if (item.key() == "mouse_bindings") {
-                    drop_click_play_pause(item.value());
-                }
-                (item.key() == "key_bindings" ? settings.key_bindings_json : settings.mouse_bindings_json) =
-                    item.value().dump();
-            } else {
-                log_unfit(item.key(), item.value(), "dict");
-            }
-            continue;
-        }
-        if (item.key() == "cvvdp_presets") {
-            // A list of objects; kept as JSON for the CVVDP presets to read.
-            if (item.value().is_array() &&
-                std::all_of(item.value().begin(), item.value().end(), [](const Json& v) { return v.is_object(); })) {
-                settings.cvvdp_presets_json = item.value().dump();
-            } else {
-                log_unfit(item.key(), item.value(), "list[dict]");
-            }
-            continue;
-        }
-        const auto found = fields().find(item.key());
-        if (found != fields().end()) {
-            if (const std::optional<std::string> kind = set_if_it_fits(settings, found->second, item.value())) {
-                log_unfit(item.key(), item.value(), *kind);
-            }
+        if (const std::optional<std::string> kind = misfit(item.key(), item.value())) {
+            log_unfit(item.key(), item.value(), *kind);
+        } else if (item.key() == "weak_segment_profiles") {
+            settings.weak_segment_profiles_json = item.value().dump();  // kept as JSON, as the CVVDP presets are
+        } else if (item.key() == "cvvdp_presets") {
+            settings.cvvdp_presets_json = item.value().dump();  // for the CVVDP presets to read
+        } else if (item.key() == "key_bindings") {
+            settings.key_bindings_json = item.value().dump();  // for the window to read (key_bindings.h)
+        } else if (item.key() == "mouse_bindings") {
+            drop_click_play_pause(item.value());
+            settings.mouse_bindings_json = item.value().dump();
+        } else if (const auto found = fields().find(item.key()); found != fields().end()) {
+            set_field(settings, found->second, item.value());
         }
     }
     if (!data.contains("remember_window_position")) {

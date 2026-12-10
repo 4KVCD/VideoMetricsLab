@@ -148,6 +148,48 @@ TEST(SettingsTransfer, AnImportTakesOnlyWhatTheFileMayChange) {
     EXPECT_EQ(both.settings.weak_segment_profile, "Film (2)");
 }
 
+// A value its setting cannot hold is left out, this PC's kept: a fraction or a
+// number too large for a whole number, a list with an item of another kind,
+// another kind altogether. It is not counted as a change.
+TEST(SettingsTransfer, AnImportLeavesOutWhatASettingCannotHold) {
+    Settings here;
+    here.graph_worst_frames = 25;
+    here.hidden_metrics = {"psnr"};
+    here.saved_results_column_widths = {120, 80};
+    here.cvvdp_presets_json = R"([{"name":"mine"}])";
+    here.key_bindings_json = R"({"play_pause":["K"]})";
+    const auto import = [&here](const char* settings) {
+        const std::string text = R"({"format": ")" + std::string(settings_export_format) +
+                                 R"(", "export": "complete", "settings": {)" + settings + "}}";
+        return apply_settings_import(here, read_settings_import_text(text, "a.json"),
+                                     [](const std::string&) { return ProfileConflict::skip; });
+    };
+    for (const char* unfit :
+         {R"("graph_worst_frames": 12.5)", R"("graph_worst_frames": 99999999999)", R"("graph_worst_frames": "12")",
+          R"("hidden_metrics": [1])", R"("saved_results_column_widths": [120, 99999999999])",
+          R"("cvvdp_presets": [1])", R"("key_bindings": ["K"])"}) {
+        SCOPED_TRACE(unfit);
+        const SettingsImported imported = import(unfit);
+        EXPECT_EQ(imported.settings_changed, 0);
+        EXPECT_EQ(imported.settings.text(), here.text());
+    }
+    const SettingsImported fits = import(R"("graph_worst_frames": 12, "cvvdp_presets": [{"name":"theirs"}])");
+    EXPECT_EQ(fits.settings_changed, 2);
+    EXPECT_EQ(fits.settings.graph_worst_frames, 12);
+    // A profile's rule with such a number: that rule's default, as where it is missing.
+    const SettingsImport profiles = read_settings_import_text(
+        R"({"format": ")" + std::string(segment_profiles_format) +
+            R"(", "profiles": [{"name": "Film", "conditions": ["psnr<30"], )"
+            R"("min_frames": 99999999999, "merge_frames": 7}]})",
+        "b.json");
+    ASSERT_EQ(profiles.profiles.size(), 1U);
+    EXPECT_EQ(profiles.profiles.front().rules.min_frames, 1);
+    EXPECT_EQ(profiles.profiles.front().rules.merge_frames, 7);
+    // settings.json read with such a number: the default, not the number cut to fit.
+    EXPECT_EQ(Settings::from_object_text(R"({"graph_worst_frames": 99999999999})").graph_worst_frames,
+              Settings().graph_worst_frames);
+}
+
 // settings.json holds the changed keys and mouse gestures only once one is
 // changed: an import onto a PC on the default shortcuts took none of the
 // file's, and said "0 settings changed". The mirror: an export from a PC on

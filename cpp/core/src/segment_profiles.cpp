@@ -1,4 +1,5 @@
 #include "vml/segment_profiles.h"
+#include "settings_parts.h"
 
 #include <algorithm>
 
@@ -33,7 +34,7 @@ SegmentRules rules_of(const Json& profile) {
     };
     const auto number = [&profile](const char* key, int otherwise) {
         const auto found = profile.find(key);
-        return found != profile.end() && found->is_number_integer() ? found->get<int>() : otherwise;
+        return found != profile.end() && fits_int(*found) ? found->get<int>() : otherwise;
     };
     return saved_segment_rules(conditions, boolean("all"), number("min_frames", 1), number("merge_frames", 0));
 }

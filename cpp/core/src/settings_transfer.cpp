@@ -1,4 +1,5 @@
 #include "vml/settings_transfer.h"
+#include "settings_parts.h"
 
 #include <algorithm>
 #include <array>
@@ -274,11 +275,10 @@ SettingsImported apply_settings_import(const Settings& current, const SettingsIm
         if (never_exported(item.key()) || !merged.contains(item.key())) {
             continue;  // a secret, or a setting this version doesn't have
         }
-        // A value of another type than the setting's (a number for a folder)
-        // is left out: Settings would read it as the default, losing this PC's.
-        const Json& here = merged[item.key()];
-        if (!here.is_null() && here.type() != item.value().type() &&
-            !(here.is_number() && item.value().is_number())) {
+        // A value the setting cannot hold (a number for a folder, a fraction
+        // for a whole number) is left out: Settings would read it as the
+        // default, losing this PC's.
+        if (!setting_fits(item.key(), item.value())) {
             continue;
         }
         if (merged[item.key()] != item.value()) {
