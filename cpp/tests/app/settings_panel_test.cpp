@@ -35,10 +35,16 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <map>
+#include <memory>
+#include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "dialogs.h"
@@ -64,6 +70,18 @@
 #include "test_window.h"
 
 namespace vml::app {
+
+// The panel's parts, for its tests.
+class SettingsPanelTest : public ::testing::Test {
+protected:
+    // A Delete asked for, whose write is `write`.
+    static void deleting(SettingsPanel& panel, std::function<void()> write) {
+        panel.cleared_ = std::make_shared<std::optional<ClearedResults>>();
+        panel.delete_preview->setText("Deleting saved results...");
+        panel.file_writes_.submit(QStringLiteral("delete saved results"), std::move(write));
+    }
+};
+
 namespace {
 
 // The panel on a test's `settings`, with what the window gives it; `dialogs`
@@ -235,6 +253,23 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
     EXPECT_EQ(panel.delete_preview->text(), "1 saved result could not be deleted: one of its files may be open.");
     EXPECT_TRUE(std::filesystem::exists(context));
 #endif
+}
+
+// A Delete whose write throws says no count, which could be false with some
+// deleted: the window tells the failure, and the row what is there now.
+TEST_F(SettingsPanelTest, ADeleteThatFailsSaysNoCount) {
+    const test::Folder folder;
+    Settings settings;
+    settings.cache_dir = (folder / "cache").string();
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
+    QSignalSpy cleared(&panel, &SettingsPanel::saved_results_cleared);
+    deleting(panel, [] { throw std::runtime_error("no memory"); });
+    ASSERT_TRUE(bench.writes.wait_until_idle(std::chrono::seconds(30)));
+    QCoreApplication::sendPostedEvents();
+    EXPECT_EQ(cleared.count(), 1);
+    panel.wait_for_count();
+    EXPECT_EQ(panel.delete_preview->text(), "No saved results in that range.");
 }
 
 // Settings is in sub-tabs: General, Shortcuts, Appearance, Metrics, Weak

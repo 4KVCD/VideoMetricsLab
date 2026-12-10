@@ -26,12 +26,20 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
+#include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
+#ifdef _WIN32
+#include <share.h>
+#endif
 
 #include "dev_tools.h"
 #include "dialogs.h"
@@ -51,6 +59,19 @@
 #include "test_window.h"
 
 namespace vml::app {
+
+// The panel's parts, for its tests.
+class SavedResultsPanelTest : public ::testing::Test {
+protected:
+    // A Delete asked for, whose write is `write`.
+    static void deleting(SavedResultsPanel& panel, std::function<void()> write) {
+        panel.deleting_ = std::make_shared<ClearedResults>();
+        panel.update_buttons();
+        panel.file_writes_.submit(QStringLiteral("delete saved results"), std::move(write));
+    }
+    static QString note(const SavedResultsPanel& panel) { return panel.delete_note_->text(); }
+};
+
 namespace {
 
 // Waits for the panel's reads on threads of their own (the exports' load of
@@ -551,6 +572,64 @@ TEST(SavedResultsPanel, DeleteWaitsForTheSavesQueuedBeforeIt) {
     EXPECT_FALSE(std::filesystem::exists(saved.folder));
     EXPECT_EQ(deleted.count(), 1);
 }
+
+// A Delete whose write throws (no memory, say) is over too: the failure is
+// told by the window (write_failed), and another Delete can be asked for. It
+// was grey until the app was started again.
+TEST_F(SavedResultsPanelTest, ADeleteThatFailsCanBeAskedForAgain) {
+    const test::Folder folder;
+    Settings settings;
+    settings.cache_dir = (folder / "cache").string();
+    SavedComparison saved;
+    saved.folder = folder / "cache" / "v2" / "comparison";
+    saved.label = "t";
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
+    panel.show_list({saved});
+    panel.table()->selectRow(0);
+    QPushButton* remove = button_saying(&panel, "Delete...");
+    ASSERT_TRUE(remove->isEnabled());
+    QSignalSpy failed(&bench.writes, &FileWrites::write_failed);
+    QSignalSpy deleted(&panel, &SavedResultsPanel::deleted);
+    deleting(panel, [] { throw std::runtime_error("no memory"); });
+    EXPECT_FALSE(remove->isEnabled());
+    ASSERT_TRUE(bench.writes.wait_until_idle(std::chrono::seconds(30)));
+    QCoreApplication::sendPostedEvents();
+    EXPECT_EQ(failed.count(), 1);
+    EXPECT_EQ(deleted.count(), 1);  // the list is read again
+    panel.show_list({saved});
+    panel.table()->selectRow(0);
+    EXPECT_TRUE(remove->isEnabled());
+}
+
+#ifdef _WIN32
+// One whose file is held open stays whole, said beside Delete...
+TEST_F(SavedResultsPanelTest, ADeleteOfOneHeldOpenSaysSo) {
+    const test::Folder folder;
+    Settings settings;
+    settings.cache_dir = (folder / "cache").string();
+    SavedComparison saved;
+    saved.folder = folder / "cache" / "v2" / "comparison";
+    saved.label = "t";
+    std::filesystem::create_directories(saved.folder);
+    const std::filesystem::path context = saved.folder / "context.json";
+    std::ofstream(context) << "{}";
+    Bench bench(settings);
+    SavedResultsPanel& panel = bench.panel;
+    bench.dialogs.message = [](const Message&) { return MessageAnswer{0, false}; };
+    panel.show_list({saved});
+    panel.table()->selectRow(0);
+    std::FILE* held = _wfsopen(context.c_str(), L"rb", _SH_DENYNO);
+    ASSERT_NE(held, nullptr);
+    QSignalSpy deleted(&panel, &SavedResultsPanel::deleted);
+    panel.delete_selected();
+    EXPECT_TRUE(deleted.count() == 1 || deleted.wait(30000));
+    std::fclose(held);
+    EXPECT_TRUE(note(panel).endsWith("1 saved result could not be deleted: one of its files may be open."))
+        << note(panel).toStdString();
+    EXPECT_TRUE(std::filesystem::exists(context));
+}
+#endif
 
 TEST(SavedResultsPanel, ClickingARowKeepsTheListWhereItWas) {
     // A long list scrolled to its end: clicking one of its last rows shows

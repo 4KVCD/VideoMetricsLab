@@ -374,6 +374,8 @@ signals:
     void metric_sync_turned_on();
 
 private:
+    friend class SettingsPanelTest;  // a Delete that fails (tests/app)
+
     QGroupBox* build_ffmpeg_box();
     QGroupBox* build_storage_box();
     QGroupBox* build_reading_videos_box();
@@ -474,8 +476,9 @@ private:
     std::shared_ptr<std::atomic<bool>> rebuilding_stopped_ = std::make_shared<std::atomic<bool>>(false);
     void rebuild_index();
     void show_index_rebuilt();
-    // How many saved results deleting them removed, while it is under way.
-    std::shared_ptr<ClearedResults> cleared_;
+    // What deleting the saved results did, while it is under way; empty
+    // within until it is done, and where it failed.
+    std::shared_ptr<std::optional<ClearedResults>> cleared_;
     // The saved comparisons read for Delete...'s question, and the folder.
     QFutureWatcher<std::vector<SavedComparison>>* deletion_listing_ = nullptr;
     std::filesystem::path deletion_folder_;

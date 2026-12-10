@@ -252,6 +252,8 @@ protected:
     void changeEvent(QEvent* event) override;
 
 private:
+    friend class SavedResultsPanelTest;  // a Delete that fails (tests/app)
+
     std::filesystem::path base() const;
     void fit_columns();
     void keep_widths();
@@ -365,13 +367,9 @@ private:
     // Beside it: the comparisons the last Delete could not delete, in the
     // failure colour, until the next Delete; empty when it deleted them all.
     QLabel* delete_note_ = nullptr;
-    // A Delete queued on file_writes_: set by it as it ends (done last),
-    // read once the queue says it is idle (on_writes_idle).
-    struct Deleting {
-        std::atomic<bool> done = false;
-        int failed = 0;
-    };
-    std::shared_ptr<Deleting> deleting_;
+    // A Delete queued on file_writes_: what it did, read once the queue is
+    // idle (on_writes_idle); as it was where its write failed.
+    std::shared_ptr<ClearedResults> deleting_;
     void on_writes_idle();
     // The score files of the comparison the box shows, as read on a thread
     // of their own (show_details): none where one can't be read. Open and

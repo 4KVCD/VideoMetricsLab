@@ -1443,23 +1443,22 @@ void SavedResultsPanel::delete_selected() {
     // Settings' Delete...: a run's saves still queued would otherwise bring a
     // folder deleted back, or leave one without its context.json, which the
     // tab can neither list nor delete (issue #133).
-    deleting_ = std::make_shared<Deleting>();
+    deleting_ = std::make_shared<ClearedResults>();
     delete_note_->clear();
     update_buttons();
     file_writes_.submit(app::tr("delete saved results"),
                         [folder = base(), chosen = std::move(chosen), deleting = deleting_] {
-                            deleting->failed = static_cast<int>(delete_and_count(folder, chosen).failed.size());
-                            deleting->done = true;
+                            *deleting = delete_and_count(folder, chosen);
                         });
 }
 
 void SavedResultsPanel::on_writes_idle() {
     // Once the Delete has run: a write queued before it, finished as it was
     // queued, says the queue is idle too, too early.
-    if (!deleting_ || !deleting_->done) {
+    if (!deleting_ || !file_writes_.idle()) {
         return;
     }
-    const int failed = deleting_->failed;
+    const int failed = static_cast<int>(deleting_->failed.size());
     deleting_.reset();
     update_buttons();
     if (failed > 0) {

@@ -1707,7 +1707,7 @@ void SettingsPanel::ask_and_delete(const std::vector<SavedComparison>& listed) {
     // `directory` is the folder the question just named: if the setting
     // changes before the queue gets to this, it must not delete a folder the
     // user was never asked about.
-    cleared_ = std::make_shared<ClearedResults>();
+    cleared_ = std::make_shared<std::optional<ClearedResults>>();
     if (everything) {
         file_writes_.submit(app::tr("delete saved results"), [directory, cleared = cleared_] {
             // The black bars kept with the saved results go too: deleted,
@@ -1799,21 +1799,23 @@ void SettingsPanel::on_file_writes_idle() {
     if (!cleared_ || !file_writes_.idle()) {
         return;
     }
-    const ClearedResults cleared = *cleared_;
+    const std::optional<ClearedResults> cleared = *cleared_;
     cleared_.reset();
-    // Said beside Delete..., where it was asked for (docs/ARCHITECTURE.md,
-    // "Asking and telling the user"), until the count shown again replaces
-    // it with what the row would delete now.
-    QStringList said;
-    if (cleared.removed > 0 || cleared.failed.empty()) {
-        said << ntr("Deleted {count} saved result.", "Deleted {count} saved results.", cleared.removed);
-    }
-    if (!cleared.failed.empty()) {
-        said << not_deleted_text(static_cast<int>(cleared.failed.size()));
-    }
-    deleted_note_ = said.join(QStringLiteral(" "));
-    delete_preview->setText(deleted_note_);
-    pulse_delete_preview();
+    if (cleared) {
+        // Said beside Delete..., where it was asked for (docs/ARCHITECTURE.md,
+        // "Asking and telling the user"), until the count shown again replaces
+        // it with what the row would delete now.
+        QStringList said;
+        if (cleared->removed > 0 || cleared->failed.empty()) {
+            said << ntr("Deleted {count} saved result.", "Deleted {count} saved results.", cleared->removed);
+        }
+        if (!cleared->failed.empty()) {
+            said << not_deleted_text(static_cast<int>(cleared->failed.size()));
+        }
+        deleted_note_ = said.join(QStringLiteral(" "));
+        delete_preview->setText(deleted_note_);
+        pulse_delete_preview();
+    }  // else it failed, some perhaps deleted: the window says so (write_failed)
     refresh_status();
     emit saved_results_cleared();
 }
