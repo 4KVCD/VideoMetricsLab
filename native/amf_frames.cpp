@@ -255,7 +255,6 @@ bool open_session(int adapter, int codec, int bit_depth, int width, int height,
 
 struct Decoder : FrameQueue {
     Params params{};
-    Info info{};
     std::vector<unsigned char> extradata;
     PlaneScaler scaler;  // when the pictures are scaled (on the CPU)
     // Scaled pictures: each scaled as it is decoded, into its slot's buffer
@@ -391,7 +390,6 @@ void scale_on_cpu_from_now(Decoder *d, const std::string &why) {
     d->gpu_scaling = false;
     std::lock_guard<std::mutex> guard(d->mutex);
     d->scale_note = why;
-    d->info.scaled_on_gpu = 0;
 }
 
 // AMF's name for which picture of a texture array a surface is, kept on the
@@ -470,7 +468,6 @@ bool deliver_scaled(Decoder *d, amf::AMFSurface *surface, long long pts) {
     surface->Release();
     std::lock_guard<std::mutex> guard(d->mutex);
     d->ready.push_back({slot, pts});
-    d->info.displayed++;
     d->changed.notify_all();
     return true;
 }
@@ -515,7 +512,6 @@ bool finish_pending(Decoder *d) {
     }
     std::lock_guard<std::mutex> guard(d->mutex);
     d->ready.push_back({p.slot, p.pts});
-    d->info.displayed++;
     d->changed.notify_all();
     return true;
 }
@@ -535,7 +531,6 @@ bool confirm(Decoder *d, bool all) {
         d->unconfirmed.pop_front();
         std::lock_guard<std::mutex> guard(d->mutex);
         d->ready.push_back({picture.slot, picture.pts});
-        d->info.displayed++;
         d->changed.notify_all();
     }
     return true;
@@ -792,7 +787,6 @@ bool deliver(Decoder *d, amf::AMFData *data) {
     std::lock_guard<std::mutex> guard(d->mutex);
     d->slots[slot] = surface;
     d->ready.push_back({slot, pts});
-    d->info.displayed++;
     d->changed.notify_all();
     return true;
 }
@@ -949,22 +943,16 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     if (params->extradata && params->extradata_size > 0)
         d->extradata.assign(params->extradata, params->extradata + params->extradata_size);
     d->params.extradata = nullptr;
-    d->info.frame_bytes = static_cast<long long>(frame_bytes(d->params));
     if (is_scaled(d->params) && !prepare_scaler(d->params, d->scaler)) {
         copy_text(error, error_size, "so large a downscale is left to FFmpeg, which makes it in two steps");
         destroy(d);
         return nullptr;
     }
-    d->info.bit_depth = params->bit_depth;
-    d->info.chroma_format = 1;
-    d->info.display_right = params->width;
-    d->info.display_bottom = params->height;
     // Scaled pictures stay on the GPU, to be scaled there.
     d->buffered = d->gpu_scaling = is_scaled(d->params) && d->params.cpu_scaling != 1;
     if (d->buffered) {
         d->buffers.assign(params->pool, std::vector<uint8_t>(frame_bytes(d->params)));
         d->check.resize(frame_bytes(d->params));
-        d->info.scaled_on_gpu = 1;
     }
     d->handing_over = params->handover != 0;
     std::string text;
@@ -1023,9 +1011,6 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
             d->fail("the video's picture size changes partway through");
         } else if (result != AMF_OK && result != AMF_NEED_MORE_INPUT) {
             d->fail("AMD's GPU decoder failed (" + result_text(result) + ")");
-        } else {
-            std::lock_guard<std::mutex> guard(d->mutex);
-            d->info.decoded++;
         }
         break;
     }
@@ -1172,10 +1157,6 @@ NVF_API void nvf_unimport(void *handle, void *memory) {
     if (d->handing_over && memory) handover::unimport(memory);
 }
 
-NVF_API unsigned long long nvf_slot_pointer(void *, int) {
-    return 0;
-}
-
 NVF_API void nvf_release(void *handle, int slot) {
     Decoder *d = static_cast<Decoder *>(handle);
     std::lock_guard<std::mutex> guard(d->mutex);
@@ -1193,27 +1174,12 @@ NVF_API int nvf_error(void *handle, char *out, int size) {
     return static_cast<Decoder *>(handle)->error_text(out, size);
 }
 
-NVF_API void nvf_info(void *handle, Info *out) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    std::lock_guard<std::mutex> guard(d->mutex);
-    *out = d->info;
-}
-
 // Why the pictures are scaled on the CPU, when the GPU was to scale them.
 NVF_API int nvf_scale_note(void *handle, char *out, int size) {
     Decoder *d = static_cast<Decoder *>(handle);
     std::lock_guard<std::mutex> guard(d->mutex);
     copy_text(out, size, d->scale_note);
     return static_cast<int>(d->scale_note.size());
-}
-
-// For the tests: one picture scaled on the CPU or on a GPU (gpu_scale::scale_test).
-NVF_API int nvf_scale_test(int vendor, const Params *params, const unsigned char *picture, int on_gpu,
-                           unsigned char *out, char *error, int error_size) {
-    std::string text;
-    int result = gpu_scale::scale_test(vendor, *params, picture, on_gpu, out, text);
-    copy_text(error, error_size, text);
-    return result;
 }
 
 // Whether AMD's GPU decoder decodes `codec` 4:2:0 at `bit_depth` and this size.

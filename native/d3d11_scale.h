@@ -20,7 +20,6 @@
 
 #include <d3d10.h>
 #include <d3d11.h>
-#include <dxgi.h>
 #include <wrl/client.h>
 
 #include <cstdio>
@@ -454,63 +453,5 @@ private:
         }
     }
 };
-
-// For the tests: scales one NV12/P010 picture (`picture`: the luma rows, then
-// the interleaved chroma rows, `params.width` samples each, 10-bit samples at
-// the top of 16) on the CPU, or on the first GPU of `vendor` (PCI vendor id;
-// 0x1414 is Windows' software device). 0 scaled; 1 there is no such GPU;
-// -1 failed, with the reason.
-inline int scale_test(int vendor, const Params &params, const uint8_t *picture, int on_gpu, uint8_t *out,
-                      std::string &error) {
-    const size_t sample = params.bit_depth > 8 ? 2 : 1;
-    const size_t pitch = static_cast<size_t>(params.width) * sample;
-    if (!on_gpu) {
-        PlaneScaler scaler;
-        if (!prepare_scaler(params, scaler)) {
-            error = "so large a downscale is left to FFmpeg, which makes it in two steps";
-            return -1;
-        }
-        scale_frame(params, scaler, picture, picture + pitch * params.height, pitch, true, out);
-        return 0;
-    }
-    ComPtr<IDXGIFactory1> factory;
-    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(factory.GetAddressOf())))) {
-        error = "DirectX could not list the GPUs";
-        return -1;
-    }
-    ComPtr<ID3D11Device> device;
-    ComPtr<IDXGIAdapter1> adapter;
-    for (UINT index = 0; !device && factory->EnumAdapters1(index, adapter.ReleaseAndGetAddressOf()) != DXGI_ERROR_NOT_FOUND;
-         index++) {
-        DXGI_ADAPTER_DESC1 desc;
-        if (FAILED(adapter->GetDesc1(&desc)) || desc.VendorId != static_cast<UINT>(vendor)) continue;
-        D3D_FEATURE_LEVEL level;
-        ComPtr<ID3D11DeviceContext> context;
-        if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
-                                     &device, &level, &context)))
-            device.Reset();
-    }
-    if (!device) return 1;
-    D3D11_TEXTURE2D_DESC desc{};
-    desc.Width = static_cast<UINT>(params.width);
-    desc.Height = static_cast<UINT>(params.height);
-    desc.MipLevels = desc.ArraySize = 1;
-    desc.Format = params.bit_depth > 8 ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
-    desc.SampleDesc.Count = 1;
-    desc.Usage = D3D11_USAGE_DEFAULT;
-    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    D3D11_SUBRESOURCE_DATA data{};
-    data.pSysMem = picture;
-    data.SysMemPitch = static_cast<UINT>(pitch);
-    ComPtr<ID3D11Texture2D> texture;
-    HRESULT hr = device->CreateTexture2D(&desc, &data, &texture);
-    if (FAILED(hr)) {
-        error = hresult_text("this GPU has no NV12/P010 textures", hr);
-        return 1;
-    }
-    Scaler scaler;
-    if (!scaler.start(texture.Get(), params, error) || !scaler.scale(texture.Get(), 0, 0, 0, out, error)) return -1;
-    return 0;
-}
 
 }  // namespace gpu_scale

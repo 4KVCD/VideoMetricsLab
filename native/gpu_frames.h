@@ -56,8 +56,8 @@ inline bool is_scaled(const Params &p) {
 // 16-bit samples handed back: 10-bit pictures, or widened 8-bit ones.
 inline bool wide_out(const Params &p) { return p.bit_depth > 8 || p.widen; }
 
-// A video's format and how its decoding goes: nvf_info's, of the libraries that still have it (AMD's and
-// vvdec-vulkan's; nothing calls it), and NVIDIA's own note of the first sequence's format.
+// A video's format and how its decoding goes: nvf_info's, of the library that still has it (vvdec-vulkan's;
+// nothing calls it), and NVIDIA's own note of the first sequence's format.
 struct Info {
     int coded_width, coded_height;
     int display_left, display_top, display_right, display_bottom;

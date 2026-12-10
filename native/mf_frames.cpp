@@ -81,7 +81,6 @@ template <class T> void release(T *&p) {
 
 struct Decoder : FrameQueue {
     Params params{};
-    Info info{};
     std::vector<unsigned char> extradata;  // AV1's sequence header: before the first packet
     bool first_packet = true;
 
@@ -248,7 +247,6 @@ bool confirm(Decoder *d, bool all) {
         d->unconfirmed.pop_front();
         std::lock_guard<std::mutex> guard(d->mutex);
         d->ready.push_back({picture.slot, picture.pts});
-        d->info.displayed++;
         d->changed.notify_all();
     }
     return true;
@@ -686,11 +684,6 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     if (params->extradata && params->extradata_size > 0)
         d->extradata.assign(params->extradata, params->extradata + params->extradata_size);
     d->params.extradata = nullptr;
-    d->info.frame_bytes = static_cast<long long>(frame_bytes(d->params));
-    d->info.bit_depth = params->bit_depth;
-    d->info.chroma_format = 1;
-    d->info.display_right = params->width;
-    d->info.display_bottom = params->height;
     d->device = amd_video_device(params->device, text);
     bool ok = d->device != nullptr;
     if (ok) {
@@ -797,12 +790,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
             if (!pull(d) || watch.gave_up()) break;
             continue;
         }
-        if (FAILED(hr)) {
-            d->fail(hr_text("the GPU's decoder refused a packet", hr));
-        } else {
-            std::lock_guard<std::mutex> guard(d->mutex);
-            d->info.decoded++;
-        }
+        if (FAILED(hr)) d->fail(hr_text("the GPU's decoder refused a packet", hr));
         break;
     }
     sample->Release();
@@ -914,10 +902,6 @@ NVF_API int nvf_slot_texture(void *handle, int slot, void **texture, unsigned *w
     return 0;
 }
 
-NVF_API unsigned long long nvf_slot_pointer(void *, int) {
-    return 0;
-}
-
 // The slot free again (on the caller's thread: see Decoder::deferred), its
 // sample given back to the decoder once its copies are done.
 NVF_API void nvf_release(void *handle, int slot) {
@@ -951,20 +935,9 @@ NVF_API int nvf_error(void *handle, char *out, int size) {
     return static_cast<Decoder *>(handle)->error_text(out, size);
 }
 
-NVF_API void nvf_info(void *handle, Info *out) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    std::lock_guard<std::mutex> guard(d->mutex);
-    *out = d->info;
-}
-
 NVF_API int nvf_scale_note(void *, char *out, int size) {
     copy_text(out, size, "");
     return 0;
-}
-
-NVF_API int nvf_scale_test(int, const Params *, const unsigned char *, int, unsigned char *, char *error, int error_size) {
-    copy_text(error, error_size, "Media Foundation's decoder does not scale");
-    return -1;
 }
 
 NVF_API int nvf_supports(int, int codec, int bit_depth, int width, int height, char *error, int error_size) {
