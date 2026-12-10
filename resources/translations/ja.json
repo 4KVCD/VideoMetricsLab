@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + 不明 ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "設定 の次または前のセクション、または 指標グラフ、最悪のフレーム、動画比較 の指標",
   "No weak segments by the rules": "ルールに該当する弱い区間はありません",
+  "None before the shortest video's end": "最も短い動画の終わりより前にはありません",
   "No worst frames: {metric} has no scores here": "最悪のフレームなし：ここには {metric} のスコアがありません",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "「前の最悪」と「次の最悪」は、弱い区間を時間順にたどり、それぞれ上で選んだ指標での最悪のフレームに移動します。区間は、「最悪のフレーム」タブから引き継いだルール、または使用中のプロファイルのものです。",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "「前の最悪」と「次の最悪」は、上で選んだ指標の落ち込みごとの最悪のフレームを順に移動します。",

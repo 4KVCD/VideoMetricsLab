@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + tidak diketahui ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Bagian berikutnya atau sebelumnya di Pengaturan, atau metrik di Grafik metrik, Bingkai terburuk atau Bandingkan video",
   "No weak segments by the rules": "Tidak ada segmen lemah menurut aturan",
+  "None before the shortest video's end": "Tidak ada sebelum akhir video terpendek",
   "No worst frames: {metric} has no scores here": "Tidak ada bingkai terburuk: {metric} tidak memiliki skor di sini",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "“Terburuk sebelumnya” dan “Terburuk berikutnya” menelusuri segmen lemah menurut urutan waktu, masing-masing pada bingkai terburuknya menurut metrik yang dipilih di atas. Segmennya adalah segmen dari aturan yang diteruskan dari tab Bingkai terburuk, atau dari profil yang digunakan.",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "“Terburuk sebelumnya” dan “Terburuk berikutnya” menelusuri bingkai terburuk dari setiap penurunan pada metrik yang dipilih di atas.",

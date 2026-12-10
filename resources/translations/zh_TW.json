@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + 未知 ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "設定的下一個或上一個區段，或指標圖表、最差影格或影片比較的指標",
   "No weak segments by the rules": "依規則沒有弱片段",
+  "None before the shortest video's end": "最短影片結尾之前沒有",
   "No worst frames: {metric} has no scores here": "沒有最差影格：此處 {metric} 沒有分數",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "「上一個最差」和「下一個最差」依時間順序逐一瀏覽弱片段，每個都定位到依上方所選指標得出的最差影格。這些片段來自「最差影格」分頁傳來的規則，或使用中的設定檔。",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "「上一個最差」和「下一個最差」逐一瀏覽上方所選指標每個低谷的最差影格。",

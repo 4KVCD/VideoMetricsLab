@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + nieznane ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Następna lub poprzednia sekcja w Ustawienia albo metryka w Wykresy metryk, Najgorsze klatki lub Porównanie wideo",
   "No weak segments by the rules": "Brak słabych odcinków według reguł",
+  "None before the shortest video's end": "Brak przed końcem najkrótszego wideo",
   "No worst frames: {metric} has no scores here": "Brak najgorszych klatek: {metric} nie ma tu wyników",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "„Poprzednia najgorsza” i „Następna najgorsza” przechodzą po słabych odcinkach w kolejności czasowej, każdy na jego najgorszej klatce według metryki wybranej powyżej. Odcinki pochodzą z reguł przekazanych z karty Najgorsze klatki albo z używanego profilu.",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "„Poprzednia najgorsza” i „Następna najgorsza” przechodzą po najgorszej klatce każdego spadku metryki wybranej powyżej.",

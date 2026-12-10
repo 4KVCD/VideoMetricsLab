@@ -1047,6 +1047,7 @@ void FrameComparePanel::showEvent(QShowEvent* event) {
     display_retried_ = false;
     refresh_display_hdr();
     apply_last_frame();  // its files asked now (tab_last_frame)
+    update_worst_row();  // whose stops end there
     if (!entries_.empty()) {
         if (is_video_mode()) {
             load_current_video();
@@ -1294,7 +1295,7 @@ void FrameComparePanel::run_compare_action(std::string_view id) {
         }
     } else if (id == "worst_or_segments") {
         if (!worst_row_->isHidden()) {
-            set_segments_stepped(!segments_);
+            set_segments_stepped(!segments_stepped());
         }
     } else if (id == "zoom_fit") {
         apply_zoom(std::nullopt);
@@ -1882,7 +1883,7 @@ QString FrameComparePanel::score_text(const FrameComparisonEntry& entry) const {
     if (!entry.scores) {
         return app::tr("No scores loaded").toHtmlEscaped();
     }
-    const std::string chosen = shown_metric(entry);
+    const std::string chosen = stepper_.metric(entry.identity, entry.scores);
     QStringList values;
     for (const MetricDefinition* shown : shown_metrics()) {
         const MetricDefinition& metric = *shown;

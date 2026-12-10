@@ -640,6 +640,87 @@ TEST_F(FramePanelTest, WeakSegmentsKeepTheirPlaceAndAHandOverIsStepped) {
         << panel->detail_label->full_text().toStdString();
 }
 
+// The stops are those before the tab's end as it is now: a shorter video added while the pair's scores stay
+// takes those past it out (Next worst named them without going there), and removed again gives them back; the
+// place is kept by its stop. So too a list made here, and weak segments.
+TEST_F(FramePanelTest, TheWorstListFollowsTheTabsEnd) {
+    const FrameComparisonEntry first = two_metrics();  // 120 frames, VMAF's dip at 30, PSNR's at 90
+    const FrameComparisonEntry shorter = scored("short", 90.0, 60);
+    const auto panel = make_panel();
+    const auto said = [&panel] { return panel->worst_label->text().toStdString(); };
+    panel->set_segment_rules(SegmentRules{{{"vmaf", '<', 50.0}, {"psnr", '<', 30.0}}});
+    panel->set_runs({first});
+    ASSERT_EQ(panel->open_at("run:first", 30), FrameComparePanel::OpenAt::shown);
+    panel->set_worst_list({"run:first", "vmaf", "VMAF", 3, std::nullopt, {{100, "30.00"}, {30, "40.00"}, {80, "50.00"}}},
+                          1);
+    ASSERT_EQ(said(), "Worst 2 of 3: VMAF 40.00");
+    panel->set_runs({first, shorter});
+    EXPECT_EQ(said(), "Worst 1 of 1: VMAF 40.00");
+    EXPECT_EQ(panel->timeline->marks(), std::vector<int>{30});
+    panel->next_worst_button->click();
+    EXPECT_EQ(said(), "Worst 1 of 1: VMAF 40.00");
+    EXPECT_EQ(panel->frame_spin->value(), 30);
+    panel->set_runs({first});
+    EXPECT_EQ(said(), "Worst 2 of 3: VMAF 40.00");
+
+    panel->metric_pills_->pills()[1]->click();  // PSNR: a list made here
+    ASSERT_EQ(panel->timeline->marks().front(), 90);
+    panel->set_runs({first, shorter});
+    ASSERT_FALSE(panel->timeline->marks().empty());
+    EXPECT_LT(panel->timeline->marks().front(), 60);
+    panel->set_runs({first});
+    EXPECT_EQ(panel->timeline->marks().front(), 90);
+
+    panel->set_segments_stepped(true);
+    panel->next_worst_button->click();
+    ASSERT_EQ(said(), "Segment 1 of 2: frames 30\xE2\x80\x93" "30");
+    panel->set_runs({first, shorter});
+    EXPECT_EQ(said(), "Segment 1 of 1: frames 30\xE2\x80\x93" "30");
+    panel->set_runs({first});
+    EXPECT_EQ(said(), "Segment 1 of 2: frames 30\xE2\x80\x93" "30");
+
+    // Shown, the rows whose files are gone (here all) no longer end it, but for the one shown.
+    panel->set_runs({first, shorter});
+    ASSERT_EQ(said(), "Segment 1 of 1: frames 30\xE2\x80\x93" "30");
+    panel->show();
+    EXPECT_EQ(said(), "Segment 1 of 2: frames 30\xE2\x80\x93" "30");
+    panel->cancel();
+}
+
+// A list handed over whose stops are all past the tab's end gives way to the worst frames before it, and goes on
+// where it was left once they are in it again. With none before the end either, the row says so, not that there are
+// no scores or segments.
+TEST_F(FramePanelTest, AListWhollyPastTheTabsEndGivesWayToTheFramesBeforeIt) {
+    const FrameComparisonEntry first = two_metrics();  // 120 frames, VMAF's dip at 30, PSNR's at 90
+    const FrameComparisonEntry shorter = scored("short", 90.0, 60);
+    const auto panel = make_panel();
+    const auto said = [&panel] { return panel->worst_label->text().toStdString(); };
+    const std::string none = "None before the shortest video's end";
+    panel->set_segment_rules(SegmentRules{{{"psnr", '<', 30.0}}});
+    panel->set_runs({first});
+    WorstFrameList handed{"run:first", "vmaf", "VMAF", 1, std::nullopt, {{100, "30.00"}, {110, "40.00"}}};
+    panel->set_worst_list(handed, 1);
+    panel->set_runs({first, shorter});
+    EXPECT_EQ(said(), "1 worst frame: VMAF v0.6.1");
+    panel->next_worst_button->click();
+    EXPECT_EQ(said(), "Worst 1 of 1: VMAF v0.6.1 40.00");
+    EXPECT_EQ(panel->frame_spin->value(), 30);
+    panel->set_runs({first});
+    EXPECT_EQ(said(), "Worst 2 of 2: VMAF 40.00");  // frame 110's
+
+    handed.range = std::pair{95, 119};
+    panel->set_worst_list(handed, 0);
+    panel->set_runs({first, shorter});
+    EXPECT_EQ(said(), none);
+    EXPECT_FALSE(panel->next_worst_button->isEnabled());
+    panel->set_segments_stepped(true);  // PSNR's at 90
+    EXPECT_EQ(said(), none);
+    panel->set_runs({first});
+    EXPECT_EQ(said(), "1 weak segment");
+    panel->set_segment_rules(SegmentRules{{{"psnr", '<', 1.0}}});
+    EXPECT_EQ(said(), "No weak segments by the rules");
+}
+
 // Previous / Next worst in a list handed over keep its place by the stop, not by its index: the list stepped
 // through has the stops past the tab's last frame dropped, so an index into it named another stop of the list
 // handed over once it was made again from it (another test video and back): "Worst 1 of 2" for frame 50.

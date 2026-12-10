@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + неизвестно ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Следующий или предыдущий раздел «Настройки» или метрика «Графики метрик», «Худшие кадры» или «Сравнение видео»",
   "No weak segments by the rules": "Слабых участков по правилам нет",
+  "None before the shortest video's end": "До конца самого короткого видео нет",
   "No worst frames: {metric} has no scores here": "Худших кадров нет: для {metric} здесь нет оценок",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "«Предыдущий худший» и «Следующий худший» проходят по слабым участкам в порядке времени, каждый — на его худшем кадре по метрике, выбранной выше. Участки — это участки правил, переданных с вкладки «Худшие кадры», или используемого профиля.",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "«Предыдущий худший» и «Следующий худший» проходят по худшему кадру каждого провала метрики, выбранной выше.",

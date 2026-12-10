@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + neznámé ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Další nebo předchozí oddíl v Nastavení, nebo metrika v Grafy metrik, Nejhorší snímky nebo Porovnání videa",
   "No weak segments by the rules": "Žádné slabé úseky podle pravidel",
+  "None before the shortest video's end": "Žádné před koncem nejkratšího videa",
   "No worst frames: {metric} has no scores here": "Žádné nejhorší snímky: {metric} tu nemá skóre",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "„Předchozí nejhorší“ a „Další nejhorší“ procházejí slabé úseky v časovém pořadí, každý na jeho nejhorším snímku podle metriky zvolené výše. Úseky jsou ty z pravidel předaných z karty Nejhorší snímky, nebo z používaného profilu.",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "„Předchozí nejhorší“ a „Další nejhorší“ procházejí nejhorší snímek každého propadu metriky zvolené výše.",

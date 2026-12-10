@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + ismeretlen ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Következő vagy előző szakasz: Beállítások; vagy metrika: Metrikagrafikonok, Legrosszabb képkockák vagy Videó-összehasonlítás",
   "No weak segments by the rules": "Nincs gyenge szakasz a szabályok szerint",
+  "None before the shortest video's end": "Nincs a legrövidebb videó vége előtt",
   "No worst frames: {metric} has no scores here": "Nincs legrosszabb képkocka: {metric} esetén nincsenek itt pontszámok",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "Az „Előző legrosszabb” és a „Következő legrosszabb” időrendben végiglépked a gyenge szakaszokon, mindegyiken annak a fent választott metrika szerinti legrosszabb képkockáján. A szakaszok a Legrosszabb képkockák lapról átadott szabályoké, vagy a használt profilé.",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "Az „Előző legrosszabb” és a „Következő legrosszabb” végiglépked a fent választott metrika minden visszaesésének legrosszabb képkockáján.",

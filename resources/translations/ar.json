@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + غير معروف ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "القسم التالي أو السابق في «الإعدادات»، أو المقياس في «رسوم المقاييس» أو «أسوأ الإطارات» أو «مقارنة الفيديو»",
   "No weak segments by the rules": "لا مقاطع ضعيفة حسب القواعد",
+  "None before the shortest video's end": "لا شيء قبل نهاية أقصر فيديو",
   "No worst frames: {metric} has no scores here": "لا أسوأ إطارات: لا نتائج لـ {metric} هنا",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "يتنقل «الأسوأ السابق» و«الأسوأ التالي» عبر المقاطع الضعيفة بترتيب زمني، كلٌّ عند أسوأ إطار فيه حسب المقياس المختار أعلاه. المقاطع هي مقاطع القواعد المنقولة من تبويب «أسوأ الإطارات»، أو مقاطع الملف الشخصي المستخدم.",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "يتنقل «الأسوأ السابق» و«الأسوأ التالي» عبر أسوأ إطار في كل انخفاض من المقياس المختار أعلاه.",

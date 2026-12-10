@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + không rõ ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Mục tiếp theo hoặc trước đó của Cài đặt, hoặc chỉ số của Biểu đồ chỉ số, Khung tệ nhất hoặc So sánh video",
   "No weak segments by the rules": "Không có đoạn yếu theo các quy tắc",
+  "None before the shortest video's end": "Không có trước khi video ngắn nhất kết thúc",
   "No worst frames: {metric} has no scores here": "Không có khung tệ nhất: {metric} không có điểm ở đây",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "“Tệ nhất trước” và “Tệ nhất tiếp” đi qua các đoạn yếu theo thứ tự thời gian, mỗi đoạn tại khung tệ nhất của nó theo chỉ số đã chọn ở trên. Các đoạn là của các quy tắc được chuyển từ thẻ Khung tệ nhất, hoặc của hồ sơ đang dùng.",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "“Tệ nhất trước” và “Tệ nhất tiếp” đi qua khung tệ nhất của từng chỗ tụt của chỉ số đã chọn ở trên.",

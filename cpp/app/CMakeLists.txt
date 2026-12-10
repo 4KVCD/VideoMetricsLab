@@ -137,6 +137,7 @@ add_library(vml_app STATIC
     window_shortcuts.cpp
     worst_frame_list.cpp
     worst_frames_tab.cpp
+    worst_stepper.cpp
     zoom.cpp
 )
 set_target_properties(vml_app PROPERTIES AUTOMOC ON)

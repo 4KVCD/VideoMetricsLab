@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + ไม่ทราบ ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "ส่วนถัดไปหรือก่อนหน้าของ การตั้งค่า หรือเมตริกของ กราฟเมตริก เฟรมที่แย่ที่สุด หรือ เปรียบเทียบวิดีโอ",
   "No weak segments by the rules": "ไม่มีช่วงอ่อนตามกฎ",
+  "None before the shortest video's end": "ไม่มีก่อนจุดจบของวิดีโอที่สั้นที่สุด",
   "No worst frames: {metric} has no scores here": "ไม่มีเฟรมที่แย่ที่สุด: {metric} ไม่มีคะแนนที่นี่",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "“แย่ที่สุดก่อนหน้า” และ “แย่ที่สุดถัดไป” เลื่อนไปตามช่วงอ่อนตามลำดับเวลา โดยแต่ละช่วงไปที่เฟรมที่แย่ที่สุดตามเมตริกที่เลือกไว้ด้านบน ช่วงเหล่านี้เป็นของกฎที่ส่งมาจากแท็บ เฟรมที่แย่ที่สุด หรือของโปรไฟล์ที่ใช้อยู่",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "“แย่ที่สุดก่อนหน้า” และ “แย่ที่สุดถัดไป” เลื่อนไปตามเฟรมที่แย่ที่สุดของแต่ละช่วงที่คะแนนตกของเมตริกที่เลือกไว้ด้านบน",

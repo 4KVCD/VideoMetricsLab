@@ -154,11 +154,11 @@ void FrameComparePanel::add_inspect_row(QBoxLayout* root) {
         if (index < 0) {
             return;
         }
-        metric_key_ = metric_bar_->tabData(index).toString().toStdString();
-        follow_handed_ = false;  // chosen: the one preferred
+        const std::string key = metric_bar_->tabData(index).toString().toStdString();
+        stepper_.prefer(key);
         update_worst_row();
         update_frame_line();
-        emit metric_chosen(metric_key_);
+        emit metric_chosen(key);
     });
     metrics->addWidget(metric_pills_, 1);
     metric_row_->hide();
@@ -291,186 +291,88 @@ void FrameComparePanel::set_worst_list(WorstFrameList list, std::size_t index) {
         clear_worst_list();
         return;
     }
-    handed_stop_ = list.stops[std::min(index, list.stops.size() - 1)];
-    // The pills show the list's metric while its pair is, without changing
-    // the metric preferred elsewhere (follow_handed_), and the choice its kind.
-    follow_handed_ = !list.key.empty();
-    segments_ = list.kind == WorstFrameList::Kind::segments;
-    {
-        const QSignalBlocker blocker(weak_segments_choice);
-        (segments_ ? weak_segments_choice : worst_frames_choice)->setChecked(true);
-    }
     // The scores it was found in: the pair's now (the window opened it first).
     const FrameComparisonEntry* entry = current_entry();
-    handed_from_ = entry != nullptr && entry->identity == list.identity ? entry->scores
-                                                                        : std::shared_ptr<const ComparisonResult>();
-    handed_ = std::move(list);
-    worst_list_.reset();  // made again from the one handed over
+    WorstStepper::Scores scores = entry != nullptr && entry->identity == list.identity ? entry->scores : nullptr;
+    stepper_.hand_over(std::move(list), index, std::move(scores));
+    {
+        const QSignalBlocker blocker(weak_segments_choice);
+        (segments_stepped() ? weak_segments_choice : worst_frames_choice)->setChecked(true);
+    }
     update_worst_row();
     update_frame_line();
 }
 
 void FrameComparePanel::clear_worst_list() {
-    handed_.reset();
-    handed_stop_.reset();
-    follow_handed_ = false;
-    worst_list_.reset();
+    stepper_.forget();
     update_worst_row();
 }
 
 void FrameComparePanel::prefer_metric(const std::string& key) {
-    if (key.empty() || (key == metric_key_ && !follow_handed_)) {
-        return;
+    if (stepper_.prefer(key)) {
+        update_worst_row();
+        update_frame_line();
     }
-    metric_key_ = key;
-    follow_handed_ = false;
-    update_worst_row();
-    update_frame_line();
 }
 
 void FrameComparePanel::set_worst_count(int count) {
-    const auto wanted = static_cast<std::size_t>(std::max(1, count));
-    if (wanted != worst_count_) {
-        worst_count_ = wanted;
-        if (worst_list_ && worst_list_->kind == WorstFrameList::Kind::worst &&
-            !(handed_ && worst_list_->identity == handed_->identity && worst_list_->kind == handed_->kind)) {
-            worst_list_.reset();  // a list made here: made again with the new count
-        }
+    if (stepper_.set_count(static_cast<std::size_t>(std::max(1, count)))) {
         update_worst_row();
     }
 }
 
 void FrameComparePanel::set_segment_rules(SegmentRules rules) {
-    segment_rules_ = std::move(rules);
-    if (worst_list_ && worst_list_->kind == WorstFrameList::Kind::segments &&
-        !(handed_ && handed_->identity == worst_list_->identity && handed_->kind == worst_list_->kind)) {
-        worst_list_.reset();  // found by the profile's rules: found again
-    }
+    stepper_.set_rules(std::move(rules));
     update_worst_row();
 }
 
 void FrameComparePanel::set_segments_stepped(bool segments) {
-    if (segments == segments_) {
+    if (segments == segments_stepped()) {
         return;
     }
-    segments_ = segments;
+    stepper_.set_segments(segments);
     {
         const QSignalBlocker blocker(weak_segments_choice);
-        (segments_ ? weak_segments_choice : worst_frames_choice)->setChecked(true);
+        (segments ? weak_segments_choice : worst_frames_choice)->setChecked(true);
     }
     update_worst_row();
-}
-
-std::string FrameComparePanel::shown_metric(const FrameComparisonEntry& entry) const {
-    if (!entry.scores) {
-        return {};
-    }
-    const std::vector<std::string> keys = metric_keys(*entry.scores);
-    if (keys.empty()) {
-        return {};
-    }
-    const auto has = [&keys](const std::string& key) { return std::find(keys.begin(), keys.end(), key) != keys.end(); };
-    if (follow_handed_ && handed_ && handed_->identity == entry.identity && has(handed_->key)) {
-        return handed_->key;
-    }
-    return has(metric_key_) ? metric_key_ : keys.front();
 }
 
 void FrameComparePanel::step_worst(int direction) {
-    if (!worst_list_ || worst_list_->stops.empty()) {
+    const std::optional<WorstFrameList::Stop> stop = stepper_.step(direction);
+    if (!stop) {
         return;
     }
-    // Not yet on a stop: Next goes to the first (the worst), Previous nowhere.
-    const long long next = worst_index_ ? static_cast<long long>(*worst_index_) + direction : (direction > 0 ? 0 : -1);
-    if (next < 0 || next >= static_cast<long long>(worst_list_->stops.size())) {
-        return;
-    }
-    worst_index_ = static_cast<std::size_t>(next);
-    // Where the list handed over was left: its segments' place whatever the
-    // metric (the same segments), its worst frames' for its own metric.
-    if (handed_ && handed_->identity == worst_list_->identity && handed_->kind == worst_list_->kind &&
-        (worst_list_->kind == WorstFrameList::Kind::segments || handed_->key == worst_list_->key)) {
-        handed_stop_ = worst_list_->stops[*worst_index_];
-    }
-    const WorstFrameList::Stop& stop = worst_list_->stops[*worst_index_];
-    if (open_at(worst_list_->identity, stop.frame) == OpenAt::shown) {
-        emit worst_stop_shown(worst_list_->identity, worst_list_->key, static_cast<int>(stop.frame),
-                              worst_list_->kind == WorstFrameList::Kind::segments);
+    // Whose it is, kept: going there shows the pair again (update_labels),
+    // which can make its list anew.
+    const std::string identity = stepper_.list()->identity;
+    const std::string key = stepper_.list()->key;
+    if (open_at(identity, stop->frame) == OpenAt::shown) {
+        emit worst_stop_shown(identity, key, static_cast<int>(stop->frame), segments_stepped());
     }
     update_worst_row();
 }
 
-namespace {
-
-// `list` without the stops past `last` (the frames the tab offers end at its
-// shortest pair's), `index` kept on the same stop where it is still there.
-void drop_past(WorstFrameList& list, std::optional<std::size_t>& index, long long last) {
-    const std::optional<long long> on = index && *index < list.stops.size() ? std::optional(list.stops[*index].frame)
-                                                                            : std::nullopt;
-    std::erase_if(list.stops, [last](const WorstFrameList::Stop& stop) { return stop.frame > last; });
-    index.reset();
-    for (std::size_t each = 0; on && each < list.stops.size(); ++each) {
-        if (list.stops[each].frame == *on) {
-            index = each;
-        }
-    }
-}
-
-// Where `stop` is in `list`: a segment by its frames, a worst frame by its frame.
-std::optional<std::size_t> place_of(const WorstFrameList& list, const std::optional<WorstFrameList::Stop>& stop) {
-    for (std::size_t each = 0; stop && each < list.stops.size(); ++each) {
-        const WorstFrameList::Stop& candidate = list.stops[each];
-        if (list.kind == WorstFrameList::Kind::segments
-                ? candidate.first == stop->first && candidate.last == stop->last
-                : candidate.frame == stop->frame) {
-            return each;
-        }
-    }
-    return std::nullopt;
-}
-
-// The same segments, stop by stop.
-bool same_segments(const WorstFrameList& a, const WorstFrameList& b) {
-    return a.stops.size() == b.stops.size() &&
-           std::equal(a.stops.begin(), a.stops.end(), b.stops.begin(), [](const auto& x, const auto& y) {
-               return x.first == y.first && x.last == y.last;
-           });
-}
-
-}  // namespace
-
 // The pills and the list's controls: shown while the pair shown is scored.
-// Its list is the one handed over where that is its pair, metric and kind's,
-// else one made here: worst first, by Worst Frames' count (and the range the
-// list handed over for the pair was found in), or the weak segments in time
-// order by the rules handed over or the profile's. Made again where the
-// pair's scores change, and without the stops past the tab's last frame.
 void FrameComparePanel::update_worst_row() {
     const FrameComparisonEntry* entry = current_entry();
-    if (entry != nullptr && handed_ && handed_->identity == entry->identity && handed_from_.lock() != entry->scores) {
-        // New scores for the pair (a run's next piece, saved scores read):
-        // the list handed over was found in the old ones.
-        handed_.reset();
-        handed_stop_.reset();
-        follow_handed_ = false;
-    }
-    const std::string key = entry != nullptr ? shown_metric(*entry) : std::string();
-    metric_row_->setVisible(!key.empty());
-    worst_row_->setVisible(!key.empty());
-    if (key.empty()) {
-        worst_list_.reset();
-        worst_index_.reset();
+    const bool made = entry != nullptr ? stepper_.show(entry->identity, entry->scores, last_frame())
+                                       : stepper_.show({}, nullptr, 0);
+    const std::optional<WorstFrameList>& list = stepper_.list();
+    metric_row_->setVisible(list.has_value());
+    worst_row_->setVisible(list.has_value());
+    if (!list) {
         timeline->set_marks({});
         return;
     }
-    // The pills: the pair's metrics, `key` chosen. Made again only where they
-    // change: this runs at each frame shown.
+    // The pills: the pair's metrics, the list's chosen. Made again only where
+    // they change: this runs at each frame shown.
     const std::vector<std::string> keys = metric_keys(*entry->scores);
     bool same = metric_bar_->count() == static_cast<int>(keys.size());
     for (int tab = 0; same && tab < metric_bar_->count(); ++tab) {
         same = metric_bar_->tabData(tab).toString().toStdString() == keys[static_cast<std::size_t>(tab)];
     }
-    const int chosen = static_cast<int>(std::find(keys.begin(), keys.end(), key) - keys.begin());
+    const int chosen = static_cast<int>(std::find(keys.begin(), keys.end(), list->key) - keys.begin());
     if (!same || metric_bar_->currentIndex() != chosen) {
         {
             const QSignalBlocker blocker(metric_bar_);
@@ -487,88 +389,52 @@ void FrameComparePanel::update_worst_row() {
         }
         metric_pills_->rebuild();  // the bar's signals were blocked
     }
-    // The list, made again where it is another pair's, scores', metric's or kind's.
-    const auto kind = segments_ ? WorstFrameList::Kind::segments : WorstFrameList::Kind::worst;
-    const long long last = last_frame();
-    if (!worst_list_ || worst_list_->identity != entry->identity || made_from_.lock() != entry->scores ||
-        worst_list_->key != key || worst_list_->kind != kind) {
-        const bool handed = handed_ && handed_->identity == entry->identity && handed_->kind == kind;
-        std::optional<WorstFrameList> before = std::move(worst_list_);
-        const std::optional<std::size_t> index_before = worst_index_;
-        if (handed && handed_->key == key) {
-            worst_list_ = *handed_;
-            worst_index_ = place_of(*worst_list_, handed_stop_);
-        } else if (segments_) {
-            worst_list_ = segment_list(entry->identity, *entry->scores,
-                                       handed ? handed_->rules : segment_rules_for(*entry->scores, segment_rules_, key),
-                                       key);
-            worst_index_.reset();  // Next goes to the first
-        } else {
-            // Only the frames the tab offers, within the range handed over.
-            std::pair<int, int> range{0, static_cast<int>(std::max(0LL, last))};
-            if (handed && handed_->range) {
-                range = {std::max(range.first, handed_->range->first), std::min(range.second, handed_->range->second)};
-            }
-            worst_list_ = worst_frame_list(entry->identity, *entry->scores, key, handed ? handed_->count : worst_count_,
-                                           range);
-            worst_index_.reset();  // Next goes to its worst
-        }
-        drop_past(*worst_list_, worst_index_, last);
-        // Another metric's worst frames of the same segments: the same place.
-        if (segments_ && before && before->kind == kind && before->identity == entry->identity && index_before &&
-            !worst_index_ && same_segments(*before, *worst_list_)) {
-            worst_index_ = index_before;
-        }
-        made_from_ = entry->scores;
-        fit_worst_label(key);
+    if (made) {
+        fit_worst_label();
     }
     std::vector<int> marks;
-    for (const WorstFrameList::Stop& stop : worst_list_->stops) {
+    for (const WorstFrameList::Stop& stop : list->stops) {
         marks.push_back(static_cast<int>(stop.frame));
     }
     timeline->set_marks(std::move(marks));
-    const std::size_t count = worst_list_->stops.size();
-    if (segments_) {
-        if (count == 0) {
-            worst_label->setText(app::tr("No weak segments by the rules"));
-        } else if (worst_index_) {
-            const WorstFrameList::Stop& stop = worst_list_->stops[*worst_index_];
-            worst_label->setText(app::tr("Segment {number} of {count}: frames {first:,}\xE2\x80\x93{last:,}",
-                                         {{"number", *worst_index_ + 1},
-                                          {"count", count},
-                                          {"first", stop.first},
-                                          {"last", stop.last}}));
-        } else {
-            worst_label->setText(ntr("{count} weak segment", "{count} weak segments", static_cast<long long>(count)));
-        }
-    } else if (count == 0) {
-        worst_label->setText(app::tr("No worst frames: {metric} has no scores here",
-                                     {{"metric", worst_list_->metric}}));
-    } else if (worst_index_) {
-        worst_label->setText(app::tr("Worst {number} of {count}: {metric} {score}",
-                                     {{"number", *worst_index_ + 1},
-                                      {"count", count},
-                                      {"metric", worst_list_->metric},
-                                      {"score", worst_list_->stops[*worst_index_].score}}));
+    const std::size_t count = list->stops.size();
+    const std::optional<std::size_t> place = stepper_.place();
+    const WorstFrameList::Stop* stop = place ? &list->stops[*place] : nullptr;
+    if (stepper_.all_past_end()) {
+        worst_label->setText(app::tr("None before the shortest video's end"));
+    } else if (segments_stepped()) {
+        worst_label->setText(
+            count == 0        ? app::tr("No weak segments by the rules")
+            : stop != nullptr ? app::tr("Segment {number} of {count}: frames {first:,}\xE2\x80\x93{last:,}",
+                                        {{"number", *place + 1},
+                                         {"count", count},
+                                         {"first", stop->first},
+                                         {"last", stop->last}})
+                              : ntr("{count} weak segment", "{count} weak segments", static_cast<long long>(count)));
     } else {
-        worst_label->setText(ntr("{count} worst frame: {metric}", "{count} worst frames: {metric}",
-                                 static_cast<long long>(count), {{"metric", worst_list_->metric}}));
+        worst_label->setText(
+            count == 0        ? app::tr("No worst frames: {metric} has no scores here", {{"metric", list->metric}})
+            : stop != nullptr ? app::tr("Worst {number} of {count}: {metric} {score}",
+                                        {{"number", *place + 1},
+                                         {"count", count},
+                                         {"metric", list->metric},
+                                         {"score", stop->score}})
+                              : ntr("{count} worst frame: {metric}", "{count} worst frames: {metric}",
+                                    static_cast<long long>(count), {{"metric", list->metric}}));
     }
-    previous_worst_button->setEnabled(worst_index_ && *worst_index_ > 0);
-    next_worst_button->setEnabled(count > 0 && (!worst_index_ || *worst_index_ + 1 < count));
+    previous_worst_button->setEnabled(place && *place > 0);
+    next_worst_button->setEnabled(count > 0 && (!place || *place + 1 < count));
     show_worst_tips();
 }
 
-// The label as wide as the widest of its texts for the pair and `key`, in
-// either kind: choosing the kind or stepping changes its text, and the row,
-// centred, would move the buttons under the pointer.
-void FrameComparePanel::fit_worst_label(const std::string& key) {
+void FrameComparePanel::fit_worst_label() {
     const QFontMetrics metrics = worst_label->fontMetrics();
-    const QString metric = qt_text(metric_definition(key).label);
+    const WorstFrameList& list = *stepper_.list();
+    const QString metric = qt_text(metric_definition(list.key).label);
     const long long last = std::max(last_frame(), 0LL);
-    const long long many = std::max<long long>({static_cast<long long>(worst_count_), static_cast<long long>(worst_list_->stops.size()), 999});
+    const long long many = std::max<long long>({static_cast<long long>(stepper_.count()), static_cast<long long>(list.stops.size()), 999});
     QString score;
-    for (const WorstFrameList::Stop& stop : worst_list_->stops) {
+    for (const WorstFrameList::Stop& stop : list.stops) {
         score = stop.score.size() > score.size() ? stop.score : score;
     }
     score = score.isEmpty() ? QStringLiteral("100.00") : score;
@@ -580,7 +446,8 @@ void FrameComparePanel::fit_worst_label(const std::string& key) {
           app::tr("No worst frames: {metric} has no scores here", {{"metric", metric}}),
           app::tr("Segment {number} of {count}: frames {first:,}\xE2\x80\x93{last:,}",
                   {{"number", many}, {"count", many}, {"first", last}, {"last", last}}),
-          ntr("{count} weak segment", "{count} weak segments", many), app::tr("No weak segments by the rules")}) {
+          ntr("{count} weak segment", "{count} weak segments", many), app::tr("No weak segments by the rules"),
+          app::tr("None before the shortest video's end")}) {
         widest = std::max(widest, metrics.horizontalAdvance(widest_digits(text, metrics)));
     }
     worst_label->setMinimumWidth(widest);
@@ -591,10 +458,11 @@ void FrameComparePanel::fit_worst_label(const std::string& key) {
 // through now, with each key under it.
 void FrameComparePanel::show_worst_tips() {
     const QString tip =
-        segments_ ? app::tr("Steps through the weak segments in time order, each at its worst frame by the metric "
-                            "chosen above.")
-                  : app::tr("Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames "
-                            "tab finds them.");
+        segments_stepped()
+            ? app::tr("Steps through the weak segments in time order, each at its worst frame by the metric "
+                      "chosen above.")
+            : app::tr("Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames "
+                      "tab finds them.");
     if (worst_label->toolTip() == tip) {
         return;  // as they are: this runs at each frame shown
     }
@@ -782,10 +650,10 @@ std::optional<StillSaveJob> FrameComparePanel::shown_still(StillSize size) const
     }
     // The list's metric and score where this frame is one of its stops.
     QString metric_score;
-    if (worst_list_ && worst_list_->identity == entry->identity) {
-        for (const WorstFrameList::Stop& stop : worst_list_->stops) {
+    if (stepper_.list() && stepper_.list()->identity == entry->identity) {
+        for (const WorstFrameList::Stop& stop : stepper_.list()->stops) {
             if (stop.frame == frame_ && !stop.score.isEmpty()) {
-                metric_score = worst_list_->metric + " " + stop.score;
+                metric_score = stepper_.list()->metric + " " + stop.score;
             }
         }
     }

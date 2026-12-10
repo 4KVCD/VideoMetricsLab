@@ -37,7 +37,7 @@
 #include "playback_status.h"
 #include "tab_widgets.h"
 #include "video_names.h"
-#include "worst_frame_list.h"
+#include "worst_stepper.h"
 #include "vml/cancel.h"
 #include "vml/frame_extract.h"
 #include "vml/platform/system.h"
@@ -261,7 +261,7 @@ public:
     void set_segment_rules(SegmentRules rules);
     // Worst frames or Weak segments: what Previous / Next worst step through.
     void set_segments_stepped(bool segments);
-    bool segments_stepped() const { return segments_; }
+    bool segments_stepped() const { return stepper_.segments(); }
     // Frame pairs at times... (StillsAtTimesDialog): `pairs` of the pair shown
     // (still_pair_at its comparison) saved into `folder` at `size`, in the
     // background, saying how far it has got (stills_progress), then
@@ -449,11 +449,8 @@ private:
     void step_worst(int direction);
     // The pills, the list stepped through and the row for the pair shown.
     void update_worst_row();
-    // The metric the pair shown is stepped by: the one preferred where it has
-    // it, else its first; empty where it has none.
-    std::string shown_metric(const FrameComparisonEntry& entry) const;
     // The worst label's least width and the buttons' tooltips (frame_compare_inspect.cpp).
-    void fit_worst_label(const std::string& key);
+    void fit_worst_label();
     void show_worst_tips();
     // The pair shown's frame rate, 0 with none (the loop's frame boxes).
     double loop_fps() const;
@@ -619,30 +616,7 @@ private:
     // status, which goes on being the pair's it has.
     QString unplayable_;
     QPointer<TextPanel> advanced_info_panel_;
-    // The list stepped through (the one handed over, or one made here for the
-    // pair and metric shown) and the stop shown last (none: not yet on one).
-    std::optional<WorstFrameList> worst_list_;
-    std::optional<std::size_t> worst_index_;
-    // Worst Frames' list handed over, and where it was left: stepped through
-    // again when its pair and metric are shown again. The place is the stop
-    // itself (its frame; a segment's first and last), not its index: the list
-    // stepped through has the stops past the tab's last frame dropped, so its
-    // indexes are not handed_'s.
-    std::optional<WorstFrameList> handed_;
-    std::optional<WorstFrameList::Stop> handed_stop_;
-    std::string metric_key_;  // the metric preferred, chosen or synchronized
-    std::size_t worst_count_ = 10;
-    // The scores worst_list_ and handed_ were found in: either is made again,
-    // or dropped, where the pair's scores change under the same identity.
-    // Weak, not raw: new scores can be allocated where freed ones were, and
-    // an address alone would then take them for the old.
-    std::weak_ptr<const ComparisonResult> made_from_;
-    std::weak_ptr<const ComparisonResult> handed_from_;
-    // The pills show handed_'s metric while its pair is shown, until a metric
-    // is chosen (here, or on another tab): the one preferred stays as it was.
-    bool follow_handed_ = false;
-    bool segments_ = false;       // Weak segments stepped through, not worst frames
-    SegmentRules segment_rules_;  // the profile in use's
+    WorstStepper stepper_;  // what Previous / Next worst step through
     // The loop: the frame it is around (the one the user last went to), a
     // jump back made whose position has not come yet, and whether the last
     // pause was the user's (not playback's own stop at the end).

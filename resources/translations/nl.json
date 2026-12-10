@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + onbekend ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Volgende of vorige sectie van Instellingen, of metriek van Metriekgrafieken, Slechtste frames of Video vergelijken",
   "No weak segments by the rules": "Geen zwakke segmenten volgens de regels",
+  "None before the shortest video's end": "Geen vóór het einde van de kortste video",
   "No worst frames: {metric} has no scores here": "Geen slechtste frames: {metric} heeft hier geen scores",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "'Vorige slechtste' en 'Volgende slechtste' lopen de zwakke segmenten in tijdsvolgorde door, elk op zijn slechtste frame volgens de hierboven gekozen metriek. De segmenten zijn die van de regels die vanaf het tabblad Slechtste frames zijn doorgegeven, of van het gebruikte profiel.",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "'Vorige slechtste' en 'Volgende slechtste' lopen het slechtste frame van elke dip van de hierboven gekozen metriek door.",

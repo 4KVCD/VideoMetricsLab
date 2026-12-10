@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + 알 수 없음 ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "설정의 다음 또는 이전 섹션, 또는 지표 그래프, 가장 나쁜 프레임 또는 영상 비교의 지표",
   "No weak segments by the rules": "규칙에 해당하는 약한 구간 없음",
+  "None before the shortest video's end": "가장 짧은 영상이 끝나기 전에는 없음",
   "No worst frames: {metric} has no scores here": "가장 나쁜 프레임 없음: 여기에는 {metric}의 점수가 없습니다",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "'이전 최악'과 '다음 최악'은 약한 구간을 시간 순서로 차례로 이동하며, 각 구간에서 위에서 고른 지표 기준으로 가장 나쁜 프레임으로 갑니다. 구간은 '가장 나쁜 프레임' 탭에서 넘겨받은 규칙의 구간이거나, 사용 중인 프로필의 구간입니다.",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "'이전 최악'과 '다음 최악'은 위에서 고른 지표의 급락마다 가장 나쁜 프레임을 차례로 이동합니다.",

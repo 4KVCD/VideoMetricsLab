@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + bilinmiyor ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Ayarlar içinde sonraki veya önceki bölüm ya da Metrik grafikleri, En kötü kareler veya Video karşılaştırma içinde metrik",
   "No weak segments by the rules": "Kurallara göre zayıf bölüm yok",
+  "None before the shortest video's end": "En kısa videonun sonundan önce yok",
   "No worst frames: {metric} has no scores here": "En kötü kare yok: {metric} için burada puan yok",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "“Önceki en kötü” ve “Sonraki en kötü”, zayıf bölümler arasında zaman sırasıyla gezinir; her biri için yukarıda seçilen metriğe göre en kötü karesine gider. Bölümler, En kötü kareler sekmesinden devredilen kurallara veya kullanılan profile aittir.",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "“Önceki en kötü” ve “Sonraki en kötü”, yukarıda seçilen metriğin her düşüşünün en kötü karesi arasında gezinir.",

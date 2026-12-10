@@ -1742,6 +1742,7 @@
   "{time} + unknown ({metrics})": "{time} + desconocido ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Sección siguiente o anterior de Configuración, o métrica de Gráficos de métricas, Peores fotogramas o Comparar videos",
   "No weak segments by the rules": "Ningún segmento débil según las reglas",
+  "None before the shortest video's end": "Ninguno antes del final del video más corto",
   "No worst frames: {metric} has no scores here": "Sin peores fotogramas: {metric} no tiene puntuaciones aquí",
   "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "«Peor anterior» y «Peor siguiente» recorren los segmentos débiles en orden temporal, cada uno en su peor fotograma según la métrica elegida arriba. Los segmentos son los de las reglas traspasadas desde la pestaña Peores fotogramas, o los del perfil en uso.",
   "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "«Peor anterior» y «Peor siguiente» recorren el peor fotograma de cada caída de la métrica elegida arriba.",
