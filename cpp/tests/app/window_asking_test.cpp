@@ -16,9 +16,7 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -32,8 +30,8 @@
 #include "main_window.h"
 #include "options_panel.h"
 #include "table_widgets.h"
-#include "test_session.h"
 #include "test_videos.h"
+#include "test_window.h"
 #include "vml/comparison_list_file.h"
 #include "vml/cvvdp.h"
 #include "vml/film_grain_detect.h"
@@ -46,31 +44,16 @@ namespace vml::app {
 
 // A window with no file read: its reference and rows set as reading them
 // would set them, its runs faked (nothing scored).
-class WindowAskingTest : public ::testing::Test {
+class WindowAskingTest : public WindowTest {
 protected:
     static void SetUpTestSuite() {
-        std::ifstream file(Settings::file(), std::ios::binary);
-        saved_ = file ? std::optional(std::string(std::istreambuf_iterator<char>(file), {})) : std::nullopt;
         Settings settings = Settings::load();
         settings.remember_window_size = false;
         settings.remember_videos = false;
         settings.use_cache = false;  // no saved scores looked up
         settings.align_by_content = false;
         settings.film_grain_default = "ask";
-        window_ = new MainWindow(settings, test_session());
-        window_->show();
-        QApplication::processEvents();
-    }
-    static void TearDownTestSuite() {
-        delete window_;
-        window_ = nullptr;
-        // The settings file as it was, for the other windows' tests.
-        if (saved_) {
-            std::ofstream(Settings::file(), std::ios::binary) << *saved_;
-        } else {
-            std::error_code ignored;
-            std::filesystem::remove(Settings::file(), ignored);
-        }
+        make_window(settings);
     }
     void SetUp() override {
         dialogs_ = window_->dialogs_;
@@ -289,15 +272,11 @@ protected:
     static Dialogs& dialogs() { return window_->dialogs_; }
     static std::function<int(CvvdpDisplayDialog&)>& cvvdp_dialog() { return window_->run_cvvdp_dialog_; }
 
-    static MainWindow* window_;
-    static std::optional<std::string> saved_;  // the settings file before
     Dialogs dialogs_;  // the window's own, given back after each test
     std::function<int(CvvdpDisplayDialog&)> cvvdp_dialog_;
     std::string default_preset_;
 };
 
-MainWindow* WindowAskingTest::window_ = nullptr;
-std::optional<std::string> WindowAskingTest::saved_;
 
 // Recalculate forgets the scores of the videos the menu was opened on,
 // wherever their rows are by then.

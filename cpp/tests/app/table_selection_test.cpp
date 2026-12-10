@@ -28,8 +28,8 @@
 #include "main_window.h"
 #include "table_widgets.h"
 #include "test_names.h"
-#include "test_session.h"
 #include "test_videos.h"
+#include "test_window.h"
 #include "vml/metrics.h"
 
 namespace vml::app {
@@ -391,29 +391,23 @@ TEST(TableSelection, TheFrozenHeadingRedrawsTheSortArrowAsItTurns) {
     }
 }
 
-// The Videos tab's headings, in a window made once (about 150 ms).
-// The window goes before the videos' folder: it may still be reading them.
-class VideosHeading : public ::testing::Test {
+// The Videos tab's headings, in a window. The window goes before the videos'
+// folder: it may still be reading them.
+class VideosHeading : public WindowTest {
 protected:
     static void SetUpTestSuite() {
         folder_ = new test::Folder;
-        window_ = new MainWindow(Settings::load(), test_session());
-        window_->resize(1600, 700);
-        window_->show();
-        QApplication::processEvents();
+        make_window(Settings::load(), QSize(1600, 700));
     }
     static void TearDownTestSuite() {
-        delete window_;
-        window_ = nullptr;
+        WindowTest::TearDownTestSuite();
         delete folder_;
         folder_ = nullptr;
     }
     static test::Folder* folder_;
-    static MainWindow* window_;
 };
 
 test::Folder* VideosHeading::folder_ = nullptr;
-MainWindow* VideosHeading::window_ = nullptr;
 
 // A quick second click on a heading sorts the other way: Windows sends it as
 // a double-click with no second press, which QHeaderView took for no click,

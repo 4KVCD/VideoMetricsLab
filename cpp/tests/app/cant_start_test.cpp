@@ -7,6 +7,7 @@
 #include <QAccessible>
 #include <QApplication>
 #include <QComboBox>
+#include <QFrame>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -29,8 +30,8 @@
 #include "main_window.h"
 #include "result_tabs.h"
 #include "options_panel.h"
-#include "test_session.h"
 #include "test_videos.h"
+#include "test_window.h"
 #include "ffmpeg_presence.h"
 #include "run_waits.h"
 #include "settings_panel.h"
@@ -76,8 +77,7 @@ TEST(Callout, SaysWhyOverTheAnchorAndClosesOnItsButtonEscOrAClickElsewhere) {
     layout->addWidget(anchor);
     window.resize(600, 400);
     window.show();
-    window.activateWindow();
-    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+    ASSERT_TRUE(activate(&window));
 
     int fixed = 0;
     Callout* callout = Callout::open(anchor, "Choose a reference video first", "Each test video is scored against it.",
@@ -138,21 +138,11 @@ TEST(Callout, SaysWhyOverTheAnchorAndClosesOnItsButtonEscOrAClickElsewhere) {
 
 // The window, with no file read: its reference and rows set as reading them
 // would set them.
-class CantStartTest : public ::testing::Test {
+class CantStartTest : public WindowTest {
 protected:
-    static void SetUpTestSuite() {
-        window_ = new MainWindow(Settings::load(), test_session());
-        window_->resize(1400, 1000);
-        window_->show();
-        QApplication::processEvents();
-    }
-    static void TearDownTestSuite() {
-        delete window_;
-        window_ = nullptr;
-    }
+    static void SetUpTestSuite() { make_window(Settings::load(), QSize(1400, 1000)); }
     void SetUp() override {
-        window_->activateWindow();
-        ASSERT_TRUE(QTest::qWaitForWindowActive(window_));
+        ASSERT_TRUE(activate(window_));
         window_->tabs_->setCurrentIndex(tab_videos);
         dialogs_ = window_->dialogs_;
         use_cache_ = window_->settings_.use_cache;
@@ -436,17 +426,13 @@ protected:
     static FfmpegPresence& ffmpeg() { return *window_->ffmpeg_; }
     static RunWaits& waits() { return *window_->waits_; }
     static QLineEdit* ffmpeg_folder_edit() { return window_->settings_panel_->ffmpeg_edit; }
-    static void save_settings() { (void)window_->save_settings_file(); }
 
-    static MainWindow* window_;
     Dialogs dialogs_;  // the window's own, given back after each test
     bool use_cache_ = true;  // and Settings' saved scores
     bool align_by_content_ = true;  // and lining up by content
     std::string theme_;
     VmafOptions default_options_;  // what new rows start with
 };
-
-MainWindow* CantStartTest::window_ = nullptr;
 
 // No reference: Calculate metrics, Add resolution test and Test both each
 // say so over themselves, with Browse..., the Reference box edged.
@@ -1013,30 +999,21 @@ bool uses_tools_in(const ToolsStatus& tools, const std::filesystem::path& folder
 }
 
 // FFmpeg checked off the window's thread (ffmpeg_presence.h), in a window
-// whose FFmpeg folder holds empty tools.
+// whose FFmpeg folder holds empty tools, found unusable as it was made.
 class FfmpegCheckTest : public CantStartTest {
 protected:
     static void SetUpTestSuite() {
+        const std::filesystem::path folder = empty_tools("first");
         Settings settings = Settings::load();
-        kept_folder_ = settings.ffmpeg_dir;
-        settings.ffmpeg_dir = platform::path_text(empty_tools("first"));
-        window_ = new MainWindow(settings, test_session());
-        window_->resize(1400, 1000);
-        window_->show();
-        QApplication::processEvents();
+        settings.ffmpeg_dir = platform::path_text(folder);
+        make_window(settings, QSize(1400, 1000), {});  // its own check of FFmpeg, not tools_found's answer
+        EXPECT_TRUE(uses_tools_in(ffmpeg().tools(), folder));
+        const auto* banner = window_->findChild<QFrame*>("ffmpegBanner");
+        EXPECT_TRUE(banner != nullptr && banner->isVisible());
         show_tab(tab_settings);  // the Settings tab built, its FFmpeg folder with it
         settle();
     }
-    static void TearDownTestSuite() {
-        settings().ffmpeg_dir = kept_folder_;  // settings.json as the tests after these read it
-        save_settings();
-        CantStartTest::TearDownTestSuite();
-    }
-
-    static std::string kept_folder_;
 };
-
-std::string FfmpegCheckTest::kept_folder_;
 
 // Return in Settings' FFmpeg folder: the tools there are checked off the
 // window's thread (no blocking call on it), then used.

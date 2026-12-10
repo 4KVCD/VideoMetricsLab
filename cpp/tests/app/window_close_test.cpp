@@ -10,8 +10,6 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
-#include <fstream>
-#include <optional>
 #include <string>
 #include <thread>
 
@@ -20,7 +18,7 @@
 #include "main_window.h"
 #include "remembered_videos.h"
 #include "settings_panel.h"
-#include "test_session.h"
+#include "test_window.h"
 #include "vml/comparison_run.h"
 #include "vml/metrics.h"
 #include "vml/settings.h"
@@ -45,21 +43,18 @@ void wait_for_start(const std::atomic<bool>& started) {
 // limit (a read on a slow share that does not stop when told) shows it
 // again with "Finishing up", rather than leave a process with no window.
 // The window's clock is a fake one, moved by the test.
-class WindowCloseUnseen : public ::testing::Test {
+class WindowCloseUnseen : public WindowTest {
 protected:
     static void SetUpTestSuite() {
         Settings settings = Settings::load();
         settings.remember_window_size = false;
         settings.remember_videos = false;
-        window_ = new MainWindow(settings, test_session());
-        window_->show();
-        QApplication::processEvents();
+        make_window(settings);
         window_->clock_ = [] { return now_; };
     }
     static void TearDownTestSuite() {
         released_ = true;  // a failed test's task ends too
-        delete window_;
-        window_ = nullptr;
+        WindowTest::TearDownTestSuite();
     }
     // A task that runs until released, cancelled or not.
     static void start_slow_work() {
@@ -104,44 +99,26 @@ protected:
     }
     static void click_run() { window_->run_button_->click(); }
     static bool run_started() { return window_->run_ != nullptr; }
-    static MainWindow* window_;
     static double now_;
     static std::atomic<bool> started_;
     static std::atomic<bool> released_;
 };
 
-MainWindow* WindowCloseUnseen::window_ = nullptr;
 double WindowCloseUnseen::now_ = 1000.0;
 std::atomic<bool> WindowCloseUnseen::started_ = false;
 std::atomic<bool> WindowCloseUnseen::released_ = false;
 
 // Remember last open videos on: a close while they are still being
-// reopened or read keeps them. The window built outside the test's time;
-// the settings file the close saves is put back as it was, for the other
-// windows' tests.
-class WindowCloseRemembered : public ::testing::Test {
+// reopened or read keeps them.
+class WindowCloseRemembered : public WindowTest {
 protected:
     static void SetUpTestSuite() {
-        std::ifstream file(Settings::file(), std::ios::binary);
-        saved_ = file ? std::optional(std::string(std::istreambuf_iterator<char>(file), {})) : std::nullopt;
         Settings settings = Settings::load();
         settings.remember_window_size = false;
         settings.remember_window_position = false;
         settings.remember_videos = false;  // none looked for: the test sets the look-up as under way
-        window_ = new MainWindow(settings, test_session());
-        window_->show();
-        QApplication::processEvents();
+        make_window(settings);
         window_->settings_.remember_videos = true;
-    }
-    static void TearDownTestSuite() {
-        delete window_;
-        window_ = nullptr;
-        if (saved_) {
-            std::ofstream(Settings::file(), std::ios::binary) << *saved_;
-        } else {
-            std::error_code ignored;
-            std::filesystem::remove(Settings::file(), ignored);
-        }
     }
     static void store_with_reference_read(const char* path) {
         window_->source_reading_ = std::filesystem::path(path);
@@ -167,14 +144,10 @@ protected:
     static void look_up_answers() { window_->remembered_->reopen({}, {}); }  // none of them found in time
     static void close_pass() { window_->close_when_idle(); }
     static bool busy() { return window_->tasks_.busy(); }
-    static MainWindow* window_;
-    static std::optional<std::string> saved_;
     static std::atomic<bool> started_;
     static std::atomic<bool> released_;
 };
 
-MainWindow* WindowCloseRemembered::window_ = nullptr;
-std::optional<std::string> WindowCloseRemembered::saved_;
 std::atomic<bool> WindowCloseRemembered::started_ = false;
 std::atomic<bool> WindowCloseRemembered::released_ = false;
 
@@ -222,27 +195,15 @@ TEST_F(WindowCloseRememberedHeld, TheLookUpAnsweringDuringAHeldCloseKeepsThem) {
 
 namespace {
 
-// The window built once, outside the test's time, as the other window
-// tests build theirs.
-class WindowClose : public ::testing::Test {
+class WindowClose : public WindowTest {
 protected:
     static void SetUpTestSuite() {
         Settings settings = Settings::load();
-        // Nothing written to the tests' profile, which the other windows load.
         settings.remember_window_size = false;
         settings.remember_videos = false;
-        window_ = new MainWindow(settings, test_session());
-        window_->show();
-        QApplication::processEvents();
+        make_window(settings);
     }
-    static void TearDownTestSuite() {
-        delete window_;
-        window_ = nullptr;
-    }
-    static MainWindow* window_;
 };
-
-MainWindow* WindowClose::window_ = nullptr;
 
 TEST_F(WindowClose, ClosesWithSettingsNeverOpened) {
     ASSERT_EQ(window_->findChild<SettingsPanel*>(), nullptr);  // Settings not built

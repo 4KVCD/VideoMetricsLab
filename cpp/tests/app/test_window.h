@@ -1,0 +1,115 @@
+// A window under test: one MainWindow for a suite's tests (WindowTest), made
+// without starting FFmpeg, and what tests of any window do with one.
+#pragma once
+
+#include <QApplication>
+#include <QPushButton>
+#include <QSize>
+#include <QTabWidget>
+#include <QTest>
+#include <QWidget>
+
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <utility>
+
+#include "main_window.h"
+#include "test_session.h"
+#include "vml/ffmpeg_tools.h"
+#include "vml/settings.h"
+
+namespace vml::app {
+
+// The check of FFmpeg and ffprobe a window starts with, answered: found and
+// new enough. The check itself starts both, 0.1 s a window, and where the PC
+// has none the window shows its banner, which moves the rest of it. Their
+// paths name no program. What looks for the tools by itself (a video being
+// read, the Bitrate Viewer) still finds the PC's.
+inline std::future<ToolsStatus> tools_found() {
+    const auto found = [](const std::string& name) {
+        ToolStatus tool;
+        tool.name = name;
+        tool.path = "no such " + name;
+        tool.runnable = true;
+        tool.version = {9, 0, 1};
+        return tool;
+    };
+    std::promise<ToolsStatus> checked;
+    checked.set_value({.ffmpeg = found("ffmpeg"), .ffprobe = found("ffprobe")});
+    return checked.get_future();
+}
+
+// `window` made the active one, whose shortcuts work and whose focus widget
+// is the application's: false where it did not become it in 5 s. Not
+// QTest::qWaitForWindowActive, which can answer before Qt's own active
+// window has changed.
+inline bool activate(QWidget* window) {
+    window->activateWindow();
+    return QTest::qWaitFor([window] { return QApplication::activeWindow() == window; });
+}
+
+// The button of `parent` that says `text`; null where there is none.
+inline QPushButton* button_saying(const QWidget* parent, const QString& text) {
+    QPushButton* found = nullptr;
+    for (QPushButton* button : parent->findChildren<QPushButton*>()) {
+        if (button->text() == text) {
+            EXPECT_EQ(found, nullptr) << "two buttons say " << text.toStdString();
+            found = button;
+        }
+    }
+    return found;
+}
+
+// A suite with one window for all its tests, made before the first and
+// deleted after the last, the settings file then as it was. A suite that
+// wants other settings has a SetUpTestSuite of its own that calls
+// make_window.
+class WindowTest : public ::testing::Test {
+protected:
+    static void SetUpTestSuite() { make_window(Settings::load()); }
+    static void TearDownTestSuite() {
+        delete window_;
+        window_ = nullptr;
+        tabs_ = nullptr;
+        put_settings_file_back();
+    }
+
+    // `size`: not given, the window's own. `tools`: not valid, the window
+    // checks for FFmpeg itself.
+    static void make_window(const Settings& settings, QSize size = {},
+                            std::future<ToolsStatus> tools = tools_found()) {
+        std::ifstream file(Settings::file(), std::ios::binary);
+        settings_file_ = file ? std::optional(std::string(std::istreambuf_iterator<char>(file), {})) : std::nullopt;
+        window_ = new MainWindow(settings, test_session(), std::move(tools));
+        if (size.isValid()) {
+            window_->resize(size);
+        }
+        window_->show();
+        QApplication::processEvents();
+        tabs_ = window_->findChild<QTabWidget*>();
+        ASSERT_NE(tabs_, nullptr);
+    }
+
+    static inline MainWindow* window_ = nullptr;
+    static inline QTabWidget* tabs_ = nullptr;
+
+private:
+    static void put_settings_file_back() {
+        if (settings_file_) {
+            std::ofstream(Settings::file(), std::ios::binary) << *settings_file_;
+        } else {
+            std::error_code ignored;
+            std::filesystem::remove(Settings::file(), ignored);
+        }
+    }
+    static inline std::optional<std::string> settings_file_;  // before the window; nothing: there was none
+};
+
+}  // namespace vml::app

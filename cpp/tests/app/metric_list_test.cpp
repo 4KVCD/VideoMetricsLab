@@ -28,7 +28,7 @@
 #include "i18n.h"
 #include "main_window.h"
 #include "table_widgets.h"
-#include "test_session.h"
+#include "test_window.h"
 #include "metric_list.h"
 #include "metric_order.h"
 #include "vml/metrics.h"
@@ -296,31 +296,17 @@ TEST(MetricList, PlanesTipsAreTheirMetrics) {
 // it shown, and leaves its tick, what rows calculate, as it was; the planes'
 // switch shows their columns and is saved apart. Their headers say what they
 // measure.
-class MetricsPanelInWindow : public ::testing::Test {
+class MetricsPanelInWindow : public WindowTest {
 protected:
-    static void SetUpTestSuite() {
-        window_ = new MainWindow(Settings::load(), test_session());
-        window_->show();
-        QApplication::processEvents();
-    }
-    static void TearDownTestSuite() {
-        delete window_;
-        window_ = nullptr;
-    }
     static MetricList* open_panel() {
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // panels closed before: gone
-        for (QPushButton* button : window_->findChildren<QPushButton*>()) {
-            if (button->text() == "Add/remove metrics") {
-                button->click();
-            }
+        if (QPushButton* button = button_saying(window_, "Add/remove metrics")) {
+            button->click();
         }
         auto* panel = window_->findChild<MetricsPanel*>();
         return panel == nullptr ? nullptr : panel->list();
     }
-    static MainWindow* window_;
 };
-
-MainWindow* MetricsPanelInWindow::window_ = nullptr;
 
 // Add/remove metrics and Export open their panels on the press, as a
 // button's menu opens, not a whole press later on the release. A click() (UI
@@ -329,10 +315,7 @@ MainWindow* MetricsPanelInWindow::window_ = nullptr;
 // button's menu holds its button: drawn up at once, it flashed pressed for as
 // long as the panel took to build (15-28 ms for Add/remove metrics).
 TEST_F(MetricsPanelInWindow, APressOpensThePanelAtOnce) {
-    QPushButton* metrics = nullptr;
-    for (QPushButton* button : window_->findChildren<QPushButton*>()) {
-        metrics = button->text() == "Add/remove metrics" ? button : metrics;
-    }
+    QPushButton* metrics = button_saying(window_, "Add/remove metrics");
     auto* exports = window_->findChild<QPushButton*>("tabExportButton");
     ASSERT_NE(metrics, nullptr);
     ASSERT_NE(exports, nullptr);
@@ -374,10 +357,7 @@ TEST_F(MetricsPanelInWindow, APressOpensThePanelAtOnce) {
 // with Esc, Qt replayed it whatever Qt::WA_NoMouseReplay said, and the second
 // click reopened the panel. A new press, of its own time, still opens it.
 TEST_F(MetricsPanelInWindow, TheClosingPressReplayedToTheButtonOpensNothing) {
-    QPushButton* metrics = nullptr;
-    for (QPushButton* button : window_->findChildren<QPushButton*>()) {
-        metrics = button->text() == "Add/remove metrics" ? button : metrics;
-    }
+    QPushButton* metrics = button_saying(window_, "Add/remove metrics");
     auto* exports = window_->findChild<QPushButton*>("tabExportButton");
     ASSERT_NE(metrics, nullptr);
     ASSERT_NE(exports, nullptr);

@@ -31,7 +31,7 @@
 #include "main_window.h"
 #include "resample_target_dialog.h"
 #include "segment_rules_editor.h"
-#include "test_session.h"
+#include "test_window.h"
 #include "vml/cvvdp.h"
 
 namespace vml::app {
@@ -148,39 +148,19 @@ std::string listed(const std::vector<std::string>& lines) {
 // The window's tabs and Settings' sections, each tried once with its
 // buttons grayed and once hidden (the parameter's second half), in one
 // window built for them all.
-class FocusStaysNear : public ::testing::TestWithParam<std::tuple<int, bool>> {
+class FocusStaysNear : public WindowTest, public ::testing::WithParamInterface<std::tuple<int, bool>> {
 protected:
-    static void SetUpTestSuite() {
-        window_ = new MainWindow(Settings::load(), test_session());
-        window_->resize(1400, 1000);
-        window_->show();
-        QApplication::processEvents();
-        tabs_ = window_->findChild<QTabWidget*>();
-    }
-    static void TearDownTestSuite() {
-        delete window_;
-        window_ = nullptr;
-    }
-    void SetUp() override {
-        ASSERT_NE(tabs_, nullptr);
-        window_->activateWindow();
-        ASSERT_TRUE(QTest::qWaitForWindowActive(window_));
-    }
+    static void SetUpTestSuite() { make_window(Settings::load(), QSize(1400, 1000)); }
+    void SetUp() override { ASSERT_TRUE(activate(window_)); }
     // Tab `index` shown, the window active (building Settings leaves it not,
     // offscreen: keyboard_test.cpp).
     static QWidget* show_tab(int index) {
         tabs_->setCurrentIndex(index);
         QApplication::processEvents();
-        window_->activateWindow();
-        EXPECT_TRUE(QTest::qWaitForWindowActive(window_));
+        EXPECT_TRUE(activate(window_));
         return tabs_->widget(index);
     }
-    static MainWindow* window_;
-    static QTabWidget* tabs_;
 };
-
-MainWindow* FocusStaysNear::window_ = nullptr;
-QTabWidget* FocusStaysNear::tabs_ = nullptr;
 
 // The tabs and sections the parameters below cover: one added is added
 // there too.
@@ -229,8 +209,7 @@ TEST(FocusStaysNearInDialogs, OnEachDialog) {
     {
         CvvdpDisplayDialog dialog(builtin_cvvdp_presets().front().settings.display, nullptr, std::nullopt, true, {});
         dialog.show();
-        dialog.activateWindow();
-        ASSERT_TRUE(QTest::qWaitForWindowActive(&dialog));
+        ASSERT_TRUE(activate(&dialog));
         for (const bool hide : {false, true}) {
             const std::vector<std::string> more = jumps(&dialog, "CVVDP display", hide);
             found.insert(found.end(), more.begin(), more.end());
@@ -239,8 +218,7 @@ TEST(FocusStaysNearInDialogs, OnEachDialog) {
     {
         ResampleTargetDialog dialog({3840, 2160}, "lanczos", nullptr);
         dialog.show();
-        dialog.activateWindow();
-        ASSERT_TRUE(QTest::qWaitForWindowActive(&dialog));
+        ASSERT_TRUE(activate(&dialog));
         for (const bool hide : {false, true}) {
             const std::vector<std::string> more = jumps(&dialog, "Resolution test", hide);
             found.insert(found.end(), more.begin(), more.end());
@@ -272,8 +250,7 @@ TEST(FocusStaysNearInBdRate, ClearLeavesTheFocusInItsCard) {
     layout->addWidget(panel);
     window.resize(1200, 900);
     window.show();
-    window.activateWindow();
-    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+    ASSERT_TRUE(activate(&window));
     for (BdRatePanel::Side* side : {&panel->anchor, &panel->test}) {
         panel->import_file(*side, path);
         ASSERT_TRUE(side->clear_button->isEnabled());
@@ -309,8 +286,7 @@ TEST(FocusStaysNearInRows, ARowRemovedLeavesTheFocusInItsList) {
     editor->add_condition({"vmaf", '<', 80.0});
     editor->add_condition({"psnr", '<', 30.0});
     window.show();
-    window.activateWindow();
-    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+    ASSERT_TRUE(activate(&window));
     std::vector<QPushButton*> removes;
     for (QPushButton* button : editor->findChildren<QPushButton*>()) {
         if (button->text() == "Remove") {

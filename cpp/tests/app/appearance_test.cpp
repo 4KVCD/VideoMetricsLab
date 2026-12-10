@@ -61,7 +61,7 @@
 #include "label_widgets.h"
 #include "main_window.h"
 #include "table_widgets.h"
-#include "test_session.h"
+#include "test_window.h"
 #include "quick_save.h"
 #include "app_dialog.h"
 #include "formatting.h"
@@ -145,7 +145,7 @@ protected:
         column->addWidget(padded_);
         layouts_->resize(400, 300);
         layouts_->show();
-        window_ = new MainWindow(Settings::load(), test_session());
+        window_ = new MainWindow(Settings::load(), test_session(), tools_found());
         window_->resize(1600, 1000);
         window_->show();
         QApplication::processEvents();
@@ -235,15 +235,6 @@ MainWindow* Appearance::window_ = nullptr;
 QWidget* Appearance::layouts_ = nullptr;
 QWidget* Appearance::padded_ = nullptr;
 QLabel* Appearance::padded_child_ = nullptr;
-
-QPushButton* window_button(QWidget& window, const QString& text) {
-    for (QPushButton* button : window.findChildren<QPushButton*>()) {
-        if (button->text() == text && button->isVisible()) {
-            return button;
-        }
-    }
-    return nullptr;
-}
 
 void settle() {
     QApplication::processEvents();  // the focus's change, then the ring's move queued after it
@@ -399,7 +390,7 @@ TEST_F(Appearance, AFocusRingAroundTheControlTheKeysMovedToInModern) {
     window_->activateWindow();
     QApplication::processEvents();
     ASSERT_EQ(QApplication::activeWindow(), window_);
-    QPushButton* add = window_button(*window_, "Add files");
+    QPushButton* add = button_saying(window_, "Add files");
     ASSERT_NE(add, nullptr);
     add->clearFocus();  // focused anew
     add->setFocus(Qt::TabFocusReason);
@@ -473,7 +464,7 @@ TEST_F(Appearance, AWarningIsTheAppsGlyphAndTextInTheAttentionColour) {
     EXPECT_TRUE(on_run_line->text().isEmpty());  // no videos: no warning
     // Empty, an empty space in the line: hidden, it left Calculate metrics,
     // Pause and Cancel to stretch across it (seen on the test VM).
-    const QPushButton* calculate = window_button(*window_, "Calculate metrics");
+    const QPushButton* calculate = button_saying(window_, "Calculate metrics");
     ASSERT_NE(calculate, nullptr);
     EXPECT_LE(calculate->width(), calculate->sizeHint().width() + 8);
 
@@ -549,7 +540,7 @@ TEST_F(Appearance, ATabSwitchedToLeavesTheControlItHandsTheFocusToUnringed) {
     auto* tabs = window_->findChild<QTabWidget*>();
     ASSERT_NE(tabs, nullptr);
     tabs->setCurrentIndex(0);
-    QPushButton* add = window_button(*window_, "Add files");
+    QPushButton* add = button_saying(window_, "Add files");
     ASSERT_NE(add, nullptr);
     add->clearFocus();
     add->setFocus(Qt::TabFocusReason);
@@ -785,7 +776,7 @@ TEST_F(Appearance, TheVideosTabFitsTheWindowsLeastSize) {
     // than the Options panel, which wraps its Range row the same way.
     EXPECT_LT(footer->minimumSizeHint().width(), footer->sizeHint().width());
     EXPECT_LE(footer->minimumSizeHint().width(), options->minimumSizeHint().width());
-    const QPushButton* calculate = window_button(*window_, "Calculate metrics");
+    const QPushButton* calculate = button_saying(window_, "Calculate metrics");
     ASSERT_NE(calculate, nullptr);
     EXPECT_FALSE(scrolling->isAncestorOf(calculate));
 }
