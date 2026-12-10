@@ -419,17 +419,20 @@ void VulkanScorer::add_decoded(const std::function<void(std::uint8_t*)>& referen
 
 void VulkanScorer::add_shared(const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& reference,
                               const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& distorted) {
-    const bool score = count_ % step_ == 0;
-    const SharedSlots::Next next = shared_->next();
+    const SharedSlots::Next next = next_shared();
     // Only one decoder's copies are waited for on the GPU (waits_on): at most one value is not 0.
     std::uint64_t copied = reference(next.reference, next.pitch);
-    if (score) {
+    if (scores_next()) {
         copied = std::max(copied, distorted(next.distorted, next.pitch));
     }
+    commit_shared(copied);
+}
+
+void VulkanScorer::commit_shared(std::uint64_t copied) {
     if (copied != 0) {
         check_vulkan(engine_, engine_.commit_after(context_, copied), "Scoring frame " + std::to_string(count_));
     }
-    if (engine_.commit(context_, score ? 1 : 0) < 0) {
+    if (engine_.commit(context_, scores_next() ? 1 : 0) < 0) {
         fail(engine_, "Scoring frame " + std::to_string(count_));
     }
     ++count_;

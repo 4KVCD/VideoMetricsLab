@@ -4,7 +4,6 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
-#include <functional>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -31,6 +30,17 @@ int plane_of_key(const std::string& key) {
     }
     throw std::invalid_argument(key + " is not a chroma plane's VMAF");
 }
+
+// Where the planes of one picture go in the GPU's memory, as GpuFrameStream::copy_planes takes them.
+struct PlanePlaces {
+    std::array<std::uint64_t, 3> addresses{};  // 0: a plane not copied
+    std::array<std::int64_t, 3> pitches{};
+
+    void set(int plane, std::uint64_t address, std::int64_t pitch) {
+        addresses.at(plane) = address;
+        pitches.at(plane) = pitch;
+    }
+};
 
 }  // namespace
 
@@ -68,30 +78,6 @@ struct ChromaVmaf::Plane {
                           "Scoring frame " + std::to_string(count));
         }
         ++count;
-    }
-
-    // The pair from the decoders' slots, which copy this plane on the GPU into the scorer's memory.
-    void add_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot) {
-        gpu->add_shared(copy_from(reference, reference_slot), copy_from(test, test_slot));
-        ++count;
-    }
-
-    // add_shared's copy of this plane of `decoder`'s picture in `slot`: without waiting where the engine waits
-    // for the decoder's copies on the GPU (as luma_copy for the luma).
-    std::function<std::uint64_t(std::uint64_t, std::int64_t)> copy_from(GpuFrameStream& decoder, int slot) const {
-        const bool waits_on = gpu->waits_on(decoder);
-        const int which = index;
-        return [&decoder, slot, waits_on, which](std::uint64_t address, std::int64_t pitch) -> std::uint64_t {
-            std::array<std::uint64_t, 3> addresses{};  // 0: the planes not copied
-            std::array<std::int64_t, 3> pitches{};
-            addresses[which] = address;
-            pitches[which] = pitch;
-            if (waits_on) {
-                return decoder.copy_planes_async(slot, addresses, pitches);
-            }
-            decoder.copy_planes(slot, addresses, pitches);
-            return 0;
-        };
     }
 
     VmafPicture take() const {
@@ -229,8 +215,29 @@ void ChromaVmaf::add_decoded(GpuFrameStream& reference, int reference_slot, GpuF
     if (!takes_decoded_) {
         throw std::logic_error("VMAF YUV's planes are given in system memory, not from the decoders");
     }
+    // A picture's planes in one copy on the GPU, rather than a copy and a wait for each plane.
+    PlanePlaces from_reference;
+    PlanePlaces from_test;
     for (const std::unique_ptr<Plane>& plane : planes_) {
-        plane->add_decoded(reference, reference_slot, test, test_slot);
+        const SharedSlots::Next next = plane->gpu->next_shared();
+        from_reference.set(plane->index, next.reference, next.pitch);
+        from_test.set(plane->index, next.distorted, next.pitch);
+    }
+    // Without waiting where the engine waits for the decoder's copies on the GPU (as luma_copy for the luma).
+    const auto copy = [this](GpuFrameStream& decoder, int slot, const PlanePlaces& to) -> std::uint64_t {
+        if (std::ranges::all_of(planes_, [&](const auto& plane) { return plane->gpu->waits_on(decoder); })) {
+            return decoder.copy_planes_async(slot, to.addresses, to.pitches);
+        }
+        decoder.copy_planes(slot, to.addresses, to.pitches);
+        return 0;
+    };
+    std::uint64_t copied = copy(reference, reference_slot, from_reference);
+    if (planes_.front()->gpu->scores_next()) {  // the planes count the same frames
+        copied = std::max(copied, copy(test, test_slot, from_test));
+    }
+    for (const std::unique_ptr<Plane>& plane : planes_) {
+        plane->gpu->commit_shared(copied);
+        ++plane->count;
     }
 }
 

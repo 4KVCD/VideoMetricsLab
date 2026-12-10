@@ -344,6 +344,12 @@ public:
     void add_shared(const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& reference,
                     const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& distorted);
 
+    // The two halves of add_shared, for a caller that copies the planes of several scorers at once (ChromaVmaf):
+    // where the next pair's planes go, once a slot is free; and that pair given to the engine. `copied`: as what
+    // add_shared's functions return, 0 once the planes are there.
+    SharedSlots::Next next_shared() { return shared_->next(); }
+    void commit_shared(std::uint64_t copied);
+
     // As add_shared, for a pair of which one video alone is copied on the GPU, by the decoder given as `shared`; the
     // other's pictures (the `host` side's) come from the CPU. `write` writes that side's luma plane, packed, into
     // the host memory it is given (the engine copies it into the slot on the GPU); `copy` copies the GPU side's
