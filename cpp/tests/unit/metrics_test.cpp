@@ -102,6 +102,18 @@ TEST(Metrics, BestAndWorstAreThePythonApps) {
     }
 }
 
+// The metrics whose graph says where infinity is drawn. PSNR YUV (6:1:1), in
+// decibels of its error as PSNR-HVS-M, said so too, and never is infinite.
+TEST(Metrics, OnlyXpsnrAndPsnrHvsMCanBeInfinite) {
+    std::vector<std::string> keys;
+    for (const MetricDefinition& metric : metrics()) {
+        if (metric.can_be_infinite()) {
+            keys.emplace_back(metric.key);
+        }
+    }
+    EXPECT_EQ(keys, (std::vector<std::string>{"xpsnr", "psnr_hvs", "psnr_hvs_y", "psnr_hvs_u", "psnr_hvs_v"}));
+}
+
 TEST(Metrics, UnknownKeyIsNotFound) {
     EXPECT_EQ(find_metric("vmaf_v2"), nullptr);
     EXPECT_THROW(metric_definition("vmaf_v2"), std::out_of_range);

@@ -70,6 +70,10 @@ struct MetricDefinition {
     // plane is scored in its metric's pass, and is shown, saved and exported
     // as a metric of its own.
     std::string_view plane_of = {};
+    // Averaged in decibels of its error, but never infinite: PSNR YUV
+    // (6:1:1) is made of the planes' PSNRs, which libvmaf stops at 6 x bits
+    // + 12 dB.
+    bool has_ceiling = false;
 
     bool is_plane() const { return !plane_of.empty(); }
     // Whether the metric is switched on by an option of its own (bool_option; MetricSwitches).
@@ -89,9 +93,10 @@ struct MetricDefinition {
     // the same, there is neither.
     std::vector<ScoreMark> best_and_worst(const std::vector<std::optional<double>>& scores) const;
 
-    // Whether a frame's score can be +infinity (an identical frame): the
-    // metrics averaged in decibels of their error.
-    bool can_be_infinite() const { return aggregation != MetricAggregation::arithmetic; }
+    // Whether a frame's score can be +infinity (no difference found): the
+    // metrics averaged in decibels of their error, XPSNR and PSNR-HVS-M, but
+    // one with a ceiling.
+    bool can_be_infinite() const { return aggregation != MetricAggregation::arithmetic && !has_ceiling; }
 };
 
 // How many metrics metrics() holds.

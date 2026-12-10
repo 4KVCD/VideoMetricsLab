@@ -100,7 +100,7 @@ const std::array<MetricDefinition, metric_count> registry{{
     // frames. From the planes PSNR YUV avg. dB reads, in its pass.
     {"psnr_yuv_mse", "PSNR YUV (6:1:1)", "PSNR YUV", "PSNR YUV (6:1:1)", "PSNR YUV (dB)", 2,
      " dB", frame, higher_is_better, mean_error_db, std::nullopt, psnr_thresholds,
-     bool_option("compute_psnr_yuv_mse"), {}, 0},
+     bool_option("compute_psnr_yuv_mse"), {}, 0, {}, true},
     {"ssim_yuv", "SSIM YUV (6:1:1)", "SSIM YUV", "SSIM YUV (6:1:1)", "SSIM YUV", 4, "", frame, higher_is_better,
      arithmetic, std::nullopt, ssim_thresholds, bool_option("compute_ssim_yuv"), {}, 22},
     {"ssim_yuv_y", "SSIM Y", "SSIM Y", "Y", "SSIM Y", 4, "", frame, higher_is_better, arithmetic,
