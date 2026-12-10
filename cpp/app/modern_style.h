@@ -8,6 +8,5 @@ namespace vml::app::theme {
 
 // A new one; the application owns it once it is set (QApplication::setStyle).
 QStyle* make_modern_style();
-bool is_modern_style(const QStyle* style);
 
 }  // namespace vml::app::theme

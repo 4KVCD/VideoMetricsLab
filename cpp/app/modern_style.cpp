@@ -219,6 +219,4 @@ public:
 
 QStyle* make_modern_style() { return new ModernStyle; }
 
-bool is_modern_style(const QStyle* style) { return dynamic_cast<const ModernStyle*>(style) != nullptr; }
-
 }  // namespace vml::app::theme

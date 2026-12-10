@@ -305,9 +305,12 @@ void apply_appearance(std::optional<QColor> accent) {
     }
     colour_source().accent = accent;
     // The style first: setting it sets the style's own palette, which the
-    // app's is laid over.
-    if (!is_modern_style(QApplication::style())) {
-        QApplication::setStyle(make_modern_style());  // the application owns it
+    // app's is laid over. Kept for later accents: QApplication::style() is
+    // not it but Qt's style around it, where a style sheet is set.
+    static QPointer<QStyle> modern;  // null again where another style replaced it
+    if (!modern) {
+        modern = make_modern_style();
+        QApplication::setStyle(modern);  // the application owns it
         // A drop-down's list shown at once, as Fusion's was: Qt rolls a list
         // that opens below its field (Windows' "animate combo boxes") as a
         // picture of it in a plain window, its rounded corners black.
