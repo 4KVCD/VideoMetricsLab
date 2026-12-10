@@ -40,9 +40,11 @@ add_library(vml_core
     src/ffmpeg_process.cpp
     src/ffmpeg_tools.cpp
     src/ffprobe.cpp
+    src/ffprobe_json.cpp
     src/file_fingerprint.cpp
     src/film_grain_detect.cpp
     src/film_grain_scoring.cpp
+    src/frame_counts.cpp
     src/frame_extract.cpp
     src/still_pairs.cpp
     src/frame_pairing.cpp
@@ -98,6 +100,7 @@ add_library(vml_core
     src/range_seek.cpp
     src/range_seek_proof.cpp
     src/raw_keyframes.cpp
+    src/raw_probe.cpp
     src/result_json.cpp
     src/results.cpp
     src/results_document.cpp
