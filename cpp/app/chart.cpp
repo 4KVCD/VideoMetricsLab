@@ -348,6 +348,25 @@ std::pair<double, double> ChartWidget::x_range() const {
     return view_ ? std::pair(view_->start, view_->start + view_->span) : data_x_range();
 }
 
+void ChartWidget::set_scale(const QString& y_axis_label, std::optional<double> fixed_y_max, bool invert_y) {
+    read_out_ = false;  // the readout goes with the lines: no word of it (read_out_key_cursor_again)
+    clear();
+    hover_->forget();
+    pan_origin_.reset();
+    pan_view_.reset();
+    selection_start_.reset();
+    unsetCursor();
+    view_.reset();
+    cursor_time_.reset();
+    highlight_.reset();
+    shaded_.clear();
+    y_axis_label_ = y_axis_label;
+    setAccessibleName(y_axis_label);
+    fixed_y_max_ = fixed_y_max;
+    invert_y_ = invert_y;
+    invalidate(true);
+}
+
 void ChartWidget::reset_view() {
     view_.reset();
     invalidate(true);

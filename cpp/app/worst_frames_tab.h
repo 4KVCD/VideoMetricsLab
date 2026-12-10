@@ -169,6 +169,10 @@ private:
     std::vector<SaveButton*> saves_;  // every card's, refreshed with the tab
     QWidget* build_conditions();
     QWidget* build_lists();
+    struct ListSort;
+    // One of the two lists: sorted by its heading (`sort`; `fill` fills it
+    // again), its rows opened by a double-click or Enter.
+    QTableWidget* make_list(std::optional<ListSort>& sort, void (WorstFramesTab::*fill)());
     // Details, under the conditions: the frame under the pointer, else the
     // row selected in either list.
     QWidget* build_details();
@@ -202,6 +206,10 @@ private:
     void show_saved_state();
     void start_from_profile();
     std::string profile_name() const;
+    // The profile picked; none while there is none of its name.
+    SegmentProfile* picked_profile();
+    // Whether the video chosen has scores of `key`.
+    bool has_metric(const std::string& key) const;
     void load_preset(const SegmentPreset& preset);
     // What each card shows: whether it shows something to save, its file's
     // name (without extension for a list's), and a list's text in a format
@@ -234,6 +242,9 @@ private:
     // three videos at a time.
     void fit_videos_height();
     std::optional<int> worst_frame_of_row(int row) const;
+    // The row selected in a list: what it shows; none without one.
+    const WorstFrame* selected_worst() const;
+    const WeakSegment* selected_segment() const;
     // The segment a Weak segments row shows, wherever a sort has put it.
     std::optional<std::size_t> segment_of_row(int row) const;
     // A list sorted by a column (a click on its heading): kept by heading
@@ -246,8 +257,6 @@ private:
     std::optional<ListSort> segments_sort_;
     // The list put in `sort`'s order, after it is filled in its own.
     void sort_list(QTableWidget* table, std::optional<ListSort>& sort);
-    // A click on a list's heading: ascending, descending, then its own order.
-    void header_clicked(QTableWidget* table, std::optional<ListSort>& sort, int column);
     void open_selected();
     // The row last selected in either list, selected again (and scrolled
     // to) after the lists are filled again: they are on every refresh, as
@@ -258,15 +267,19 @@ private:
     PanelExports& exports_;
     Dialogs dialogs_;
     std::vector<WeakFramesVideo> videos_;
-    std::string chosen_identity_;  // the video shown
-    std::filesystem::path chosen_file_;       // its test video
-    std::filesystem::path chosen_reference_;  // and its reference
+    // A video by its line, and by its test video and reference: a new line of
+    // the same two may be it, scored again.
+    struct VideoRef {
+        std::string identity;
+        std::filesystem::path file;
+        std::filesystem::path reference;
+    };
+    static VideoRef ref_of(const WeakFramesVideo& video);
+    VideoRef chosen_;  // the video shown
     // The video the user chose: shown again once it is back among the
     // videos (its line is taken away while it is calculated again, and comes
     // back as a new line of the same file).
-    std::string wanted_identity_;
-    std::filesystem::path wanted_file_;
-    std::filesystem::path wanted_reference_;
+    VideoRef wanted_;
     std::vector<std::string> keys_;  // the chosen video's metrics with scores, in the app's order
     const MetricDefinition* metric_ = nullptr;
     // The metric last chosen, here or by prefer_metric: shown where a video
@@ -275,7 +288,6 @@ private:
     std::optional<std::pair<int, int>> range_;
     int count_ = worst_frame_counts.front();
     std::vector<SegmentProfile> profiles_;
-    std::string profile_in_use_;
     SegmentRules saved_;
     std::vector<WeakCondition> unshown_;
     bool preset_loaded_ = false;
@@ -319,11 +331,11 @@ private:
     QLabel* saved_note_ = nullptr;
     QLabel* summary_ = nullptr;
     QLabel* conditions_note_ = nullptr;
-    QVBoxLayout* chart_layout_ = nullptr;
     ElidedLabel* video_title_ = nullptr;  // the video shown, above its graph
     QWidget* inputs_ = nullptr;  // the left column: the videos, the conditions
     QWidget* split_ = nullptr;  // the inputs and the work, side by side
     ChartWidget* chart_ = nullptr;
+    const MetricDefinition* charted_ = nullptr;  // the metric its scale is of
     QBoxLayout* lists_layout_ = nullptr;
     int worst_width_ = 0;     // the Worst frames table's natural width (fit_list)
     int segments_width_ = 0;  // the Weak segments table's

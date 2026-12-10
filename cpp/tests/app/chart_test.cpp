@@ -141,6 +141,37 @@ TEST_F(ChartTest, DrawsItsAxesAsItsReference) {
 // segments by the thousand, a long video's): each column the same tint as a
 // single stretch's, not darkened by each stretch laid over it (and not
 // 200 ms a paint).
+// Given another metric's scale, a chart holds nothing of the lines it drew:
+// a video taken out of Worst Frames left its scores, its zoom or a drag.
+TEST_F(ChartTest, AnotherScaleStartsAfresh) {
+    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
+    chart.resize(800, 400);
+    chart.set_range_selection(true);
+    ChartSeries line = line_of({0.0, 50.0, 100.0}, {90.0F, 80.0F, 95.0F});
+    const std::weak_ptr<const void> scores = line.owner;
+    chart.set_series(0, std::move(line));
+    chart.set_shaded({{10.0, 20.0}});
+    chart.set_cursor_time(50.0);
+    zoom_to(chart, 10.0, 50.0);
+    const QPointF at = chart.plot_rect().center();
+    QMouseEvent press(QEvent::MouseButtonPress, at, at, Qt::LeftButton, Qt::LeftButton, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(&chart, &press);
+
+    chart.set_scale(QStringLiteral("Butteraugli (lower is better)"), std::nullopt, true);
+    EXPECT_FALSE(chart.has_data());
+    EXPECT_TRUE(scores.expired());
+    EXPECT_TRUE(chart.shaded().empty());
+    chart.set_series(0, line_of({0.0, 200.0}, {1.0F, 3.0F}));
+    EXPECT_EQ(chart.x_range(), std::pair(0.0, 200.0));
+    EXPECT_FALSE(cursor(chart));
+    EXPECT_GT(chart.value_at(chart.plot_rect().bottom()), chart.value_at(chart.plot_rect().top()));  // worst lowest
+    int dragged = 0;
+    QObject::connect(&chart, &ChartWidget::range_dragged, [&dragged] { ++dragged; });
+    QMouseEvent release(QEvent::MouseButtonRelease, at, at, Qt::LeftButton, Qt::NoButton, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(&chart, &release);
+    EXPECT_EQ(dragged, 0);
+}
+
 TEST_F(ChartTest, ManyShadedStretchesTintAsOne) {
     std::vector<double> times(1001);
     std::vector<float> values(1001, 95.0F);

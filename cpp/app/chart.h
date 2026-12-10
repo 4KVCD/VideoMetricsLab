@@ -106,6 +106,10 @@ public:
     // (the Bitrate tab's frame sizes or bitrates).
     void set_y_axis_label(const QString& label);
     const QString& y_axis_label() const { return y_axis_label_; }
+    // Another value axis (the constructor's parts), for a chart that shows
+    // another metric. As a chart made anew: nothing stays of the lines drawn
+    // before, the shading, the time range in view, a drag or the crosshair.
+    void set_scale(const QString& y_axis_label, std::optional<double> fixed_y_max, bool invert_y);
     // Removes lines, fitting the axes again once however many go.
     void remove_series(const std::vector<int>& keys);
     // Gives the lines the new keys `renumbered` names (old to new), and so

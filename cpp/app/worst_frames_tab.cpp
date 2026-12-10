@@ -36,7 +36,7 @@
 #include "export_image.h"
 #include "i18n.h"
 #include "in_place_name.h"
-#include "keyboard.h"
+#include "metric_graph.h"
 #include "metric_order.h"
 #include "tab_widgets.h"
 #include "table_widgets.h"
@@ -233,9 +233,7 @@ WorstFramesTab::WorstFramesTab(Dialogs dialogs, PanelExports& exports, QWidget* 
     videos_table_->setTextElideMode(Qt::ElideMiddle);
     connect(videos_table_, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
         if (!building_ && row >= 0 && static_cast<std::size_t>(row) < videos_.size()) {
-            wanted_identity_ = videos_[static_cast<std::size_t>(row)].identity;
-            wanted_file_ = videos_[static_cast<std::size_t>(row)].result->distorted;
-            wanted_reference_ = videos_[static_cast<std::size_t>(row)].result->source;
+            wanted_ = ref_of(videos_[static_cast<std::size_t>(row)]);
             choose_video(row);
         }
     });
@@ -260,7 +258,6 @@ WorstFramesTab::WorstFramesTab(Dialogs dialogs, PanelExports& exports, QWidget* 
     QBoxLayout* graph = nullptr;
     QWidget* graph_card = theme::container("card", false, &graph);
     graph_card->setObjectName("worstGraph");
-    chart_layout_ = static_cast<QVBoxLayout*>(graph);
     video_title_ = new ElidedLabel;
     video_title_->set_elide_mode(Qt::ElideMiddle);
     theme::set_role(video_title_, "title");
@@ -283,7 +280,17 @@ WorstFramesTab::WorstFramesTab(Dialogs dialogs, PanelExports& exports, QWidget* 
     graph_save->save_as = [this](QMenu& menu) { fill_graph_menu(menu); };
     saves_.push_back(graph_save);
     graph_head->addWidget(graph_save);
-    chart_layout_->addLayout(graph_head);
+    graph->addLayout(graph_head);
+    // Its scale is the metric's (refresh_chart). Tall enough to read at the
+    // window's least size (100 was about 70 pixels of plot, its labels
+    // crowding): the page scrolls there instead. Fewer labels where it is
+    // short (ChartWidget::value_ticks).
+    chart_ = new ChartWidget;
+    chart_->setMinimumHeight(least_graph_height);
+    connect(chart_, &ChartWidget::hovered, this, [this](double time, double) { hover_at(time); });
+    connect(chart_, &ChartWidget::left, this, [this] { hover_left(); });
+    graph_save->offer_on(chart_);
+    graph->addWidget(chart_, 1);  // the card's height to the graph, not around its title
     // The graph as tall as the lists: with the conditions on the left, the
     // height they had is the graph's.
     work->addWidget(graph_card, 1);
@@ -397,9 +404,7 @@ QWidget* WorstFramesTab::build_conditions() {
     connect(save_button_, &QPushButton::clicked, this, [this] {
         saved_ = rules_to_save();
         preset_loaded_ = false;  // the profile has the preset's conditions now
-        const auto profile = std::find_if(profiles_.begin(), profiles_.end(),
-                                          [name = profile_name()](const SegmentProfile& p) { return p.name == name; });
-        if (profile != profiles_.end()) {
+        if (SegmentProfile* profile = picked_profile()) {
             profile->rules = saved_;
         }
         emit rules_saved(profile_name(), saved_);
@@ -492,6 +497,46 @@ QWidget* WorstFramesTab::build_details() {
     return card;
 }
 
+QTableWidget* WorstFramesTab::make_list(std::optional<ListSort>& sort, void (WorstFramesTab::*fill)()) {
+    QTableWidget* table = make_table(false);  // sized by fit_list
+    sortable_heading(table);
+    const auto sort_by = [this, table, &sort, fill](int column) {
+        const QTableWidgetItem* heading = table->horizontalHeaderItem(column);
+        if (heading == nullptr) {
+            return;
+        }
+        // Ascending, then descending, then the list's own order again (worst
+        // first, segments in time): Qt's own sorting has no way back to it.
+        if (!sort || sort->heading != heading->text()) {
+            sort = ListSort{heading->text(), Qt::AscendingOrder};
+        } else if (sort->order == Qt::AscendingOrder) {
+            sort->order = Qt::DescendingOrder;
+        } else {
+            sort.reset();
+        }
+        (this->*fill)();
+        select_kept();  // the row selected stays selected, wherever it now is
+    };
+    // A quick second click comes as a double-click, which the heading takes
+    // for no click (Windows sends no second press): it is a click too.
+    for (const auto heard : {&QHeaderView::sectionClicked, &QHeaderView::sectionDoubleClicked}) {
+        connect(table->horizontalHeader(), heard, this, sort_by);
+    }
+    connect(table, &QTableWidget::cellDoubleClicked, this, [this](int, int) { open_selected(); });
+    // Enter opens the row as a double-click does: with no button to press,
+    // the keys had no way to Video Compare from the lists.
+    for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Enter}) {
+        auto* enter = new QShortcut(QKeySequence(key), table, nullptr, nullptr, Qt::WidgetShortcut);
+        enter->setAutoRepeat(false);  // held, it opens the row once
+        connect(enter, &QShortcut::activated, this, [this, table] {
+            if (!table->selectedItems().isEmpty()) {
+                open_selected();
+            }
+        });
+    }
+    return table;
+}
+
 QWidget* WorstFramesTab::build_lists() {
     auto* lists = new QWidget;
     lists_layout_ = new QBoxLayout(QBoxLayout::LeftToRight, lists);
@@ -548,44 +593,27 @@ QWidget* WorstFramesTab::build_lists() {
     saves_.push_back(worst_save);
     worst_head->addWidget(worst_save);
     worst->addLayout(worst_head);
-    worst_table_ = make_table(false);  // sized by fit_list
-    sortable_heading(worst_table_);
-    // A quick second click comes as a double-click, which the heading takes
-    // for no click (Windows sends no second press): it is a click too.
-    for (const auto heard : {&QHeaderView::sectionClicked, &QHeaderView::sectionDoubleClicked}) {
-        connect(worst_table_->horizontalHeader(), heard, this,
-                [this](int column) { header_clicked(worst_table_, worst_sort_, column); });
-    }
+    worst_table_ = make_list(worst_sort_, &WorstFramesTab::fill_worst);
     worst_save->offer_on(worst_table_);
     connect(worst_table_, &QTableWidget::itemSelectionChanged, this, [this] {
-        const QList<QTableWidgetItem*> selected = worst_table_->selectedItems();
-        mark_picked(selected.isEmpty() ? std::nullopt : worst_frame_of_row(selected.front()->row()));
-        if (selected.isEmpty()) {
+        const WorstFrame* selected = selected_worst();
+        mark_picked(selected != nullptr ? std::optional(selected->frame) : std::nullopt);
+        if (selected == nullptr) {
             if (!filling_ && segments_table_->selectedItems().isEmpty()) {
                 kept_.reset();  // the user's own: nothing to select again
             }
             return;
         }
-        if (const std::optional<int> frame = worst_frame_of_row(selected.front()->row());
-            frame && chosen_video() != nullptr && metric_ != nullptr) {
-            kept_ = Kept{chosen_video()->identity, false, std::string(metric_->key), *frame};
-        }
+        kept_ = Kept{chosen_.identity, false, std::string(metric_->key), selected->frame};
         {
             const QSignalBlocker blocker(segments_table_);
             segments_table_->clearSelection();
         }
-        if (const std::optional<int> frame = worst_frame_of_row(selected.front()->row()); frame && chart_ != nullptr) {
-            chart_->set_highlight(std::nullopt);
-            const auto found = std::find_if(worst_.begin(), worst_.end(),
-                                             [&](const WorstFrame& w) { return w.frame == *frame; });
-            if (found != worst_.end()) {
-                chart_->bring_into_view(found->time);
-                chart_->set_cursor_time(found->time);
-            }
-        }
+        chart_->set_highlight(std::nullopt);
+        chart_->bring_into_view(selected->time);
+        chart_->set_cursor_time(selected->time);
         show_details();
     });
-    connect(worst_table_, &QTableWidget::cellDoubleClicked, this, [this](int, int) { open_selected(); });
     worst->addWidget(worst_table_, 1);
     worst_note_ = new QLabel;
     worst_note_->setWordWrap(true);
@@ -611,18 +639,11 @@ QWidget* WorstFramesTab::build_lists() {
     saves_.push_back(segments_save);
     segments_head->addWidget(segments_save);
     segments->addLayout(segments_head);
-    segments_table_ = make_table(false);  // sized by fit_list
-    sortable_heading(segments_table_);
-    // A quick second click comes as a double-click, which the heading takes
-    // for no click (Windows sends no second press): it is a click too.
-    for (const auto heard : {&QHeaderView::sectionClicked, &QHeaderView::sectionDoubleClicked}) {
-        connect(segments_table_->horizontalHeader(), heard, this,
-                [this](int column) { header_clicked(segments_table_, segments_sort_, column); });
-    }
+    segments_table_ = make_list(segments_sort_, &WorstFramesTab::fill_segments);
     segments_save->offer_on(segments_table_);
     connect(segments_table_, &QTableWidget::itemSelectionChanged, this, [this] {
-        const QList<QTableWidgetItem*> selected = segments_table_->selectedItems();
-        if (selected.isEmpty()) {
+        const WeakSegment* selected = selected_segment();
+        if (selected == nullptr) {
             if (!filling_ && worst_table_->selectedItems().isEmpty()) {
                 kept_.reset();
             }
@@ -632,38 +653,22 @@ QWidget* WorstFramesTab::build_lists() {
             const QSignalBlocker blocker(worst_table_);
             worst_table_->clearSelection();
         }
-        const std::optional<std::size_t> index = segment_of_row(selected.front()->row());
-        if (index && chosen_video() != nullptr) {
-            kept_ = Kept{chosen_video()->identity, true, {}, segments_[*index].first_frame};
-        }
-        if (index && chart_ != nullptr) {
-            const WeakSegment& segment = segments_[*index];
-            chart_->set_highlight(std::pair(segment.start_time, segment.end_time));
-            chart_->set_cursor_time(std::nullopt);
-            chart_->bring_into_view(segment.start_time);
-        }
+        kept_ = Kept{chosen_.identity, true, {}, selected->first_frame};
+        chart_->set_highlight(std::pair(selected->start_time, selected->end_time));
+        chart_->set_cursor_time(std::nullopt);
+        chart_->bring_into_view(selected->start_time);
         show_details();
     });
-    connect(segments_table_, &QTableWidget::cellDoubleClicked, this, [this](int, int) { open_selected(); });
-    // Enter opens the row as a double-click does: with no button to press,
-    // the keys had no way to Video Compare from the lists.
-    for (QTableWidget* table : {worst_table_, segments_table_}) {
-        for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Enter}) {
-            auto* enter = new QShortcut(QKeySequence(key), table, nullptr, nullptr, Qt::WidgetShortcut);
-            enter->setAutoRepeat(false);  // held, it opens the row once
-            connect(enter, &QShortcut::activated, this, [this, table] {
-                if (!table->selectedItems().isEmpty()) {
-                    open_selected();
-                }
-            });
-        }
-    }
     segments->addWidget(segments_table_, 1);
     lists_layout_->addWidget(segments_card_, 3);
     return lists;
 }
 
 // --------------------------------------------------------------- the inputs
+
+WorstFramesTab::VideoRef WorstFramesTab::ref_of(const WeakFramesVideo& video) {
+    return {video.identity, video.result->distorted, video.result->source};
+}
 
 void WorstFramesTab::set_videos(std::vector<WeakFramesVideo> videos) {
     // Only those with scores of a metric the tab can list.
@@ -684,9 +689,7 @@ void WorstFramesTab::set_videos(std::vector<WeakFramesVideo> videos) {
         for (std::size_t index = 0; index < videos.size(); ++index) {
             videos_[index].look = videos[index].look;
         }
-        if (chart_ != nullptr && chosen_video() != nullptr) {
-            chart_->set_series_look(0, line_look());
-        }
+        chart_->set_series_look(0, line_look());
         return;
     }
     std::set<std::string> listed;  // the lines listed before
@@ -700,22 +703,20 @@ void WorstFramesTab::set_videos(std::vector<WeakFramesVideo> videos) {
     // as does the file scored against the same reference twice: lines listed
     // before are not it, and with two new ones which it is is not known, so
     // none is taken for it (#221's review: a sibling was).
-    const auto find = [this, &listed](const std::string& identity, const std::filesystem::path& file,
-                                      const std::filesystem::path& reference) {
-        const auto by_identity = std::find_if(videos_.begin(), videos_.end(),
-                                              [&](const WeakFramesVideo& video) { return video.identity == identity; });
-        if (by_identity != videos_.end() || file.empty()) {
+    const auto find = [this, &listed](const VideoRef& ref) {
+        const auto by_identity = std::ranges::find(videos_, ref.identity, &WeakFramesVideo::identity);
+        if (by_identity != videos_.end() || ref.file.empty()) {
             return by_identity;
         }
         const auto alike = [&](const WeakFramesVideo& video) {
-            return video.result->distorted == file && video.result->source == reference &&
+            return video.result->distorted == ref.file && video.result->source == ref.reference &&
                    !listed.contains(video.identity);
         };
         const auto first = std::find_if(videos_.begin(), videos_.end(), alike);
         return first != videos_.end() && std::count_if(videos_.begin(), videos_.end(), alike) == 1 ? first
                                                                                                     : videos_.end();
     };
-    const auto wanted = find(wanted_identity_, wanted_file_, wanted_reference_);
+    const auto wanted = find(wanted_);
     const int index = videos_.empty() ? -1 : wanted == videos_.end() ? 0 : static_cast<int>(wanted - videos_.begin());
     split_->setVisible(!videos_.empty());
     empty_note_->setVisible(videos_.empty());
@@ -733,24 +734,22 @@ void WorstFramesTab::set_videos(std::vector<WeakFramesVideo> videos) {
     fit_videos_height();
     if (index >= 0) {
         const WeakFramesVideo& video = videos_[static_cast<std::size_t>(index)];
-        const bool same =
-            editor_ != nullptr && find(chosen_identity_, chosen_file_, chosen_reference_) - videos_.begin() == index;
+        const bool same = editor_ != nullptr && find(chosen_) - videos_.begin() == index;
         {
             const QSignalBlocker blocker(videos_table_);
             videos_table_->setCurrentCell(index, 0);
         }
-        if (same && video.identity != wanted_identity_ && wanted_file_ == video.result->distorted &&
-            wanted_reference_ == video.result->source) {
-            wanted_identity_ = video.identity;  // the chosen video, scored again
+        if (same && wanted_.file == video.result->distorted && wanted_.reference == video.result->source) {
+            wanted_.identity = video.identity;  // the chosen video, scored again
         }
         if (same && metric_keys(*video.result) == keys_) {
-            chosen_identity_ = video.identity;
+            chosen_.identity = video.identity;
             refresh();  // its scores may be new: the rules shown stay
         } else {
             choose_video(index);
         }
     } else {
-        chosen_identity_.clear();
+        chosen_.identity.clear();
         metric_ = nullptr;
         refresh();
     }
@@ -765,7 +764,6 @@ void WorstFramesTab::set_range(std::optional<std::pair<int, int>> range) {
 
 void WorstFramesTab::set_segment_profiles(std::vector<SegmentProfile> profiles, const std::string& in_use) {
     profiles_ = std::move(profiles);
-    profile_in_use_ = in_use;
     if (profiles_.empty()) {
         profiles_.push_back({"", SegmentRules{}});
     }
@@ -794,9 +792,8 @@ void WorstFramesTab::set_segment_profiles(std::vector<SegmentProfile> profiles, 
         refresh();
         return;
     }
-    const auto profile = std::find_if(profiles_.begin(), profiles_.end(),
-                                      [name = profile_name()](const SegmentProfile& p) { return p.name == name; });
-    saved_ = profile != profiles_.end() ? profile->rules : SegmentRules{};
+    const SegmentProfile* profile = picked_profile();
+    saved_ = profile != nullptr ? profile->rules : SegmentRules{};
     saved_.ranges.clear();
     // Save to profile keeps the profile's conditions on metrics this video
     // lacks as Settings has them now; a preset loaded keeps its own.
@@ -836,13 +833,9 @@ void WorstFramesTab::choose_video(int index) {
         return;
     }
     const WeakFramesVideo& video = videos_[static_cast<std::size_t>(index)];
-    chosen_identity_ = video.identity;
-    chosen_file_ = video.result->distorted;
-    chosen_reference_ = video.result->source;
-    if (wanted_identity_.empty()) {
-        wanted_identity_ = video.identity;
-        wanted_file_ = video.result->distorted;
-        wanted_reference_ = video.result->source;
+    chosen_ = ref_of(video);
+    if (wanted_.identity.empty()) {
+        wanted_ = chosen_;
     }
     keys_ = metric_keys(*video.result);
     // Room for a frame's lines (its time, its rank, why it is weak, a blank,
@@ -852,8 +845,10 @@ void WorstFramesTab::choose_video(int index) {
     // The metric last chosen where this video has it, else the one shown
     // stays where it has that, else its first.
     const std::string previous = metric_ != nullptr ? std::string(metric_->key) : std::string();
-    const auto has = [this](const std::string& key) { return std::find(keys_.begin(), keys_.end(), key) != keys_.end(); };
-    const std::string key = has(preferred_) ? preferred_ : has(previous) ? previous : keys_.empty() ? "" : keys_.front();
+    const std::string key = has_metric(preferred_) ? preferred_
+                            : has_metric(previous) ? previous
+                            : keys_.empty()        ? ""
+                                                   : keys_.front();
     metric_ = key.empty() ? nullptr : &metric_definition(key);
     fill_metric_bar();
     // The conditions edited here, on this video's metrics; those shown stay
@@ -867,25 +862,21 @@ void WorstFramesTab::choose_video(int index) {
     // Tab reaches it where it is shown, after the profile's buttons: a widget
     // added to a window goes last in its focus chain, after the lists.
     editor_->follow_in_tab_order(save_new_button_);
+    const auto on_its_metrics = [this](const WeakCondition& condition) { return has_metric(condition.key); };
     // From preset: those with a condition on this video's metrics.
     QMenu* presets = preset_button_->menu();
     presets->clear();
     presets->setToolTipsVisible(true);
     for (const SegmentPreset& preset : segment_presets()) {
         QAction* action = presets->addAction(app::tr(preset.name));
-        const bool usable = std::ranges::any_of(preset.rules.conditions, [this](const WeakCondition& condition) {
-            return std::find(keys_.begin(), keys_.end(), condition.key) != keys_.end();
-        });
+        const bool usable = std::ranges::any_of(preset.rules.conditions, on_its_metrics);
         action->setEnabled(usable);
         action->setToolTip(usable ? app::tr(preset.about)
                                   : app::tr(preset.about) + " " +
                                         app::tr("This video has no scores of the metrics it uses."));
         connect(action, &QAction::triggered, this, [this, &preset] { load_preset(preset); });  // the registry's
     }
-    const bool keep = !shown.conditions.empty() &&
-                      std::ranges::all_of(shown.conditions, [this](const WeakCondition& condition) {
-                          return std::find(keys_.begin(), keys_.end(), condition.key) != keys_.end();
-                      });
+    const bool keep = !shown.conditions.empty() && std::ranges::all_of(shown.conditions, on_its_metrics);
     if (keep) {
         // With the conditions set aside for the video before (on metrics it
         // lacked) that are on this one's: judged by them as the exports and
@@ -893,7 +884,7 @@ void WorstFramesTab::choose_video(int index) {
         SegmentRules taken = shown;
         std::vector<WeakCondition> still_unshown;
         for (const WeakCondition& condition : unshown_) {
-            if (std::find(keys_.begin(), keys_.end(), condition.key) != keys_.end()) {
+            if (on_its_metrics(condition)) {
                 taken.conditions.push_back(condition);
             } else {
                 still_unshown.push_back(condition);
@@ -947,7 +938,7 @@ void WorstFramesTab::prefer_metric(const std::string& key) {
 }
 
 void WorstFramesTab::choose_metric(const std::string& key) {
-    if (std::find(keys_.begin(), keys_.end(), key) == keys_.end()) {
+    if (!has_metric(key)) {
         return;
     }
     metric_ = &metric_definition(key);
@@ -965,13 +956,19 @@ void WorstFramesTab::choose_metric(const std::string& key) {
 
 std::string WorstFramesTab::profile_name() const { return profile_combo_->currentData().toString().toStdString(); }
 
+SegmentProfile* WorstFramesTab::picked_profile() {
+    const auto profile = std::ranges::find(profiles_, profile_name(), &SegmentProfile::name);
+    return profile == profiles_.end() ? nullptr : &*profile;
+}
+
+bool WorstFramesTab::has_metric(const std::string& key) const { return std::ranges::count(keys_, key) != 0; }
+
 void WorstFramesTab::start_from_profile() {
     if (editor_ == nullptr) {
         return;
     }
-    const auto profile = std::find_if(profiles_.begin(), profiles_.end(),
-                                      [name = profile_name()](const SegmentProfile& p) { return p.name == name; });
-    saved_ = profile != profiles_.end() ? profile->rules : SegmentRules{};
+    const SegmentProfile* profile = picked_profile();
+    saved_ = profile != nullptr ? profile->rules : SegmentRules{};
     saved_.ranges.clear();
     unshown_ = conditions_not_on(saved_.conditions, keys_);
     preset_loaded_ = false;
@@ -1014,8 +1011,7 @@ SegmentRules WorstFramesTab::rules_to_save() const {
 }
 
 const WeakFramesVideo* WorstFramesTab::chosen_video() const {
-    const auto found = std::find_if(videos_.begin(), videos_.end(),
-                                    [this](const WeakFramesVideo& video) { return video.identity == chosen_identity_; });
+    const auto found = std::ranges::find(videos_, chosen_.identity, &WeakFramesVideo::identity);
     return found == videos_.end() ? nullptr : &*found;
 }
 
@@ -1089,19 +1085,17 @@ void WorstFramesTab::refresh_videos_table() {
 }
 
 void WorstFramesTab::refresh_chart() {
-    // The chart is the metric's: its scale (VMAF's top of 100) and, for
-    // one where lower is better, upside down, as Metric Graphs draws it.
+    // The chart's scale is the metric's (VMAF's top of 100) and, for one
+    // where lower is better, upside down, as Metric Graphs draws it.
     const WeakFramesVideo* video = chosen_video();
-    // A chart made anew for another metric takes over the focus the old one
-    // had (Tab reaches it, for its keys), ringed if it was.
-    bool chart_focused = false;
-    bool ringed = false;
-    if (chart_ != nullptr && (metric_ == nullptr || chart_->property("metric").toString() != qt_text(metric_->key))) {
-        chart_focused = chart_->hasFocus();
-        ringed = chart_focused && keyboard::focus_visible();
-        delete chart_;
-        chart_ = nullptr;
+    if (charted_ != metric_) {
+        charted_ = metric_;
         hover_frame_.reset();
+        if (metric_ != nullptr) {
+            chart_->set_scale(axis_title(*metric_), metric_->fixed_y_max, worst_is_high(*metric_));
+        } else {
+            chart_->set_scale({}, std::nullopt, false);  // no video: nothing kept of the last one's scores
+        }
     }
     if (video != nullptr) {
         video_title_->set_text(video->label);
@@ -1110,31 +1104,6 @@ void WorstFramesTab::refresh_chart() {
     }
     if (metric_ == nullptr || video == nullptr) {
         return;
-    }
-    if (chart_ == nullptr) {
-        const bool inverted = metric_->direction == MetricDirection::lower_is_better;
-        const QString axis = qt_text(metric_->axis_label);
-        chart_ = new ChartWidget(inverted ? app::tr("{axis_label} (lower is better)", {{"axis_label", axis}}) : axis,
-                                 metric_->fixed_y_max, inverted);
-        chart_->setProperty("metric", qt_text(metric_->key));
-        // Tall enough to read at the window's least size (100 was about 70
-        // pixels of plot, its labels crowding): the page scrolls there
-        // instead. Fewer labels where it is short (ChartWidget::value_ticks).
-        chart_->setMinimumHeight(least_graph_height);
-        chart_layout_->addWidget(chart_, 1);  // the card's height to the graph, not around its title
-        connect(chart_, &ChartWidget::hovered, this, [this](double time, double) { hover_at(time); });
-        connect(chart_, &ChartWidget::left, this, [this] { hover_left(); });
-        saves_.front()->offer_on(chart_);
-        // Tab reaches it where it is read: after its card's Save graph,
-        // before the lists under it. Made after them, it came after both.
-        QWidget::setTabOrder(saves_.front(), chart_);
-        if (chart_focused) {
-            chart_->show();  // now: Qt would show it only later, and a hidden widget takes no focus
-            chart_->setFocus(Qt::OtherFocusReason);
-            if (ringed) {
-                keyboard::set_focus_visible(true);
-            }
-        }
     }
     const std::optional<ScoreSamples> samples = score_samples(video->result->metric_results, std::string(metric_->key));
     if (!samples) {
@@ -1391,7 +1360,7 @@ void WorstFramesTab::show_saved_state() {
 
 void WorstFramesTab::hover_at(double time) {
     const WeakFramesVideo* video = chosen_video();
-    if (video == nullptr || metric_ == nullptr || chart_ == nullptr) {
+    if (video == nullptr || metric_ == nullptr) {
         return;
     }
     const std::optional<ScoreSamples> samples = score_samples(video->result->metric_results, std::string(metric_->key));
@@ -1423,21 +1392,10 @@ void WorstFramesTab::hover_at(double time) {
 
 void WorstFramesTab::hover_left() {
     hover_frame_.reset();
-    if (chart_ != nullptr) {
-        // Back on the worst frame selected, as selecting it put it; none for
-        // a segment, whose shading shows it.
-        std::optional<double> selected;
-        if (const QList<QTableWidgetItem*> rows = worst_table_->selectedItems(); !rows.isEmpty()) {
-            if (const std::optional<int> frame = worst_frame_of_row(rows.front()->row())) {
-                const auto found = std::find_if(worst_.begin(), worst_.end(),
-                                                [&](const WorstFrame& w) { return w.frame == *frame; });
-                if (found != worst_.end()) {
-                    selected = found->time;
-                }
-            }
-        }
-        chart_->set_cursor_time(selected);
-    }
+    // Back on the worst frame selected, as selecting it put it; none for
+    // a segment, whose shading shows it.
+    const WorstFrame* selected = selected_worst();
+    chart_->set_cursor_time(selected != nullptr ? std::optional(selected->time) : std::nullopt);
     show_details();
 }
 
@@ -1451,14 +1409,10 @@ void WorstFramesTab::show_details() {
     }
     const bool hovering = !text.isEmpty();
     if (!hovering) {
-        if (const QList<QTableWidgetItem*> rows = worst_table_->selectedItems(); !rows.isEmpty()) {
-            if (const std::optional<int> frame = worst_frame_of_row(rows.front()->row())) {
-                text = frame_details(*frame);
-            }
-        } else if (const QList<QTableWidgetItem*> picked = segments_table_->selectedItems(); !picked.isEmpty()) {
-            if (const std::optional<std::size_t> index = segment_of_row(picked.front()->row())) {
-                text = segment_details(segments_[*index]);
-            }
+        if (const WorstFrame* worst = selected_worst()) {
+            text = frame_details(worst->frame);
+        } else if (const WeakSegment* segment = selected_segment()) {
+            text = segment_details(*segment);
         }
     }
     details_->setText(text);
@@ -1562,6 +1516,21 @@ std::optional<int> WorstFramesTab::worst_frame_of_row(int row) const {
     return item != nullptr ? std::optional(item->data(Qt::UserRole).toInt()) : std::nullopt;
 }
 
+const WorstFrame* WorstFramesTab::selected_worst() const {
+    const QList<QTableWidgetItem*> selected = worst_table_->selectedItems();
+    const std::optional<int> frame =
+        selected.isEmpty() ? std::nullopt : worst_frame_of_row(selected.front()->row());
+    const auto found = frame ? std::ranges::find(worst_, *frame, &WorstFrame::frame) : worst_.end();
+    return found == worst_.end() ? nullptr : &*found;
+}
+
+const WeakSegment* WorstFramesTab::selected_segment() const {
+    const QList<QTableWidgetItem*> selected = segments_table_->selectedItems();
+    const std::optional<std::size_t> index =
+        selected.isEmpty() ? std::nullopt : segment_of_row(selected.front()->row());
+    return index ? &segments_[*index] : nullptr;
+}
+
 void WorstFramesTab::open_legend() {
     if (metric_ == nullptr) {
         return;
@@ -1593,7 +1562,7 @@ void WorstFramesTab::changeEvent(QEvent* event) {
     // another video or metric was chosen (high contrast: light's blue on
     // black). The dots' colours are read through the series' span of
     // mark_colors_, so changed in place; the line's is set, which draws again.
-    if (chart_ != nullptr && mark_colors_.size() == 3) {
+    if (mark_colors_.size() == 3) {
         refresh_mark_colors();
         chart_->set_series_look(0, line_look());
         chart_->restyle();
@@ -1627,7 +1596,7 @@ void WorstFramesTab::mark_picked(std::optional<int> frame) {
             changed = true;
         }
     }
-    if (changed && chart_ != nullptr) {
+    if (changed) {
         chart_->restyle();  // the marks are read through a span: drawn again
     }
 }
@@ -1673,29 +1642,6 @@ void WorstFramesTab::sort_list(QTableWidget* table, std::optional<ListSort>& sor
     }
     header->setSortIndicator(column, sort->order);  // SortedItem reads the order
     table->sortItems(column, sort->order);
-}
-
-void WorstFramesTab::header_clicked(QTableWidget* table, std::optional<ListSort>& sort, int column) {
-    const QTableWidgetItem* heading = table->horizontalHeaderItem(column);
-    if (heading == nullptr) {
-        return;
-    }
-    // Ascending, then descending, then the list's own order again (worst
-    // first, segments in time): Qt's own sorting has no way back to it.
-    const bool same = sort && sort->heading == heading->text();
-    if (!same) {
-        sort = ListSort{heading->text(), Qt::AscendingOrder};
-    } else if (sort->order == Qt::AscendingOrder) {
-        sort->order = Qt::DescendingOrder;
-    } else {
-        sort.reset();
-    }
-    if (table == worst_table_) {
-        fill_worst();
-    } else {
-        fill_segments();
-    }
-    select_kept();  // the row selected stays selected, wherever it now is
 }
 
 void WorstFramesTab::keep_worst_frame(const std::string& identity, const std::string& metric, int frame,
@@ -1769,21 +1715,14 @@ void WorstFramesTab::open_selected() {
     if (video == nullptr) {
         return;
     }
-    if (const QList<QTableWidgetItem*> worst = worst_table_->selectedItems(); !worst.isEmpty()) {
-        if (const std::optional<int> frame = worst_frame_of_row(worst.front()->row())) {
-            emit open_requested(video->identity, *frame, shown_list());
-        }
-        return;
-    }
-    if (const QList<QTableWidgetItem*> segment = segments_table_->selectedItems(); !segment.isEmpty()) {
-        if (const std::optional<std::size_t> index = segment_of_row(segment.front()->row())) {
-            const WorstFrameList list =
-                metric_ != nullptr ? segment_list(video->identity, *video->result, rules(), std::string(metric_->key))
-                                   : WorstFrameList{};
-            const int frame = *index < list.stops.size() ? static_cast<int>(list.stops[*index].frame)
-                                                         : segments_[*index].first_frame;
-            emit open_requested(video->identity, frame, list);
-        }
+    if (const WorstFrame* worst = selected_worst()) {
+        emit open_requested(video->identity, worst->frame, shown_list());
+    } else if (const WeakSegment* segment = selected_segment()) {
+        const WorstFrameList list = segment_list(video->identity, *video->result, rules(), std::string(metric_->key));
+        const auto index = static_cast<std::size_t>(segment - segments_.data());
+        const int frame =
+            index < list.stops.size() ? static_cast<int>(list.stops[index].frame) : segment->first_frame;
+        emit open_requested(video->identity, frame, list);
     }
 }
 
@@ -1844,9 +1783,7 @@ std::function<QPixmap(const QString& title)> WorstFramesTab::graph_picture() con
     };
 }
 
-bool WorstFramesTab::graph_shown() const {
-    return chosen_video() != nullptr && metric_ != nullptr && chart_ != nullptr;
-}
+bool WorstFramesTab::graph_shown() const { return chosen_video() != nullptr && metric_ != nullptr; }
 
 bool WorstFramesTab::worst_shown() const { return chosen_video() != nullptr && metric_ != nullptr && !worst_.empty(); }
 
