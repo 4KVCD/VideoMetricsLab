@@ -264,10 +264,12 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
         {"whole", range.whole()}, {"start", range.start}, {"end", range.end}, {"unit", range_unit_text(range.unit)}};
     if (asks_cvvdp && !range.in_seconds() && !range.whole()) {
         // CVVDP scores whole seconds: those nearest the frames, as the run
-        // scored them (an end of 0: to the videos' end)
+        // scored them (an end of 0: to the videos' end); a resolution test has no leads
+        const bool leads = !options.resample_test;
         const ComparedRange seconds =
-            cvvdp_seconds(range, settings.source.fps,
-                          std::min(settings.source.estimated_frame_count(), settings.test.estimated_frame_count()));
+            cvvdp_seconds(range, settings.source.fps, settings.source.estimated_frame_count(),
+                          settings.test.estimated_frame_count(), leads ? options.source_lead_frames : 0,
+                          leads ? options.test_lead_frames : 0);
         json["range"]["cvvdp_seconds"] = Json{{"start", seconds.start}, {"end", seconds.end}};
     }
     if (result && result->compared_frame_count > 0) {

@@ -79,9 +79,11 @@ std::pair<long long, std::optional<long long>> compared_frames(const ComparedRan
 
 // The whole seconds CVVDP scores of `range`, which scores a second at a time:
 // a range of frames rounded to the nearest seconds (one rounded to none: the
-// second with its middle frame), ending no later than the second after the
-// last of `video_frames` (when known, above 0). A range of seconds is its
-// own.
-ComparedRange cvvdp_seconds(const ComparedRange& range, double fps, long long video_frames);
+// second with its middle frame), from the second of the reference's lead at
+// the earliest, and ending no later than the second after the last pair's: the
+// two videos' frames, each with its lead (frame_range.h's with_leads; none in a
+// resolution test). A range of seconds is its own.
+ComparedRange cvvdp_seconds(const ComparedRange& range, double fps, long long source_frames, long long test_frames,
+                            long long source_lead, long long test_lead);
 
 }  // namespace vml

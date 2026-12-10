@@ -107,7 +107,8 @@ std::pair<long long, std::optional<long long>> compared_frames(const ComparedRan
             range.end > 0 ? std::optional(first_frame_of_second(range.end, fps)) : std::nullopt};
 }
 
-ComparedRange cvvdp_seconds(const ComparedRange& given, double fps, long long video_frames) {
+ComparedRange cvvdp_seconds(const ComparedRange& given, double fps, long long source_frames, long long test_frames,
+                            long long source_lead, long long test_lead) {
     const ComparedRange range = fps > 0 ? in_frames_at(given, fps) : given;
     if (!range.in_frames() || range.whole() || fps <= 0) {
         return range.in_seconds() ? range : ComparedRange{};
@@ -125,7 +126,12 @@ ComparedRange cvvdp_seconds(const ComparedRange& given, double fps, long long vi
             end = start + 1;
         }
     }
-    const long long last_end = end_second_of(video_frames, fps);
+    // The pairs start at the reference's lead, and end where either video does, in the reference's frames.
+    start = std::max(start, second_of_frame(std::max(0LL, source_lead), fps));
+    if (end > 0) {
+        end = std::max(end, start + 1);
+    }
+    const long long last_end = end_second_of(std::min(source_frames, test_frames - test_lead + source_lead), fps);
     if (last_end > 0) {
         if (end > last_end) {
             end = last_end;

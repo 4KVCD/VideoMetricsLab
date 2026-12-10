@@ -84,6 +84,11 @@ TEST(FrameRange, DecodesTheFramesItsMetricsLookAt) {
     EXPECT_EQ(frame_range(10, 30, 24.0, 7, false), (FrameRange{240, 720, 238, 720}));
 }
 
+// cvvdp_seconds of two videos of `frames` frames, without leads.
+ComparedRange cvvdp_seconds_of(const ComparedRange& range, double fps, long long frames) {
+    return cvvdp_seconds(range, fps, frames, frames, 0, 0);
+}
+
 // A range of frames compares exactly its frames, decoding a second before
 // for the metrics that look back; CVVDP, which scores whole seconds, takes
 // the nearest ones: at least one, and none past the shorter video's end.
@@ -96,28 +101,28 @@ TEST(FrameRange, ARangeOfFramesIsExactAndCvvdpsTheNearestSeconds) {
     EXPECT_EQ(frame_range(frames, 50.0, 1, true), (FrameRange{100, 220, 50, 221}));
     EXPECT_EQ(frame_range(frames, 50.0, 1, false), (FrameRange{100, 220, 100, 220}));
 
-    EXPECT_EQ(cvvdp_seconds(frames, 50.0, 500), (ComparedRange{2, 4, RangeUnit::seconds}));  // 2.0 to 4.4 s
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{100, 110, RangeUnit::frames}, 50.0, 500),
+    EXPECT_EQ(cvvdp_seconds_of(frames, 50.0, 500), (ComparedRange{2, 4, RangeUnit::seconds}));  // 2.0 to 4.4 s
+    EXPECT_EQ(cvvdp_seconds_of(ComparedRange{100, 110, RangeUnit::frames}, 50.0, 500),
               (ComparedRange{2, 3, RangeUnit::seconds}));
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{0, 10, RangeUnit::frames}, 50.0, 500),
+    EXPECT_EQ(cvvdp_seconds_of(ComparedRange{0, 10, RangeUnit::frames}, 50.0, 500),
               (ComparedRange{0, 1, RangeUnit::seconds}));
     // Under a second, rounded to no second: the second with its middle frame.
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{12, 24, RangeUnit::frames}, 24.0, 480),
+    EXPECT_EQ(cvvdp_seconds_of(ComparedRange{12, 24, RangeUnit::frames}, 24.0, 480),
               (ComparedRange{0, 1, RangeUnit::seconds}));
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{400, 0, RangeUnit::frames}, 50.0, 500),
+    EXPECT_EQ(cvvdp_seconds_of(ComparedRange{400, 0, RangeUnit::frames}, 50.0, 500),
               (ComparedRange{8, 0, RangeUnit::seconds}));
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{400, 500, RangeUnit::frames}, 50.0, 450),
+    EXPECT_EQ(cvvdp_seconds_of(ComparedRange{400, 500, RangeUnit::frames}, 50.0, 450),
               (ComparedRange{8, 9, RangeUnit::seconds}));
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{490, 500, RangeUnit::frames}, 50.0, 450),
+    EXPECT_EQ(cvvdp_seconds_of(ComparedRange{490, 500, RangeUnit::frames}, 50.0, 450),
               (ComparedRange{8, 9, RangeUnit::seconds}));
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{0, 0, RangeUnit::frames}, 50.0, 500), ComparedRange{});
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{3, 7, RangeUnit::seconds}, 50.0, 500),
+    EXPECT_EQ(cvvdp_seconds_of(ComparedRange{0, 0, RangeUnit::frames}, 50.0, 500), ComparedRange{});
+    EXPECT_EQ(cvvdp_seconds_of(ComparedRange{3, 7, RangeUnit::seconds}, 50.0, 500),
               (ComparedRange{3, 7, RangeUnit::seconds}));
     // At 30000/1001, frame 45 is 1.5015 s in and frame 44 1.468 s.
     const double ntsc = 30000.0 / 1001.0;
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{45, 300, RangeUnit::frames}, ntsc, 900),
+    EXPECT_EQ(cvvdp_seconds_of(ComparedRange{45, 300, RangeUnit::frames}, ntsc, 900),
               (ComparedRange{2, 10, RangeUnit::seconds}));
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{44, 300, RangeUnit::frames}, ntsc, 900),
+    EXPECT_EQ(cvvdp_seconds_of(ComparedRange{44, 300, RangeUnit::frames}, ntsc, 900),
               (ComparedRange{1, 10, RangeUnit::seconds}));
 }
 
@@ -178,7 +183,7 @@ TEST(FrameRange, ARangeOfMillisecondsIsTheFramesInIt) {
               (ComparedRange{0, 1, RangeUnit::frames}));
     // Decoded and scored as the frames they are; CVVDP the nearest seconds.
     EXPECT_EQ(frame_range(ms, 24.0, 1, true), frame_range(ComparedRange{60, 102, RangeUnit::frames}, 24.0, 1, true));
-    EXPECT_EQ(cvvdp_seconds(ms, 24.0, 480), (ComparedRange{3, 4, RangeUnit::seconds}));  // 2.5 to 4.25 s
+    EXPECT_EQ(cvvdp_seconds_of(ms, 24.0, 480), (ComparedRange{3, 4, RangeUnit::seconds}));  // 2.5 to 4.25 s
     EXPECT_FALSE(ms.in_seconds());
     EXPECT_TRUE((ComparedRange{2, 4, RangeUnit::seconds}).in_seconds());
     // A child process is told the unit in two words, as ever; frames win where both are set.
@@ -379,6 +384,22 @@ TEST(FrameRange, LeadsKeepTheReferencesNumbers) {
     EXPECT_EQ(ranged.decode_start, 50);
     EXPECT_EQ(*ranged.end, 100);
     EXPECT_EQ(test_frames(ranged).decode_start, 2);
+}
+
+// RB74: where the pairs end is the shorter video's end after the leads, in the reference's frames. Without them, a
+// range past the test video's own length got the seconds at that length, outside the range.
+TEST(FrameRange, CvvdpsSecondsAreOfTheFramesTheLeadsPair) {
+    const auto seconds = [](long long start, long long end) { return ComparedRange{start, end, RangeUnit::seconds}; };
+    const auto frames = [](long long start, long long end) { return ComparedRange{start, end, RangeUnit::frames}; };
+    // The test video is the reference's last 720 frames of 1440, at 24 fps.
+    EXPECT_EQ(cvvdp_seconds(frames(1000, 1400), 24.0, 1440, 720, 720, 0), seconds(42, 58));
+    EXPECT_EQ(cvvdp_seconds(frames(1000, 1500), 24.0, 1440, 720, 720, 0), seconds(42, 60));
+    EXPECT_EQ(cvvdp_seconds(frames(1000, 0), 24.0, 1440, 720, 720, 0), seconds(42, 0));
+    // From before the lead: from the lead's second, also where the range's nearest seconds end before it.
+    EXPECT_EQ(cvvdp_seconds(frames(500, 1000), 24.0, 1440, 730, 710, 0), seconds(29, 42));
+    EXPECT_EQ(cvvdp_seconds(frames(500, 704), 24.0, 1440, 740, 700, 0), seconds(29, 30));
+    // The test video's own first 100 frames are passed over: 900 pairs of 1,000 frames each.
+    EXPECT_EQ(cvvdp_seconds(frames(800, 1000), 24.0, 1000, 1000, 0, 100), seconds(33, 38));
 }
 
 // ---------------------------------------------------------------------------

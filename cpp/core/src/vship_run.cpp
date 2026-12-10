@@ -327,8 +327,9 @@ VshipRanges vship_ranges(const VmafOptions& options, const VideoInfo& source, co
     FrameRange cvvdp = pass;
     if (with_cvvdp && !compared.in_seconds()) {
         // CVVDP scores whole seconds: those nearest a range of frames, decoded with the frames the others compare.
-        cvvdp = frame_range(cvvdp_seconds(compared, source.fps, pair_frames(options, source, distorted)), source.fps,
-                            step, true);
+        cvvdp = frame_range(cvvdp_seconds(compared, source.fps, source.estimated_frame_count(),
+                                          distorted.estimated_frame_count(), source_lead, test_lead),
+                            source.fps, step, true);
         pass = union_of(pass, cvvdp);
     }
     return {with_leads(pass, source_lead, test_lead, step), with_leads(cvvdp, source_lead, test_lead, step)};

@@ -78,6 +78,10 @@ double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, st
 // but the one they score.
 FrameRange cpu_range(const VmafOptions& options, const VideoInfo& source, int step);
 
+// How many frames such a run is expected to decode: those of `range`
+// (cpu_range) that both videos have.
+long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, const FrameRange& range);
+
 // The scores `by_pair` (each pair's, in `keys`' order) as a CPU task's
 // results: frames `step` apart from range.decode_start, those in range kept,
 // timed at `fps`, with how they were made: for a resolution test, the size

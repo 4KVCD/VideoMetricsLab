@@ -762,6 +762,38 @@ TEST(MetricCache, ARangeTakesTheWholeVideosScoresCutToIt) {
     ASSERT_TRUE(in_milliseconds && in_milliseconds->first.metric_results.frame("vmaf"));
     EXPECT_EQ(in_milliseconds->first.metric_results.frame("vmaf")->frame, (std::vector<int>{2, 3}));
 
+    // RB74: the test video is the reference's frames 3 to 7 of 8. The range's frames 6 and 7 are its last second,
+    // not the one at the test video's own length; one from before the lead is from the lead.
+    ComparisonResult tail = whole;
+    tail.source_info.nb_frames = 8;
+    tail.distorted_info.nb_frames = 5;
+    tail.source_lead_frames = 3;
+    tail.metric_results = MetricResultSet();
+    SequenceMetricResult tail_cvvdp = cvvdp;
+    tail_cvvdp.frame = {3, 4, 6};
+    tail_cvvdp.time = {1.5, 2.0, 3.0};
+    tail_cvvdp.values = {7.0F, 8.0F, 9.0F};
+    tail_cvvdp.provenance.parameters["cvvdp_frames_reached"] = "8";
+    tail.metric_results.add(tail_cvvdp);
+    const auto of_tail = [&](long long start, long long end) {
+        ComparisonRecipe recipe = ranged(start, end);
+        recipe.range_unit = end > 0 ? RangeUnit::frames : RangeUnit::seconds;
+        recipe.source_lead = 3;
+        return recipe;
+    };
+    store_result(folder / "tail", folder / "s.mp4", folder / "t.mp4", of_tail(0, 0), tail, "t", request.metrics);
+    const auto last_second = load("tail", of_tail(6, 8));
+    ASSERT_TRUE(last_second && last_second->first.metric_results.sequence("cvvdp"));
+    const SequenceMetricResult& last_cut = *last_second->first.metric_results.sequence("cvvdp");
+    EXPECT_EQ(last_cut.frame, (std::vector<int>{6}));
+    EXPECT_EQ(last_cut.score, pool_cvvdp_windows({{6, 2, 9.0F}}));
+    EXPECT_EQ(last_cut.provenance.parameters.at("range_frames"), "[6,8]");
+    const auto from_the_lead = load("tail", of_tail(2, 6));
+    ASSERT_TRUE(from_the_lead && from_the_lead->first.metric_results.sequence("cvvdp"));
+    const SequenceMetricResult& lead_cut = *from_the_lead->first.metric_results.sequence("cvvdp");
+    EXPECT_EQ(lead_cut.frame, (std::vector<int>{3, 4}));
+    EXPECT_EQ(lead_cut.provenance.parameters.at("range_frames"), "[3,6]");
+
     // The metrics found (none when nothing is).
     const auto keys = [&](const std::string& cache, const ComparisonRecipe& recipe,
                           const std::set<std::string>& again = {}) {

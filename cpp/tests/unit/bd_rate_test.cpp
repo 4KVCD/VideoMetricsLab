@@ -497,13 +497,15 @@ TEST(BdRate, AnAlignedPairWithCvvdpIsStillTheWholeTestVideo) {
     result.distorted_info.duration = 1930.0 / 24;
     result.distorted_info.nb_frames = 1930;
     result.distorted_info.bit_rate = 2000000;
+    result.source_info = result.distorted_info;
+    result.source_info.nb_frames = 2400;
     const ComparedRange common{0, 1930, RangeUnit::frames};  // the alignment's range
     FrameMetricResult psnr{"psnr", {0, 1}, {0.0, 0.1}, {40.0F, 41.0F}, {}};
     psnr.provenance.parameters["range_frames"] = "[0,1930]";
     result.metric_results.add(psnr);
     EXPECT_EQ(rate_refusal(result), RateRefusal::none);
     // CVVDP's part of that range, as a run marks it.
-    const ComparedRange seconds = cvvdp_seconds(common, 24.0, 1930);
+    const ComparedRange seconds = cvvdp_seconds(common, 24.0, 2400, 1930, 0, 0);
     const auto [first, end] = compared_frames(seconds, 24.0);
     SequenceMetricResult cvvdp;
     cvvdp.key = "cvvdp";
@@ -524,6 +526,34 @@ TEST(BdRate, AnAlignedPairWithCvvdpIsStillTheWholeTestVideo) {
     part.metric_results.add(short_cvvdp);
     EXPECT_FALSE(metric_covers_whole_test(part, "cvvdp"));
     EXPECT_EQ(rate_refusal(part), RateRefusal::range);
+}
+
+// A sample from further into the reference, scored by CVVDP from its first frame to its last, is all of it wherever
+// the reference's seconds fall in it: counted on its own frames, a sample of whole seconds ended up to half a second
+// "too early" and went with a part's bitrate.
+TEST(BdRate, AWholeSampleWithCvvdpIsTheWholeTestVideo) {
+    const auto covers = [](long long lead, long long test_lead, const std::string& range, long long source_frames = 1000,
+                           long long test_frames = 240) {
+        ComparisonResult result;
+        result.source_info.fps = result.distorted_info.fps = 24;
+        result.source_info.nb_frames = source_frames;
+        result.distorted_info.nb_frames = test_frames;
+        result.source_lead_frames = lead;
+        result.test_lead_frames = test_lead;
+        SequenceMetricResult cvvdp;
+        cvvdp.key = "cvvdp";
+        cvvdp.provenance.parameters["range_frames"] = range;
+        result.metric_results.add(cvvdp);
+        return metric_covers_whole_test(result, "cvvdp");
+    };
+    EXPECT_TRUE(covers(100, 0, "[100,336]"));  // the reference's frames 100 to 339: seconds 4 to 14
+    EXPECT_TRUE(covers(110, 0, "[120,350]"));  // 110 to 349: seconds 5 to 15, the last cut short by its end
+    EXPECT_FALSE(covers(100, 0, "[100,312]"));  // a second less
+    EXPECT_FALSE(covers(100, 0, "[144,336]"));  // from a second on
+    EXPECT_FALSE(covers(100, 12, "[100,328]"));  // its own first 12 frames are passed over
+    // Up to the end of a reference that ends first is a part of the test video, with a lead and without.
+    EXPECT_FALSE(covers(240, 0, "[240,1440]", 1440, 2000));
+    EXPECT_FALSE(covers(0, 0, "[0,1008]", 1008, 2000));
 }
 
 }  // namespace

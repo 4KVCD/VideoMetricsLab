@@ -6,6 +6,7 @@
 #include "vml/crop_detect.h"
 #include "vml/geometry.h"
 #include "vml/metrics.h"
+#include "vml/perceptual_cpu.h"
 
 namespace vml {
 
@@ -62,21 +63,16 @@ std::optional<LongCpuRun> long_cpu_run(const std::vector<std::string>& keys, con
     if (run.keys.empty()) {
         return std::nullopt;
     }
-    double seconds = std::min(test.duration, source.duration);
-    if (const double fps = source.fps; fps > 0) {  // the range's part of them
-        const auto [first, end] = compared_frames(options.compared_range(), fps);
-        if (end) {
-            seconds = std::min(seconds, static_cast<double>(*end) / fps);
-        }
-        seconds -= static_cast<double>(first) / fps;
-    }
+    // The frames the run decodes: the range's, from the reference's lead on.
+    const int step = std::max(1, options.n_subsample);
+    const auto frames = static_cast<double>(expected_frames(source, test, cpu_range(options, source, step)));
+    const double seconds = source.fps > 0 ? frames / source.fps : std::min(test.duration, source.duration);
     if (seconds <= long_cpu_run_seconds) {
         return std::nullopt;
     }
-    const double frames = seconds * (test.fps > 0 ? test.fps : 24.0) / std::max(1, options.n_subsample);
     const double megapixels = static_cast<double>(test.width) * test.height / 1e6;
     run.video_seconds = seconds;
-    run.scoring_seconds = frames * megapixels * cpu_seconds_per_megapixel(run.keys.back() == "butteraugli");
+    run.scoring_seconds = frames / step * megapixels * cpu_seconds_per_megapixel(run.keys.back() == "butteraugli");
     return run;
 }
 

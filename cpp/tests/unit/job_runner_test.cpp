@@ -632,6 +632,29 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
     EXPECT_EQ(gpu->end, "failed");
 }
 
+// The seconds of a range of frames the results JSON says CVVDP scored are those the run scores: of the frames the
+// leads pair, from the lead's second on. A resolution test has no leads, whatever the options say.
+TEST(JobRunner, CvvdpsSecondsInTheResultsFollowTheLeads) {
+    const auto seconds = [](const VmafOptions& options, long long start) {
+        RunFacts facts;
+        facts.settings.source.fps = facts.settings.test.fps = 24.0;
+        facts.settings.source.nb_frames = 1440;
+        facts.settings.test.nb_frames = options.resample_test ? 1440 : 720;
+        facts.settings.metrics = {"cvvdp"};
+        facts.settings.options = options;
+        facts.settings.options.set_compared_range({start, 1400, RangeUnit::frames});
+        nlohmann::ordered_json entry;
+        add_video_record(entry, &facts, nullptr, "");
+        return entry["settings"]["range"]["cvvdp_seconds"];
+    };
+    VmafOptions options;
+    options.source_lead_frames = 720;
+    EXPECT_EQ(seconds(options, 1000), (nlohmann::ordered_json{{"start", 42}, {"end", 58}}));
+    EXPECT_EQ(seconds(options, 500), (nlohmann::ordered_json{{"start", 30}, {"end", 58}}));
+    options.resample_test = ResampleTarget{1280, "720p"};
+    EXPECT_EQ(seconds(options, 500), (nlohmann::ordered_json{{"start", 21}, {"end", 58}}));
+}
+
 // The results JSON's compared frames are the reference's frames the run
 // compared, after its lead: from the earliest any metric's scores start at
 // (a CPU metric scores every frame of a subsampled run from the lead, the

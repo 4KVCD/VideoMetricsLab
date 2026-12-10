@@ -234,29 +234,31 @@ bool cut_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nl
         if (!std::isfinite(fps) || fps <= 0.0) {
             return false;
         }
+        const VideoInfo test = video_info_from_dict(whole_context.at("distorted_info"));
         // CVVDP's whole seconds of a range of frames, as a run scores them.
-        const long long video_frames = std::min(
-            source.estimated_frame_count(), video_info_from_dict(whole_context.at("distorted_info")).estimated_frame_count());
-        const ComparedRange compared = std::holds_alternative<SequenceMetricResult>(metric)
-                                           ? cvvdp_seconds(recipe.compared_range(), fps, video_frames)
-                                           : recipe.compared_range();
-        const auto [start, end] = compared_frames(compared, fps);
-        const FrameRange range{start, end, start, end};
+        const ComparedRange compared =
+            std::holds_alternative<SequenceMetricResult>(metric)
+                ? cvvdp_seconds(recipe.compared_range(), fps, source.estimated_frame_count(),
+                                test.estimated_frame_count(), recipe.source_lead, recipe.test_lead)
+                : recipe.compared_range();
+        // From the reference's lead on, as a run of the range is.
+        const FrameRange range =
+            with_leads(frame_range(compared, fps, 1, false), recipe.source_lead, recipe.test_lead, 1);
         if (auto* frames = std::get_if<FrameMetricResult>(&metric)) {
-            if (!cut_frames(*frames, start, end)) {
+            if (!cut_frames(*frames, range.start, range.end)) {
                 return false;
             }
             mark_range(frames->provenance, range);
             return true;
         }
         auto& seconds = std::get<SequenceMetricResult>(metric);
-        const std::optional<long long> reached = cut_seconds(seconds, start, end);
+        const std::optional<long long> reached = cut_seconds(seconds, range.start, range.end);
         if (!reached) {
             return false;
         }
         // Marked even where the range's nearest seconds are the whole
         // videos' ("frame 5 to the end" at 24 fps), as a ranged run marks it.
-        mark_range(seconds.provenance, FrameRange{start, *reached, 0, std::nullopt}, reached);
+        mark_range(seconds.provenance, FrameRange{range.start, *reached, 0, std::nullopt}, reached);
         return true;
     } catch (const nlohmann::json::exception&) {
         return false;

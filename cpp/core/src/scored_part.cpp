@@ -23,7 +23,7 @@ bool metric_covers_whole_test(const ComparisonResult& result, const std::string&
     // The metric's frames (range_frames: [start, end], null to the end) from the test video's first to its
     // last within durations_match's tolerance (a tenth of a second or two frames): an aligned pair's common
     // length, where the test is the shorter video, is all of it. CVVDP scores whole seconds, so its part of
-    // that range ends at the nearest second (cvvdp_seconds), as in a run with no range: that is all of it too.
+    // that range is its nearest seconds (cvvdp_seconds), as in a run with no range: that is all of it too.
     const FrameMetricResult* scored = result.metric_results.frame(key);
     const SequenceMetricResult* whole = scored == nullptr ? result.metric_results.sequence(key) : nullptr;
     if (scored == nullptr && whole == nullptr) {
@@ -37,23 +37,32 @@ bool metric_covers_whole_test(const ComparisonResult& result, const std::string&
     const VideoInfo& test = result.distorted_info;
     const double fps = test.fps > 0 ? test.fps : result.fps;
     const nlohmann::json range = nlohmann::json::parse(marked->second, nullptr, false);
-    // The frames are the reference's: the test video's are `shift` on (its leads).
-    if (fps <= 0 || !range.is_array() || range.size() != 2 || !range[0].is_number_integer() ||
-        range[0].get<long long>() + shift != 0) {
+    if (fps <= 0 || !range.is_array() || range.size() != 2 || !range[0].is_number_integer()) {
+        return false;
+    }
+    // The whole test video in the reference's frames, which the scores' are: `shift` before its own (its leads).
+    const long long frames = test.estimated_frame_count();
+    long long first = -shift;
+    long long end = frames - shift;
+    if (key == "cvvdp" && result.test_lead_frames <= 0) {
+        // The seconds are the reference's, which the test video need not start or end on. They go to the test
+        // video's end: a reference that ends first leaves a part of it unscored.
+        const double source_fps = result.source_info.fps > 0 ? result.source_info.fps : fps;
+        const auto [second_start, second_end] =
+            compared_frames(cvvdp_seconds(ComparedRange{first, end, RangeUnit::frames}, source_fps, end, frames,
+                                          result.source_lead_frames, 0),
+                            source_fps);
+        first = std::max(first, second_start);
+        end = std::min(end, second_end.value_or(end));
+    }
+    if (range[0].get<long long>() > first) {
         return false;
     }
     if (!range[1].is_number_integer()) {
         return true;  // to the end
     }
-    const long long frames = test.estimated_frame_count();
-    long long end = frames;
-    if (key == "cvvdp") {
-        const auto [first, seconds_end] =
-            compared_frames(cvvdp_seconds(ComparedRange{0, frames, RangeUnit::frames}, fps, frames), fps);
-        end = std::min(frames, seconds_end.value_or(frames));
-    }
     const long long tolerance = std::max(2LL, std::llround(0.1 * fps));
-    return range[1].get<long long>() + shift >= end - tolerance;
+    return range[1].get<long long>() >= end - tolerance;
 }
 
 bool scores_cover_whole_test(const ComparisonResult& result) {

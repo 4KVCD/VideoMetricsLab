@@ -442,6 +442,13 @@ FrameRange cpu_range(const VmafOptions& options, const VideoInfo& source, int st
     return with_leads(range, options.source_lead_frames, options.test_lead_frames, step);
 }
 
+long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, const FrameRange& range) {
+    // The test video's end in the reference's frames (its leads: frame_range.h).
+    const long long frames =
+        std::min(source.estimated_frame_count(), distorted.estimated_frame_count() - range.test_shift());
+    return std::max(1LL, std::min(frames, range.decode_end.value_or(frames)) - range.decode_start);
+}
+
 std::string image_filtergraph(const VideoInfo& source_info, const VideoInfo& distorted_info,
                               const VmafOptions& options, const std::optional<CropBox>& source_crop,
                               const std::optional<CropBox>& distorted_crop, int step) {
@@ -519,15 +526,6 @@ int common_step(const PerceptualRequest& request, const std::vector<std::string>
         throw PerceptualRunError("Perceptual metrics in one task must use the same frame coverage.");
     }
     return *steps.begin();
-}
-
-// How many frames the comparison is expected to decode: the shorter video's,
-// those of the range (cpu_range).
-long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, const FrameRange& range) {
-    // The test video's end in the reference's frames (its leads: frame_range.h).
-    const long long frames =
-        std::min(source.estimated_frame_count(), distorted.estimated_frame_count() - range.test_shift());
-    return std::max(1LL, std::min(frames, range.decode_end.value_or(frames)) - range.decode_start);
 }
 
 // A video's colour tags as a refusal names them.

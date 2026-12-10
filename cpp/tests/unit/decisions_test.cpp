@@ -1034,6 +1034,26 @@ TEST(LongCpuRun, CountsTheRangeAndTheMetricsCalculated) {
     ASSERT_TRUE(long_cpu_run({"ssimulacra2"}, video, video, options));
     EXPECT_NEAR(long_cpu_run({"ssimulacra2"}, video, video, options)->video_seconds, 1800, 1e-9);
 
+    // A sample of 30 minutes from a film's minute 20 on: its own length, whole and over a range of the film's
+    // frames past the sample's length. A resolution test of the film has no lead.
+    VideoInfo sample = video;
+    sample.duration = 1800;
+    VmafOptions led;
+    led.source_lead_frames = 1200 * 24;
+    const std::optional<LongCpuRun> whole = long_cpu_run({"ssimulacra2"}, video, sample, led);
+    ASSERT_TRUE(whole);
+    EXPECT_DOUBLE_EQ(whole->video_seconds, 1800);
+    led.set_compared_range({2000 * 24, 2700 * 24, RangeUnit::frames});
+    const std::optional<LongCpuRun> part = long_cpu_run({"ssimulacra2"}, video, sample, led);
+    ASSERT_TRUE(part);
+    EXPECT_DOUBLE_EQ(part->video_seconds, 700);
+    led.set_compared_range({2000 * 24, 2600 * 24, RangeUnit::frames});
+    EXPECT_FALSE(long_cpu_run({"ssimulacra2"}, video, sample, led));  // 10 minutes
+    led.set_compared_range({});
+    led.resample_test = ResampleTarget{1280, "720p"};
+    ASSERT_TRUE(long_cpu_run({"ssimulacra2"}, video, video, led));
+    EXPECT_DOUBLE_EQ(long_cpu_run({"ssimulacra2"}, video, video, led)->video_seconds, 3600);
+
     EXPECT_EQ(rough_time(3 * 86400.0), (std::pair<long long, std::string_view>{3, "day"}));
     EXPECT_EQ(rough_time(5.5 * 3600), (std::pair<long long, std::string_view>{6, "hour"}));  // halves to even
     EXPECT_EQ(rough_time(4.5 * 3600), (std::pair<long long, std::string_view>{4, "hour"}));
