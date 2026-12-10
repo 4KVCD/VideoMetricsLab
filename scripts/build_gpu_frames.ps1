@@ -5,8 +5,8 @@
 # native/mf_frames.cpp) and software_frames.dll (what FFmpeg decodes in
 # software, native/software_frames.cpp), with one C API (native/
 # gpu_frames.h). Needs only MinGW-w64 g++: each GPU maker's decoder library
-# comes with its driver and is loaded at run time, NVIDIA's kernels are PTX in
-# the source, and the software decoder is compiled against FFmpeg's headers
+# comes with its driver and is loaded at run time, NVIDIA's kernels are PTX text
+# (native/nvdec_kernels_ptx.h), and the software decoder is compiled against FFmpeg's headers
 # (native/ffmpeg, from scripts/build_ffmpeg_decoders.ps1) and given FFmpeg's
 # dav1d's and splot's libraries at run time. The headers
 # in native/ffnvcodec, native/onevpl, native/amf and native/vulkan are FFmpeg's
