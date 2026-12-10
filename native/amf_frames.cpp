@@ -799,6 +799,7 @@ bool deliver(Decoder *d, amf::AMFData *data) {
 
 // Collects every picture the decoder has ready. `draining`: until its end.
 bool collect(Decoder *d, bool draining) {
+    StuckWatch watch(*d);
     while (!d->stopped()) {
         amf::AMFData *data = nullptr;
         AMF_RESULT result = d->session.decoder->QueryOutput(&data);
@@ -809,6 +810,7 @@ bool collect(Decoder *d, bool draining) {
         }
         if (result == AMF_REPEAT || result == AMF_OK) {
             if (!draining) return true;
+            if (watch.gave_up()) return false;
             Sleep(1);  // draining: the last pictures are still being decoded
             continue;
         }
@@ -823,6 +825,20 @@ bool collect(Decoder *d, bool draining) {
         return false;
     }
     return false;
+}
+
+// Asks the decoder for its last pictures, and returns its answer. Full: it did
+// nothing, and is asked again once pictures have left (as FFmpeg's AMF code
+// does), until it is given up on.
+AMF_RESULT drain(Decoder *d) {
+    StuckWatch watch(*d);
+    AMF_RESULT result = d->session.decoder->Drain();
+    while (result == AMF_INPUT_FULL && !d->stopped() && !watch.gave_up()) {
+        if (!d->handing_over) collect(d, false);
+        Sleep(1);
+        result = d->session.decoder->Drain();
+    }
+    return result;
 }
 
 // Handing over: the pictures collected as they are decoded, until the end
@@ -984,10 +1000,12 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
     }
     memcpy(buffer->GetNative(), data, static_cast<size_t>(size));
     buffer->SetPts(pts);
+    StuckWatch watch(*d);
     while (true) {
         if (!d->handing_over) recycle(d);
         result = d->session.decoder->SubmitInput(buffer);
         if (result == AMF_INPUT_FULL || result == AMF_DECODER_NO_FREE_SURFACES) {
+            if (watch.gave_up()) break;
             if (d->handing_over) {
                 // Its queue is full: once the collecting thread has taken a
                 // picture (or a millisecond on), try again.
@@ -1020,20 +1038,18 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
 NVF_API int nvf_finish(void *handle) {
     Decoder *d = static_cast<Decoder *>(handle);
     if (!d->stopped()) {
-        AMF_RESULT result = d->session.decoder->Drain();
-        // Full: nothing was done, and it is asked again once pictures have
-        // left (as FFmpeg's AMF code does), for as long as a driver could need.
-        const ULONGLONG give_up_at = GetTickCount64() + 10000;
-        while (result == AMF_INPUT_FULL && !d->stopped() && GetTickCount64() < give_up_at) {
-            if (!d->handing_over) collect(d, false);
-            Sleep(1);
-            result = d->session.decoder->Drain();
-        }
-        if (result != AMF_OK && result != AMF_INPUT_FULL) {
+        AMF_RESULT result = drain(d);
+        if (result != AMF_OK && !d->stopped()) {
             d->fail("Finishing the video failed (" + result_text(result) + ")");
         } else if (d->handing_over) {  // the collecting thread takes the rest, to the end
+            StuckWatch watch(*d);
             std::unique_lock<std::mutex> guard(d->mutex);
-            d->changed.wait(guard, [d] { return d->drained || d->failed || d->aborted; });
+            while (!d->changed.wait_for(guard, std::chrono::milliseconds(50),
+                                        [d] { return d->drained || d->failed || d->aborted; })) {
+                guard.unlock();
+                watch.gave_up();
+                guard.lock();
+            }
         } else {
             collect(d, true);
         }

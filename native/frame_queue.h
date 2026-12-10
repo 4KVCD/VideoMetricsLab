@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -23,6 +24,8 @@ struct FrameQueue {
     std::mutex mutex;
     std::condition_variable changed;
     std::deque<Ready> ready;  // in display order
+    bool waiting = false;     // the caller is in nvf_pop, and there is no picture for it
+    long long taken = 0;      // the pictures nvf_pop has given
     bool ended = false, aborted = false, failed = false;
     std::string error;  // the first failure's, for nvf_error
 
@@ -45,17 +48,21 @@ struct FrameQueue {
     int pop(int timeout_ms, int *slot, long long *pts) {
         std::unique_lock<std::mutex> guard(mutex);
         auto settled = [this] { return !ready.empty() || ended || aborted || failed; };
-        if (timeout_ms < 0) {
+        bool in_time = true;
+        waiting = !settled();
+        if (timeout_ms < 0)
             changed.wait(guard, settled);
-        } else if (!changed.wait_for(guard, std::chrono::milliseconds(timeout_ms), settled)) {
-            return NVF_TIMEOUT;
-        }
+        else
+            in_time = changed.wait_for(guard, std::chrono::milliseconds(timeout_ms), settled);
+        waiting = false;
+        if (!in_time) return NVF_TIMEOUT;
         if (aborted) return NVF_ABORTED;
         if (failed) return NVF_ERROR;
         if (ready.empty()) return NVF_END;
         *slot = ready.front().slot;
         *pts = ready.front().pts;
         ready.pop_front();
+        taken++;
         return NVF_FRAME;
     }
 
@@ -72,6 +79,43 @@ struct FrameQueue {
         copy_text(out, size, error);
         return static_cast<int>(error.size());
     }
+};
+
+// Ends a wait for a decoder that takes nothing more and gives nothing: asked
+// every few milliseconds of the wait, gave_up() fails the decoding after 10 s
+// in which the caller waited for a picture and none came. The time the caller
+// spends with pictures it has does not count, however long: the decoder may
+// have no room until it gives them back.
+class StuckWatch {
+public:
+    explicit StuckWatch(FrameQueue &queue) : queue_(queue) {}
+
+    bool gave_up() {
+        const Clock::time_point now = Clock::now();
+        {
+            std::lock_guard<std::mutex> guard(queue_.mutex);
+            if (queue_.taken != taken_)
+                waited_ = {};
+            else if (queue_.waiting)
+                waited_ += std::min<Clock::duration>(now - last_, kLongestLook);
+            taken_ = queue_.taken;
+        }
+        last_ = now;
+        if (waited_ < kPatience) return false;
+        queue_.fail("the GPU's decoder is stuck: no picture came from it for 10 seconds");
+        return true;
+    }
+
+private:
+    using Clock = std::chrono::steady_clock;
+    static constexpr std::chrono::seconds kPatience{10};
+    // Between two looks no more than this counts: a PC that slept in between did not wait.
+    static constexpr std::chrono::milliseconds kLongestLook{100};
+
+    FrameQueue &queue_;
+    long long taken_ = -1;
+    Clock::duration waited_{};
+    Clock::time_point last_ = Clock::now();
 };
 
 // What is wrong with a video or a picture of it: for the app (its kind) and for people.

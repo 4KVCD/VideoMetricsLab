@@ -790,10 +790,11 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
         d->fail(hr_text("a packet could not be given to the decoder", hr));
         return NVF_ERROR;
     }
+    StuckWatch watch(*d);
     while (!d->stopped()) {
         hr = d->mft->ProcessInput(0, sample, 0);
         if (hr == MF_E_NOTACCEPTING) {  // its pictures first
-            if (!pull(d)) break;
+            if (!pull(d) || watch.gave_up()) break;
             continue;
         }
         if (FAILED(hr)) {
