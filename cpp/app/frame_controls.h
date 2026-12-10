@@ -107,17 +107,24 @@ private:
     // Go to time: the frame shown at the time typed (the last at it or
     // before, else the first after it).
     void on_time_requested();
-    // A range time box edited: the frames of its two times, from the first
-    // at the first time or after to the last at the second or before, once
-    // both hold a time.
-    void on_range_time_edited();
+    // A range time box edited: from the first frame at the first time or
+    // after to the last at the second or before, once both hold a time. With
+    // a range chosen already only the end typed moves. The other keeps its
+    // frame, never its time read back: a shown time can be another frame's
+    // too (frames within one millisecond; the last of CVVDP's seconds, whose
+    // frames are not each known), and that end moved.
+    enum class RangeEnd { start, end };
+    void on_range_time_edited(RangeEnd edited);
     // The time boxes showing the range's frames' times, and Go to time the
     // frame's, as the frames are chosen another way.
     void refresh_range_times();
     void show_frame_time(int frame);
 
     // Nothing (no range, the whole video) until both boxes hold a frame.
-    // Each box's lowest value, shown as "—", is no end.
+    // Each box's lowest value, shown as "—", is no end. The start boxes' end,
+    // then the end boxes', either way round as they were typed: put in order
+    // in the boxes, a start typed past the end became the end, and the end
+    // typed next replaced it. selected_frames gives them in order.
     std::optional<std::pair<int, int>> range_;
     // The range while range_in_seconds, as range_ is otherwise.
     bool in_seconds_ = false;

@@ -41,6 +41,7 @@
 #include "vml/app_log.h"
 #include "vml/ffprobe.h"
 #include "vml/file_fingerprint.h"
+#include "vml/frame_times.h"
 #include "vml/geometry.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
@@ -143,19 +144,13 @@ std::optional<std::size_t> nearest_point(const std::vector<double>& times, doubl
     if (times.empty()) {
         return std::nullopt;
     }
-    auto index = static_cast<std::size_t>(std::lower_bound(times.begin(), times.end(), time) - times.begin());
-    index = std::min(times.size() - 1, index);
-    if (index > 0 && std::abs(times[index - 1] - time) <= std::abs(times[index] - time)) {
-        --index;
-    }
-    return index;
+    return nearest_index(times, time);
 }
 
 // The frame on screen at `time`: the last to start by then, the first before
 // the video begins. `times` has at least one.
 std::size_t frame_on_screen(const std::vector<double>& times, double time) {
-    const auto after = std::upper_bound(times.begin(), times.end(), time);
-    return after == times.begin() ? 0 : static_cast<std::size_t>(after - times.begin()) - 1;
+    return last_at_or_before<double>(times, time).value_or(0);
 }
 
 // The frame a drawn line's point `index` shows at `time`: the frame graph's
@@ -1381,32 +1376,13 @@ std::optional<double> BitratePanel::time_of_frame(int frame) const {
 }
 
 std::optional<int> BitratePanel::frame_at_time(double seconds, bool at_or_after) const {
-    // A time typed to the millisecond is a frame's within half of one, as
-    // the boxes show it (FrameControls::Timeline).
-    constexpr double half_a_millisecond = 0.0005;
     // The first line the time is not past the end of answers, as the first
-    // line with the frame does in time_of_frame: the frame boxes reach the
-    // longest line's last frame. Issue #140: the first line alone answered,
-    // so a time past its end went to its last frame, or cleared the range.
-    std::optional<int> last;  // past every line's end: the latest last frame
+    // line with the frame does in time_of_frame.
+    std::vector<LineTimes> lines;
     for (const DrawnPlot& drawn : current_plots_) {
-        const std::vector<double>& times = drawn.data->times;  // in presentation order
-        if (times.empty()) {
-            continue;
-        }
-        const double at = seconds + drawn.start;
-        if (at - half_a_millisecond > times.back()) {
-            last = std::max(last.value_or(0), static_cast<int>(times.size()) - 1);
-            continue;
-        }
-        if (at_or_after) {
-            const auto found = std::lower_bound(times.begin(), times.end(), at - half_a_millisecond);
-            return static_cast<int>(found - times.begin());
-        }
-        const auto found = std::upper_bound(times.begin(), times.end(), at + half_a_millisecond);
-        return found == times.begin() ? std::nullopt : std::optional(static_cast<int>(found - times.begin()) - 1);
+        lines.push_back({{}, drawn.data->times, drawn.start});
     }
-    return at_or_after ? std::nullopt : last;
+    return vml::frame_at_time(lines, seconds, at_or_after);
 }
 
 std::optional<int> BitratePanel::frame_at(double time) const {

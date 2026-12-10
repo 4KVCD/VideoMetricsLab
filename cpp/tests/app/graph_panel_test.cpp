@@ -1637,6 +1637,66 @@ TEST_F(GraphPanelTest, GoToTimeAndARangeOfTimes) {
     EXPECT_TRUE(range_controls.range_end_time->text().isEmpty());
 }
 
+// Only the end typed moves: the other keeps its frame, even where its time
+// as shown is another frame's. Here the timeline knows the last second's
+// first frame only, 240, as CVVDP's page does, and gives its later frames'
+// times: typing a start made frame 249, the end, 240.
+TEST(FrameControls, ATimeTypedMovesItsOwnEndOfTheRange) {
+    FrameControls controls;
+    controls.set_bounds(0, 299);
+    controls.set_timeline({[](int frame) { return std::optional(frame / 30.0); },
+                           [](double seconds, bool at_or_after) {
+                               const double frame = seconds * 30.0;
+                               const double whole = at_or_after ? std::ceil(frame - 0.01) : std::floor(frame + 0.01);
+                               return std::optional(std::min(240, static_cast<int>(whole)));
+                           }});
+    const auto type_time = [](QLineEdit& box, const QString& text) {
+        box.setText(text);
+        box.setModified(true);
+        emit box.editingFinished();
+    };
+    controls.set_dragged_range(10, 249, true);
+    type_time(*controls.range_start_time, "1");
+    EXPECT_EQ(controls.selected_frames(), (std::optional<std::pair<int, int>>{{30, 249}}));
+    type_time(*controls.range_end_time, "2");
+    EXPECT_EQ(controls.selected_frames(), (std::optional<std::pair<int, int>>{{30, 60}}));
+
+    // A range moved later, its start first, then earlier, its end first: each
+    // time stays in its own box while they are the wrong way round, also
+    // where the tab sets the bounds again after each change (Metric Graphs;
+    // the Bitrate Viewer does not). In frames, then in seconds.
+    for (const bool bounds_again : {false, true}) {
+        const QMetaObject::Connection bounds =
+            QObject::connect(&controls, &FrameControls::range_changed, &controls, [&controls, bounds_again] {
+                if (bounds_again) {
+                    controls.set_bounds(0, 299);
+                }
+            });
+        controls.set_dragged_range(60, 30, true);  // from right to left
+        EXPECT_EQ(controls.range_start_spin->value(), 30);
+        EXPECT_EQ(controls.range_start_time->text(), "0:00:01.000");
+        type_time(*controls.range_start_time, "4.99");  // between frames 149 and 150: from 150
+        EXPECT_EQ(controls.selected_frames(), (std::optional<std::pair<int, int>>{{60, 150}}));
+        EXPECT_EQ(controls.range_start_spin->value(), 150);
+        EXPECT_EQ(controls.range_end_time->text(), "0:00:02.000");
+        type_time(*controls.range_end_time, "6");
+        EXPECT_EQ(controls.selected_frames(), (std::optional<std::pair<int, int>>{{150, 180}}));
+        type_time(*controls.range_end_time, "3");
+        EXPECT_EQ(controls.selected_frames(), (std::optional<std::pair<int, int>>{{90, 150}}));
+        type_time(*controls.range_start_time, "1");
+        EXPECT_EQ(controls.selected_frames(), (std::optional<std::pair<int, int>>{{30, 90}}));
+
+        controls.set_range_in_seconds(true);
+        controls.set_dragged_seconds(5.5, 6.7, true);
+        type_time(*controls.range_start_time, "20");
+        EXPECT_EQ(controls.selected_seconds(), (std::optional<std::pair<double, double>>{{6.7, 20.0}}));
+        type_time(*controls.range_end_time, "30");
+        EXPECT_EQ(controls.selected_seconds(), (std::optional<std::pair<double, double>>{{20.0, 30.0}}));
+        controls.set_range_in_seconds(false);
+        QObject::disconnect(bounds);
+    }
+}
+
 // One up-arrow click on each range box, from "—", is frames 0 to 0, and the
 // table's statistics are then frame 0's alone: said only in the hint, it
 // went unseen, and they were taken for the whole video's. The Series heading

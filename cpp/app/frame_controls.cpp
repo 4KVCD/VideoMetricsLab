@@ -111,7 +111,7 @@ FrameControls::FrameControls(QWidget* parent) : QWidget(parent) {
         connect(box, &QLineEdit::editingFinished, this, [this, box] {
             if (box->isModified()) {
                 box->setModified(false);
-                on_range_time_edited();
+                on_range_time_edited(box == range_start_time ? RangeEnd::start : RangeEnd::end);
             }
         });
     }
@@ -179,12 +179,12 @@ void FrameControls::on_time_requested() {
     emit frame_requested(*frame);
 }
 
-void FrameControls::on_range_time_edited() {
+void FrameControls::on_range_time_edited(RangeEnd edited) {
     const std::optional<double> from = parse_time(range_start_time->text());
     const std::optional<double> to = parse_time(range_end_time->text());
     if (in_seconds_) {
         // The times as typed: each line's own frames between them.
-        seconds_ = from && to ? std::optional(std::pair(std::min(*from, *to), std::max(*from, *to))) : std::nullopt;
+        seconds_ = from && to ? std::optional(std::pair(*from, *to)) : std::nullopt;
         clear_range_button->setEnabled(!range_start_time->text().isEmpty() || !range_end_time->text().isEmpty());
         emit range_changed(true);
         return;
@@ -192,16 +192,28 @@ void FrameControls::on_range_time_edited() {
     if (!timeline_) {
         return;
     }
-    std::optional<int> first;
-    std::optional<int> last;
-    if (from && to) {
-        first = timeline_->frame_at(std::min(*from, *to), true);
-        last = timeline_->frame_at(std::max(*from, *to), false);
+    const bool start = edited == RangeEnd::start;
+    const std::optional<double>& typed = start ? from : to;
+    const std::optional<std::pair<int, int>> before = range_;
+    range_.reset();  // one time typed so far, or none of the frames between them
+    if (before && typed) {
+        // Read from its own end's side, also while it is past the other end:
+        // the range may be on its way to another place, its other end next.
+        std::optional<int> frame = timeline_->frame_at(*typed, start);
+        if (!frame) {
+            frame = timeline_->frame_at(*typed, !start);  // past the last frame, or before the first
+        }
+        if (frame) {
+            range_ = start ? std::pair(*frame, before->second) : std::pair(before->first, *frame);
+        }
+    } else if (from && to) {
+        const std::optional<int> first = timeline_->frame_at(std::min(*from, *to), true);
+        const std::optional<int> last = timeline_->frame_at(std::max(*from, *to), false);
+        if (first && last && *first <= *last) {
+            range_ = *from <= *to ? std::pair(*first, *last) : std::pair(*last, *first);
+        }
     }
-    if (first && last && *first <= *last) {
-        range_ = std::pair(*first, *last);
-    } else {
-        range_.reset();  // one time typed so far, or none of the frames between them
+    if (!range_) {
         reset_range_boxes();
     }
     refresh_range_boxes();  // the frame boxes show its frames; the times stay as typed
@@ -229,9 +241,9 @@ void FrameControls::refresh_range_times() {
     };
     // No range: the times left as they are, one perhaps typed so far
     // (forget_range empties them).
-    if (const std::optional<std::pair<int, int>> frames = selected_frames()) {
-        show(range_start_time, frames->first);
-        show(range_end_time, frames->second);
+    if (range_) {
+        show(range_start_time, range_->first);
+        show(range_end_time, range_->second);
     }
 }
 
@@ -260,7 +272,10 @@ void FrameControls::set_range_in_seconds(bool on, const QString& why) {
 }
 
 std::optional<std::pair<double, double>> FrameControls::selected_seconds() const {
-    return in_seconds_ ? seconds_ : std::nullopt;
+    if (!seconds_ || !in_seconds_) {
+        return std::nullopt;
+    }
+    return std::pair(std::min(seconds_->first, seconds_->second), std::max(seconds_->first, seconds_->second));
 }
 
 void FrameControls::set_dragged_seconds(double first, double last, bool finished) {
@@ -288,7 +303,7 @@ void FrameControls::set_bounds(int lo, int hi) {
 }
 
 void FrameControls::set_dragged_range(int first, int last, bool finished) {
-    range_ = std::pair(first, last);
+    range_ = std::pair(std::min(first, last), std::max(first, last));  // either way dragged
     refresh_range_boxes();
     refresh_range_times();
     emit range_changed(finished);

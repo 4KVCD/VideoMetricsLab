@@ -31,6 +31,7 @@
 #include "theme.h"
 #include "widgets.h"
 #include "window_helpers.h"
+#include "vml/frame_times.h"
 #include "vml/number_format.h"
 #include "vml/time_format.h"
 
@@ -38,7 +39,11 @@ namespace vml::app {
 
 namespace {
 
-std::size_t nearest_point(std::span<const double> times, double t);  // below
+// The index of the point of `times` nearest `time`, the later of two as near:
+// the point the graph's keys are on.
+std::size_t nearest_point(std::span<const double> times, double time) {
+    return nearest_index(times, time, NearestTie::later);
+}
 
 // Room for the axis labels around the plotting area.
 constexpr int margin_left = 62;
@@ -1346,21 +1351,6 @@ void ChartWidget::zoom_by(double anchor, double factor) {
     invalidate();
     emit view_changed();
 }
-
-namespace {
-
-// The index of the point of `times` (in order) nearest `t`, the later of two
-// as near.
-std::size_t nearest_point(std::span<const double> times, double t) {
-    const auto found = std::lower_bound(times.begin(), times.end(), t);
-    if (found == times.end()) {
-        return times.size() - 1;
-    }
-    const auto index = static_cast<std::size_t>(found - times.begin());
-    return index > 0 && t - times[index - 1] < *found - t ? index - 1 : index;
-}
-
-}  // namespace
 
 bool ChartWidget::event(QEvent* event) {
     if (event->type() == QEvent::ContextMenu &&

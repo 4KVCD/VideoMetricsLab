@@ -43,6 +43,7 @@
 #include "theme.h"
 #include "widgets.h"
 #include "window_helpers.h"
+#include "vml/frame_times.h"
 #include "vml/python_json.h"
 #include "vml/time_format.h"
 
@@ -1392,10 +1393,7 @@ void WorstFramesTab::hover_at(double time) {
     // The frame nearest in time, unless a worst frame's dot is within a few
     // pixels: that one, which is what the dot is for.
     const std::span<const double> times = samples->time;
-    auto i = static_cast<std::size_t>(std::lower_bound(times.begin(), times.end(), time) - times.begin());
-    if (i == times.size() || (i > 0 && time - times[i - 1] <= times[i] - time)) {
-        --i;
-    }
+    const std::size_t i = nearest_index(times, time);
     int frame = samples->frame[i];
     double at = times[i];
     const int pointer = chart_->pixel_for_time(time);

@@ -33,6 +33,7 @@ add_executable(vml_tests
     unit/still_pairs_test.cpp
     unit/frame_pairing_test.cpp
     unit/frame_range_test.cpp
+    unit/frame_times_test.cpp
     unit/gpu_frames_test.cpp
     unit/gpu_share_test.cpp
     unit/gpu_checks_test.cpp

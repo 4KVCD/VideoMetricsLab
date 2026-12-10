@@ -153,6 +153,7 @@ TEST(Bitrate, FramesBetweenTimesAndOtherFrameRates) {
     EXPECT_EQ(frames_between(four, 0.5, 1.0), (std::optional<std::pair<long long, long long>>{{2, 4}}));
     EXPECT_EQ(frames_between(two, 0.6, 0.9), std::nullopt);  // no frame starts in it
     EXPECT_EQ(frames_between(two, 0.4996, 0.5), (std::optional<std::pair<long long, long long>>{{1, 1}}));
+    EXPECT_EQ(frames_between(two, 1.0, 0.5), std::nullopt);  // the wrong way round
     EXPECT_TRUE(other_frame_rates(two, four));
     EXPECT_FALSE(other_frame_rates(two, two));
     const BitrateData one = bitrate_data("c", {0.0}, {0.5}, {100}, {true});

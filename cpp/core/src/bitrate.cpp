@@ -15,6 +15,7 @@
 #include "vml/ffmpeg_log.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
+#include "vml/frame_times.h"
 #include "vml/number_format.h"
 #include "vml/packet_listing.h"
 #include "vml/platform/process.h"
@@ -134,18 +135,14 @@ std::optional<BitrateSummary> frames_summary(const BitrateData& data, long long 
 }
 
 std::optional<std::pair<long long, long long>> frames_between(const BitrateData& data, double from, double to) {
-    // A time typed to the millisecond is a frame's within half of one, as the
-    // tab's time boxes show it.
-    constexpr double half_a_millisecond = 0.0005;
     // The times are in presentation order: found by halving, not read
     // through at each redraw (#221's review).
-    const auto first = std::lower_bound(data.times.begin(), data.times.end(), from - half_a_millisecond);
-    const auto end = std::upper_bound(first, data.times.end(), to + half_a_millisecond);
-    if (first == end) {
+    const std::size_t first = first_at(data.times, from);
+    const std::size_t end = end_at(data.times, to);
+    if (end <= first) {
         return std::nullopt;
     }
-    return std::pair(static_cast<long long>(first - data.times.begin()),
-                     static_cast<long long>(end - data.times.begin()) - 1);
+    return std::pair(static_cast<long long>(first), static_cast<long long>(end) - 1);
 }
 
 bool other_frame_rates(const BitrateData& a, const BitrateData& b) {
