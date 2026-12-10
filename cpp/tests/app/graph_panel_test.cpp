@@ -203,6 +203,8 @@ protected:
     static QString readout(const MetricPage& page) { return page.hover_text_; }
     static QString shown_readout(const MetricPage& page) { return page.hover_label_->text(); }
     static const QFont& readout_font(const MetricPage& page) { return page.readout_font_; }
+    // The width the readout has for its text, in the chart's pixels.
+    static int readout_room(const MetricPage& page) { return page.hover_label_->contentsRect().width(); }
     static int readout_height(const MetricPage& page) { return page.hover_label_->maximumHeight(); }
     static QFont shown_font(const MetricPage& page) { return page.hover_label_->font(); }
     // The readout's panel over the chart, and the chart's plotting area, in the chart's pixels.
@@ -1164,6 +1166,30 @@ TEST_F(GraphPanelTest, TheReadoutsDeltaOfAnIdenticalXpsnrFrame) {
     EXPECT_TRUE(readout(xpsnr).contains(QStringLiteral("Δ (a − b) = +0.00"))) << readout(xpsnr).toStdString();
     xpsnr.show_frame(1, entries(panel));
     EXPECT_FALSE(readout(xpsnr).contains(QStringLiteral("Δ"))) << readout(xpsnr).toStdString();
+}
+
+// The readout's Δ line has the videos' names as shown (Settings' Video
+// names), as its other lines have: with the whole names it was twice as wide
+// as its box, its number cut off.
+TEST_F(GraphPanelTest, TheReadoutsDeltaHasTheNamesAsShown) {
+    VideoColors colors;
+    FakeExports exports;
+    FakeGraphHost host;
+    GraphPanel panel(&colors, test_session().writes(), exports, host);
+    panel.resize(1400, 900);
+    panel.show();
+    const QString show = "Show - S01E03 - A Rather Long Episode Title - 1080p WEB-DL x265 10-bit CRF ";
+    panel.add_runs({{shared(vmaf_result("a.mkv", {90.0F})), show + "20", "a", show + "20"},
+                    {shared(vmaf_result("b.mkv", {80.0F})), show + "22", "b", show + "22"}});
+    MetricPage& vmaf = page(panel, "vmaf");
+    vmaf.show_frame(0, entries(panel));
+    readout_panel(vmaf).layout()->activate();
+    const QString delta = readout(vmaf).section('\n', -1);
+    const QString first = shown_label(entries(panel).at(id_of(panel, show + "20")));
+    const QString second = shown_label(entries(panel).at(id_of(panel, show + "22")));
+    ASSERT_LT(first.size(), show.size());
+    EXPECT_EQ(delta, QStringLiteral("Δ (%1 − %2) = +10.00").arg(first, second)) << delta.toStdString();
+    EXPECT_LE(QFontMetrics(shown_font(vmaf)).horizontalAdvance(delta), readout_room(vmaf));
 }
 
 TEST_F(GraphPanelTest, AnIdenticalXpsnrFrameIsDrawnAboveTheOthersAndKeptInTheScores) {

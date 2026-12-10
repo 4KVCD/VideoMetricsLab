@@ -78,6 +78,8 @@ constexpr double hover_search_steps = 5;
 // widest, so that a column's width never depends on the value under the
 // pointer.
 constexpr double widest_sample = -88.88;
+// The same for the difference of two scores of 0 to 100.
+constexpr double widest_difference = -888.88;
 
 // The metric notes under the graph.
 const char* const infinity_note =
@@ -112,6 +114,12 @@ int length_of(const QString& text) { return static_cast<int>(text.toUcs4().size(
 QString pad_right(const QString& text, int width) {
     const int missing = width - length_of(text);
     return missing > 0 ? text + QString(missing, ' ') : text;
+}
+
+// The readout's last line for two lines of `metric` at the same frame: their
+// difference, `first`'s score minus `second`'s, by their names as shown.
+QString difference_line(const MetricDefinition& metric, const QString& first, const QString& second, double difference) {
+    return QStringLiteral("Δ (%1 − %2) = %3").arg(first, second, qt_text(metric.format_delta(difference)));
 }
 
 // The readout's room around its text: its 6 px margins each side, and some.
@@ -870,7 +878,7 @@ void MetricPage::fit_hover_label() {
         lines.append(readout_row(readout_prefix(label, 8'888'888, 0.0), widest_sample, widest));
     }
     if (labels.size() == 2) {
-        lines.append(QStringLiteral("Δ (%1 − %2) = -88.88").arg(labels[0], labels[1]));
+        lines.append(difference_line(*metric_, labels[0], labels[1], widest_difference));
     }
     // The label shows the placeholder, in the window's font, until the
     // pointer first comes over the chart, then the readout, as wide for
@@ -1381,8 +1389,7 @@ std::optional<QString> MetricPage::delta_row(const ReadoutPick& first, const Rea
     if (std::isnan(delta)) {
         return std::nullopt;
     }
-    return QStringLiteral("Δ (%1 − %2) = %3")
-        .arg(first_entry->label, second_entry->label, qt_text(metric_->format_delta(delta)));
+    return difference_line(*metric_, shown_label(*first_entry), shown_label(*second_entry), delta);
 }
 
 void MetricPage::on_hover(double x, double y, const std::map<int, SeriesEntry>& entries) {
