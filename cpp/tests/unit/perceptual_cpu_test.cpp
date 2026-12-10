@@ -10,11 +10,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <functional>
 #include <optional>
 #include <sstream>
 #include <utility>
+#include <vector>
 
 #include "reference.h"
 #include "test_scopes.h"
@@ -23,6 +25,7 @@
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
+#include "vml/jxl_linear.h"
 #include "vml/range_seek.h"
 #include "vml/score_identity.h"
 #include "vml/size_changes.h"
@@ -246,6 +249,25 @@ TEST(PerceptualCpu, TakesButteraugli3NormAsNumpy) {
                                       butteraugli_norm3_top_row_first(map->first, map->second)));
     }
     EXPECT_EQ(maps, 7);
+}
+
+// The 3-norm is the same when an engine's threads share its sum: for maps of
+// one part, and of several of uneven sizes.
+TEST(PerceptualCpu, TakesButteraugli3NormTheSameOnAnEnginesThreads) {
+    const auto reading = JxlLinearRgb::make(1, 1, Ssimulacra2::fused_multiply_add());
+    ASSERT_TRUE(reading.has_value());
+    Butteraugli engine(*reading, *reading, 8, 8, 203.0f, 4);
+    const std::pair<std::size_t, std::size_t> sizes[] = {{67, 45}, {256, 256}, {257, 256}, {637, 357}, {1921, 1083}};
+    for (const auto& [width, height] : sizes) {
+        std::vector<float> map(width * height);
+        std::uint32_t state = 1;
+        for (float& value : map) {
+            state = state * 1664525 + 1013904223;
+            value = static_cast<float>(state >> 8) / 1e6f;
+        }
+        const double one_thread = butteraugli_norm3_top_row_first(map, width);
+        EXPECT_EQ(one_thread, butteraugli_norm3_top_row_first(map, width, &engine)) << width << "x" << height;
+    }
 }
 
 // The memory cap counts each worker's engines at the threads they get: with

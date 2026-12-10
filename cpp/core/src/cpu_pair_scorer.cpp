@@ -86,7 +86,7 @@ struct CpuPairScorer::State {
     // last bits.
     double butteraugli_score() {
         const std::vector<float>& map = butteraugli->distortion_map(source.data(), test.data(), width * 3);
-        return butteraugli_norm3_top_row_first(std::span<const float>(map), width);
+        return butteraugli_norm3_top_row_first(std::span<const float>(map), width, &*butteraugli);
     }
 };
 

@@ -417,6 +417,8 @@ public:
         return map_;
     }
 
+    void run_each(std::size_t count, const std::function<void(std::size_t)>& fn) { pool_.run_each(count, fn); }
+
     std::size_t width() const { return width_; }
     std::size_t height() const { return height_; }
 
@@ -602,6 +604,10 @@ std::size_t Butteraugli::height() const { return engine_->height(); }
 const std::vector<float>& Butteraugli::distortion_map(const std::uint16_t* source, const std::uint16_t* test,
                                                       std::size_t stride) {
     return engine_->distortion_map(source, test, stride);
+}
+
+void Butteraugli::run_each(std::size_t count, const std::function<void(std::size_t)>& fn) {
+    engine_->run_each(count, fn);
 }
 
 }  // namespace vml

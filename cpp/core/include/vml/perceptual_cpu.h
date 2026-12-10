@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "vml/butteraugli.h"
 #include "vml/cancel.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/perceptual.h"
@@ -70,8 +71,10 @@ double parse_score(std::string_view metric, std::string_view output);
 // tool's --rawdistmap PFM file, in that file's order (its bottom row first;
 // the order sets the sum's last bits), so that it is the tool's map's to the
 // last bit. The tool prints its own "3-norm", the mean of the 3-, 6- and
-// 12-norms, which reads about 1.8 times Vship's on the same frames.
-double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, std::size_t width);
+// 12-norms, which reads about 1.8 times Vship's on the same frames. With
+// `engine`, its threads share the work; the result is the same.
+double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, std::size_t width,
+                                       Butteraugli* engine = nullptr);
 
 // The frames a CPU SSIMULACRA2/Butteraugli run of `options` compares and
 // decodes (frame_range.h), every `step`-th. One range for every metric these

@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -43,6 +44,10 @@ public:
     // float per pixel, top row first. Valid until the next call.
     const std::vector<float>& distortion_map(const std::uint16_t* source, const std::uint16_t* test,
                                              std::size_t stride);
+
+    // Calls fn(0) to fn(count - 1) on the engine's threads, the caller's among
+    // them, and waits for all: for work on the map. `fn` must not throw.
+    void run_each(std::size_t count, const std::function<void(std::size_t)>& fn);
 
 private:
     class Engine;

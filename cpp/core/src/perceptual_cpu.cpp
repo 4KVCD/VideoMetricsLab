@@ -409,29 +409,26 @@ double parse_score(std::string_view metric, std::string_view output) {
     return *score;
 }
 
-namespace {
-
-// The 3-norm of `count` values, the Ith of them in the file's order
-// value_at(I).
-template <typename ValueAt>
-double norm3_in_file_order(std::size_t count, const ValueAt& value_at) {
+double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, std::size_t width,
+                                       Butteraugli* engine) {
+    const std::size_t rows = width == 0 ? 0 : distortion_map.size() / width;
+    // The file's Ith value is in its row I / width counted from the bottom.
     // Each cube is pow's, as numpy's ** makes it: x * x * x differs from it
-    // in the last bits.
-    const double sum = numpy_sum_of(
-        count, [&value_at](std::size_t i) { return std::pow(std::abs(static_cast<double>(value_at(i))), 3.0); });
+    // in the last bits. Its place takes a 32-bit division: many CPUs take
+    // several times as long for a 64-bit one, for every pixel.
+    const auto cube = [distortion_map, width, columns = static_cast<std::uint32_t>(width), rows](std::size_t i) {
+        const auto at = static_cast<std::uint32_t>(i);
+        const float value = distortion_map[(rows - 1 - at / columns) * width + at % columns];
+        return std::pow(std::abs(static_cast<double>(value)), 3.0);
+    };
+    const std::size_t count = distortion_map.size();
+    const double sum =
+        engine ? numpy_sum_in_parts(count, cube,
+                                    [engine](std::size_t parts, const auto& fn) { engine->run_each(parts, fn); })
+               : numpy_sum_of(count, cube);
     // numpy's mean: its pairwise sum, divided by the count (NaN for none).
     const double mean = sum / static_cast<double>(count);
     return std::pow(mean, 1.0 / 3.0);
-}
-
-}  // namespace
-
-double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, std::size_t width) {
-    const std::size_t rows = width == 0 ? 0 : distortion_map.size() / width;
-    // The file's Ith value is in its row I / width counted from the bottom.
-    return norm3_in_file_order(distortion_map.size(), [distortion_map, width, rows](std::size_t i) {
-        return distortion_map[(rows - 1 - i / width) * width + i % width];
-    });
 }
 
 FrameRange cpu_range(const VmafOptions& options, const VideoInfo& source, int step) {

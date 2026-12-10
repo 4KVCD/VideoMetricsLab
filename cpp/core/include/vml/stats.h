@@ -95,6 +95,21 @@ double pairwise_sum(std::size_t begin, std::size_t end, const Value& value) {
     return pairwise_sum(begin, begin + half, value) + pairwise_sum(begin + half, end, value);
 }
 
+// Joins what part(begin, end) returns for the parts of at most `largest`
+// values (128 or more) that pairwise_sum's halving makes of [begin, end), as
+// pairwise_sum joins them; the parts are asked for in order.
+template <typename Part>
+double join_pairwise_parts(std::size_t begin, std::size_t end, std::size_t largest, const Part& part) {
+    const std::size_t n = end - begin;
+    if (n <= largest) {
+        return part(begin, end);
+    }
+    std::size_t half = n / 2;
+    half -= half % 8;
+    const double left = join_pairwise_parts(begin, begin + half, largest, part);
+    return left + join_pairwise_parts(begin + half, end, largest, part);
+}
+
 }  // namespace detail
 
 // numpy_sum of the `count` values value(0) to value(count - 1), made as
@@ -102,6 +117,31 @@ double pairwise_sum(std::size_t begin, std::size_t end, const Value& value) {
 template <typename Value>
 double numpy_sum_of(std::size_t count, const Value& value) {
     return 0.0 + detail::pairwise_sum(0, count, value);  // numpy starts from addition's identity, 0.0
+}
+
+// numpy_sum_of the same values, with its parts summed by `run_each`: run_each(n,
+// fn) calls fn(0) to fn(n - 1), in any order and on any threads, and waits
+// for them. `value` is asked from those threads at once.
+template <typename Value, typename RunEach>
+double numpy_sum_in_parts(std::size_t count, const Value& value, const RunEach& run_each) {
+    constexpr std::size_t largest_part = 65536;
+    struct Part {
+        std::size_t begin;
+        std::size_t end;
+        double sum;
+    };
+    std::vector<Part> parts;
+    detail::join_pairwise_parts(0, count, largest_part, [&parts](std::size_t begin, std::size_t end) {
+        parts.push_back({begin, end, 0.0});
+        return 0.0;
+    });
+    run_each(parts.size(), [&parts, &value](std::size_t i) {
+        parts[i].sum = detail::pairwise_sum(parts[i].begin, parts[i].end, value);
+    });
+    std::size_t next = 0;
+    return 0.0 + detail::join_pairwise_parts(0, count, largest_part, [&parts, &next](std::size_t, std::size_t) {
+        return parts[next++].sum;
+    });
 }
 
 // np.median of sorted values: the middle one, or the mean of the middle two.
