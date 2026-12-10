@@ -1,7 +1,7 @@
-// What a run says of itself (ffmpeg_run.h): its status texts, kept as JSON
+// What a run says of itself (run_status.h): its status texts, kept as JSON
 // across a child process, the notes on what fell back, and the black bars'
 // detection progress.
-#include "vml/ffmpeg_run.h"
+#include "vml/run_status.h"
 
 #include <nlohmann/json.hpp>
 
@@ -28,6 +28,15 @@ namespace {
 const app_log::Logger logger("vml.vmaf_runner");
 
 }  // namespace
+
+ProgressCallback part_in_sequence(const ProgressCallback& on_progress, long long index, long long parts) {
+    if (!on_progress) {
+        return nullptr;
+    }
+    return [on_progress, index, parts](long long done, long long whole, double fps) {
+        on_progress(index * whole + done, parts * whole, fps);
+    };
+}
 
 RunStatus gpu_retry_alone_status(const std::vector<std::string>& metrics, bool waits) {
     const bool one = metrics.size() == 1;

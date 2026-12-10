@@ -1,8 +1,9 @@
 // What ffmpeg_run.cpp shares with the files its work is split into:
 // ffmpeg_commands.cpp, which makes FFmpeg's commands and filter graphs,
 // score_logs.cpp, which reads the scores FFmpeg's libvmaf and xpsnr write,
-// ffmpeg_process.cpp (FFmpeg's processes), gpu_pass.cpp (the GPU's pass)
-// and plan_routing.cpp (which pass scores each metric).
+// ffmpeg_process.cpp (FFmpeg's processes), gpu_pass.cpp (the GPU's pass),
+// plan_routing.cpp (which pass scores each metric) and metric_places.cpp (where a
+// metric is scored).
 // Private to vml_core: in a namespace of its own, so that no name here meets
 // another file's own helper of the same name.
 #pragma once
@@ -188,12 +189,15 @@ ParsedScores without_app_only(const VmafOptions& options, int bit_depth,
 ParsedScores execute_run(const RunFrames& run, const VmafOptions& options, const std::string& model,
                          const ProgressCallback& on_progress, const StatusCallback& on_status);
 
-// Whether a GPU pass feeds the CPU's scorer as the CPU metrics' own run
-// would (pass_feeds_cpu_metrics); the VMAF models the GPU scores
-// (models_on_gpu).
-bool pass_feeds_cpu_metrics(const VideoInfo& source, const VideoInfo& distorted, const HardwareDecoding& decoding);
+// The VMAF models the GPU scores (models_on_gpu).
 GpuModels models_on_gpu(const VmafOptions& options, const std::string& model, int depth, int width, int height,
                         const CancelToken& cancel);
+
+// ---- metric_places.cpp
+
+// Whether a GPU pass feeds the CPU's scorer as the CPU metrics' own run
+// would (pass_feeds_cpu_metrics).
+bool pass_feeds_cpu_metrics(const VideoInfo& source, const VideoInfo& distorted, const HardwareDecoding& decoding);
 
 // ---- ffmpeg_process.cpp
 

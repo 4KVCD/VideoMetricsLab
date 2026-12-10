@@ -1,6 +1,6 @@
-// The checks around a run (ffmpeg_run.h): whether the pair can be compared,
+// The checks around a run (run_checks.h): whether the pair can be compared,
 // the range and frames a run covers, and why a run came out short.
-#include "vml/ffmpeg_run.h"
+#include "vml/run_checks.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +11,7 @@
 #include "vml/geometry.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
+#include "vml/run_errors.h"
 #include "vml/time_format.h"
 
 namespace vml {
@@ -82,28 +83,6 @@ long long estimate_decoded_frames(const VideoInfo& reference, const VmafOptions&
     const long long frames = shorter_frame_count(reference, other, options);
     const FrameRange range = run_range(options, reference);
     return std::max(0LL, std::min(frames, range.decode_end.value_or(frames)) - range.decode_start);
-}
-
-bool refused_frame_write(int exit_code, std::string_view ffmpeg_errors) {
-    // EINVAL as ChildProcess::wait gives FFmpeg's exit code on Windows
-    // (0xFFFFFFEA): a write that Windows refused for want of resources
-    // (ERROR_NO_SYSTEM_RESOURCES, 1450) reaches FFmpeg as EINVAL.
-    constexpr int einval_exit_code = -22;
-    // What FFmpeg writes as it closes an output whose writes failed (each of
-    // the 39 refused writes logged under load had both lines).
-    const bool windows_refused =
-        exit_code == einval_exit_code &&
-        (ffmpeg_errors.find("Error writing trailer: Invalid argument") != std::string_view::npos ||
-         ffmpeg_errors.find("Error closing file: Invalid argument") != std::string_view::npos);
-    // On macOS and Linux the pipe is a socket pair, whose writes can fail
-    // with ENOBUFS when several FFmpegs write at once. Only the muxer's line
-    // counts: the same words on an input or a filter are no pipe of ours. Any
-    // exit code: FFmpeg exits with -ENOBUFS & 0xFF, 201 on macOS (55) and 151
-    // on Linux (105).
-    const bool socket_refused =
-        ffmpeg_errors.find("Error submitting a packet to the muxer: No buffer space available") !=
-        std::string_view::npos;
-    return windows_refused || socket_refused;
 }
 
 std::optional<std::string> short_comparison(long long expected, long long compared, long long first_frame,

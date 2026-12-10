@@ -1,10 +1,32 @@
-// Which errors a run's parts hand on as they are rather than answer
-// themselves (another route, a retry, a failure of one metric).
+// The errors of a run that failed, and which errors its parts hand on as they are
+// rather than answer themselves (another route, a retry, a failure of one metric).
 #pragma once
 
 #include <exception>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace vml {
+
+// A run failed. stderr_tail() is the end of FFmpeg's error output, when
+// there is one.
+class VmafRunError : public std::runtime_error {
+public:
+    explicit VmafRunError(const std::string& message, std::string stderr_tail = "")
+        : std::runtime_error(message), stderr_tail_(std::move(stderr_tail)) {}
+    const std::string& stderr_tail() const { return stderr_tail_; }
+
+private:
+    std::string stderr_tail_;
+};
+
+// A video's pictures end long before its stated length (short_of_its_videos): a fault of the file, as
+// perceptual.h's ComparisonCutShortError is on the perceptual metrics' route.
+class VmafCutShortError : public VmafRunError {
+public:
+    using VmafRunError::VmafRunError;
+};
 
 // Whether `error` ends the run, or its pass, whatever route scores it: the
 // user's Cancel (Cancelled); a test video whose size changed partway
