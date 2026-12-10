@@ -60,9 +60,9 @@
 // whose an FFmpeg error is), decoder.h (a decoder, its slots and pictures) with
 // planar_pictures.h (copying and scaling them), libavcodec_decoding.h,
 // dav1d_decoding.h and splot_decoding.h (one library each), file_reading.h with
-// keyframe_previews.h, frame_previews.h and packet_listing.h (what is read from
-// a file here). This file has the calls the app makes, and which library
-// decodes a video.
+// keyframe_previews.h, frame_previews.h (with one_keyframe.h) and
+// packet_listing.h (what is read from a file here). This file has the calls the
+// app makes, and which library decodes a video.
 
 #include <cstddef>
 #include <cstdint>
@@ -115,6 +115,7 @@ NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *sp
                      && bind(u, a.av_frame_free, "av_frame_free", missing)
                      && bind(u, a.av_frame_unref, "av_frame_unref", missing)
                      && bind(u, a.av_frame_move_ref, "av_frame_move_ref", missing)
+                     && bind(u, a.av_frame_ref, "av_frame_ref", missing)
                      && bind(u, a.av_dict_set, "av_dict_set", missing) && bind(u, a.av_dict_free, "av_dict_free", missing)
                      && bind(u, a.av_strerror, "av_strerror", missing)
                      && bind(u, a.av_mallocz, "av_mallocz", missing)
@@ -237,18 +238,24 @@ NVF_API int nvf_keyframe_luma(const char *path, long long start_us, StopCall sto
     return result;
 }
 
-// The lumas of the `count` pictures ffmpeg.exe's `-ss <start> -noautorotate
-// -i <path> -map 0:V:0 -frames:v <count> -vf extractplanes=y -fps_mode
-// passthrough` gives (crop_previews.cpp's preview_command in software: a
-// black-bar preview's own frames, from the keyframe the seek lands on, those
-// before the time trimmed), each at 8 bits where `target` says, in order,
-// decoded here on `threads` threads instead (FFmpeg's own decoders: H.264,
-// HEVC, VP9, MPEG-2). Written only once all are known to be ffmpeg.exe's.
-// NVF_FRAME: `count` written; NVF_END: the file ended after fewer (perhaps
-// none); NVF_ABORTED: stopped (`stop` as nvf_keyframe_luma's); NVF_ERROR:
-// left to ffmpeg.exe, why in `error`.
-NVF_API int nvf_frames_luma(const char *path, long long start_us, int count, int threads, StopCall stop,
-                            LumaTarget target, void *context, char *error, int error_size) {
+// For each of `previews` times, in order: the lumas of the `count` pictures
+// ffmpeg.exe's `-ss <start> -noautorotate -i <path> -map 0:V:0 -frames:v
+// <count> -vf extractplanes=y -fps_mode passthrough` gives
+// (crop_previews.cpp's preview_command in software: a black-bar preview's own
+// frames, from the keyframe the seek lands on, those before the time
+// trimmed), each at 8 bits where `target` says, decoded here on `threads`
+// threads instead (FFmpeg's own decoders: H.264, HEVC, VP9, MPEG-2): one
+// preview's after another's, each once. Only for the first times, whose seeks
+// land on one keyframe, one at least: those are decoded once for them all.
+// Before the lumas are written, all known to be ffmpeg.exe's, `pictures`
+// gets how many each time has: -1 for those not decoded.
+// NVF_FRAME: `count` each (stopped, those that had them by then); NVF_END: the
+// file ended first; NVF_ABORTED: stopped before any had (`stop` as
+// nvf_keyframe_luma's); NVF_ERROR: left to ffmpeg.exe, why
+// in `error`.
+NVF_API int nvf_previews_luma(const char *path, const long long *starts_us, int previews, int count, int threads,
+                              StopCall stop, LumaTarget target, void *context, int *pictures, char *error,
+                              int error_size) {
     {
         std::lock_guard<std::mutex> lock(g_libraries_lock);
         if (!g_demux_ready) {
@@ -256,15 +263,29 @@ NVF_API int nvf_frames_luma(const char *path, long long start_us, int count, int
             return NVF_ERROR;
         }
     }
-    std::string why = count < 1 ? "no pictures asked for" : "";
-    int result = count < 1 ? NVF_ERROR : kDecodeInFull;
+    const bool none = previews < 1 || count < 1;
+    std::string why = none ? "no pictures asked for" : "";
+    int result = none ? NVF_ERROR : kDecodeInFull;
+    const std::vector<long long> starts(starts_us, starts_us + std::max(0, previews));
+    const size_t each = static_cast<size_t>(std::max(0, count));
     for (bool skip = true; result == kDecodeInFull; skip = false) {
         KeyframeDecode k;
-        k.kept.reserve(static_cast<size_t>(count));
-        result = decode_frames(k, path, start_us, count, threads, skip, stop, context, why);
+        k.kept.resize(starts.size() * each);
+        size_t answered = 0;
+        result = decode_frames(k, path, starts, each, threads, skip, stop, context, answered, why);
         if (result == NVF_FRAME || result == NVF_END) {
-            for (AVFrame *picture : k.kept) {
-                const int written = write_luma(k, picture, target, context, why);
+            for (size_t i = 0; i < starts.size(); i++) {
+                const auto begin = k.kept.begin() + static_cast<std::ptrdiff_t>(i * each);
+                const auto kept = std::count_if(begin, begin + count, [](const AVFrame *picture) { return picture; });
+                pictures[i] = i < answered ? static_cast<int>(kept) : -1;
+            }
+            // The decoder's own pictures, a third of the memory held, freed before the lumas take theirs (an error it
+            // reports from here on is a later picture's)
+            k.past_keyframe = !k.failure();
+            g_av.avcodec_free_context(&k.decoder);
+            for (size_t at = 0; at < answered * each; at++) {
+                if (!k.kept[at]) continue;  // the file ended first
+                const int written = write_luma(k, k.kept[at], target, context, why);
                 if (written != NVF_FRAME) {
                     result = written;
                     break;

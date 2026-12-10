@@ -5,6 +5,7 @@
 
 #include "vml/keyframe_previews.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -91,7 +92,7 @@ unsigned char* keyframe_target(void* context, int width, int height, const char*
     }
 }
 
-// What nvf_keyframe_luma's or nvf_frames_luma's status means
+// What nvf_keyframe_luma's or nvf_previews_luma's status means
 KeyframeLuma keyframe_luma_result(int status) {
     switch (status) {
     case NVF_FRAME:
@@ -297,22 +298,26 @@ KeyframeLuma software_keyframe_luma(const std::filesystem::path& path, long long
     return keyframe_luma_result(result);
 }
 
-KeyframeLuma software_frames_luma(const std::filesystem::path& path, long long start_us, int count, int threads,
-                                  const std::function<bool()>& stop,
-                                  const std::function<unsigned char*(int, int, std::string_view)>& target,
-                                  std::string& why) {
+KeyframeLuma software_previews_luma(const std::filesystem::path& path, const std::vector<long long>& starts_us,
+                                    int count, int threads, const std::function<bool()>& stop,
+                                    const std::function<unsigned char*(int, int, std::string_view)>& target,
+                                    std::vector<int>& pictures, std::string& why) {
     const DecoderLibrary* library = keyframe_library(why);
     if (library == nullptr) {
         return KeyframeLuma::refused;
     }
-    if (library->frames_luma == nullptr) {
+    if (library->previews_luma == nullptr) {
         why = "the software decoder is out of date: build it again (scripts/build_gpu_frames.ps1)";
         return KeyframeLuma::refused;
     }
     KeyframeCalls calls{stop, target};
     std::array<char, 512> said{};
-    const int result = library->frames_luma(platform::path_text(path).c_str(), start_us, count, threads, keyframe_stop,
-                                            keyframe_target, &calls, said.data(), static_cast<int>(said.size()));
+    pictures.assign(starts_us.size(), -1);
+    const int result = library->previews_luma(platform::path_text(path).c_str(), starts_us.data(),
+                                              static_cast<int>(starts_us.size()), count, threads, keyframe_stop,
+                                              keyframe_target, &calls, pictures.data(), said.data(),
+                                              static_cast<int>(said.size()));
+    pictures.erase(std::find(pictures.begin(), pictures.end(), -1), pictures.end());
     why = buffer_text(said.data(), said.size());
     return keyframe_luma_result(result);
 }

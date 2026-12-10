@@ -103,10 +103,11 @@ inline unsigned keyframe_preview_jobs(const VideoInfo& info) {
 // (its keyframes are not used from there), no later one starts and those
 // running are ended.
 //
-// A preview whose keyframe turns out to be an earlier one's is given its own
+// Previews whose keyframe turns out to be an earlier one's are given their own
 // frames instead (queue_own_frames), decoded by the same workers after the
-// keyframes wanted, beside the other previews: in this process where it can
-// be (software_frames_luma), else by ffmpeg.exe.
+// keyframes wanted, beside the other previews: in this process where they can
+// be (software_previews_luma: those of one keyframe decoded once for them
+// all), else by ffmpeg.exe.
 class KeyframePrefetch {
 public:
     KeyframePrefetch(const std::string& ffmpeg, const VideoInfo& info, const std::vector<double>& times,
@@ -159,22 +160,31 @@ public:
     KeyframePrefetch(const KeyframePrefetch&) = delete;
     KeyframePrefetch& operator=(const KeyframePrefetch&) = delete;
 
-    // Has the workers decode the two pictures from `time` on (run_preview's
-    // own frames) after the keyframes wanted: in this process where it can,
-    // else by `software` (ffmpeg.exe's command, decoding in software), else
-    // not at all. Its number for own_frames.
-    std::size_t queue_own_frames(double time, std::vector<std::string> software) {
-        std::size_t number = 0;
+    // Own frames to decode: the two pictures from `time` on (run_preview's
+    // own frames), and ffmpeg.exe's command for them, decoding in software
+    // (empty: none)
+    struct Wanted {
+        double time;
+        std::vector<std::string> software;
+    };
+
+    // Has the workers decode those of `group`, previews of one keyframe in
+    // the order of their times, after the keyframes wanted: in this process
+    // where they can, else by their commands, else not at all. own_frames
+    // takes them by number, counted from 0 in the order queued.
+    void queue_own_frames(std::vector<Wanted> group) {
         {
             const std::lock_guard lock(mutex_);
-            number = own_.size();
-            OwnFrames& own = own_.emplace_back();  // a deque: the workers' references to the others stay
-            own.start = format_fixed(time, 3);
-            own.software = std::move(software);
-            own.cancel = run_cancel_.child();
+            std::vector<OwnFrames*>& queued = own_wanted_.emplace_back();
+            for (Wanted& wanted : group) {
+                OwnFrames& own = own_.emplace_back();  // a deque: the workers' references to the others stay
+                own.start = format_fixed(wanted.time, 3);
+                own.software = std::move(wanted.software);
+                own.cancel = run_cancel_.child();
+                queued.push_back(&own);
+            }
         }
         wanted_.notify_one();
-        return number;
     }
 
     // queue_own_frames' pictures, waiting for them; none where they were
@@ -281,8 +291,9 @@ private:
     // if it has one.
     std::optional<Pictures> decode(const OwnFrames& own, int threads) {
         if (own_here_.load()) {
-            if (std::optional<Pictures> pictures = own_frames_here(own, threads)) {
-                return pictures;
+            std::vector<Pictures> pictures = own_frames_here({&own}, threads);
+            if (!pictures.empty()) {
+                return std::move(pictures.front());
             }
         }
         if (own.software.empty()) {
@@ -293,12 +304,57 @@ private:
                              software, own_frames_limit);
     }
 
-    // Its two pictures decoded in this process (software_frames_luma): the
-    // same lumas as its ffmpeg.exe command's. Nothing where FFmpeg here
-    // leaves them to ffmpeg.exe, which then decodes this video's own frames
-    // from here on. Throws as decode_here.
-    std::optional<Pictures> own_frames_here(const OwnFrames& own, int threads) {
-        own.cancel.throw_if_cancelled();
+    // The own frames of the previews of one keyframe, the pictures of as many
+    // of them as one decode gives kept for own_frames. Of those left (none can
+    // be had so, or their keyframe is another that looks the same, as in a
+    // still picture's video), the first as decode gives it, the others given
+    // back to the workers, each alone.
+    void decode_group(std::vector<OwnFrames*> group, int threads) {
+        if (group.size() > 1 && own_here_.load()) {
+            std::vector<Pictures> decoded;
+            try {
+                decoded = own_frames_here({group.begin(), group.end()}, threads);
+            } catch (...) {
+                // each says so itself
+            }
+            {
+                const std::lock_guard lock(mutex_);
+                for (std::size_t at = 0; at < decoded.size(); ++at) {
+                    group[at]->pictures = std::move(decoded[at]);
+                    group[at]->done = true;
+                }
+                decoding_ -= decoded.size() == group.size() ? 1 : 0;
+            }
+            decoded_.notify_all();
+            group.erase(group.begin(), group.begin() + static_cast<std::ptrdiff_t>(decoded.size()));
+        }
+        if (group.empty()) {
+            return;
+        }
+        if (group.size() > 1) {
+            {
+                const std::lock_guard lock(mutex_);
+                for (auto own = group.end() - 1; own != group.begin(); --own) {
+                    own_wanted_.push_front({*own});  // before the later keyframes'
+                }
+            }
+            wanted_.notify_all();
+        }
+        OwnFrames& own = *group.front();
+        finish(own.pictures, own.failure, own.done, [&] { return decode(own, threads); });
+    }
+
+    // The two pictures of each of the first of `group` decoded in this
+    // process (software_previews_luma): the same lumas as their ffmpeg.exe
+    // commands'. None where FFmpeg here leaves them to ffmpeg.exe, which then
+    // decodes this video's own frames from here on. Throws as decode_here.
+    std::vector<Pictures> own_frames_here(const std::vector<const OwnFrames*>& group, int threads) {
+        const CancelToken& cancel = group.front()->cancel;
+        cancel.throw_if_cancelled();
+        std::vector<long long> starts;
+        for (const OwnFrames* own : group) {
+            starts.push_back(microseconds_of(own->start).value());  // as FFmpeg reads -ss's text
+        }
         std::vector<LumaPicture> lumas;
         const auto target = [&lumas](int width, int height, std::string_view pix_fmt) -> unsigned char* {
             if (!luma_in_its_own_depth(std::string(pix_fmt))) {
@@ -311,29 +367,30 @@ private:
             return picture.luma.data();
         };
         const std::string about = "Black bars in " + platform::path_text(file_.filename()) + ": ";
+        std::vector<int> counts;
         std::string why;
-        const KeyframeLuma decoded = software_frames_luma(file_, microseconds_of(own.start).value(), 2, threads,
-                                                          stopper(own.cancel, own_frames_limit), target, why);
-        switch (decoded) {
-        case KeyframeLuma::picture:
-        case KeyframeLuma::none: {
-            logger.info(about + "the frames at " + own.start + " s decoded in this process");
-            Pictures pictures;
-            for (LumaPicture& picture : lumas) {
-                add_picture(pictures, std::move(picture), Keep::edges);
-            }
-            return pictures;
-        }
-        case KeyframeLuma::stopped:
-            own.cancel.throw_if_cancelled();
+        const KeyframeLuma decoded = software_previews_luma(file_, starts, 2, threads, stopper(cancel, own_frames_limit),
+                                                            target, counts, why);
+        if (decoded == KeyframeLuma::stopped) {
+            cancel.throw_if_cancelled();
             throw DetectionTimedOut("Crop detection timed out (" + path_ + ")");
-        case KeyframeLuma::refused:
-            break;
         }
-        if (own_here_.exchange(false)) {
-            logger.info(about + "own frames not decoded in this process from here: " + why);
+        std::vector<Pictures> previews;
+        if (decoded == KeyframeLuma::refused) {
+            if (own_here_.exchange(false)) {
+                logger.info(about + "own frames not decoded in this process from here: " + why);
+            }
+            return previews;
         }
-        return std::nullopt;
+        auto picture = lumas.begin();
+        for (std::size_t at = 0; at < counts.size(); ++at) {
+            logger.info(about + "the frames at " + group[at]->start + " s decoded in this process");
+            Pictures& pictures = previews.emplace_back();
+            for (int taken = 0; taken < counts[at]; ++taken) {
+                add_picture(pictures, std::move(*picture++), Keep::edges);
+            }
+        }
+        return previews;
     }
 
     // Decoded in this process where it can be, else by ffmpeg.exe; a
@@ -401,29 +458,30 @@ private:
     }
 
     // A worker: decodes the next keyframe preview wanted, else the next own
-    // frames queued, until the prefetch ends.
+    // frames queued (a keyframe's together), until the prefetch ends.
     void work() {
         while (true) {
             std::unique_lock lock(mutex_);
-            wanted_.wait(lock, [&] { return next_ < end_ || own_next_ < own_.size() || closing_; });
+            wanted_.wait(lock, [&] { return next_ < end_ || !own_wanted_.empty() || closing_; });
             if (next_ < end_) {
                 Slot& slot = slots_[next_++];
                 ++decoding_;
                 lock.unlock();
                 finish(slot.pictures, slot.failure, slot.done, [&] { return decode(slot); });
-            } else if (own_next_ < own_.size()) {
-                OwnFrames& own = own_[own_next_++];
+            } else if (!own_wanted_.empty()) {
+                std::vector<OwnFrames*> group = std::move(own_wanted_.front());
+                own_wanted_.pop_front();
                 const int threads = own_frames_threads(++decoding_);
                 lock.unlock();
-                finish(own.pictures, own.failure, own.done, [&] { return decode(own, threads); });
+                decode_group(std::move(group), threads);
             } else {
                 return;
             }
         }
     }
 
-    // A preview's decode run on a worker (counted in decoding_), its pictures
-    // or what it threw kept for the taking thread (under the lock), which is
+    // A preview's decode run on a worker, its last for now: its pictures or
+    // what it threw kept for the taking thread (under the lock), which is
     // then woken.
     template <typename Result, typename Decode>
     void finish(Result& pictures, std::exception_ptr& failure, bool& done, const Decode& decode_it) {
@@ -454,8 +512,8 @@ private:
     std::mutex mutex_;
     std::condition_variable wanted_;  // a preview queued, or the prefetch ending
     std::deque<OwnFrames> own_;
-    std::size_t own_next_ = 0;  // the next own frames a worker takes
-    std::size_t decoding_ = 0;  // the previews the workers are decoding
+    std::deque<std::vector<OwnFrames*>> own_wanted_;  // those not started, a keyframe's together
+    std::size_t decoding_ = 0;  // the decodes the workers are running
     bool closing_ = false;      // no more work: the workers end
     std::condition_variable decoded_;
     std::vector<Slot> slots_;

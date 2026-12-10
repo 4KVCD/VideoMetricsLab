@@ -1,4 +1,4 @@
-// A black-bar preview's own frames, from its time on (nvf_frames_luma), and the
+// Black-bar previews' own frames, from their times on (nvf_previews_luma), and the
 // HEVC pictures before it that need not be decoded.
 //
 // Included by software_frames.cpp only: the libraries and the error counts are
@@ -13,11 +13,13 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "gpu_frames.h"
 #include "software/ffmpeg_headers.h"
 #include "software/file_reading.h"
 #include "software/libraries.h"
+#include "software/one_keyframe.h"
 
 namespace {
 
@@ -33,8 +35,6 @@ bool open_frames_decoder(KeyframeDecode &k, const AVStream *stream, int threads,
     g_av.av_dict_set(&options, "apply_cropping", "0", 0);
     return open_decoder(k, codec, options, why);
 }
-
-// The luma of a `width` x `height` picture in `pixel_format`, its first
 
 // Whether an HEVC stream's pictures are all in one temporal sub-layer, as
 // its sequence parameter sets (SPS) say: then a picture FFmpeg's
@@ -215,19 +215,22 @@ int check_picture(const AVFrame *picture, std::optional<std::array<long long, 9>
     return 0;
 }
 
-// nvf_frames_luma's work: the first `count` pictures from `start_us` on,
-// kept in k.kept, as ffmpeg.exe's own-frame preview command takes them
-// (an accurate -ss: decoded from the keyframe the seek lands on, those
-// before the time trimmed). Where `skip` is set and the stream is HEVC of
-// one sub-layer, the pictures before the time that no picture refers to are
-// not decoded (HevcSkipping: about half the work of a 4K film's preview);
-// where that may change what comes after (a packet or picture with no time
-// once one was skipped; a time guessed from fewer pictures than
-// ffmpeg.exe's: check_picture), kDecodeInFull. NVF_FRAME: `count` kept;
-// NVF_END: the file ended first.
-int decode_frames(KeyframeDecode &k, const char *path, long long start_us, int count, int threads, bool skip,
-                  StopCall stop, void *context, std::string &why) {
-    const int index = open_at(k, path, start_us, Probe::frames, stop, context, why);
+// nvf_previews_luma's work: the first `count` pictures from each of the times
+// `starts_us` on (in order), kept in k.kept, as ffmpeg.exe's own-frame
+// preview command takes them (an accurate -ss: decoded from the keyframe the
+// seek lands on, those before the time trimmed), in one run for the first
+// `answered` times, whose seeks land on one keyframe (OneKeyframe). Where
+// `skip` is set and the stream is HEVC of one sub-layer, the pictures before
+// the first time that no picture refers to are not decoded (HevcSkipping:
+// about half the work of a 4K film's preview); where that may change what
+// comes after (a packet or picture with no time once one was skipped; a time
+// guessed from fewer pictures than ffmpeg.exe's: check_picture),
+// kDecodeInFull. NVF_FRAME: `count` kept of each; NVF_END: the file ended
+// first. Stopped, it answers the previews that have all theirs (NVF_ABORTED:
+// none has).
+int decode_frames(KeyframeDecode &k, const char *path, const std::vector<long long> &starts_us, size_t count,
+                  int threads, bool skip, StopCall stop, void *context, size_t &answered, std::string &why) {
+    const int index = open_at(k, path, starts_us[0], Probe::frames, stop, context, why);
     if (index < 0) return index;
     const AVStream *stream = k.input->streams[index];
     const int format_flags = k.input->iformat->flags;
@@ -242,18 +245,28 @@ int decode_frames(KeyframeDecode &k, const char *path, long long start_us, int c
     // time base, half away from 0) and trims the pictures before 0: those
     // before `first`, unshifted
     const long long file_start = k.input->start_time != AV_NOPTS_VALUE ? k.input->start_time : 0;
-    const long long first = g_demux.av_rescale_q(start_us + file_start, AV_TIME_BASE_Q, stream->time_base);
-    HevcSkipping skipping(skip, stream->codecpar, first);
+    std::vector<long long> first;
+    for (const long long start_us : starts_us) {
+        first.push_back(g_demux.av_rescale_q(start_us + file_start, AV_TIME_BASE_Q, stream->time_base));
+    }
+    HevcSkipping skipping(skip, stream->codecpar, first[0]);
+    std::vector<size_t> given(first.size());  // how many pictures each has
     // In MPEG-TS and MPEG-PS ffmpeg.exe moves the times after a jump
     // (ts_discontinuity_detect): left to it
     const bool jumps_matter = format_flags & AVFMT_TS_DISCONT;
+    OneKeyframe keyframe(first, !jumps_matter);
     long long last_dts = AV_NOPTS_VALUE;
     std::optional<std::array<long long, 9>> filters;  // what ffmpeg.exe's filters are built for (check_picture)
     while (true) {
         const int read = read_stream_packet(k, index, stop, context, why);
+        if (read == NVF_ABORTED) {  // those that have their pictures keep them
+            for (answered = 0; answered < keyframe.settled() && given[answered] == count;) answered++;
+            return answered > 0 ? NVF_FRAME : NVF_ABORTED;
+        }
         if (read < 0) return read;
         const bool end = read == NVF_END;
         if (!end) {
+            keyframe.read(k.packet->flags & AV_PKT_FLAG_KEY, k.packet->dts, k.packet->pts);
             if (!note_key_packet(k, why)) return NVF_ERROR;
             const long long dts = k.packet->dts;
             if (jumps_matter && dts != AV_NOPTS_VALUE) {
@@ -286,22 +299,24 @@ int decode_frames(KeyframeDecode &k, const char *path, long long start_us, int c
         // Every picture the decoder has, so that it takes the next packet
         while ((result = g_av.avcodec_receive_frame(k.decoder, k.frame)) >= 0) {
             if (const int wrong = check_picture(k.frame, filters, skipping.skipped(), why)) return wrong;
-            if (k.frame->best_effort_timestamp < first) {
-                g_av.av_frame_unref(k.frame);
-                continue;
+            for (size_t i = 0; i < first.size() && k.frame->best_effort_timestamp >= first[i]; i++) {
+                if (given[i] == count) continue;
+                AVFrame *&picture = k.kept[i * count + given[i]];
+                picture = g_av.av_frame_alloc();
+                if (!picture || g_av.av_frame_ref(picture, k.frame) < 0) {
+                    why = "out of memory";
+                    return NVF_ERROR;
+                }
+                given[i]++;
             }
-            AVFrame *picture = g_av.av_frame_alloc();
-            if (!picture) {
-                why = "out of memory";
-                return NVF_ERROR;
-            }
-            k.kept.push_back(picture);  // reserved: freed with k from here
-            g_av.av_frame_move_ref(picture, k.frame);
-            if (k.kept.size() == static_cast<size_t>(count)) return NVF_FRAME;
+            g_av.av_frame_unref(k.frame);
+            answered = keyframe.previews();
+            if (given[answered - 1] == count && keyframe.settled() == answered) return NVF_FRAME;  // the earlier ones have theirs
         }
         if (result == AVERROR_EOF || (end && result == AVERROR(EAGAIN))) {
             const std::optional<std::string> failed = k.failure();
             if (failed) why = *failed;
+            answered = keyframe.previews();
             return failed ? NVF_ERROR : NVF_END;
         }
         if (result != AVERROR(EAGAIN)) {

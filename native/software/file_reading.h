@@ -45,7 +45,7 @@ bool keyframe_codec(AVCodecID id) {
            (id == AV_CODEC_ID_VVC && g_av.avcodec_find_decoder_by_name(grain_decoding(true, 0).decoder));
 }
 
-// Whether a codec's own-frame previews (nvf_frames_luma) are decoded here:
+// Whether a codec's own-frame previews (nvf_previews_luma) are decoded here:
 // FFmpeg's own decoders, which ffmpeg.exe uses too. AV1 (ffmpeg.exe's
 // libdav1d) and VVC (VVdeC, fed by the app: crop_sampling.cpp's
 // app_decoder_previews) are not.
@@ -111,8 +111,8 @@ struct KeyframeDecode {
     // The keyframe's packet was decoded with no error reported: those
     // reported from here on are the packets' after it (decode_keyframe)
     bool past_keyframe = false;
-    // An own-frame preview's pictures (decode_frames), held until all are
-    // known to be ffmpeg.exe's
+    // Own-frame previews' pictures (decode_frames), one preview's after
+    // another's (null: none yet), held until all are known to be ffmpeg.exe's
     std::vector<AVFrame *> kept;
 
     KeyframeDecode() { t_preview_errors = &probe_errors; }
@@ -263,7 +263,10 @@ int read_stream_packet(KeyframeDecode &k, int index, StopCall stop, void *contex
             why = "reading it failed: " + av_error(result);
             return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
         }
-        if (k.packet->stream_index == index) return NVF_FRAME;
+        if (k.packet->stream_index == index) {
+            // One cut short by the stop is given as damaged
+            return (k.packet->flags & AV_PKT_FLAG_CORRUPT) && stop(context) ? NVF_ABORTED : NVF_FRAME;
+        }
         g_av.av_packet_unref(k.packet);
     }
 }

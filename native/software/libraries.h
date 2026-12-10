@@ -42,6 +42,7 @@ struct Ffmpeg {
     decltype(&::av_frame_free) av_frame_free;
     decltype(&::av_frame_unref) av_frame_unref;
     decltype(&::av_frame_move_ref) av_frame_move_ref;
+    decltype(&::av_frame_ref) av_frame_ref;
     decltype(&::av_dict_set) av_dict_set;
     decltype(&::av_dict_free) av_dict_free;
     decltype(&::av_strerror) av_strerror;

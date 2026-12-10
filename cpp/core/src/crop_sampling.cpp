@@ -31,6 +31,7 @@
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/seek_timing.h"
 #include "vml/size_changes.h"
 
 namespace vml {
@@ -136,6 +137,7 @@ public:
 // How a video's keyframe previews went (take_keyframe).
 struct KeyframeSampling {
     std::set<std::size_t> judged;  // the digests of the keyframes taken so far
+    std::size_t last = 0;          // the last one's, an earlier preview's or not
     bool keyframes = true;         // false once a keyframe preview failed or found no picture
 };
 
@@ -159,9 +161,11 @@ std::optional<Pictures> take_keyframe(const VideoInfo& info, double start, std::
         if (keyframe.digests.empty()) {
             sampling.keyframes = false;
             logger.info(about + "no keyframe from " + at + "; each preview's own frame from here");
-        } else if (sampling.judged.insert(keyframe.digests.front()).second) {
-            return keyframe;
         } else {
+            sampling.last = keyframe.digests.front();
+            if (sampling.judged.insert(sampling.last).second) {
+                return keyframe;
+            }
             logger.info(about + "the keyframe before " + at +
                         " is an earlier preview's; this preview's own frame instead");
         }
@@ -245,22 +249,34 @@ std::vector<Pictures> keyframe_previews(const std::string& ffmpeg, const VideoIn
     std::vector<Pictures> previews;
     std::vector<double> for_the_app;  // the times whose own frames the app's decoder gives
     KeyframeSampling sampling;
-    // Own frames decoded beside the other previews (queue_own_frames): their
-    // time, number, and places in previews (held by an empty one) and failures
+    // Own frames decoded beside the other previews (queue_own_frames), each
+    // at its number: their time, and places in previews (held by an empty
+    // one) and failures
     struct Queued {
         double time;
-        std::size_t number;
         std::size_t preview;
         std::size_t failure;
     };
     std::vector<Queued> queued;
+    std::size_t taken = 0;  // those before have their pictures
+    // Those of the last keyframe, not queued yet: queued together, or each
+    // alone where a seek lands on any packet
+    std::vector<KeyframePrefetch::Wanted> group;
+    std::size_t group_keyframe = 0;
+    const auto queue_group = [&](KeyframePrefetch& prefetch) {
+        if (!group.empty()) {
+            prefetch.queue_own_frames(std::exchange(group, {}));
+        }
+    };
     // Their pictures put in their places, in order: those no worker decoded
     // (the GPU's decoder asked for) decoded here, as run_preview decodes them
     const auto take_queued = [&](KeyframePrefetch& prefetch) {
+        queue_group(prefetch);
         std::vector<std::size_t> failed;  // the places of those that failed, in order
-        for (const Queued& own : queued) {
+        for (; taken < queued.size(); ++taken) {
+            const Queued& own = queued[taken];
             try {
-                std::optional<Pictures> pictures = prefetch.own_frames(own.number);
+                std::optional<Pictures> pictures = prefetch.own_frames(taken);
                 if (!pictures) {
                     const bool on_gpu = hwaccel.has_value();
                     pictures = run_preview(ffmpeg, info, own.time, 2, cancel, hwaccel, before);
@@ -277,7 +293,6 @@ std::vector<Pictures> keyframe_previews(const std::string& ffmpeg, const VideoIn
         for (auto place = failed.rbegin(); place != failed.rend(); ++place) {
             previews.erase(previews.begin() + static_cast<std::ptrdiff_t>(*place));
         }
-        queued.clear();
     };
     try {
         KeyframePrefetch prefetch(ffmpeg, info, times, cancel, before);  // ended before a pass from the start
@@ -296,8 +311,12 @@ std::vector<Pictures> keyframe_previews(const std::string& ffmpeg, const VideoIn
                         software = preview_command(ffmpeg, platform::path_text(info.path), info.input_options(),
                                                    times[at], 2, std::nullopt, before);
                     }
-                    queued.push_back({times[at], prefetch.queue_own_frames(times[at], std::move(software)),
-                                      previews.size(), failures.size()});
+                    if (sampling.last != group_keyframe || seeks_to_any_packet(info)) {
+                        queue_group(prefetch);
+                        group_keyframe = sampling.last;
+                    }
+                    group.push_back({times[at], std::move(software)});
+                    queued.push_back({times[at], previews.size(), failures.size()});
                     previews.emplace_back();
                     continue;  // counted when taken
                 } else {

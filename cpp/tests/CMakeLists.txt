@@ -52,6 +52,7 @@ add_executable(vml_tests
     unit/number_format_test.cpp
     unit/pair_job_test.cpp
     unit/pair_transport_test.cpp
+    unit/one_keyframe_test.cpp
     unit/packet_listing_test.cpp
     unit/pass_clock_test.cpp
     unit/picture_placement_test.cpp
@@ -93,7 +94,7 @@ add_executable(vml_tests
     unit/test_scopes.cpp
 )
 target_link_libraries(vml_tests PRIVATE vml_cli vml_core vml_compile_options vml_miniz vml_sqlite nlohmann_json gtest)  # its own main (unit/main.cpp)
-target_include_directories(vml_tests PRIVATE ../../native)  # the decoders' headers the app shares (av2/display_order.h, av2/splot_api.h)
+target_include_directories(vml_tests PRIVATE ../../native)  # the decoders' headers the app shares (av2/display_order.h, av2/splot_api.h, software/one_keyframe.h)
 target_include_directories(vml_tests PRIVATE ../core/src)  # core's parts its tests reach (temp_files_parts.h)
 if(WIN32 AND MSVC)
     # Video Compare's presenter (native/d3d11_tonemap.cpp), its shader and

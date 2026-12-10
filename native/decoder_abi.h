@@ -157,8 +157,8 @@ int nvf_set_demuxer(void *avutil, void *avcodec, void *avformat, char *error, in
 int nvf_slot_planes(void *decoder, int slot, const void **planes, long long *pitches);
 int nvf_keyframe_luma(const char *path, long long start_us, StopCall stop, LumaTarget target, void *context,
                       char *error, int error_size);
-int nvf_frames_luma(const char *path, long long start_us, int count, int threads, StopCall stop, LumaTarget target,
-                    void *context, char *error, int error_size);
+int nvf_previews_luma(const char *path, const long long *starts_us, int previews, int count, int threads,
+                      StopCall stop, LumaTarget target, void *context, int *pictures, char *error, int error_size);
 int nvf_list_packets(const char *path, const char *format_name, const PacketQuery *query, StopCall stop,
                      PacketSink sink, void *context, char *error, int error_size);
 
