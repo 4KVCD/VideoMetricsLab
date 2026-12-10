@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/build_info.h"
 #include "vml/export_csv.h"
 #include "vml/platform/system.h"

@@ -17,7 +17,7 @@
 #include <utility>
 
 #include "reference.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/butteraugli.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/film_grain_scoring.h"

@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/gpu_decoders.h"
 
 namespace vml {

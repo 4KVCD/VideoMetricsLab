@@ -52,7 +52,7 @@
 #include "app_dialog.h"
 #include "saved_scores.h"
 #include "test_data.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/segment_presets.h"
 #include "vml/segment_profiles.h"

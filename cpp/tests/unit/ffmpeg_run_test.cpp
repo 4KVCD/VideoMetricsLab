@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "reference.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/cancel.h"
 #include "vml/crop_detect.h"
 #include "vml/ffprobe.h"

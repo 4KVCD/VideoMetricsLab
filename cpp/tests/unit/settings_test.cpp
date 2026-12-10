@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "reference.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/app_log.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"

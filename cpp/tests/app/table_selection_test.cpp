@@ -28,7 +28,7 @@
 #include "main_window.h"
 #include "table_widgets.h"
 #include "test_names.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "test_window.h"
 #include "vml/metrics.h"
 

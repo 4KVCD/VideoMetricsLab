@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "reference.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/ffmpeg_log.h"
 #include "vml/platform/pipe.h"
 #include "vml/platform/system.h"

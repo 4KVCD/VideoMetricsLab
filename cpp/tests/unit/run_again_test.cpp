@@ -9,7 +9,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "test_videos.h"
+#include "test_scopes.h"
 
 namespace vml {
 namespace {

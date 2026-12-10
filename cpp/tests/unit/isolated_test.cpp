@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "isolated_test_tasks.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/app_log.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_share.h"

@@ -15,7 +15,7 @@
 #include <system_error>
 #include <vector>
 
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/platform/system.h"
 
 namespace vml {

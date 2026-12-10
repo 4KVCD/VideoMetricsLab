@@ -57,7 +57,7 @@
 #include "stills_at_times_dialog.h"
 #include "test_names.h"
 #include "test_session.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "text_panel.h"
 #include "video_compare_view.h"
 #include "vml/platform/system.h"

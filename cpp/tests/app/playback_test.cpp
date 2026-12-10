@@ -25,7 +25,7 @@
 #include <thread>
 #include <vector>
 
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/platform/blocking_calls.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"

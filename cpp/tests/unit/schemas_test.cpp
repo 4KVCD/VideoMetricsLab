@@ -26,7 +26,7 @@
 #include "loop.h"
 #include "report.h"
 #include "saved.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "weak_report.h"
 #include "vml/bd_rate_report.h"
 #include "vml/comparison_list.h"

@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/analysis_request.h"
 #include "vml/cvvdp.h"
 #include "vml/results.h"

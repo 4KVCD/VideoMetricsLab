@@ -21,7 +21,7 @@
 
 #include "packet_reader.h"
 #include "reference.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/append.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/ffmpeg_tools.h"

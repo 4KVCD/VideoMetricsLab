@@ -7,7 +7,7 @@
 #include <filesystem>
 #include <string>
 
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/film_grain_detect.h"
 #include "vml/frame_range.h"
 #include "vml/gpu_frames.h"

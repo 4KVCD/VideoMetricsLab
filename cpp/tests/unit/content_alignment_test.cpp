@@ -12,7 +12,6 @@
 #include <fstream>
 #include <functional>
 #include <mutex>
-#include <random>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -21,6 +20,7 @@
 
 #include "aligner.h"
 #include "alignment_matching.h"
+#include "test_scopes.h"
 #include "vml/geometry.h"
 #include "vml/pair_alignment.h"
 
@@ -108,17 +108,29 @@ AlignmentOptions small_options() {
     return options;
 }
 
-Alignment align(const Video& reference, const Video& test, const AlignmentOptions& options = small_options(),
-                const std::function<void(double)>& progress = {}) {
-    const FingerprintReader reader = [&](AlignSide side, long long first, long long max_frames, int width, int height,
-                                         const std::function<bool(const Fingerprints&)>& enough,
-                                         const std::function<void(double)>& read_progress) {
+// What a test does to the pictures of a read of `video` from its frame `first` on.
+using Change = std::function<void(AlignSide side, const Video& video, long long first, Fingerprints& prints)>;
+
+// Reads the two videos, which must outlive it, with `change` done to each read.
+FingerprintReader reader_of(const Video& reference, const Video& test, const Change& change = {}) {
+    return [&reference, &test, change](AlignSide side, long long first, long long max_frames, int width, int height,
+                                       const std::function<bool(const Fingerprints&)>& enough,
+                                       const std::function<void(double)>& read_progress) {
         if (read_progress) {
             read_progress(0.5);
         }
-        return read(side == AlignSide::reference ? reference : test, first, max_frames, width, height, enough);
+        const Video& video = side == AlignSide::reference ? reference : test;
+        Fingerprints prints = read(video, first, max_frames, width, height, enough);
+        if (change) {
+            change(side, video, first, prints);
+        }
+        return prints;
     };
-    return align_with(read_each(reader), fps, static_cast<long long>(reference.size()),
+}
+
+Alignment align(const Video& reference, const Video& test, const AlignmentOptions& options = small_options(),
+                const std::function<void(double)>& progress = {}, const Change& change = {}) {
+    return align_with(read_each(reader_of(reference, test, change)), fps, static_cast<long long>(reference.size()),
                       static_cast<long long>(test.size()), 32, 18, options, CancelToken(), {}, progress);
 }
 
@@ -144,11 +156,7 @@ TEST(ContentAlignment, ASampleFromFarIntoTheReferenceIsFoundAndScored) {
     EXPECT_NE(align(reference, test).outcome, Alignment::Outcome::offset);  // offsets up to 2 s: not reached
     EXPECT_TRUE(may_be_a_sample(fps, 3000, 300, small_options()));
     EXPECT_FALSE(may_be_a_sample(fps, 400, 390, small_options()));
-    const FingerprintReader reader = [&](AlignSide side, long long first, long long max_frames, int width, int height,
-                                         const std::function<bool(const Fingerprints&)>& enough,
-                                         const std::function<void(double)>&) {
-        return read(side == AlignSide::reference ? reference : test, first, max_frames, width, height, enough);
-    };
+    const FingerprintReader reader = reader_of(reference, test);
     const std::vector<long long> places = find_in_reference(read_each(reader), fps, 3000, 300, CancelToken());
     ASSERT_FALSE(places.empty());
     EXPECT_EQ(places.front(), -1800);
@@ -428,8 +436,8 @@ TEST(ContentAlignment, TheSavedResultIsReadBackAsItWasAndFiledByEverythingThatCh
     EXPECT_EQ(alignment_json(*back).dump(), alignment_json(alignment).dump());
     EXPECT_FALSE(alignment_from_json(nlohmann::json::object({{"outcome", "sideways"}})));
 
-    const std::filesystem::path base =
-        std::filesystem::temp_directory_path() / ("vml_alignment_" + std::to_string(std::random_device()()));
+    const test::Folder folder;
+    const std::filesystem::path& base = folder.path();
     const AlignmentOptions options;
     const std::string key = alignment_key("aaa", "bbb", CropChoice(), options);
     EXPECT_FALSE(load_saved_alignment(base, key));
@@ -448,7 +456,6 @@ TEST(ContentAlignment, TheSavedResultIsReadBackAsItWasAndFiledByEverythingThatCh
     // A file that could not be read has no key: another such file's result is not its.
     save_alignment(base, "", alignment);
     EXPECT_FALSE(load_saved_alignment(base, ""));
-    std::filesystem::remove_all(base);
 
     // The key is the hash of the two files, the black bars and every threshold (not whole_read_seconds, which is speed
     // only), so these two, with the defaults and with every one set to a value no other has, change where one is left
@@ -531,19 +538,15 @@ TEST(ContentAlignment, WholeReadsGiveTheSameAlignmentAsTheWindowsOwnReads) {
     };
     for (const auto& [reference, test] : pairs) {
         std::array<int, 2> fingerprint_reads{};  // the reference's, the test's
-        const FingerprintReader reader = [&](AlignSide side, long long first, long long max_frames, int width,
-                                             int height, const std::function<bool(const Fingerprints&)>& enough,
-                                             const std::function<void(double)>&) {
-            if (width == small_options().fingerprint_width) {
+        const auto count = [&](AlignSide side, const Video&, long long, const Fingerprints& prints) {
+            if (prints.width == small_options().fingerprint_width) {
                 ++fingerprint_reads[side == AlignSide::reference ? 0 : 1];
             }
-            return read(side == AlignSide::reference ? reference : test, first, max_frames, width, height, enough);
         };
         const auto aligned = [&](double whole_read_seconds) {
             AlignmentOptions options = small_options();
             options.whole_read_seconds = whole_read_seconds;
-            Alignment alignment = align_with(read_each(reader), fps, static_cast<long long>(reference.size()),
-                                             static_cast<long long>(test.size()), 32, 18, options, CancelToken());
+            Alignment alignment = align(reference, test, options, {}, count);
             alignment.seconds = 0.0;
             return alignment_json(alignment).dump();
         };
@@ -607,27 +610,28 @@ TEST(ContentAlignment, AnAlignedLongerTestSaysTheReferencesRealLength) {
 
 // Another release's master: the test's pictures with a fixed grain of +-`grain` levels over them, as another
 // master's grading and grain differ from the reference's: the fingerprints still match, the PSNR at the offset
-// is an encode's least or lower.
-Alignment align_other_master(const Video& reference, const Video& test, int grain) {
-    const FingerprintReader reader = [&](AlignSide side, long long first, long long max_frames, int width, int height,
-                                         const std::function<bool(const Fingerprints&)>& enough,
-                                         const std::function<void(double)>&) {
-        Fingerprints prints =
-            read(side == AlignSide::reference ? reference : test, first, max_frames, width, height, enough);
-        if (side == AlignSide::test) {
-            const std::size_t size = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-            for (std::size_t i = 0; i < prints.luma.size(); ++i) {
-                const std::size_t at = i % size;  // the same grain in every frame, by place in the picture
-                const int x = static_cast<int>(at % static_cast<std::size_t>(width)) * 16 / width;
-                const int y = static_cast<int>(at / static_cast<std::size_t>(width)) * 9 / height;
-                const int noise = static_cast<int>(sample(-7, x, y)) * (2 * grain + 1) / 256 - grain;
-                prints.luma[i] = static_cast<std::uint8_t>(std::clamp(prints.luma[i] + noise, 0, 255));
+// is an encode's least or lower. With `dim`, the frames of those pictures are low in contrast in both videos.
+Alignment align_other_master(const Video& reference, const Video& test, int grain,
+                             const std::function<bool(long long)>& dim = {}) {
+    const auto change = [&](AlignSide side, const Video& video, long long first, Fingerprints& prints) {
+        const std::size_t width = static_cast<std::size_t>(prints.width);
+        const std::size_t height = static_cast<std::size_t>(prints.height);
+        for (std::size_t i = 0; i < prints.luma.size(); ++i) {
+            const long long picture = video[static_cast<std::size_t>(first) + i / (width * height)];
+            int value = prints.luma[i];
+            if (dim && picture >= 0 && dim(picture)) {
+                value = 128 + (value - 128) / 6;  // a dim scene: a standard deviation of about 12 levels
             }
+            if (side == AlignSide::test) {
+                const std::size_t at = i % (width * height);  // the same grain in every frame, by place in the picture
+                const int x = static_cast<int>(at % width * 16 / width);
+                const int y = static_cast<int>(at / width * 9 / height);
+                value += static_cast<int>(sample(-7, x, y)) * (2 * grain + 1) / 256 - grain;
+            }
+            prints.luma[i] = static_cast<std::uint8_t>(std::clamp(value, 0, 255));
         }
-        return prints;
     };
-    return align_with(read_each(reader), fps, static_cast<long long>(reference.size()),
-                      static_cast<long long>(test.size()), 32, 18, small_options(), CancelToken());
+    return align(reference, test, small_options(), {}, change);
 }
 
 // Pair 9: another release, 12 frames later throughout (24 in the real pair), every window agreeing; its PSNR at the offset under
@@ -755,36 +759,6 @@ long long review3_wrong_pairs(const Video& reference, const Video& test, const A
     return wrong;
 }
 
-// A reader of two videos where the frames of `dim` (by picture number) are low in contrast in both, and the
-// test's pictures have the fixed grain of align_other_master where `grain` is above 0.
-Alignment review3_align(const Video& reference, const Video& test, int grain,
-                        const std::function<bool(long long)>& dim = {}) {
-    const FingerprintReader reader = [&](AlignSide side, long long first, long long max_frames, int width, int height,
-                                         const std::function<bool(const Fingerprints&)>& enough,
-                                         const std::function<void(double)>&) {
-        const Video& video = side == AlignSide::reference ? reference : test;
-        Fingerprints prints = read(video, first, max_frames, width, height, enough);
-        const std::size_t size = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-        for (std::size_t i = 0; i < prints.luma.size(); ++i) {
-            const long long picture = video[static_cast<std::size_t>(first) + i / size];
-            int value = prints.luma[i];
-            if (dim && picture >= 0 && dim(picture)) {
-                value = 128 + (value - 128) / 6;  // a dim scene: a standard deviation of about 12 levels
-            }
-            if (side == AlignSide::test && grain > 0) {
-                const std::size_t at = i % size;
-                const int x = static_cast<int>(at % static_cast<std::size_t>(width)) * 16 / width;
-                const int y = static_cast<int>(at / static_cast<std::size_t>(width)) * 9 / height;
-                value += static_cast<int>(sample(-7, x, y)) * (2 * grain + 1) / 256 - grain;
-            }
-            prints.luma[i] = static_cast<std::uint8_t>(std::clamp(value, 0, 255));
-        }
-        return prints;
-    };
-    return align_with(read_each(reader), fps, static_cast<long long>(reference.size()),
-                      static_cast<long long>(test.size()), 32, 18, small_options(), CancelToken());
-}
-
 // Major 1. Another opening longer than the start's read (the start window and what is looked past
 // before it): the opening is said to end where the read ended, and the rest of it is scored against
 // the reference's other pictures. Here 10 s of other pictures, then the same film; the read is 4 s.
@@ -813,7 +787,7 @@ TEST(ContentAlignment, Review3ADimSceneOfAnEncodeIsNotAnotherOpening) {
     const Video reference = film(0, 1200);
     const Video test = with(film(5000, 12), film(0, 1200));
     const Alignment alignment =
-        review3_align(reference, test, 20, [](long long picture) { return picture >= 20 && picture < 30; });
+        align_other_master(reference, test, 20, [](long long picture) { return picture >= 20 && picture < 30; });
     ASSERT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
     for (const AlignmentCheck& check : alignment.checks) {
         EXPECT_TRUE(check.passed && !check.by_agreement) << check.place;  // an encode, by its PSNR
@@ -893,7 +867,7 @@ TEST(ContentAlignment, Review3AWindowCountsOnceAmongThoseAgreeing) {
         }
     }
     const Video test = with(repeat(-1, 12), reference);
-    const Alignment alignment = review3_align(reference, test, 70);
+    const Alignment alignment = align_other_master(reference, test, 70);
     std::vector<long long> trusted_at;
     for (const WindowMatch& match : alignment.windows) {
         if (match.verdict == WindowMatch::Verdict::trusted &&
@@ -983,7 +957,7 @@ TEST(ContentAlignment, Review3AnotherReleaseWithAnotherOpeningStillSaysItCompare
     const Video logos = film(9000, 100);
     const Video reference = with(logos, film(0, 3000));
     const Video test = with(with(logos, film(7000, 15)), film(0, 3000));
-    const Alignment alignment = review3_align(reference, test, 70);
+    const Alignment alignment = align_other_master(reference, test, 70);
     ASSERT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
     ASSERT_TRUE(std::ranges::any_of(alignment.checks, [](const AlignmentCheck& check) { return check.by_agreement; }));
     EXPECT_NE(alignment_message(alignment).find("another release"), std::string::npos)
@@ -994,7 +968,7 @@ TEST(ContentAlignment, Review3AnotherReleaseWithAnotherOpeningStillSaysItCompare
 TEST(ContentAlignment, Review3HeldAPartLeftOutReadsBackFromJson) {
     const Video logos = film(9000, 100);
     const Alignment alignment =
-        review3_align(with(logos, film(0, 3000)), with(with(logos, film(7000, 15)), film(0, 3000)), 70);
+        align_other_master(with(logos, film(0, 3000)), with(with(logos, film(7000, 15)), film(0, 3000)), 70);
     const std::optional<Alignment> back = alignment_from_json(nlohmann::json::parse(alignment_json(alignment).dump()));
     ASSERT_TRUE(back);
     EXPECT_EQ(back->head_frames, alignment.head_frames);
@@ -1028,15 +1002,8 @@ TEST(ContentAlignment, TwoFilmsSharingLogosAreNotADrift) {
 TEST(ContentAlignment, ADarkOpeningAndEndingEndTheFrameLookAtTheirFirstWindow) {
     const Video video = with(with(repeat(-1, 400), film(0, 3200)), repeat(-1, 400));
     int reads = 0;
-    const FingerprintReader reader = [&](AlignSide, long long first, long long max_frames, int width,
-                                         int height, const std::function<bool(const Fingerprints&)>& enough,
-                                         const std::function<void(double)>&) {
-        ++reads;
-        return read(video, first, max_frames, width, height, enough);
-    };
-    const Alignment alignment = align_with(read_each(reader), fps, static_cast<long long>(video.size()),
-                                           static_cast<long long>(video.size()), 32, 18, small_options(),
-                                           CancelToken(), {}, {});
+    const Alignment alignment = align(video, video, small_options(), {},
+                                      [&reads](AlignSide, const Video&, long long, const Fingerprints&) { ++reads; });
     ASSERT_EQ(alignment.outcome, Alignment::Outcome::aligned) << alignment_message(alignment);
     EXPECT_EQ(alignment.head_frames, 0);
     EXPECT_EQ(alignment.tail_frames, 0);

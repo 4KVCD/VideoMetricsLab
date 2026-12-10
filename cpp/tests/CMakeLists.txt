@@ -87,7 +87,7 @@ add_executable(vml_tests
     unit/write_queue_test.cpp
     unit/reference.cpp
     unit/saved_scores.cpp
-    unit/test_videos.cpp
+    unit/test_scopes.cpp
 )
 target_link_libraries(vml_tests PRIVATE vml_cli vml_core vml_compile_options vml_miniz vml_sqlite nlohmann_json gtest)  # its own main (unit/main.cpp)
 target_include_directories(vml_tests PRIVATE ../../native)  # the decoders' headers the app shares (av2/display_order.h, av2/splot_api.h)
@@ -223,7 +223,7 @@ if(TARGET vml_app)
         app/wrapping_label_test.cpp
         unit/reference.cpp
         unit/saved_scores.cpp
-        unit/test_videos.cpp
+        unit/test_scopes.cpp
     )
     target_include_directories(vml_app_tests PRIVATE unit)
     target_link_libraries(vml_app_tests PRIVATE vml_app Qt6::Test vml_compile_options nlohmann_json gtest)

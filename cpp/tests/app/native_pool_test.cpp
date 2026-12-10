@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "video_compare_view.h"
 
 namespace vml::app {

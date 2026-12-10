@@ -29,7 +29,7 @@
 #include "report.h"
 #include "saved.h"
 #include "settings_command.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/metric_cache.h"
 #include "watch.h"
 #include "vml/comparison_list.h"

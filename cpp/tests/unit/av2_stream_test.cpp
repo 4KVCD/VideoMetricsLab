@@ -14,7 +14,7 @@
 
 #include "av2/display_order.h"
 #include "av2/splot_api.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/av2_probe.h"
 #include "vml/av2_stream.h"
 #include "vml/platform/system.h"

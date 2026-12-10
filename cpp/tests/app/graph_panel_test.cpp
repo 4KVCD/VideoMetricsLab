@@ -67,12 +67,28 @@
 #include "reference.h"
 #include "series_colors.h"
 #include "test_names.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/platform/system.h"
 #include "window_helpers.h"
 #include "test_session.h"
 
 namespace vml::app {
+
+// The graph shown, of `size` where one is given, with what the window gives
+// it.
+struct GraphRig {
+    explicit GraphRig(QSize size = {}) {
+        if (size.isValid()) {
+            panel.resize(size);
+        }
+        panel.show();
+    }
+
+    VideoColors colors;
+    FakeExports exports;
+    FakeGraphHost host;
+    GraphPanel panel{&colors, test_session().writes(), exports, host};
+};
 
 // The graph's parts, for its tests: the class GraphPanel, MetricPage and
 // ChartWidget let in.
@@ -270,11 +286,8 @@ namespace {
 TEST_F(GraphPanelTest, ShowsTheRunsAsThePythonApp) {
     const nlohmann::json reference = test::load_reference("graph.json");
     ASSERT_FALSE(reference.at("pages").empty());
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     for (const nlohmann::json& run : reference.at("runs")) {
         panel.add_run({shared(test::result_from(run.at("result"))), QString::fromStdString(run.at("label")), {}});
     }
@@ -342,11 +355,8 @@ TEST_F(GraphPanelTest, DrawsTheDifferenceOfTwoShownLines) {
     b.fps = 30.0;
     add_frames(b, "vmaf", {0, 1, 3}, {85.0F, 82.0F, 50.0F});  // frame 2 not scored
     add_frames(b, "xpsnr", {0, 1, 3}, {infinity, 30.0F, 39.0F});
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_runs({{shared(a), "a", {}},
                     {shared(b), "b", {}},
                     {shared(vmaf_result("c.mkv", {50.0F, 50.0F, 50.0F, 50.0F})), "c", {}}});
@@ -391,11 +401,8 @@ TEST_F(GraphPanelTest, DrawsTheDifferenceOfTwoShownLines) {
 TEST_F(GraphPanelTest, ExportsTheDifferenceTheBandShows) {
     ComparisonResult c;  // PSNR only: not on VMAF's page
     add_frames(c, "psnr", {0, 1, 2}, {40.0F, 40.0F, 40.0F});
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_runs({{shared(vmaf_result("a.mkv", {90.0F, 80.0F, 70.0F})), "a (saved)", {}},
                     {shared(vmaf_result("b.mkv", {85.0F, 82.0F, 60.0F})), "b (saved)", {}},
                     {shared(c), "c", {}}});
@@ -448,11 +455,8 @@ TEST_F(GraphPanelTest, ExportsTheDifferenceTheBandShows) {
 // A run file is imported under the name the Videos tab's button has, the
 // counterpart of Export > Run file.
 TEST_F(GraphPanelTest, RunFilesAreImported) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     QStringList texts;
     for (const QPushButton* button : panel.findChildren<QPushButton*>()) {
         texts << button->text();
@@ -479,11 +483,8 @@ TEST_F(GraphPanelTest, ExportsStartInTheExportFolder) {
 #else
     const QString folder = "/Volumes/exports";
 #endif
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     std::string export_dir = folder.toStdString();
     panel.dialogs = standard_dialogs(&panel, [&export_dir] { return export_dir; });
     EXPECT_EQ(path_of(panel.dialogs.export_folder()), path_of(folder));
@@ -502,11 +503,8 @@ TEST_F(GraphPanelTest, ExportsStartInTheExportFolder) {
 // videos' while there is no run to export. Then the quick grabs of the
 // table as shown, CSV and JSON (docs/ARCHITECTURE.md, "Exports").
 TEST_F(GraphPanelTest, TheStatisticsMenuOffersTheVideosExports) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_runs({{shared(vmaf_result("a.mkv", {90.0F, 80.0F})), "a", "row-a"},
                     {shared(vmaf_result("b.mkv", {85.0F, 75.0F})), "b", "loaded-b"}});
     // Before the window says what it can export: the table's own alone.
@@ -542,16 +540,16 @@ TEST_F(GraphPanelTest, TheStatisticsMenuOffersTheVideosExports) {
     EXPECT_DOUBLE_EQ(exported["rows"][0][1].get<double>(), 85.0);
     // The line's video's archive, where the window can export it; every
     // video's is the tab bar's Export panel's.
-    host.items = {"results", "graphs", "weak_segments"};
-    host.exportable = {"row-a"};
+    rig.host.items = {"results", "graphs", "weak_segments"};
+    rig.host.exportable = {"row-a"};
     EXPECT_EQ(stats_menu(panel, "a"),
               QStringList{"Export this video's results, graphs and weak segments..."} + statistics);
     EXPECT_EQ(stats_menu(panel, "b"), statistics);
     EXPECT_EQ(stats_menu(panel, "nowhere"), statistics);
-    host.items = {"results", "frames"};
+    rig.host.items = {"results", "frames"};
     EXPECT_EQ(stats_menu(panel, "a"),
               QStringList{"Export this video's results and per-frame scores..."} + statistics);
-    host.items.clear();
+    rig.host.items.clear();
     QStringList disabled;
     EXPECT_EQ(stats_menu(panel, "a", &disabled),
               QStringList{"Export: nothing is ticked in Settings > Storage > Exports include"} + statistics);
@@ -561,11 +559,8 @@ TEST_F(GraphPanelTest, TheStatisticsMenuOffersTheVideosExports) {
 // An export that cannot be written says so on the indicator, and not that it
 // was saved.
 TEST_F(GraphPanelTest, AFailedExportDoesNotSayItIsComplete) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_runs({{shared(vmaf_result("a.mkv", {90.0F})), "a", {}},
                     {shared(vmaf_result("b.mkv", {80.0F})), "b", {}}});
     page(panel, "vmaf");
@@ -574,8 +569,8 @@ TEST_F(GraphPanelTest, AFailedExportDoesNotSayItIsComplete) {
     std::ofstream(folder / "a file") << "x";
     const QString out = QString::fromStdString(platform::path_text(folder / "a file" / "a_minus_b.csv"));
     panel.dialogs.save_file = [&out](const QString&, const QString&, const QString&) { return out; };
-    exports.told.clear();  // the reports from here on
-    const std::vector<ExportOutcome>& told = exports.told;
+    rig.exports.told.clear();  // the reports from here on
+    const std::vector<ExportOutcome>& told = rig.exports.told;
     export_difference(panel);
     ASSERT_TRUE(test_session().writes().wait_until_idle(std::chrono::seconds(10)));
     QCoreApplication::sendPostedEvents();  // what the writer's thread said
@@ -588,15 +583,12 @@ TEST_F(GraphPanelTest, AFailedExportDoesNotSayItIsComplete) {
 // Export graph as PNG draws in the colours Settings asks for (the window's
 // export_colours), the space around the chart too.
 TEST_F(GraphPanelTest, TheExportIsInTheColoursAskedFor) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_runs({{shared(vmaf_result("a.mkv", {90.0F, 80.0F})), "a", {}}});
     page(panel, "vmaf");
     EXPECT_EQ(panel.render_export_image().toImage().pixelColor(1, 1), theme::chart_colours(false).background);
-    exports.colours = theme::export_chart_colours("dark", "", "");
+    rig.exports.colours = theme::export_chart_colours("dark", "", "");
     EXPECT_EQ(panel.render_export_image().toImage().pixelColor(1, 1), theme::chart_colours(true).background);
 }
 
@@ -619,11 +611,8 @@ TEST_F(GraphPanelTest, TheReadoutPairsTheLinesByFrame) {
     at_24.fps = 24.0;
     add_frames(at_24, "vmaf", frames, frame_numbers, 24.0);
     {
-        VideoColors colors;
-        FakeExports exports;
-        FakeGraphHost host;
-        GraphPanel panel(&colors, test_session().writes(), exports, host);
-        panel.show();
+        GraphRig rig;
+        GraphPanel& panel = rig.panel;
         panel.add_runs({{shared(at_25), "p25", "p25"}, {shared(at_24), "p24", "p24"}});
         MetricPage& vmaf = page(panel, "vmaf");
         vmaf.on_hover(0.8, 1000.0, entries(panel));  // every point at or below: the nearest in time, p25's frame 20
@@ -636,11 +625,8 @@ TEST_F(GraphPanelTest, TheReadoutPairsTheLinesByFrame) {
     // own row, and there is no Δ of two different frames.
     std::vector<float> dip(10, 95.0F);
     dip[5] = 30.0F;
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_runs({{shared(vmaf_result("short.mkv", {80.0F, 80.0F, 80.0F})), "short", {}},
                     {shared(vmaf_result("a.mkv", dip)), "a", {}}});
     MetricPage& vmaf = page(panel, "vmaf");
@@ -677,12 +663,8 @@ TEST_F(GraphPanelTest, TheReadoutsStyleSetsItsMetricsCornerAndFlip) {
     add_frames(a, "psnr", frames, std::vector<float>(10, 40.0F));
     ComparisonResult b = vmaf_result("b.mkv", std::vector<float>(10, 80.0F));
     add_frames(b, "psnr", frames, std::vector<float>(10, 38.0F));
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.resize(1000, 700);
-    panel.show();
+    GraphRig rig({1000, 700});
+    GraphPanel& panel = rig.panel;
     panel.add_runs({{shared(std::move(a)), "a", {}}, {shared(std::move(b)), "b", {}}});
     MetricPage& vmaf = page(panel, "vmaf");
     vmaf.chart().resize(800, 400);
@@ -877,11 +859,8 @@ TEST_F(GraphPanelTest, TheKeysReadOutTheFrameAtTheirCursor) {
     dip[5] = 30.0F;
     std::vector<float> unscored(10, 90.0F);
     unscored[4] = std::numeric_limits<float>::quiet_NaN();
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_runs({{shared(vmaf_result("c.mkv", unscored)), "c", {}}});
     MetricPage& vmaf = page(panel, "vmaf");
     vmaf.chart().resize(800, 400);
@@ -917,11 +896,8 @@ TEST_F(GraphPanelTest, TheGraphsRightClickShowsTheFrameThereInVideoCompare) {
         }
         return graph_menu(panel, vmaf, QPoint(vmaf.chart().pixel_for_time(5 / 30.0), row), menu);
     };
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_runs({{shared(vmaf_result("short.mkv", {80.0F, 80.0F, 80.0F})), "short", "id-short"},
                     {shared(vmaf_result("a.mkv", dip)), "a", "id-a"}});
     QMenu menu;
@@ -938,7 +914,7 @@ TEST_F(GraphPanelTest, TheGraphsRightClickShowsTheFrameThereInVideoCompare) {
     QMenu outside;
     EXPECT_FALSE(graph_menu(panel, page(panel, "vmaf"), QPoint(0, 0), outside).join('\n').contains("Video Compare"));
 
-    GraphPanel one(&colors, test_session().writes(), exports, host);
+    GraphPanel one(&rig.colors, test_session().writes(), rig.exports, rig.host);
     one.show();
     one.add_runs({{shared(vmaf_result("a.mkv", dip)), "a", "id-a"}});
     QMenu single;
@@ -949,11 +925,8 @@ TEST_F(GraphPanelTest, TheGraphsRightClickShowsTheFrameThereInVideoCompare) {
 // shown, and fits the height the readout is given for them, whatever the
 // order (it kept the hidden lines' rows, cut off at the bottom).
 TEST_F(GraphPanelTest, TheReadoutFollowsTheLinesShown) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_runs({{shared(vmaf_result("a.mkv", std::vector<float>(10, 90.0F))), "a", {}},
                     {shared(vmaf_result("b.mkv", std::vector<float>(10, 80.0F))), "b", {}},
                     {shared(vmaf_result("c.mkv", std::vector<float>(10, 70.0F))), "c", {}}});
@@ -991,11 +964,8 @@ TEST_F(GraphPanelTest, TheReadoutFollowsTheLinesShown) {
 // whole videos that fit and says how many more there are, with no scroll
 // bar; on a plot tall enough, every video again.
 TEST_F(GraphPanelTest, AReadoutTallerThanThePlotSaysWhatIsNotShown) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     std::vector<GraphPanel::Run> runs;
     constexpr int videos = 12;
     for (int video = 0; video < videos; ++video) {
@@ -1041,11 +1011,8 @@ TEST_F(GraphPanelTest, AReadoutTallerThanThePlotSaysWhatIsNotShown) {
 // result, a run file imported): the readout tells it, as it does a line
 // ticked on, rather than the numbers before.
 TEST_F(GraphPanelTest, TheReadoutTellsALineAddedOrRescored) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_run({shared(vmaf_result("a.mkv", std::vector<float>(10, 90.0F))), "a", "row a"});
     MetricPage& vmaf = page(panel, "vmaf");
     vmaf.chart().resize(800, 400);
@@ -1078,11 +1045,8 @@ TEST_F(GraphPanelTest, TheReadoutWrapsTheOtherMetricsInColumns) {
         }
         runs.push_back({shared(std::move(result)), QString::fromLatin1(name), {}});
     }
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_runs(runs);
     MetricPage& vmaf = page(panel, "vmaf");
     const QFontMetricsF metrics(readout_font(vmaf));
@@ -1133,11 +1097,8 @@ TEST_F(GraphPanelTest, TheReadoutWrapsTheOtherMetricsInColumns) {
 // the chart's least width. It was, which widened the tab past the window
 // (the tab scrolled sideways) and left Worst frames' divider nowhere to go.
 TEST_F(GraphPanelTest, ALongReadoutDoesNotWidenTheTab) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     const QString name(400, QLatin1Char('W'));  // far wider than the hint the readout starts with
     panel.add_run({shared(vmaf_result(name.toStdString() + ".mkv", std::vector<float>(10, 90.0F))), name, {}});
     MetricPage& vmaf = page(panel, "vmaf");
@@ -1166,11 +1127,8 @@ TEST_F(GraphPanelTest, TheReadoutsDeltaOfAnIdenticalXpsnrFrame) {
     add_frames(a, "xpsnr", {0, 1}, {infinity, infinity});
     ComparisonResult b = vmaf_result("b.mkv", {80.0F, 80.0F});
     add_frames(b, "xpsnr", {0, 1}, {infinity, 40.0F});
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_runs({{shared(a), "a", {}}, {shared(b), "b", {}}});
     MetricPage& xpsnr = page(panel, "xpsnr");
     xpsnr.show_frame(0, entries(panel));
@@ -1183,12 +1141,8 @@ TEST_F(GraphPanelTest, TheReadoutsDeltaOfAnIdenticalXpsnrFrame) {
 // names), as its other lines have: with the whole names it was twice as wide
 // as its box, its number cut off.
 TEST_F(GraphPanelTest, TheReadoutsDeltaHasTheNamesAsShown) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.resize(1400, 900);
-    panel.show();
+    GraphRig rig({1400, 900});
+    GraphPanel& panel = rig.panel;
     const QString show = "Show - S01E03 - A Rather Long Episode Title - 1080p WEB-DL x265 10-bit CRF ";
     panel.add_runs({{shared(vmaf_result("a.mkv", {90.0F})), show + "20", "a", show + "20"},
                     {shared(vmaf_result("b.mkv", {80.0F})), show + "22", "b", show + "22"}});
@@ -1208,11 +1162,8 @@ TEST_F(GraphPanelTest, AnIdenticalXpsnrFrameIsDrawnAboveTheOthersAndKeptInTheSco
     // a stand-in above every real score (not as a gap, nor below good
     // frames); its statistics, readout and exports keep infinity. Its mean's
     // tooltip says how many there are, of the run or of a range.
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     ComparisonResult result = vmaf_result("a.mkv", {90, 90, 90, 90});
     result.metric_results.add(FrameMetricResult{"xpsnr", {0, 1, 2, 3}, {0.0, 0.1, 0.2, 0.3},
                                                 {110.0F, INFINITY, NAN, INFINITY},
@@ -1241,11 +1192,8 @@ TEST_F(GraphPanelTest, AnIdenticalXpsnrFrameIsDrawnAboveTheOthersAndKeptInTheSco
 TEST_F(GraphPanelTest, CvvdpsSecondsAreDrawnAtTheirMiddles) {
     // Each value is a whole second's: drawn at the second's middle, so that
     // the pointer anywhere over the second lands on it.
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     ComparisonResult result = vmaf_result("a.mkv", {90, 90, 90, 90, 90, 90});
     result.metric_results.add(SequenceMetricResult{"cvvdp", 8.75, current_ffmpeg_provenance("vmaf", "9.0.1"),
                                                    {0, 3, 6}, {0.0, 1.0, 2.0}, {8.5F, 9.0F, 8.0F}});
@@ -1259,11 +1207,8 @@ TEST_F(GraphPanelTest, CvvdpsSecondsAreDrawnAtTheirMiddles) {
 // (at the end of a wide table it was missed), whatever the metric shown;
 // clicking it removes the line.
 TEST_F(GraphPanelTest, TheRemoveMarkStartsALinesRow) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_run({shared(vmaf_result("a.mkv", {80, 80})), "a", {}});
     panel.add_run({shared(vmaf_result("b.mkv", {85, 85})), "b", {}});
     QTableWidget& stats = table(panel);
@@ -1283,12 +1228,9 @@ TEST_F(GraphPanelTest, TheRemoveMarkStartsALinesRow) {
 // a row's line is hidden with its tick box and goes with its row (issue
 // #257). Its cell is empty, and a click there removes nothing.
 TEST_F(GraphPanelTest, OnlyALineOfNoRowHasARemoveMark) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
-    host.rows = {"row a"};
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
+    rig.host.rows = {"row a"};
     panel.add_run({shared(vmaf_result("a.mkv", {80, 80})), "a", "row a"});
     panel.add_run({shared(vmaf_result("b.mkv", {85, 85})), "b", "saved-file:b"});
     QTableWidget& stats = table(panel);
@@ -1315,11 +1257,8 @@ TEST_F(GraphPanelTest, AnUpdatedLineKeepsItsPlace) {
     // again (a video's run going on) keeps its place on the page too: in the
     // readout, the difference's sign and the exported table. (The Python
     // app's page moved it to the end until release/v2.1 1408056.)
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_run({shared(vmaf_result("a.mkv", {90, 90, 90, 90})), "a", "row a"});
     panel.add_run({shared(vmaf_result("b.mkv", {80, 80, 80, 80})), "b", "row b"});
     MetricPage& vmaf = page(panel, "vmaf");
@@ -1341,11 +1280,8 @@ TEST_F(GraphPanelTest, AnUpdatedLineKeepsItsPlace) {
 
 TEST_F(GraphPanelTest, GoToFrameMovesAZoomedGraphToTheFrame) {
     // Issue #16: a frame out of a zoomed graph's view is brought into it.
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_run({shared(vmaf_result("a.mkv", std::vector<float>(3000, 90.0F))), "a", "row a"});
     MetricPage& vmaf = page(panel, "vmaf");
     zoom(vmaf, 10.0, 10.0);
@@ -1360,11 +1296,8 @@ TEST_F(GraphPanelTest, TheExportedPngIsTheGraphWithItsKeyedTable) {
     // the table, each row keyed by a square of its line's colour (the bare
     // chart says nothing once the file leaves the app).
     const test::Folder folder;
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_run({shared(vmaf_result("a.mkv", std::vector<float>(10, 95.0F))), "encode-a", {}});
     const std::filesystem::path out = folder / "graph.png";
     const QString out_text = QString::fromStdString(platform::path_text(out));
@@ -1432,8 +1365,8 @@ TEST_F(GraphPanelTest, TheExportedPngIsTheGraphWithItsKeyedTable) {
     std::ofstream(folder / "a file", std::ios::binary) << "x";
     const QString unwritable = QString::fromStdString(platform::path_text(folder / "a file" / "graph.png"));
     panel.dialogs.save_file = [&unwritable](const QString&, const QString&, const QString&) { return unwritable; };
-    exports.told.clear();  // the reports from here on
-    const std::vector<ExportOutcome>& told = exports.told;
+    rig.exports.told.clear();  // the reports from here on
+    const std::vector<ExportOutcome>& told = rig.exports.told;
     export_png(panel);
     ASSERT_EQ(told.size(), 1U);
     EXPECT_TRUE(told.front().files.isEmpty());
@@ -1446,11 +1379,8 @@ TEST_F(GraphPanelTest, ALineWithNoScoresForTheMetricShowsDashesAndExports) {
     // still exports. b comes first, as the exported table took its bands
     // from the first line and read past the end of b's. (The Python app's
     // table and export went wrong too until release/v2.1 c4ac19c.)
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     const auto run = [](const std::string& name, float vmaf, float psnr) {
         ComparisonResult result = vmaf_result(name, std::vector<float>(10, vmaf));
         FrameMetricResult scores{"psnr", {}, {}, std::vector<float>(10, psnr),
@@ -1508,11 +1438,8 @@ std::shared_ptr<const ComparisonResult> range_run(const std::string& name, const
 // reached, as saved, else as long as its longest second (a ranged run's
 // seconds, rounded to whole ones, can end before its frames do).
 TEST_F(GraphPanelTest, TheReadoutReportsCvvdpsSecond) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_run({range_run("a.mkv", {80, 82, 84, 86, 88, 90, 70, 60, 95, 99}), "a", {}});
     MetricPage& vmaf = page(panel, "vmaf");
     const std::string cvvdp(find_metric("cvvdp")->label);
@@ -1531,7 +1458,7 @@ TEST_F(GraphPanelTest, TheReadoutReportsCvvdpsSecond) {
     SequenceMetricResult seconds = *reached.metric_results.sequence("cvvdp");
     seconds.provenance.parameters["cvvdp_frames_reached"] = "10";
     reached.metric_results.add(std::move(seconds));
-    GraphPanel whole(&colors, test_session().writes(), exports, host);
+    GraphPanel whole(&rig.colors, test_session().writes(), rig.exports, rig.host);
     whole.show();
     whole.add_run({shared(std::move(reached)), "b", {}});
     MetricPage& whole_vmaf = page(whole, "vmaf");
@@ -1542,12 +1469,8 @@ TEST_F(GraphPanelTest, TheReadoutReportsCvvdpsSecond) {
 // A film-length name (test_names.h) in the stats table, held to a few rows:
 // its row is shown whole, not under a sideways scroll bar.
 TEST_F(GraphPanelTest, TheStatsTableShowsAFilmLengthNamesRowWhole) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.resize(1280, 800);
-    panel.show();
+    GraphRig rig({1280, 800});
+    GraphPanel& panel = rig.panel;
     panel.add_run({shared(vmaf_result(test_names::text(test_names::film), std::vector<float>(10, 90.0F))),
                    test_names::stem(test_names::film), "row film"});
     QCoreApplication::processEvents();
@@ -1560,11 +1483,8 @@ TEST_F(GraphPanelTest, TheStatsTableShowsAFilmLengthNamesRowWhole) {
 // longest line's last frame, and so do the time boxes and the range shaded
 // (as issue #140 had it in the Bitrate Viewer).
 TEST_F(GraphPanelTest, TimesAndTheRangeReachTheLongestLine) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     FrameControls& controls = frame_controls(panel);
     // 30 fps: the first line 100 frames long (to 3.3 s), the second 200.
     panel.add_run({shared(vmaf_result("short.mkv", std::vector<float>(100, 90.0F))), "short", "row short"});
@@ -1601,11 +1521,8 @@ TEST_F(GraphPanelTest, GoToTimeAndARangeOfTimes) {
     EXPECT_EQ(FrameControls::time_text(80.0333333), "0:01:20.033");
     EXPECT_EQ(FrameControls::time_text(5576.279), "1:32:56.279");
 
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     FrameControls& controls = frame_controls(panel);
     EXPECT_TRUE(controls.time_edit->isVisibleTo(&panel));
     EXPECT_TRUE(controls.range_start_time->isVisibleTo(&panel));
@@ -1623,7 +1540,7 @@ TEST_F(GraphPanelTest, GoToTimeAndARangeOfTimes) {
 
     // A range of times: 0.1 s is frame 3, and frame 7 (0.2333 s) is the last
     // at 0.234 s or before.
-    GraphPanel ranged(&colors, test_session().writes(), exports, host);
+    GraphPanel ranged(&rig.colors, test_session().writes(), rig.exports, rig.host);
     ranged.show();
     FrameControls& range_controls = frame_controls(ranged);
     ranged.add_run({range_run("a.mkv", {80, 82, 84, 86, 88, 90, 70, 60, 95, 99}), "a", {}});
@@ -1729,11 +1646,8 @@ TEST(FrameControls, ATimeTypedMovesItsOwnEndOfTheRange) {
 // went unseen, and they were taken for the whole video's. The Series heading
 // names the range, and the hint stands out, until it is cleared.
 TEST_F(GraphPanelTest, ARangeIsNamedOnTheTableItself) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_run({range_run("a.mkv", {80, 82, 84, 86, 88, 90, 70, 60, 95, 99}), "a", {}});
     QLabel& hint = stats_hint_label(panel);
     const QString plain_style = hint.styleSheet();
@@ -1755,11 +1669,8 @@ TEST_F(GraphPanelTest, AFrameRangesStatisticsAndShading) {
     // one end alone is no range yet, and Go to frame leaves the range alone.
     // A run with none of the frames has none, and CVVDP no score for part of
     // a video. Clear range brings back the whole videos' table exactly.
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     const std::vector<float> a_vmaf{80, 82, 84, 86, 88, 90, 70, 60, 95, 99};
     panel.add_run({range_run("a.mkv", a_vmaf), "a", {}});
     panel.add_run({range_run("b.mkv", {50, 51, 52}), "b", {}});
@@ -1812,11 +1723,8 @@ TEST_F(GraphPanelTest, AFrameRangeOnCvvdpsPageIsTheSecondsItIsIn) {
     // Frames 3 to 7 are in the seconds beginning at frames 3 and 6: their
     // statistics and shading; no whole-video score, in the table or the
     // exported image's.
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_run({range_run("a.mkv", {80, 82, 84, 86, 88, 90, 70, 60, 95, 99}), "a", {}});
     MetricPage& cvvdp = page(panel, "cvvdp");
     range_start_spin(panel).setValue(3);
@@ -1842,11 +1750,8 @@ TEST_F(GraphPanelTest, AFrameRangeOnCvvdpsPageIsTheSecondsItIsIn) {
 // a line has it, the first shown otherwise, and stays preferred; with no
 // line, its tab alone.
 TEST_F(GraphPanelTest, TabsAndColumnsAreTheScoredMetrics) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     std::vector<std::string> chosen;
     QObject::connect(&panel, &GraphPanel::metric_changed, [&chosen](const QString& key) {
         chosen.push_back(key.toStdString());
@@ -1937,11 +1842,8 @@ TEST_F(GraphPanelTest, AShiftDragAcrossTheGraphSelectsFrames) {
     // Shift+drag from frame 2 to frame 6 fills the range's two boxes and
     // shades the frames, leaving Go to frame as it was; a plain drag pans and
     // leaves the range as it is.
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_run({range_run("a.mkv", {80, 82, 84, 86, 88, 90, 70, 60, 95, 99}), "a", {}});
     MetricPage& vmaf = page(panel, "vmaf");
     ChartWidget& chart = vmaf.chart();
@@ -2011,11 +1913,8 @@ TEST_F(GraphPanelTest, AHiddenPanelShowsWhatAShownOneDoesOnceShown) {
 TEST_F(GraphPanelTest, TheKeysMenuNamesTheFrameAtTheCursor) {
     std::vector<float> values(3000, 95.0F);
     values[1503] = 30.0F;  // a dip three frames from where the cursor will be
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.add_runs({{shared(vmaf_result("long.mkv", values)), "long", {}}});
     MetricPage& vmaf = page(panel, "vmaf");
     vmaf.chart().resize(800, 400);
@@ -2294,11 +2193,8 @@ TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
 // "Graphs appear here as each metric's scores arrive."
 TEST_F(GraphPanelTest, WithNothingScoredNoNoteNamesAMetric) {
     const std::vector<int> frames{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
     panel.set_preferred_metric("butteraugli");
     ComparisonResult first = vmaf_result("crf20.mkv", std::vector<float>(10, 90.0F));
     add_frames(first, "butteraugli", frames, std::vector<float>(10, 0.9F));
@@ -2345,12 +2241,8 @@ TEST_F(GraphPanelTest, WithNothingScoredNoNoteNamesAMetric) {
 // tab to change the metric in focus), and first in reading order: Tab goes from it to the statistics, then
 // the graph's Save. With nothing scored it is hidden whole, not left empty.
 TEST_F(GraphPanelTest, TheMetricBarIsAtTheTopAndFirstToTab) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.resize(1200, 800);
-    panel.show();
+    GraphRig rig({1200, 800});
+    GraphPanel& panel = rig.panel;
     QWidget* bar = panel.findChild<QWidget*>("graphMetricBar");
     ASSERT_NE(bar, nullptr);
     EXPECT_FALSE(bar->isVisible());  // nothing scored

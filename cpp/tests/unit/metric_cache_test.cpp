@@ -43,7 +43,7 @@
 #include "metric_cache_parts.h"
 #include "reference.h"
 #include "saved_scores.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/build_info.h"
 #include "vml/cpu_pair_scorer.h"
 #include "vml/ffmpeg_run.h"

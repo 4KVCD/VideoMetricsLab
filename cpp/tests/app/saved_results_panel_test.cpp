@@ -43,7 +43,7 @@
 #include "saved_score_details.h"
 #include "test_data.h"
 #include "test_names.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"

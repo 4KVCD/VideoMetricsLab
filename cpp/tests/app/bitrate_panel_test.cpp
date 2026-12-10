@@ -33,7 +33,7 @@
 #include "frame_controls.h"
 #include "series_colors.h"
 #include "test_session.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "frame_types.h"
 #include "vml/analysis_request.h"
 #include "vml/file_fingerprint.h"

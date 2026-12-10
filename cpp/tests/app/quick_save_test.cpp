@@ -21,7 +21,7 @@
 #include <vector>
 
 #include "file_writes.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "vml/platform/system.h"
 #include "vml/settings.h"
 #include "test_session.h"

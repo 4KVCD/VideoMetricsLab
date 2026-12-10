@@ -30,7 +30,7 @@
 #include "main_window.h"
 #include "result_tabs.h"
 #include "options_panel.h"
-#include "test_videos.h"
+#include "test_scopes.h"
 #include "test_window.h"
 #include "ffmpeg_presence.h"
 #include "run_waits.h"
