@@ -111,9 +111,11 @@ constexpr Branches listed[] = {
     {2, "os", "core/src/update_check.cpp"},
     {7, "maker", "core/src/video.cpp"},
     {1, "os", "core/src/vmaf_cuda.cpp"},
-    {9, "maker", "core/src/vship.cpp"},
-    {6, "os", "core/src/vship.cpp"},
+    {3, "maker", "core/src/vship.cpp"},
+    {1, "os", "core/src/vship.cpp"},
     {1, "os", "core/src/vship_frames.h"},
+    {6, "maker", "core/src/vulkan_loader.cpp"},
+    {5, "os", "core/src/vulkan_loader.cpp"},
 };
 
 // The #if, #ifdef, #ifndef and #elif lines of `text` that name an OS.

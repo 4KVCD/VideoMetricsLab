@@ -13,7 +13,7 @@
 #                                the GPU, before the CPU
 #
 # The app points the loader at MoltenVK (VK_DRIVER_FILES) before Vship loads
-# it (cpp/core/src/vship.cpp). macOS has no Vulkan of its own, and MoltenVK
+# it (cpp/core/src/vulkan_loader.cpp). macOS has no Vulkan of its own, and MoltenVK
 # is a portability driver, which Vship asks for (its instance enables
 # VK_KHR_portability_enumeration on Apple), so the loader is needed: MoltenVK
 # alone does not have that extension.

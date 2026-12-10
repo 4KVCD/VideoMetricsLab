@@ -168,6 +168,7 @@ add_library(vml_core
     src/vship.cpp
     src/vship_run.cpp
     src/vship_pass.cpp
+    src/vulkan_loader.cpp
     src/weak_frames.cpp
     src/vmaf_cuda.cpp
     src/vmaf_hdr.cpp
