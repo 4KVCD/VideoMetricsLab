@@ -324,21 +324,16 @@ void VideosTable::build_header(const QMap<int, bool>& header_ticks) {
     heading_font.setBold(true);
     const QFontMetrics heading_metrics(heading_font);
     const auto two_lines = [&heading_metrics](const QString& text) { return two_line_heading(text, heading_metrics); };
-    const auto header_of = [&two_lines](const char* key) {
-        return two_lines(qt_text(metric_definition(key).table_header));
-    };
-    table_->setHorizontalHeaderLabels({
-        "", app::tr("File name"), app::tr("Media info"), two_lines(app::tr("Black bars")), app::tr("Scaling"),
-        two_lines(app::tr("Approx. bitrate")), header_of("psnr"), header_of("ssim"), header_of("vmaf"), header_of("xpsnr"),
-        header_of("vmaf_neg"), header_of("ssimulacra2"), header_of("butteraugli"), header_of("cvvdp"),
-        header_of("vmaf_v1"), header_of("vmaf_hdr"), header_of("psnr_yuv"), header_of("psnr_yuv_mse"),
-        header_of("ssim_yuv"), header_of("ms_ssim"), header_of("ms_ssim_yuv"), header_of("psnr_hvs"),
-        header_of("cambi"), header_of("ciede2000"), header_of("vmaf_yuv"), header_of("psnr_yuv_y"),
-        header_of("psnr_yuv_u"), header_of("psnr_yuv_v"),
-        header_of("ssim_yuv_y"), header_of("ssim_yuv_u"), header_of("ssim_yuv_v"), header_of("ms_ssim_yuv_y"),
-        header_of("ms_ssim_yuv_u"), header_of("ms_ssim_yuv_v"), header_of("psnr_hvs_y"), header_of("psnr_hvs_u"),
-        header_of("psnr_hvs_v"), header_of("vmaf_yuv_y"), header_of("vmaf_yuv_u"), header_of("vmaf_yuv_v"), "",
-    });
+    QStringList headings(column_count);  // the tick box's and the remove mark's stay empty
+    headings[col_path] = app::tr("File name");
+    headings[col_info] = app::tr("Media info");
+    headings[col_black_bars] = two_lines(app::tr("Black bars"));
+    headings[col_scaling] = app::tr("Scaling");
+    headings[col_bitrate] = two_lines(app::tr("Approx. bitrate"));
+    for (const MetricColumn& item : metric_columns()) {
+        headings[item.column] = two_lines(qt_text(metric_definition(item.key).table_header));
+    }
+    table_->setHorizontalHeaderLabels(headings);
 }
 
 void VideosTable::build_marks() {

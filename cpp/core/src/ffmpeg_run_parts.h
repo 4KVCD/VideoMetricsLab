@@ -74,46 +74,19 @@ std::vector<double> times_of(const std::vector<int>& frames, double fps);
 // ahead), timed at `fps`.
 void keep_range(ParsedScores& scores, const FrameRange& range, double fps);
 
-// The columns of the scores read, in the Python app's order (HDR VMAF's and the
-// app's own metrics', which FFmpeg never gives, last).
-enum Column {
-    vmaf_column,
-    psnr_column,
-    ssim_column,
-    xpsnr_column,
-    neg_column,
-    v1_column,
-    hdr_column,
-    psnr_yuv_column,
-    psnr_yuv_mse_column,
-    ssim_yuv_column,
-    ms_ssim_column,
-    ms_ssim_yuv_column,
-    psnr_hvs_column,
-    cambi_column,
-    ciede2000_column,
-    psnr_yuv_y_column,  // the planes of the metrics of the three planes
-    psnr_yuv_u_column,
-    psnr_yuv_v_column,
-    ssim_yuv_y_column,
-    ssim_yuv_u_column,
-    ssim_yuv_v_column,
-    ms_ssim_yuv_y_column,
-    ms_ssim_yuv_u_column,
-    ms_ssim_yuv_v_column,
-    psnr_hvs_y_column,
-    psnr_hvs_u_column,
-    psnr_hvs_v_column,
-    vmaf_yuv_u_column,  // VMAF YUV's chroma planes (its Y is VMAF's, the whole the job's: JobRun::merged)
-    vmaf_yuv_v_column,
-    column_count
-};
-inline constexpr std::array<const char*, column_count> column_keys{
-    "vmaf",       "psnr",          "ssim",          "xpsnr",         "vmaf_neg",   "vmaf_v1",
-    "vmaf_hdr",   "psnr_yuv",      "psnr_yuv_mse",  "ssim_yuv",      "ms_ssim",    "ms_ssim_yuv",
-    "psnr_hvs",   "cambi",         "ciede2000",     "psnr_yuv_y",    "psnr_yuv_u", "psnr_yuv_v",
+// The metrics a run gives scores of, in the order a result has them (ParsedScores::order), which its saved run and its
+// tables keep: the Python app's first, then those only the app scores, then the planes. Not VMAF YUV and its Y, made
+// of others' scores (JobRun::merged).
+inline constexpr std::array column_keys{
+    "vmaf",       "psnr",          "ssim",          "xpsnr",         "vmaf_neg",      "vmaf_v1",
+    "vmaf_hdr",   "psnr_yuv",      "psnr_yuv_mse",  "ssim_yuv",      "ms_ssim",       "ms_ssim_yuv",
+    "psnr_hvs",   "cambi",         "ciede2000",     "psnr_yuv_y",    "psnr_yuv_u",    "psnr_yuv_v",
     "ssim_yuv_y", "ssim_yuv_u",    "ssim_yuv_v",    "ms_ssim_yuv_y", "ms_ssim_yuv_u", "ms_ssim_yuv_v",
     "psnr_hvs_y", "psnr_hvs_u",    "psnr_hvs_v",    "vmaf_yuv_u",    "vmaf_yuv_v"};
+
+// The keys `scores` has, in column_keys' order. One column_keys lacks is left out, and so counts as not scored
+// (AddingAMetric's test asks for it).
+std::vector<std::string> in_column_order(const std::map<std::string, std::vector<float>>& scores);
 
 // XPSNR's luma score per frame from the xpsnr filter's stats file, by frame
 // number counted from 0 (the file counts from 1).

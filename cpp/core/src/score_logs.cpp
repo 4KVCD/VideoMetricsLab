@@ -32,8 +32,7 @@ public:
     explicit LogReader(const std::map<int, double>& xpsnr) : xpsnr_(xpsnr) {}
 
     std::vector<int> frames;
-    std::array<std::vector<float>, column_count> columns;
-    std::array<bool, column_count> scored{};  // whether any frame has a score in the column
+    std::map<std::string, std::vector<float>> scores;  // by metric, those a frame has a score of
 
     bool null() override { return value(std::nullopt); }
     bool boolean(bool) override { return value(std::nullopt); }
@@ -94,10 +93,7 @@ public:
             // The last "frames" is the one read, as by a parser that keeps the
             // last of a key given twice.
             frames.clear();
-            for (std::vector<float>& column : columns) {
-                column.clear();
-            }
-            scored.fill(false);
+            scores.clear();
         }
         open_.push_back(frames_array ? Place::frames : Place::other);
         next_ = Next::other;
@@ -174,26 +170,25 @@ private:
             return frame_.number_of[a] ? frame_.number_of[a] : frame_.number_of[b];
         };
         const auto at = xpsnr_.find(frame_number);
-        const std::array<std::optional<double>, column_count> values{
-            frame_.number_of[vmaf], first(psnr_y, psnr), first(float_ssim, ssim),
-            at == xpsnr_.end() ? std::nullopt : std::optional<double>(at->second), frame_.number_of[vmaf_neg],
-            frame_.number_of[vmaf_v1], std::nullopt /* HDR VMAF: never FFmpeg's */,
-            std::nullopt /* PSNR YUV: the app's only */, std::nullopt /* SSIM YUV: the app's only */,
-            std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt /* the app's only too */,
-            std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
-            std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt /* their planes */,
-            std::nullopt, std::nullopt /* VMAF YUV's U and V: the app's only */};
         frames.push_back(frame_number);
-        for (std::size_t column = 0; column < column_count; ++column) {
-            // A column is filled from its first score on, the frames before it
-            // NaN: most columns are never FFmpeg's and stay empty.
-            if (!scored[column] && !values[column]) {
-                continue;
+        keep("vmaf", frame_.number_of[vmaf]);
+        keep("psnr", first(psnr_y, psnr));
+        keep("ssim", first(float_ssim, ssim));
+        keep("xpsnr", at == xpsnr_.end() ? std::nullopt : std::optional<double>(at->second));
+        keep("vmaf_neg", frame_.number_of[vmaf_neg]);
+        keep("vmaf_v1", frame_.number_of[vmaf_v1]);
+    }
+
+    // The last of `frames`' score of a metric: NaN where it has none, as for the frames before the metric's first one.
+    void keep(const std::string& key, const std::optional<double>& score) {
+        auto kept = scores.find(key);
+        if (kept == scores.end()) {
+            if (!score) {
+                return;  // so far, the run did not ask for it
             }
-            columns[column].resize(frames.size() - 1, std::nanf(""));
-            columns[column].push_back(values[column] ? static_cast<float>(*values[column]) : std::nanf(""));
-            scored[column] = true;
+            kept = scores.emplace(key, std::vector<float>(frames.size() - 1, std::nanf(""))).first;
         }
+        kept->second.push_back(score ? static_cast<float>(*score) : std::nanf(""));
     }
 
     const std::map<int, double>& xpsnr_;
@@ -206,6 +201,16 @@ private:
 }  // namespace
 
 namespace run_parts {
+
+std::vector<std::string> in_column_order(const std::map<std::string, std::vector<float>>& scores) {
+    std::vector<std::string> keys;
+    for (const char* key : column_keys) {
+        if (scores.contains(key)) {
+            keys.emplace_back(key);
+        }
+    }
+    return keys;
+}
 
 std::map<int, double> parse_xpsnr_log(const std::filesystem::path& path) {
     std::map<int, double> scores;
@@ -265,13 +270,8 @@ ParsedScores parse_log(const std::filesystem::path& log_path, double fps,
     }
     parsed.frame = std::move(reader.frames);
     parsed.time = times_of(parsed.frame, fps);
-    for (std::size_t column = 0; column < column_count; ++column) {
-        if (!reader.scored[column]) {
-            continue;  // the run did not ask for this metric
-        }
-        parsed.metrics[column_keys[column]] = std::move(reader.columns[column]);
-        parsed.order.emplace_back(column_keys[column]);
-    }
+    parsed.metrics = std::move(reader.scores);
+    parsed.order = in_column_order(parsed.metrics);
     return parsed;
 }
 

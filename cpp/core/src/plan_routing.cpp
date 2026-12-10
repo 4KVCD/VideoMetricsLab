@@ -154,12 +154,7 @@ void merge_xpsnr(ParsedScores& frames, const ParsedScores& xpsnr) {
         const auto found = by_frame.find(frame);
         column.push_back(found == by_frame.end() ? std::numeric_limits<float>::quiet_NaN() : found->second);
     }
-    frames.order.clear();
-    for (const char* key : column_keys) {
-        if (frames.has(key)) {
-            frames.order.emplace_back(key);
-        }
-    }
+    frames.order = in_column_order(frames.metrics);
 }
 
 // The log line of a CPU plan's run: its libvmaf build and threads, and which of its metrics the GPU may take

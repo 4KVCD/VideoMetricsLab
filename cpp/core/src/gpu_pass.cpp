@@ -72,11 +72,7 @@ ParsedScores gpu_scores(const PairScores& scored, double fps, const VmafOptions&
             column.push_back(static_cast<float>(value));
         }
     }
-    for (const char* key : column_keys) {
-        if (scores.has(key)) {
-            scores.order.emplace_back(key);
-        }
-    }
+    scores.order = in_column_order(scores.metrics);
     keep_range(scores, range, fps);
     std::vector<std::string> missing;
     for (const std::string& key : options.requested_metrics()) {

@@ -3,15 +3,36 @@
 
 #include <gtest/gtest.h>
 
+#include <map>
 #include <memory>
+#include <set>
+#include <string>
 
 #include "row_cells.h"
 #include "rows_model.h"
 #include "table_widgets.h"
 #include "videos_table.h"
+#include "vml/metrics.h"
 
 namespace vml::app {
 namespace {
+
+// A metric without a column would have its scores nowhere in the table, and
+// one in another's column would show that one's: column_of_each_metric
+// (row_cells.cpp) has each metric once, in a column of its own.
+TEST(VideosTable, EveryMetricHasAColumnOfItsOwn) {
+    std::map<std::string, int> columns_of;
+    std::set<int> columns;
+    for (const MetricColumn& item : metric_columns()) {
+        ++columns_of[item.key];
+        EXPECT_TRUE(columns.insert(item.column).second) << item.key << " is in another metric's column";
+    }
+    for (const MetricDefinition& metric : metrics()) {
+        EXPECT_EQ(columns_of[std::string(metric.key)], 1)
+            << metric.key << " needs a column (the enum in app/row_cells.h) in column_of_each_metric (app/row_cells.cpp)";
+    }
+    EXPECT_EQ(columns_of.size(), metrics().size());
+}
 
 // Media info's warning glyph (a length mark) comes and goes with its text
 // unchanged, once the reference is read or cleared: the column makes room for

@@ -32,7 +32,7 @@ Paths are in `cpp/`; `vml/...` is in `cpp/core/include`.
      decide what runs beside it;
    - its key in the user guide's list.
 
-   Its column in the Videos table is added by hand (`app/row_cells.h` and `.cpp`, `app/videos_table.cpp`).
+   `vml_app_tests --gtest_filter=VideosTable.*` asks for its column in the Videos table (`app/row_cells.h` and `.cpp`).
 4. **Texts.** Add its words to the user guide, and to `docs/RESULTS_JSON.md` where its JSON has parts of its own. Then
    `scripts/i18n_catalog.py check` lists what each of the 20 translations lacks; a test fails until none does.
 5. **A golden case** that scores it on a real clip (`tests/golden/cases.json`), and one for its GPU route.
