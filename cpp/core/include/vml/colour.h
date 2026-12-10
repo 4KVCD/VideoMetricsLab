@@ -110,4 +110,8 @@ bool colours_lent(const VideoInfo& source, const VideoInfo& distorted);
 // matrices FFmpeg can convert with; nothing for the others.
 std::optional<std::string_view> ffmpeg_matrix_name(int matrix);
 
+// The HDR family a video's transfer tag declares ("HDR10 / PQ", "HLG"), or
+// nothing: never guessed from the bit depth.
+std::optional<std::string> hdr_kind(const VideoInfo& info);
+
 }  // namespace vml

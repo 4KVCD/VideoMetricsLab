@@ -191,4 +191,15 @@ std::optional<std::string_view> ffmpeg_matrix_name(int matrix) {
     return found != ffmpeg_matrices.end() ? std::optional(found->second) : std::nullopt;
 }
 
+std::optional<std::string> hdr_kind(const VideoInfo& info) {
+    const std::string transfer = ascii_lower(python_strip(info.color_transfer));
+    if (transfer == "smpte2084" || transfer == "smpte-st-2084") {
+        return "HDR10 / PQ";
+    }
+    if (transfer == "arib-std-b67" || transfer == "hlg") {
+        return "HLG";
+    }
+    return std::nullopt;
+}
+
 }  // namespace vml

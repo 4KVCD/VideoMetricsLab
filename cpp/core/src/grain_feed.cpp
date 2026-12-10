@@ -169,7 +169,7 @@ std::optional<std::string> unfed_failure(const VideoInfo& info, const FilmGrainR
 
 namespace {
 
-// `seconds` as FFmpeg reads the text frame_extract.cpp's trim_filter gives it
+// `seconds` as FFmpeg reads the text seek_timing.cpp's trim_filter gives it
 // (9 decimals; av_parse_time keeps 6 of them, cutting the rest): microseconds.
 long long trim_microseconds(double seconds) {
     const std::string text = format_fixed(seconds, 9);

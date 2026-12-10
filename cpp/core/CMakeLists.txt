@@ -112,6 +112,7 @@ add_library(vml_core
     src/saved_audit.cpp
     src/speed_history.cpp
     src/score_summary.cpp
+    src/seek_timing.cpp
     src/score_logs.cpp
     src/segment_presets.cpp
     src/segment_profiles.cpp

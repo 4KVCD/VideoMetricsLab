@@ -93,7 +93,7 @@ std::optional<std::string> unfed_failure(const VideoInfo& info, const FilmGrainR
 // seconds, as FFmpeg's -ss starts there (to the microsecond), `length`
 // seconds long, as its -t (to the millisecond; 0: the first picture alone);
 // the pictures in its first `skip` seconds left out, as FFmpeg's trim=start
-// leaves them out (a still's: frame_extract.h's SeekPoint).
+// leaves them out (a still's: seek_timing.h's SeekPoint).
 struct FeedWindow {
     double start = 0;
     double length = 0;
