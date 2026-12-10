@@ -151,6 +151,7 @@ struct Schedule {
     std::int64_t lag[kStages] = {};
     std::int64_t steps = 0;
     std::size_t ring_rows[2][kGroups] = {};
+    std::size_t ring_copied[2][kGroups] = {};  // Ring::copied
 
     std::int64_t step_of(std::size_t stage, std::int64_t row) const { return (row + lag[stage]) / band[stage]; }
 };
@@ -235,15 +236,20 @@ Schedule make_schedule(std::size_t ysize, std::size_t half_ysize, bool has_half,
             if (g == kMap && level == 0) continue;  // the full resolution's map is whole
             const std::size_t p = stage_id(level, kGroupInfo[g].producer);
             std::int64_t ring = s.band[p];
+            std::int64_t window = 1;
             for (const Edge& e : edges) {
                 if (e.group != g || e.group_level != level) continue;
-                ring = std::max(ring, window_rows(e));
+                window = std::max(window, window_rows(e));
                 for (std::int64_t j = 0; j < s.rows[p]; ++j) {
                     const std::int64_t read = s.step_of(e.consumer, last_reader(e, j, s.rows[e.consumer]));
                     ring = std::max(ring, (read + 1) * s.band[p] - s.lag[p] - j);
                 }
             }
-            s.ring_rows[level][g] = static_cast<std::size_t>(std::min(ring, s.rows[p]));
+            ring = std::min(std::max(ring, window), s.rows[p]);
+            s.ring_rows[level][g] = static_cast<std::size_t>(ring);
+            if (kGroupInfo[g].windowed && ring < s.rows[p]) {
+                s.ring_copied[level][g] = static_cast<std::size_t>(window - 1);
+            }
         }
     }
     return s;
@@ -273,11 +279,10 @@ std::int64_t band_rows(std::size_t threads) {
     return band;
 }
 
-// Calls fn(level, group, picture, plane, stride, rows, doubled) for each ring
+// Calls fn(level, group, picture, plane, stride, rows, copied) for each ring
 // of `levels` levels of a picture `width` wide, in the order of their block:
 // each ring's row stride in floats (padded, butteraugli_image.h), its rows,
-// and whether its rows are held twice (a windowed group whose ring is
-// shorter than its plane).
+// and how many of them are held twice (Ring::copied).
 template <class Fn>
 void for_each_ring_shape(const Schedule& s, std::size_t width, std::size_t levels, Fn&& fn) {
     const std::size_t xsize[2] = {width, (width + 1) / 2};
@@ -285,14 +290,11 @@ void for_each_ring_shape(const Schedule& s, std::size_t width, std::size_t level
         for (std::size_t g = 0; g < kGroups; ++g) {
             if (g == kMap && level == 0) continue;  // written straight into the map
             const GroupInfo& info = kGroupInfo[g];
-            const std::size_t rows = s.ring_rows[level][g];
-            const auto plane_rows = static_cast<std::size_t>(s.rows[stage_id(level, info.producer)]);
             const std::size_t stride =
                 g == kMalta ? kMaltaLeft + row_floats(xsize[level] + kMaltaMargin) : row_floats(xsize[level]);
-            const bool doubled = info.windowed && rows < plane_rows;
             for (std::size_t picture = 0; picture < (info.per_picture ? 2u : 1u); ++picture) {
                 for (std::size_t plane = 0; plane < info.planes; ++plane) {
-                    fn(level, g, picture, plane, stride, rows, doubled);
+                    fn(level, g, picture, plane, stride, s.ring_rows[level][g], s.ring_copied[level][g]);
                 }
             }
         }
@@ -304,7 +306,7 @@ std::size_t ring_floats(const Schedule& s, std::size_t width, std::size_t levels
     std::size_t total = 0;
     for_each_ring_shape(s, width, levels,
                         [&](std::size_t, std::size_t, std::size_t, std::size_t, std::size_t stride, std::size_t rows,
-                            bool doubled) { total += stride * rows * (doubled ? 2 : 1); });
+                            std::size_t copied) { total += stride * (rows + copied); });
     return total;
 }
 
@@ -435,13 +437,13 @@ private:
         float* next = rings_.get();
         for_each_ring_shape(schedule, width_, levels,
                             [&](std::size_t level, std::size_t g, std::size_t picture, std::size_t plane,
-                                std::size_t stride, std::size_t rows, bool doubled) {
+                                std::size_t stride, std::size_t rows, std::size_t copied) {
             Ring& ring = frame_.level[level].ring[g][picture][plane];
             ring.data = next;
             ring.stride = stride;
             ring.rows = rows;
-            ring.doubled = doubled;
-            next += stride * rows * (doubled ? 2 : 1);
+            ring.copied = copied;
+            next += stride * (rows + copied);
         });
     }
 

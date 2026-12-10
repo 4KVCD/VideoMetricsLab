@@ -63,19 +63,20 @@ inline constexpr std::size_t kMaltaMargin = 4;
 
 // The rows of one plane that a stage keeps: row y in slot y % rows. A ring
 // read through a window of consecutive rows (a vertical blur, Malta) keeps a
-// second copy of each slot `rows` slots on, so that any window of up to
-// `rows` rows lies one stride apart from its first row's slot on; a ring of
-// a whole plane (rows = the plane's height) needs no copy.
+// second copy of its first `copied` slots (one less than the window's rows)
+// `rows` slots on, so that every window lies one stride apart from its first
+// row's slot on; a ring of a whole plane (rows = the plane's height) needs
+// no copy.
 struct Ring {
     float* data = nullptr;
     std::size_t stride = 0;  // floats from one slot to the next
     std::size_t rows = 0;
-    bool doubled = false;
+    std::size_t copied = 0;
 
     float* row(std::size_t y) const { return data + y % rows * stride; }
-    // Called once row y is written: its second copy.
+    // Called once row y is written: its second copy, if its slot has one.
     void copy_second(std::size_t y) const {
-        if (doubled) {
+        if (y % rows < copied) {
             float* const slot = row(y);
             std::memcpy(slot + rows * stride, slot, stride * sizeof(float));
         }
@@ -104,7 +105,7 @@ enum Group : std::uint8_t {
 struct GroupInfo {
     std::uint8_t planes;
     bool per_picture;
-    bool windowed;  // read through windows of consecutive rows (Ring::doubled)
+    bool windowed;  // read through windows of consecutive rows (Ring::copied)
     StageKind producer;
 };
 inline constexpr GroupInfo kGroupInfo[kGroups] = {
