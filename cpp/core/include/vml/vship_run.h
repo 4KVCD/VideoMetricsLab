@@ -129,7 +129,7 @@ PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(
                                        const StatusCallback& on_status, const CancelToken& cancel,
                                        bool native_first = true);
 
-// The isolated "vship-pass" task's work (isolated.cpp): one pass, in this
+// The isolated "vship-pass" task's work (isolated_tasks.cpp): one pass, in this
 // process, from the request the parent wrote; the scores are left in
 // `folder`.
 nlohmann::json vship_pass_task(const nlohmann::json& request, const std::filesystem::path& folder);

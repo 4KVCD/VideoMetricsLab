@@ -216,7 +216,7 @@ private:
     std::optional<PictureFeed> source_;
 };
 
-// The feeding process's side (isolated.cpp's task "grain-feed"): makes the
+// The feeding process's side (isolated_tasks.cpp's task "grain-feed"): makes the
 // pipe, sends {"ready": true}, then decodes and writes, sending {"status":
 // ...} as vvdec-vulkan opens or refuses (status_json). Its result: the
 // pictures written, and whether the reader closed its end first.

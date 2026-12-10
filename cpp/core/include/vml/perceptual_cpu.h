@@ -123,7 +123,7 @@ PerceptualTaskOutput run_cpu_perceptual_task(const PerceptualRequest& request, c
                                              const ProgressCallback& on_progress, const StatusCallback& on_status,
                                              const CancelToken& cancel);
 
-// The isolated "cpu-perceptual" task's work (isolated.cpp): a task scored
+// The isolated "cpu-perceptual" task's work (isolated_tasks.cpp): a task scored
 // in the app, in this process, its scores' numbers left in `folder`
 // (perceptual_output_json); a video cut short as {"cut_short": reason}, and
 // a PerceptualRunError as {"failed": message, "stderr_tail": tail}.

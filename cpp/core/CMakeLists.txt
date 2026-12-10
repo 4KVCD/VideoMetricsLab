@@ -15,6 +15,8 @@ add_library(vml_core
     src/black_bars_rule.cpp
     src/build_info.cpp
     src/cancel.cpp
+    src/child_errors.cpp
+    src/children_ahead.cpp
     src/colour.cpp
     src/aligner.cpp
     src/alignment.cpp
@@ -90,6 +92,8 @@ add_library(vml_core
     src/hardware_decoding.cpp
     src/host_frames.cpp
     src/isolated.cpp
+    src/isolated_notes.cpp
+    src/isolated_tasks.cpp
     src/keyframe_previews.cpp
     src/job_runner.cpp
     src/libvmaf.cpp

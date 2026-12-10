@@ -25,7 +25,7 @@ bool is_av2_file(const std::filesystem::path& path);
 // Cancelled.
 VideoInfo probe_av2(const std::filesystem::path& path, const CancelToken& cancel);
 
-// The probing process's side (isolated.cpp's task "av2-probe"): {"path"} in,
+// The probing process's side (isolated_tasks.cpp's task "av2-probe"): {"path"} in,
 // the details out (av2_info_from).
 nlohmann::json av2_probe_task(const nlohmann::json& request);
 
