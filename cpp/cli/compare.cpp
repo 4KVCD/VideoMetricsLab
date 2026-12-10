@@ -281,7 +281,7 @@ std::optional<int> plan_comparison(Comparison& comparison, std::size_t index, Co
                                    const CompareArguments& arguments, const Settings& settings,
                                    const ToolsStatus& tools, const std::vector<CvvdpDisplayChoice>& displays,
                                    const std::vector<std::string>& asked, const SavedScoresUse& saved,
-                                   Progress& progress, const CancelToken& cancel,
+                                   Progress& progress, StreamReads& stream_reads, const CancelToken& cancel,
                                    const std::shared_ptr<std::atomic<RunStage>>& stage) {
     try {
         CommandRead read = reads.reference(index);
@@ -301,7 +301,8 @@ std::optional<int> plan_comparison(Comparison& comparison, std::size_t index, Co
     }
     const bool metrics_named = comparison.list ? comparison.list->metrics_named : arguments.metrics.has_value();
     ComparisonPlanner& planner =
-        comparison.planner.emplace(arguments, settings, comparison.source, displays, asked, metrics_named, saved);
+        comparison.planner.emplace(arguments, settings, comparison.source, displays, asked, metrics_named, saved,
+                                   stream_reads);
     planner.use_for_alignment(tools.ffprobe.path, &progress, cancel, stage);
     const auto cannot_yet = [](const std::string& missing) {
         print_error("The C++ command line cannot do this yet: " + missing + ".");
@@ -681,14 +682,14 @@ std::optional<int> CompareCommand::plan_comparisons(ComparisonReads& reads) {
     // whole stream to tell a remux of a saved one, or confirm a file
     // moved, renamed or copied (said first): a run saved by it takes
     // longer than the reading.
-    const StreamReads whole_streams(cancel_, true, [progress = progress_](const std::filesystem::path& file) {
+    StreamReads whole_streams{cancel_, true, [progress = progress_](const std::filesystem::path& file) {
         progress->message("Checking whether " + platform::path_text(file.filename()) +
                           " is a video already scored (moved, renamed or remuxed): reading its stream...");
-    });
+    }};
     for (std::size_t index = 0; index < comparisons_.size(); ++index) {
         if (const std::optional<int> wrong =
                 plan_comparison(*comparisons_[index], index, reads, arguments_, settings_, tools_, displays_, asked_,
-                                scores_, *progress_, cancel_, stage_)) {
+                                scores_, *progress_, whole_streams, cancel_, stage_)) {
             return *wrong;
         }
     }

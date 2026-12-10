@@ -651,10 +651,11 @@ namespace {
 std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
     const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const PerceptualBackends& backends,
-    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes) {
+    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes,
+    StreamReads* reads) {
     // None: its scores are not read
     const std::optional<OtherRecipeFolder> own =
-        folder_of_recipe(base, source, distorted, recipe, recipe_directory(base, source, distorted, recipe));
+        folder_of_recipe(base, source, distorted, recipe, recipe_directory(base, source, distorted, recipe, reads));
     const std::optional<nlohmann::json> context = own ? std::optional(own->context) : std::nullopt;
     const std::optional<OtherRecipeFolder> automatic =
         auto_folder_for_source_only(base, source, distorted, recipe, context);
@@ -775,9 +776,10 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
 std::optional<std::pair<ComparisonResult, std::string>> load_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
     const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const PerceptualBackends& backends,
-    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes) {
+    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes,
+    StreamReads* reads) {
     auto found = load_saved_result(base, source, distorted, recipe, specs, backends, supplemental,
-                                   not_from_other_recipes);
+                                   not_from_other_recipes, reads);
     if (found) {
         // The files as they are now: the folder may be one saved for them
         // under other paths (recipe_directory), its context.json naming those.
@@ -796,8 +798,8 @@ std::optional<std::pair<ComparisonResult, std::string>> load_result(
 }
 
 void record_saved_files(const std::filesystem::path& base, const std::filesystem::path& source,
-                        const std::filesystem::path& distorted, const ComparisonRecipe& recipe) {
-    const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe);
+                        const std::filesystem::path& distorted, const ComparisonRecipe& recipe, StreamReads* reads) {
+    const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe, reads);
     // Only a comparison saved and not yet recorded: the index is told of a
     // change (two commits, its folder read) only where there will be one.
     std::error_code error;
@@ -817,7 +819,8 @@ std::optional<OtherCvvdpScores> other_cvvdp_scores(const std::filesystem::path& 
                                                    const ComparisonRecipe& recipe,
                                                    const std::vector<MetricRequestSpec>& specs,
                                                    const std::vector<MetricRequestSpec>& supplemental,
-                                                   const std::set<std::string>& not_from_other_recipes) {
+                                                   const std::set<std::string>& not_from_other_recipes,
+                                                   StreamReads* reads) {
     const MetricRequestSpec* spec = nullptr;
     for (const std::vector<MetricRequestSpec>* list : {&specs, &supplemental}) {
         for (const MetricRequestSpec& asked : *list) {
@@ -829,7 +832,7 @@ std::optional<OtherCvvdpScores> other_cvvdp_scores(const std::filesystem::path& 
     if (spec == nullptr) {
         return std::nullopt;
     }
-    const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe);
+    const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe, reads);
     const std::optional<OtherRecipeFolder> own = folder_of_recipe(base, source, distorted, recipe, directory);
     const bool ranged = recipe.range_end > 0;
     std::vector<std::pair<nlohmann::json, double>> saved =

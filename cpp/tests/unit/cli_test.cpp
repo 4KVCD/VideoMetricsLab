@@ -547,8 +547,9 @@ TEST(CommandLine, AListedVmafYuvBringsItsVmaf) {
     const CompareArguments arguments;
     const Settings settings;
     const std::vector<CvvdpDisplayChoice> displays;
+    StreamReads reads;
     ComparisonPlanner planner(arguments, settings, clip, displays, entry.metrics, true,
-                              {.folder = {}, .read = false, .save = false});
+                              {.folder = {}, .read = false, .save = false}, reads);
     const std::optional<std::string> missing = planner.plan_list(
         list, [&tested](std::size_t) { return CommandRead{tested, {}}; }, {entry.path}, "no ffmpeg");
     EXPECT_EQ(missing, std::nullopt);

@@ -78,9 +78,10 @@ std::filesystem::path SavedScores::save(const std::string& test, const std::stri
 }
 
 std::optional<std::pair<ComparisonResult, std::string>> SavedScores::load(const std::string& test,
-                                                                          const std::string& reference) const {
+                                                                          const std::string& reference,
+                                                                          StreamReads* reads) const {
     return load_result(cache, folder / reference, folder / test, request.recipe, request.metrics,
-                       request.perceptual_backends);
+                       request.perceptual_backends, {}, {}, reads);
 }
 
 nlohmann::json read_json(const std::filesystem::path& file) {

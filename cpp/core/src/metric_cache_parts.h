@@ -148,7 +148,7 @@ void recorded_changed(const std::filesystem::path& folder);
 void recorded_forgotten(const std::filesystem::path& base);
 std::optional<std::string> sampled_of(const std::filesystem::path& file);
 std::optional<bool> stream_is(const std::filesystem::path& file, const std::string& recorded,
-                              const std::string& head, const std::string& what);
+                              const std::string& head, const std::string& what, StreamReads& reads);
 void note_confirmed(const std::filesystem::path& folder, bool reference, const std::string& identity);
 bool known_as(const std::string& identity, const std::string& path, const std::vector<std::string>& confirmed);
 std::string rate_text(double fps);

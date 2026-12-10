@@ -2315,15 +2315,14 @@ TEST(MetricCache, ARemuxedReferenceIsKnownByItsWholeStream) {
     EXPECT_FALSE(streams_wanted(cache, folder / "t.mkv"));
     EXPECT_EQ(test::read_json(saved / "identity.json")["source"]["stream"],
               "the reference's stream");
-    EXPECT_FALSE(scores.load("t.mkv", "remux.mp4"));  // a lookup that may not read whole streams
-    EXPECT_TRUE(take_whole_stream_wanted());
-    {
-        const StreamReads whole(CancelToken(), true);
-        ASSERT_TRUE(scores.load("t.mkv", "remux.mp4"));
-        // The same five pictures, another stream: not this comparison's.
-        touch(folder / "re-exported.mkv", std::string(5100, 'e'));
-        EXPECT_FALSE(scores.load("t.mkv", "re-exported.mkv"));
-    }
+    StreamReads no_whole;
+    EXPECT_FALSE(scores.load("t.mkv", "remux.mp4", &no_whole));  // a lookup that may not read whole streams
+    EXPECT_TRUE(no_whole.whole_wanted);
+    StreamReads whole{.whole = true};
+    ASSERT_TRUE(scores.load("t.mkv", "remux.mp4", &whole));
+    // The same five pictures, another stream: not this comparison's.
+    touch(folder / "re-exported.mkv", std::string(5100, 'e'));
+    EXPECT_FALSE(scores.load("t.mkv", "re-exported.mkv", &whole));
     EXPECT_GT(fingerprinted, before);
 
     // Found by its stream for that comparison, and recorded with it
@@ -2392,15 +2391,13 @@ TEST(MetricCache, AFileKnownByItsSamplesAloneIsConfirmed) {
     });
     ASSERT_TRUE(record_streams(cache, folder / "t.mkv"));
     written_since("t.mkv", "t changed.mkv");
-    take_whole_stream_wanted();
-    EXPECT_FALSE(scores.load("t touched.mkv", "s.mkv"));
-    EXPECT_TRUE(take_whole_stream_wanted());
-    {
-        const StreamReads whole(CancelToken(), true);
-        EXPECT_TRUE(scores.load("t touched.mkv", "s.mkv"));
-        EXPECT_TRUE(scores.load("t.mkv", "s touched.mkv"));
-        EXPECT_FALSE(scores.load("t changed.mkv", "s.mkv"));
-    }
+    StreamReads no_whole;
+    EXPECT_FALSE(scores.load("t touched.mkv", "s.mkv", &no_whole));
+    EXPECT_TRUE(no_whole.whole_wanted);
+    StreamReads whole{.whole = true};
+    EXPECT_TRUE(scores.load("t touched.mkv", "s.mkv", &whole));
+    EXPECT_TRUE(scores.load("t.mkv", "s touched.mkv", &whole));
+    EXPECT_FALSE(scores.load("t changed.mkv", "s.mkv", &whole));
     EXPECT_TRUE(std::filesystem::exists(saved));
 
     // Found by its stream: recorded with the comparison (record_saved_files,
@@ -2434,8 +2431,8 @@ TEST(MetricCache, AFileKnownByItsSamplesKeepsItsTimeToTwoSeconds) {
         std::filesystem::last_write_time(folder / name, time);
     };
     const auto load = [&](const std::string& distorted) {
-        const StreamReads whole(CancelToken(), true);
-        return scores.load(distorted, "s.mkv");
+        StreamReads whole{.whole = true};
+        return scores.load(distorted, "s.mkv", &whole);
     };
     copy_at("on fat.mkv", on_fat(scored));
     copy_at("a second later.mkv", scored + std::chrono::seconds(1));
@@ -2606,10 +2603,10 @@ public:
     // What the lookups (the first `count` of them) find in `base`.
     std::vector<std::string> found_in(const std::filesystem::path& base, std::size_t count = SIZE_MAX) const {
         std::vector<std::string> found;
-        const StreamReads whole_streams(CancelToken(), true);
+        StreamReads whole_streams{.whole = true};
         for (std::size_t i = 0; i < count && i < lookups_.size(); ++i) {
             const Lookup& lookup = lookups_[i];
-            const std::filesystem::path at = recipe_directory(base, lookup.source, lookup.distorted, request_.recipe);
+            const std::filesystem::path at = recipe_directory(base, lookup.source, lookup.distorted, request_.recipe, &whole_streams);
             found.push_back(std::filesystem::exists(at) ? platform::path_text(at.filename()) : std::string());
         }
         return found;
@@ -2879,10 +2876,8 @@ TEST(MetricCache, AConfirmedFileIsRecordedBesideAPathThatIsNotAText) {
     const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
     ASSERT_TRUE(record_streams(cache, folder / "t.mkv"));
     touch(folder / "remux.mp4", std::string(5100, 'm'));
-    {
-        const StreamReads whole(CancelToken(), true);
-        ASSERT_TRUE(scores.load("t.mkv", "remux.mp4"));
-    }
+    StreamReads whole{.whole = true};
+    ASSERT_TRUE(scores.load("t.mkv", "remux.mp4", &whole));
     test::edit_json(saved / "identity.json", [](nlohmann::json& identity) { identity["source"]["path"] = 5; });
 
     EXPECT_NO_THROW(record_saved_files(cache, folder / "remux.mp4", folder / "t.mkv", scores.request.recipe));
@@ -3116,10 +3111,10 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
     std::vector<std::filesystem::path> announced;
     const auto load_as = [&](const ComparisonRecipe& asked, const std::string& test,
                              const std::string& reference = "s.mkv") {
-        const StreamReads whole(CancelToken(), true,
-                                [&announced](const std::filesystem::path& file) { announced.push_back(file); });
+        StreamReads whole{.whole = true,
+                          .announce = [&announced](const std::filesystem::path& file) { announced.push_back(file); }};
         return load_result(cache, folder / reference, folder / test, asked, scores.request.metrics,
-                           scores.request.perceptual_backends);
+                           scores.request.perceptual_backends, {}, {}, &whole);
     };
 
     // The raw stream it was muxed from, given the same rate: its scores. Not
@@ -3127,22 +3122,21 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
     // (recipe_directory without StreamReads): they read no whole stream, and
     // say one was wanted. Not by a lookup cancelled, which reads nothing.
     touch(folder / "t.265", "A/a|" + std::string(3900, 'r'));
-    take_whole_stream_wanted();
+    StreamReads no_whole;
     const int wholes_before = wholes;
     EXPECT_FALSE(load_result(cache, folder / "s.mkv", folder / "t.265", raw, scores.request.metrics,
-                             scores.request.perceptual_backends));
+                             scores.request.perceptual_backends, {}, {}, &no_whole));
     EXPECT_NE(recipe_directory(cache, folder / "s.mkv", folder / "t.265", raw), saved);
     EXPECT_EQ(wholes, wholes_before);
-    EXPECT_TRUE(take_whole_stream_wanted());
-    EXPECT_FALSE(take_whole_stream_wanted());
+    EXPECT_TRUE(no_whole.whole_wanted);
     {
-        CancelToken cancelled;
-        cancelled.cancel();
-        const StreamReads stop(cancelled, true);
+        StreamReads stopped{.whole = true};
+        stopped.cancel.cancel();
         const int before = heads + wholes;
         EXPECT_FALSE(load_result(cache, folder / "s.mkv", folder / "t.265", raw, scores.request.metrics,
-                                 scores.request.perceptual_backends));
+                                 scores.request.perceptual_backends, {}, {}, &stopped));
         EXPECT_EQ(heads + wholes, before);
+        EXPECT_FALSE(stopped.whole_wanted);
     }
     const auto found = load_as(raw, "t.265");
     ASSERT_TRUE(found);
@@ -3394,8 +3388,8 @@ TEST(MetricCache, AStreamRecordedInAnotherFormIsReadAgainAndNotMatched) {
     ASSERT_TRUE(record_streams(cache, folder / "t.mkv"));
     EXPECT_EQ(test::read_json(saved / "identity.json")["distorted"]["stream_format"], stream_fingerprint_format);
     const auto load = [&] {
-        const StreamReads whole(CancelToken(), true);
-        return scores.load("t.mp4", "s.mkv");
+        StreamReads whole{.whole = true};
+        return scores.load("t.mp4", "s.mkv", &whole);
     };
     EXPECT_TRUE(load());
 
@@ -3432,8 +3426,8 @@ TEST(MetricCache, TestVideosAreReadOnlyWhileRecognisingRemuxesIsOn) {
     };
     scores.save("t.mkv", "s.mkv");
     const auto load = [&] {
-        const StreamReads whole(CancelToken(), true);
-        return scores.load("t.mp4", "s.mkv");
+        StreamReads whole{.whole = true};
+        return scores.load("t.mp4", "s.mkv", &whole);
     };
     const test::FingerprintersOff off_at_the_end;
     set_stream_fingerprinter(nullptr);  // off

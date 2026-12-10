@@ -81,29 +81,23 @@ using StreamFingerprinter =
     std::function<std::optional<std::string>(const std::filesystem::path&, int, const CancelToken&)>;
 void set_stream_fingerprinter(StreamFingerprinter fingerprinter);
 
-// How the lookups on this thread (load_result, other_cvvdp_scores) read a
-// test video's stream to know a remux of a saved one by. A whole stream takes
-// as long as its file takes to read: minutes for a film over a network.
-// Without one of these, as when saving or clearing scores, a lookup reads
-// no whole stream: only a stream's first packets, and where a remux could
-// be told only by the whole stream, it finds nothing and says so
-// (take_whole_stream_wanted). With one, `cancel` stops its reads, and with
-// `whole` it may read whole streams, `announce` told of each file first.
-class StreamReads {
-public:
-    explicit StreamReads(const CancelToken& cancel, bool whole = false,
-                         std::function<void(const std::filesystem::path&)> announce = {});
-    ~StreamReads();
-    StreamReads(const StreamReads&) = delete;
-    StreamReads& operator=(const StreamReads&) = delete;
+// How the lookups it is given to (load_result, other_cvvdp_scores) read a
+// video's stream to know a remux of a saved one by. A whole stream takes as
+// long as its file takes to read: minutes for a film over a network. Without
+// `whole`, or given none of these (as when saving or clearing scores), a
+// lookup reads no whole stream: only a stream's first packets, and where a
+// remux could be told only by the whole stream, it finds nothing and says so
+// (`whole_wanted`).
+struct StreamReads {
+    CancelToken cancel{};  // stops the reads
+    bool whole = false;    // whole streams may be read
+    std::function<void(const std::filesystem::path&)> announce{};  // told of each file before its whole stream is read
+    // The lookups' answer: one of them found a saved comparison whose test
+    // stream began as its test video's does, with the same reference and
+    // settings, but could not read the whole stream to tell whether it is
+    // that video remuxed or another encode. Never set back by a lookup.
+    bool whole_wanted = false;
 };
-
-// Whether a lookup on this thread, since the last call, found a saved
-// comparison whose test stream began as its test video's does, with the same
-// reference and settings, but could not read the whole stream to tell
-// whether it is that video remuxed or another encode (StreamReads without
-// `whole`). Cleared by the call.
-bool take_whole_stream_wanted();
 
 // Reads the stream fingerprints of the test video `distorted` and of the
 // reference of each comparison under `base` saved for that file without
@@ -155,9 +149,11 @@ std::string metric_identity_hash(const MetricRequestSpec& spec);
 // stream saved in another file (a remux) with the same recipe, reference
 // and frame rate: by its stream_fingerprint's first packets, then the
 // reference, then the whole stream. Its scores are then read and saved
-// there.
+// there. `reads`: how streams may be read for it (null: as StreamReads says
+// of none).
 std::filesystem::path recipe_directory(const std::filesystem::path& base, const std::filesystem::path& source,
-                                       const std::filesystem::path& distorted, const ComparisonRecipe& recipe);
+                                       const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
+                                       StreamReads* reads = nullptr);
 
 // What the rules against known-wrong saved SSIMULACRA2, Butteraugli and
 // CVVDP scores read of a video: its pixel format, transfer tag, chroma
@@ -249,10 +245,12 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
 // algorithm or direction answer where it scaled neither video; except for
 // the metric keys in `not_from_other_recipes`: those the user asked to
 // calculate again, whose scores under this recipe are not saved yet.
+// `reads`: how streams may be read to find the comparison (recipe_directory).
 std::optional<std::pair<ComparisonResult, std::string>> load_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
     const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const PerceptualBackends& backends,
-    const std::vector<MetricRequestSpec>& supplemental = {}, const std::set<std::string>& not_from_other_recipes = {});
+    const std::vector<MetricRequestSpec>& supplemental = {}, const std::set<std::string>& not_from_other_recipes = {},
+    StreamReads* reads = nullptr);
 
 // A comparison saved before its files were recorded (identity.json, which
 // an older version did not write): records them now, so that its scores are
@@ -263,8 +261,10 @@ std::optional<std::pair<ComparisonResult, std::string>> load_result(
 // by its whole stream at another path or time (moved, renamed, copied or
 // remuxed), so that the next process finds it by its path without reading it
 // again. Nothing to do for a comparison not saved, or already recorded.
+// `reads`: how streams may be read to find the comparison (recipe_directory).
 void record_saved_files(const std::filesystem::path& base, const std::filesystem::path& source,
-                        const std::filesystem::path& distorted, const ComparisonRecipe& recipe);
+                        const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
+                        StreamReads* reads = nullptr);
 
 // Whether a file of a comparison's folder dates it: a comparison's saved
 // time is its newest file's, but identity.json's. That one is a record of
@@ -280,7 +280,7 @@ inline bool dates_saved_comparison(std::string_view file_name) { return file_nam
 // answer for the request: a CVVDP score holds for its own display only.
 // With black bars set to Source only, Auto's come too where load_result
 // would take them, and so do another scaling algorithm's or direction's
-// (not with "cvvdp" in `not_from_other_recipes`).
+// (not with "cvvdp" in `not_from_other_recipes`). `reads`: as load_result's.
 struct OtherCvvdpScores {
     nlohmann::json parameters;                             // the request's
     std::vector<std::pair<CvvdpSettings, double>> scores;  // made for other displays
@@ -291,7 +291,8 @@ std::optional<OtherCvvdpScores> other_cvvdp_scores(const std::filesystem::path& 
                                                    const ComparisonRecipe& recipe,
                                                    const std::vector<MetricRequestSpec>& specs,
                                                    const std::vector<MetricRequestSpec>& supplemental = {},
-                                                   const std::set<std::string>& not_from_other_recipes = {});
+                                                   const std::set<std::string>& not_from_other_recipes = {},
+                                                   StreamReads* reads = nullptr);
 
 // Deletes a comparison's saved scores of `specs`, and those that would
 // answer the same requests (another VMAF score made with the same model, a

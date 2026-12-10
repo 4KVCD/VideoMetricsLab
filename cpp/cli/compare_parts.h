@@ -35,6 +35,12 @@
 #include "vml/settings.h"
 #include "vml/video.h"
 
+namespace vml {
+
+struct StreamReads;  // metric_cache.h
+
+}  // namespace vml
+
 namespace vml::cli {
 
 // A video as the command reads it (ComparisonReads), or why the command does not say how to read it (`wrong`)
@@ -46,12 +52,12 @@ struct CommandRead {
 // Plans each test video's comparison with the reference: the metrics it can
 // be compared on, notes on what the reader should know, and the jobs that
 // calculate what is not saved: its own, and one of CVVDP alone for each
-// further display.
+// further display. The saved scores are looked for with `stream_reads`.
 class ComparisonPlanner {
 public:
     ComparisonPlanner(const CompareArguments& arguments, const Settings& settings, const VideoInfo& source,
                       const std::vector<CvvdpDisplayChoice>& displays, std::vector<std::string> asked,
-                      bool metrics_named, const SavedScoresUse& saved)
+                      bool metrics_named, const SavedScoresUse& saved, StreamReads& stream_reads)
         : arguments_(arguments),
           settings_(settings),
           source_(source),
@@ -64,6 +70,7 @@ public:
           use_saved_(saved.read && !arguments.colour),
           save_(saved.save),
           cache_folder_(saved.folder),
+          stream_reads_(stream_reads),
           read_alignment_(saved.read) {
         note_argument_use(source);
     }
@@ -167,6 +174,7 @@ private:
     const bool use_saved_;
     const bool save_;  // scores and records saved (not with --no-save or --no-cache)
     const std::filesystem::path cache_folder_;
+    StreamReads& stream_reads_;
     const bool read_alignment_;  // a pair's saved alignment read (not with --no-cache; saved as save_ says)
     std::string ffprobe_;
     Progress* progress_ = nullptr;

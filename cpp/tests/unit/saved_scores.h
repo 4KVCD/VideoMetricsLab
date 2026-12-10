@@ -13,6 +13,7 @@
 #include "test_scopes.h"
 #include "vml/analysis_request.h"
 #include "vml/cvvdp.h"
+#include "vml/metric_cache.h"
 #include "vml/results.h"
 
 namespace vml::test {
@@ -44,7 +45,8 @@ struct SavedScores {
                                const std::string& label = {}) const;
     // What a run on those two files finds, and its label.
     std::optional<std::pair<ComparisonResult, std::string>> load(const std::string& test,
-                                                                 const std::string& reference = "s.mp4") const;
+                                                                 const std::string& reference = "s.mp4",
+                                                                 StreamReads* reads = nullptr) const;
 
     Folder folder;
     std::filesystem::path cache = folder / "cache";

@@ -120,13 +120,14 @@ std::string long_cpu_run_note(const LongCpuRun& run) {
 
 // Adds the job that calculates what `video` asks for, less what is saved
 // under `cache_folder` (when `use_saved`; a saved comparison's files are
-// recorded there when `save`); with everything saved, takes the
+// recorded there when `save`), looked for with `stream_reads`; with everything saved, takes the
 // saved result and adds none (the Python app's cli._queue). `setup` is
 // pair_setup's (pair_job.h). Returns what this version cannot do yet of the
 // job's VMAF on the GPU (gpu_not_yet), or nothing.
 std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, PairSetup setup,
                                  const PerceptualBackends& backends, const CvvdpSettings& cvvdp, bool use_saved,
-                                 bool save, const std::filesystem::path& cache_folder, std::vector<VmafJob>& jobs) {
+                                 bool save, const std::filesystem::path& cache_folder, StreamReads& stream_reads,
+                                 std::vector<VmafJob>& jobs) {
     // The request the window makes for a row: what the saved scores are
     // looked up and saved under, so that the window and vml-cli find each other's.
     const auto asks = [&video](std::string_view key) {
@@ -153,7 +154,8 @@ std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, Pair
         std::copy_if(video.saved_metrics.begin(), video.saved_metrics.end(), std::back_inserter(lumas),
                      [](const MetricRequestSpec& spec) { return spec.key == "psnr_yuv_y" || spec.key == "ssim_yuv_y"; });
         if (auto found = load_result(cache_folder, source.path, video.saved_path(), video.request.recipe,
-                                     video.request.metrics, video.request.perceptual_backends, lumas)) {
+                                     video.request.metrics, video.request.perceptual_backends, lumas, {},
+                                     &stream_reads)) {
             saved = std::move(found->first);
             // The videos as read now, as the window takes them
             // (on_saved_found): saved scores keep fewer details (the lead-in
@@ -165,7 +167,7 @@ std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, Pair
             // Saved by an older version: its files recorded now, so that it
             // is found when they move (not with --no-save).
             if (save) {
-                record_saved_files(cache_folder, source.path, video.saved_path(), video.request.recipe);
+                record_saved_files(cache_folder, source.path, video.saved_path(), video.request.recipe, &stream_reads);
             }
         }
     }
@@ -920,7 +922,8 @@ std::optional<std::string> ComparisonPlanner::queue_jobs(TestVideo& video, const
     }
     const std::size_t queued = jobs.size();
     if (std::optional<std::string> missing = queue(video, video.source, std::move(setup), entry.backends,
-                                                   display.second, reads_saved(video), save_, cache_folder_, jobs)) {
+                                                   display.second, reads_saved(video), save_, cache_folder_,
+                                                   stream_reads_, jobs)) {
         return missing;
     }
     if (jobs.size() > queued) {
@@ -962,7 +965,7 @@ void ComparisonPlanner::plan_other_display(const ComparisonEntry& entry, const s
         PairSetup setup = pair_setup(other.source, *other.info, other.options, ffmpeg);
         setup.share_decode = false;  // CVVDP alone: nothing decoded for another metric to share
         queue(other, other.source, std::move(setup), entry.backends, entry.cvvdp, reads_saved(other), save_,
-              cache_folder_, jobs);
+              cache_folder_, stream_reads_, jobs);
     } catch (const std::exception& error) {
         refuse(other, entry, error.what());
         return;

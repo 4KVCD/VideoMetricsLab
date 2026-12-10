@@ -65,28 +65,28 @@ void look_up_row(const SavedScoresLookup& lookup, const QString& path, const Loo
     // A remux's stream read to know it by stops with the lookup; a whole one
     // is read only where this lookup is for that, and named: the row's test
     // video, or its reference.
-    const StreamReads stream_reads(cancel, lookup.whole_streams, [&](const std::filesystem::path& file) {
+    StreamReads stream_reads{cancel, lookup.whole_streams, [&](const std::filesystem::path& file) {
         if (answers.stream_check_started) {
             post([call = answers.stream_check_started, read = text_of(file)] { call(read); });
         }
-    });
-    take_whole_stream_wanted();  // none of an earlier row's
+    }};
     if (auto found = load_result(lookup.base, lookup.source, query.identity, request.recipe, request.metrics,
-                                 request.perceptual_backends, query.supplemental, query.not_from_other_recipes);
+                                 request.perceptual_backends, query.supplemental, query.not_from_other_recipes,
+                                 &stream_reads);
         found && answers.saved_found) {
         post([call = answers.saved_found, found = SavedScoresFound{path, std::move(found->first), token}] {
             call(found);
         });
     }
     if (auto others = other_cvvdp_scores(lookup.base, lookup.source, query.identity, request.recipe, request.metrics,
-                                         query.supplemental, query.not_from_other_recipes);
+                                         query.supplemental, query.not_from_other_recipes, &stream_reads);
         others && answers.other_displays_found) {
         post([call = answers.other_displays_found,
               found = OtherDisplaysFound{path, std::move(others->scores), std::move(others->parameters)}] {
             call(found);
         });
     }
-    if (take_whole_stream_wanted() && !cancel.cancelled() && answers.stream_check_wanted) {
+    if (stream_reads.whole_wanted && !cancel.cancelled() && answers.stream_check_wanted) {
         post([call = answers.stream_check_wanted, path] { call(path); });
     }
 }

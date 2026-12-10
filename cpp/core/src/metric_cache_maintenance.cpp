@@ -303,10 +303,10 @@ std::optional<bool> saved_file_confirmed(const std::filesystem::path& folder, bo
     // its own, so allowed to read whole streams), and it decides.
     const std::string stream = stream_of_this_format(*identity, side) ? text_at(*identity, side, "stream") : "";
     if (!stream.empty()) {
-        const StreamReads reads(cancel, true);
+        StreamReads reads{.cancel = cancel, .whole = true};
         if (const std::optional<bool> same =
                 stream_is(file, stream, reference ? "" : text_at(*identity, side, "stream_head"),
-                          "a scored video moved to where Relocate files looks")) {
+                          "a scored video moved to where Relocate files looks", reads)) {
             if (*same) {
                 note_confirmed(folder, reference, now);
             }
