@@ -120,8 +120,6 @@ void make_constants(float* k, float width, float height, const float* source, co
     }
 }
 
-// The layer follows the view's size: its drawables are the view's size in
-// the display's pixels. On the window's thread.
 // Whether the presenter's view is on screen: off screen only in a window
 // that is (minimised, hidden or wholly covered); a layer in no window yet
 // still gives drawables at once.
@@ -131,6 +129,8 @@ bool on_screen(const Presenter& presenter) {
                              !presenter.view.hiddenOrHasHiddenAncestor);
 }
 
+// The layer follows the view's size: its drawables are the view's size in
+// the display's pixels. On the window's thread.
 void follow(Presenter& presenter) {
     NSView* parent = presenter.view.superview;
     if (parent == nil) {
@@ -407,12 +407,8 @@ void NativePresentation::draw(const Due& due) {
         error_ = QStringLiteral("Native presentation failed: %1").arg(why);
     };
     CVPixelBufferRef picture = frame.picture;
-    const OSType layout = CVPixelBufferGetPixelFormatType(picture);
-    const bool deep = layout == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
-                      layout == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
-    const bool shallow = layout == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
-                         layout == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
-    if (!deep && !shallow) {
+    const std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> formats = plane_formats(picture);
+    if (!formats) {
         fail(QStringLiteral("a picture in a layout the presenter does not draw"));
         return;
     }
@@ -423,15 +419,11 @@ void NativePresentation::draw(const Due& due) {
     {
         const std::lock_guard lock(device_->lock());
         for (size_t plane = 0; plane < 2; ++plane) {
-            const MTLPixelFormat format = plane == 0 ? (deep ? MTLPixelFormatR16Unorm : MTLPixelFormatR8Unorm)
-                                                     : (deep ? MTLPixelFormatRG16Unorm : MTLPixelFormatRG8Unorm);
-            CVMetalTextureRef texture = nullptr;
-            if (CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, presenter->cache, picture, nullptr,
-                                                          format, CVPixelBufferGetWidthOfPlane(picture, plane),
-                                                          CVPixelBufferGetHeightOfPlane(picture, plane), plane,
-                                                          &texture) == kCVReturnSuccess) {
-                held.push_back(texture);
-                planes[plane] = CVMetalTextureGetTexture(texture);
+            const auto [texture, texture_held] =
+                plane_texture(presenter->cache, picture, plane, plane == 0 ? formats->first : formats->second);
+            planes[plane] = texture;
+            if (texture_held != nullptr) {
+                held.push_back(texture_held);
             }
         }
     }

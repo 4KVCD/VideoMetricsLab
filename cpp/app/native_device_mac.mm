@@ -148,36 +148,6 @@ fragment float4 scale_fragment(float4 at [[position]], constant Scale& scale [[b
 
 const char* reason(NSError* error) { return error != nil ? error.localizedDescription.UTF8String : "no reason given"; }
 
-// A pixel buffer's planes as Metal reads and writes them: R and RG, of 8
-// bits (NV12's layout) or 16 (P010's); nothing for another layout.
-std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> plane_formats(CVPixelBufferRef buffer) {
-    switch (CVPixelBufferGetPixelFormatType(buffer)) {
-    case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
-    case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
-        return std::pair(MTLPixelFormatR8Unorm, MTLPixelFormatRG8Unorm);
-    case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange:
-    case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
-        return std::pair(MTLPixelFormatR16Unorm, MTLPixelFormatRG16Unorm);
-    default:
-        return std::nullopt;
-    }
-}
-
-// A plane of `buffer` as a Metal texture, through `cache`; held by the
-// CVMetalTexture returned with it (released by the caller once the GPU is
-// done with it), or nothing.
-std::pair<id<MTLTexture>, CVMetalTextureRef> plane_texture(CVMetalTextureCacheRef cache, CVPixelBufferRef buffer,
-                                                         size_t plane, MTLPixelFormat format) {
-    CVMetalTextureRef texture = nullptr;
-    if (CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, cache, buffer, nullptr, format,
-                                                  CVPixelBufferGetWidthOfPlane(buffer, plane),
-                                                  CVPixelBufferGetHeightOfPlane(buffer, plane), plane,
-                                                  &texture) != kCVReturnSuccess) {
-        return {nil, nullptr};
-    }
-    return {CVMetalTextureGetTexture(texture), texture};
-}
-
 }  // namespace
 
 std::optional<std::string> load_ffmpeg_libraries() {
@@ -214,6 +184,31 @@ std::optional<std::string> load_ffmpeg_libraries() {
     // FFmpeg says nothing on the window's console, as on Windows.
     av_log_set_level(AV_LOG_QUIET);
     return problem;
+}
+
+std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> plane_formats(CVPixelBufferRef buffer) {
+    switch (CVPixelBufferGetPixelFormatType(buffer)) {
+    case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
+    case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
+        return std::pair(MTLPixelFormatR8Unorm, MTLPixelFormatRG8Unorm);
+    case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange:
+    case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
+        return std::pair(MTLPixelFormatR16Unorm, MTLPixelFormatRG16Unorm);
+    default:
+        return std::nullopt;
+    }
+}
+
+std::pair<id<MTLTexture>, CVMetalTextureRef> plane_texture(CVMetalTextureCacheRef cache, CVPixelBufferRef buffer,
+                                                         size_t plane, MTLPixelFormat format) {
+    CVMetalTextureRef texture = nullptr;
+    if (CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, cache, buffer, nullptr, format,
+                                                  CVPixelBufferGetWidthOfPlane(buffer, plane),
+                                                  CVPixelBufferGetHeightOfPlane(buffer, plane), plane,
+                                                  &texture) != kCVReturnSuccess) {
+        return {nil, nullptr};
+    }
+    return {CVMetalTextureGetTexture(texture), texture};
 }
 
 id<MTLLibrary> native_metal_library(id<MTLDevice> device, NSError** error) {
