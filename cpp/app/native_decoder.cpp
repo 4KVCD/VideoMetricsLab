@@ -31,6 +31,7 @@
 #include "vml/hardware_decoding.h"
 #include "vml/platform/system.h"
 #include "vml/raw_keyframes.h"
+#include "vml/seek_timing.h"
 #include "vml/video_playback.h"
 
 #ifdef _WIN32
@@ -1120,7 +1121,14 @@ private:
     void note_film_grain();
     void make_seek();
     bool seek_from(std::int64_t time_ns);
+    void check_seek(std::int64_t target_ns);
     bool seek_further_back();
+    bool leave_out(const AVPacket& packet);
+    // The frame the first one after a seek must come by: the one sought, or
+    // the video's first where that is later.
+    std::int64_t due_ns() const { return std::max(*seek_check_ns_, first_frame_ns()); }
+    // The video's first frame, on the times that count from the lead.
+    std::int64_t first_frame_ns() const { return -video_.lead_ns_; }
     std::int64_t counted_time_ns(std::int64_t number) const;
     std::int64_t counted_number(std::int64_t time_ns) const;
     RawKeyframes* raw_map();
@@ -1170,6 +1178,27 @@ private:
     // (seek_further_back); and the time that seek started from.
     std::optional<std::int64_t> seek_check_ns_;
     std::int64_t seek_from_ns_ = 0;
+    // Where (a decoding time, from the first frame) the last search for a
+    // keyframe began, once its first packet is read, and the one before it:
+    // from there on there is none, so the next one ends there.
+    std::optional<std::int64_t> search_began_ns_;
+    std::int64_t searched_from_ns_ = std::numeric_limits<std::int64_t>::max();
+    // The packets before the next keyframe are left out (leave_out): after a
+    // seek that can land on any packet. A decoder can refuse such a packet,
+    // which looks like a video it cannot decode. A keyframe is a packet
+    // FFmpeg flags as one: in an MPEG-TS its parser does, from what the
+    // picture itself says.
+    bool to_keyframe_ = false;
+    // An H.264 keyframe can say nothing (an I picture, neither IDR nor with
+    // a recovery point: some broadcasts), and is then not flagged, though the
+    // decoder starts there. Where such pictures were left out and no keyframe
+    // found, they are tried as keyframes, and from then on where that works.
+    // Not in a video with flagged keyframes besides its first: there an I
+    // picture is none, and the frames after it can refer to ones before it
+    // (a damaged picture).
+    enum class IPictures { left_out, seen, tried, refused } i_pictures_ = IPictures::left_out;
+    // Decoding started from one since the seek being checked.
+    bool from_i_picture_ = false;
     // A stream with no timestamps (a raw H.264, HEVC or VVC stream, as
     // VVenC writes them): its frames are counted from its start instead, at
     // the comparison's frame rate, as FFmpeg's command line counts them; this
@@ -1224,6 +1253,9 @@ void FfmpegNativeVideo::Session::run() {
                 }
                 return;
             } else if (decoding_->packet->stream_index != decoding_->stream) {
+                av_packet_unref(decoding_->packet);
+                continue;
+            } else if (leave_out(*decoding_->packet)) {
                 av_packet_unref(decoding_->packet);
                 continue;
             } else {
@@ -1299,7 +1331,7 @@ void FfmpegNativeVideo::Session::make_seek() {
     bool sought = true;
     if (!counted_) {
         sought = seek_from(target_ns);
-        seek_check_ns_ = target_ns;
+        check_seek(target_ns);
         decoding_->flush();
         decoding_->draining = false;
         at_end_ = false;
@@ -1457,6 +1489,7 @@ bool FfmpegNativeVideo::Session::start_at_packet(const ContainerKeyframes::Start
 // FFmpeg cannot seek.
 bool FfmpegNativeVideo::Session::seek_from(std::int64_t time_ns) {
     seek_from_ns_ = time_ns;
+    to_keyframe_ = seeks_to_any_packet(info_);
     const std::int64_t stamp = av_rescale_q(*origin_ns_ + time_ns, AVRational{1, 1'000'000'000}, decoding_->time_base);
     if (decoding_->av2_reader) {
         // AV2: to the last closed-loop keyframe at or before it (the time base
@@ -1473,27 +1506,122 @@ bool FfmpegNativeVideo::Session::seek_from(std::int64_t time_ns) {
     return av_seek_frame(decoding_->format, decoding_->stream, stamp, AVSEEK_FLAG_BACKWARD) >= 0;
 }
 
-// The first frame decoded after a seek came after the frame it was for: an
-// MP4's or MOV's demuxer chooses the keyframe by its decoding time, and with
-// an open GOP that can be a keyframe shown after the frame, whose leading
-// frames (the frame among them) cannot be decoded from it. VVenC's random
-// access (an open GOP of 32 frames) decodes each keyframe 36 frames before it
-// is shown, and a seek to any of the 30 or 31 frames before one showed the
-// keyframe instead. Seeks again, from 1 s before the frame, then 2 s, 4 s and
-// so on. False once a seek from the start came after the frame too (it is
-// not in the video).
+// The seek just made is to reach `target_ns`: checked until a frame shows it
+// does (seek_further_back).
+void FfmpegNativeVideo::Session::check_seek(std::int64_t target_ns) {
+    seek_check_ns_ = target_ns;
+    search_began_ns_.reset();
+    searched_from_ns_ = std::numeric_limits<std::int64_t>::max();
+    from_i_picture_ = false;
+}
+
+// The first frame decoded after a seek came after the frame it was for, or
+// none came before the file's end: the seek landed after the keyframe the
+// frame is decoded from.
+// - An MP4's or MOV's demuxer chooses the keyframe by its decoding time, and
+//   with an open GOP that can be a keyframe shown after the frame, whose
+//   leading frames (the frame among them) cannot be decoded from it. VVenC's
+//   random access (an open GOP of 32 frames) decodes each keyframe 36 frames
+//   before it is shown, and a seek to any of the 30 or 31 frames before one
+//   showed the keyframe instead.
+// - An MPEG-TS has no index: a seek lands on any packet, and decoding starts
+//   at the next keyframe (to_keyframe_), if there is one.
+// Seeks again, from 1 s before the frame, then 2 s, 4 s and so on, the last
+// time from the file's start. False once that was of no use either.
 bool FfmpegNativeVideo::Session::seek_further_back() {
-    if (seek_from_ns_ <= 0) {
+    // An MPEG-TS's packets are sought by their decoding times, and the first
+    // frame's is before its own: a seek to the first frame itself can land
+    // after it. (Others' demuxers find the first keyframe by its own time,
+    // and FLV's and AVI's refuse an earlier one.)
+    constexpr std::int64_t before_first_ns = 60'000'000'000;
+    const std::int64_t file_start_ns = first_frame_ns() - (seeks_to_any_packet(info_) ? before_first_ns : 0);
+    if (seek_from_ns_ <= file_start_ns) {
         return false;
     }
-    const std::int64_t back_ns = std::max<std::int64_t>(1'000'000'000, 2 * (*seek_check_ns_ - seek_from_ns_));
-    if (!seek_from(std::max<std::int64_t>(0, *seek_check_ns_ - back_ns))) {
+    std::int64_t back_ns = std::max<std::int64_t>(1'000'000'000, 2 * (*seek_check_ns_ - seek_from_ns_));
+    searched_from_ns_ = std::min(searched_from_ns_, search_began_ns_.value_or(searched_from_ns_));
+    search_began_ns_.reset();
+    // Far further apart than encoders put keyframes by default (250 frames),
+    // so that I pictures between flagged keyframes are not taken for them.
+    constexpr std::int64_t keyframes_apart_ns = 32'000'000'000;
+    if (back_ns > keyframes_apart_ns && i_pictures_ == IPictures::seen) {
+        i_pictures_ = IPictures::tried;
+        back_ns = 1'000'000'000;
+        searched_from_ns_ = std::numeric_limits<std::int64_t>::max();  // not yet for them
+    } else if (back_ns > keyframes_apart_ns && from_i_picture_) {
+        i_pictures_ = IPictures::refused;  // the decoder gives nothing from them
+    }
+    const std::int64_t earlier_ns = *seek_check_ns_ - back_ns;
+    const bool from_start = earlier_ns <= first_frame_ns();
+    if (!seek_from(from_start ? file_start_ns : earlier_ns)) {
         return false;
+    }
+    if (from_start) {
+        to_keyframe_ = false;  // decoded as when the video was opened
     }
     decoding_->flush();
     decoding_->draining = false;
     at_end_ = false;
     return true;
+}
+
+// Whether the packet just read is not to be decoded: after a seek that can
+// land on any packet, those before the next keyframe. Once they are past the
+// frame sought, or where the last search began, no keyframe to come can help:
+// sought further back at once, not after reading on to the next keyframe, or
+// to the file's end. So too where decoding started, but gave no frame by far
+// past it.
+bool FfmpegNativeVideo::Session::leave_out(const AVPacket& packet) {
+    if (!origin_ns_ || !seeks_to_any_packet(info_) || decoding_->format == nullptr) {
+        return false;
+    }
+    const auto from_first_frame = [this](std::int64_t stamp) {
+        return av_rescale_q(stamp, decoding_->time_base, AVRational{1, 1'000'000'000}) - *origin_ns_;
+    };
+    const bool unmarked = (packet.flags & AV_PKT_FLAG_KEY) == 0;
+    if (!unmarked && packet.pts != AV_NOPTS_VALUE &&
+        from_first_frame(packet.pts) > first_frame_ns() + decoding_->frame_ns / 2) {
+        i_pictures_ = IPictures::refused;  // a keyframe flagged besides the first
+    }
+    if (!seek_check_ns_) {
+        return false;
+    }
+    const std::int64_t stamp = packet.dts != AV_NOPTS_VALUE ? packet.dts : packet.pts;
+    std::optional<std::int64_t> past_ns;  // how far past the frame sought
+    if (stamp != AV_NOPTS_VALUE) {
+        constexpr std::int64_t decoders_delay = 128;  // frames, at most: the reordering and the decoder's threads
+        const std::int64_t at_ns = from_first_frame(stamp);
+        if (to_keyframe_ && !search_began_ns_) {
+            search_began_ns_ = at_ns;
+        }
+        // Half a frame past it can still be it: the seek is in whole
+        // milliseconds, the frame can be a fraction of one later.
+        past_ns = at_ns - due_ns();
+        const bool passed = to_keyframe_ ? *past_ns > decoding_->frame_ns / 2 || at_ns > searched_from_ns_
+                                         : *past_ns > decoders_delay * decoding_->frame_ns;
+        if (passed && seek_further_back()) {
+            return true;
+        }
+    }
+    if (!to_keyframe_) {
+        return false;
+    }
+    const AVCodecID codec = decoding_->format->streams[decoding_->stream]->codecpar->codec_id;
+    if (unmarked && codec == AV_CODEC_ID_H264 && i_pictures_ != IPictures::refused &&
+        h264_i_picture({packet.data, static_cast<std::size_t>(packet.size)})) {
+        // Until the I picture itself is out, the decoder leaves out the
+        // frames after it: it is decoded from well before the frame sought.
+        constexpr std::int64_t frames_before = 32;
+        if (i_pictures_ == IPictures::left_out) {
+            i_pictures_ = IPictures::seen;
+        } else if (i_pictures_ == IPictures::tried && past_ns && *past_ns < -frames_before * decoding_->frame_ns) {
+            from_i_picture_ = true;
+            to_keyframe_ = false;
+            return false;
+        }
+    }
+    to_keyframe_ = unmarked;
+    return unmarked;
 }
 
 // The time of a counted stream's frame `number` (ns).
@@ -1518,6 +1646,9 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
             return true;
         }
         if (result == AVERROR_EOF) {
+            if (seek_check_ns_ && seek_further_back()) {
+                return true;  // no frame since the seek: read again from there
+            }
             at_end_ = true;
             mailbox_.say_ended();
             return true;
@@ -1532,9 +1663,10 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
             return false;
         }
         if (seek_check_ns_) {
-            // The first frame after a seek: after the frame sought, that
-            // frame could not be decoded from where the seek landed.
-            if (*time - *origin_ns_ > *seek_check_ns_ + decoding_->frame_ns / 2 && seek_further_back()) {
+            // The first frame after a seek: after the frame sought (or the
+            // video's first, where that is later), that frame could not be
+            // decoded from where the seek landed.
+            if (*time - *origin_ns_ > due_ns() + decoding_->frame_ns / 2 && seek_further_back()) {
                 decoding_->unref_frame();
                 continue;
             }
@@ -1620,7 +1752,7 @@ bool FfmpegNativeVideo::Session::decode_on_in_software() {
     } else if (origin_ns_ && last_given_ns_ >= 0) {
         const std::int64_t next_ns = last_given_ns_ + decoding_->frame_ns / 2;
         seek_from(next_ns);
-        seek_check_ns_ = last_given_ns_ + decoding_->frame_ns;  // the next frame
+        check_seek(last_given_ns_ + decoding_->frame_ns);  // the next frame
         keep_from_ns_ = next_ns;
     }
     return true;

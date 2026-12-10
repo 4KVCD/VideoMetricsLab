@@ -219,6 +219,9 @@ TEST(GpuFrames, H264OpensCleanlyAtAnIdrOrAnExactRecoveryPoint) {
     EXPECT_TRUE(h264_opens_cleanly(idr));
     const std::vector<std::uint8_t> bare_i{0, 0, 0, 1, 0x41, i_slice, 0x80};
     EXPECT_FALSE(h264_opens_cleanly(bare_i));  // an I picture with no recovery point
+    EXPECT_TRUE(h264_i_picture(bare_i));
+    EXPECT_TRUE(h264_i_picture(idr));
+    EXPECT_FALSE(h264_i_picture(packet(exact, p_slice)));
     // An SEI byte that needs emulation prevention (00 00 03) is read without it.
     // (another message first, of 3 bytes 00 00 01, written 00 00 03 01)
     const std::vector<std::uint8_t> escaped{0, 0, 0, 1, 0x06, 0x05, 0x03, 0x00, 0x00, 0x03, 0x01, 0x06, 0x01,

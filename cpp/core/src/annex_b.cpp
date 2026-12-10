@@ -77,11 +77,19 @@ std::string keyframe_kind(std::string_view codec, const std::vector<std::uint8_t
     return "other";
 }
 
-bool h264_opens_cleanly(const std::vector<std::uint8_t>& packet) {
-    bool opens = false;
+namespace {
+
+// The first slice of an H.264 packet's picture.
+struct FirstSlice {
+    bool idr = false;
+    bool intra = false;
+};
+
+FirstSlice h264_first_slice(Bytes packet) {
+    FirstSlice first;
     for_each_nal_unit(packet, NalCodec::h264, [&](const NalUnit& unit) {
         if (unit.type == h264_unit::idr_slice) {
-            opens = true;
+            first = {.idr = true, .intra = true};
             return false;
         }
         if (unit.type != h264_unit::slice) {
@@ -90,15 +98,24 @@ bool h264_opens_cleanly(const std::vector<std::uint8_t>& packet) {
         // Its first slice's type (7.3.3: first_mb_in_slice, then slice_type): I (2, 7) or SI (4, 9). In its first
         // bytes, so that the rest of a large slice is not read.
         constexpr std::size_t header_bytes = 16;
-        const Bytes start = Bytes(packet).first(std::min(packet.size(), unit.at + 1 + header_bytes));
+        const Bytes start = packet.first(std::min(packet.size(), unit.at + 1 + header_bytes));
         const std::vector<std::uint8_t> rbsp = without_emulation_prevention(unit_bytes(start, unit).subspan(1));
         BitReader bits(rbsp);
         bits.read_ue();
         const std::uint32_t slice_type = bits.read_ue();
-        opens = !bits.overrun && (slice_type % 5 == 2 || slice_type % 5 == 4) && h264_exact_recovery_point(packet);
+        first.intra = !bits.overrun && (slice_type % 5 == 2 || slice_type % 5 == 4);
         return false;
     });
-    return opens;
+    return first;
+}
+
+}  // namespace
+
+bool h264_i_picture(std::span<const std::uint8_t> packet) { return h264_first_slice(packet).intra; }
+
+bool h264_opens_cleanly(const std::vector<std::uint8_t>& packet) {
+    const FirstSlice first = h264_first_slice(packet);
+    return first.idr || (first.intra && h264_exact_recovery_point(packet));
 }
 
 std::vector<unsigned char> h264_parameter_sets(const std::vector<unsigned char>& extradata) {

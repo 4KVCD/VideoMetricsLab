@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,6 +17,9 @@ bool h264_exact_recovery_point(const std::vector<std::uint8_t>& packet);
 // Whether an H.264 packet's picture opens the video cleanly from it on, in display order: an IDR picture, or
 // an I picture with such a recovery point.
 bool h264_opens_cleanly(const std::vector<std::uint8_t>& packet);
+// Whether an H.264 packet's picture is an I picture, by its first slice (an IDR one too): some files' keyframes
+// are, and say nowhere that they are keyframes.
+bool h264_i_picture(std::span<const std::uint8_t> packet);
 
 // What kind of keyframe a keyframe's packet is (Annex B for H.264, HEVC and VVC), as vml-cli inspect lists
 // it, by the codec's own NAL types: "idr" (H.264's, HEVC's or VVC's IDR picture: nothing before it is
