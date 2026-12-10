@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "notification_parts.h"
@@ -47,41 +48,6 @@ std::string_view text_or(std::string_view text, std::string_view fallback) {
 }
 
 }  // namespace
-
-const std::vector<std::string_view>& notification_services() {
-    static const std::vector<std::string_view> names{"Pushover",   "Discord", "Gotify",   "ntfy",
-                                                     "Pushbullet", "Slack",   "Telegram", "Webhook"};
-    return names;
-}
-
-bool service_enabled(const Settings& settings, std::string_view service) {
-    return service == "Pushover"     ? settings.pushover_enabled
-           : service == "Discord"    ? settings.discord_enabled
-           : service == "Gotify"     ? settings.gotify_enabled
-           : service == "ntfy"       ? settings.ntfy_enabled
-           : service == "Pushbullet" ? settings.pushbullet_enabled
-           : service == "Slack"      ? settings.slack_enabled
-           : service == "Telegram"   ? settings.telegram_enabled
-           : service == "Webhook"    ? settings.webhook_enabled
-                                     : false;
-}
-
-std::optional<NotificationSkip> notification_skipped(const Settings& settings, RunOutcome outcome, double seconds) {
-    if (std::none_of(notification_services().begin(), notification_services().end(),
-                     [&settings](std::string_view name) { return service_enabled(settings, name); })) {
-        return NotificationSkip::no_service;
-    }
-    const bool wanted = outcome == RunOutcome::finished                 ? settings.notify_finished
-                        : outcome == RunOutcome::finished_with_failures ? settings.notify_with_failures
-                                                                        : settings.notify_cancelled;
-    if (!wanted) {
-        return NotificationSkip::outcome_off;
-    }
-    if (seconds < settings.notify_min_minutes * 60.0) {
-        return NotificationSkip::too_short;
-    }
-    return std::nullopt;
-}
 
 std::string cut_to_characters(std::string_view text, std::size_t limit) {
     if (python_length(text) <= limit) {
@@ -447,141 +413,269 @@ NotificationRequest webhook_request(std::string_view url, std::string_view heade
     return request;
 }
 
+namespace {
+
+// A run's message, for a service's function below to make its request of.
+struct Message {
+    const Settings& settings;
+    const NotifiedRun& run;
+    std::string title;
+    std::string text;
+    std::string_view utc_timestamp;
+    const std::string& fallback() const { return run.outcome_text; }
+};
+
+// Why a service can't be sent to (NotificationPlan's lists).
+enum class Unsendable { unreadable, incomplete, bad_address };
+using Planned = std::variant<NotificationRequest, Unsendable>;
+
+// The keys stored in `settings`, read back; none where one can't be (another
+// user's).
+std::optional<std::vector<std::string>> keys_of(const Settings& settings,
+                                                std::initializer_list<std::string Settings::*> stored) {
+    std::vector<std::string> keys;
+    for (std::string Settings::* const one : stored) {
+        std::optional<std::string> key = secret_of(settings.*one);
+        if (!key) {
+            return std::nullopt;
+        }
+        keys.push_back(std::move(*key));
+    }
+    return keys;
+}
+
+Planned plan_pushover(const Message& message) {
+    const Settings& settings = message.settings;
+    const auto keys = keys_of(settings, {&Settings::pushover_user, &Settings::pushover_token});
+    if (!keys) {
+        return Unsendable::unreadable;
+    }
+    const std::string& user = (*keys)[0];
+    const std::string& token = (*keys)[1];
+    if (user.empty() || token.empty()) {
+        return Unsendable::incomplete;
+    }
+    return pushover_request(user, token, settings.pushover_priority, message.title, message.text, message.fallback());
+}
+
+// The message without its {videos}, which Discord shows as fields, and
+// without the empty lines that leaves.
+std::string without_videos(const Settings& settings, const NotifiedRun& run) {
+    std::string without(settings.notify_message);
+    for (std::size_t at = without.find("{videos}"); at != std::string::npos; at = without.find("{videos}")) {
+        without.erase(at, 8);
+    }
+    std::string shown = render_notification(without, run, settings.notify_video_line);
+    while (shown.find("\n\n\n") != std::string::npos) {
+        shown.replace(shown.find("\n\n\n"), 3, "\n\n");
+    }
+    shown.erase(shown.find_last_not_of(" \t\r\n") + 1);
+    return shown;
+}
+
+Planned plan_discord(const Message& message) {
+    const Settings& settings = message.settings;
+    const NotifiedRun& run = message.run;
+    const auto keys = keys_of(settings, {&Settings::discord_webhook});
+    if (!keys) {
+        return Unsendable::unreadable;
+    }
+    const std::string& webhook = (*keys)[0];
+    if (webhook.empty()) {
+        return Unsendable::incomplete;
+    }
+    if (!is_discord_webhook(webhook)) {
+        return Unsendable::bad_address;
+    }
+    DiscordOptions options;
+    const bool problem = run.outcome != RunOutcome::finished;
+    if (settings.discord_mention_when == "always" || (settings.discord_mention_when == "problems" && problem)) {
+        options.mention = settings.discord_mention;
+    }
+    options.silent = settings.discord_silent;
+    options.video_line = settings.notify_video_line;
+    const std::string shown = without_videos(settings, run);
+    options.message_without_videos = shown;
+    if (settings.notify_message.find("{videos}") != std::string::npos) {
+        options.run = &run;  // else the message lists no videos: none as fields either
+    }
+    return discord_request(webhook, message.title, message.text, run.outcome, run.app, message.utc_timestamp,
+                           message.fallback(), options);
+}
+
+Planned plan_gotify(const Message& message) {
+    const Settings& settings = message.settings;
+    const auto keys = keys_of(settings, {&Settings::gotify_token});
+    if (!keys) {
+        return Unsendable::unreadable;
+    }
+    const std::string& token = (*keys)[0];
+    if (token.empty() || settings.gotify_url.empty()) {
+        return Unsendable::incomplete;
+    }
+    if (!is_server_url(settings.gotify_url)) {
+        return Unsendable::bad_address;
+    }
+    return gotify_request(settings.gotify_url, token, settings.gotify_priority, message.title, message.text,
+                          message.fallback());
+}
+
+Planned plan_ntfy(const Message& message) {
+    const Settings& settings = message.settings;
+    const auto keys = keys_of(settings, {&Settings::ntfy_topic, &Settings::ntfy_token});
+    if (!keys) {
+        return Unsendable::unreadable;
+    }
+    const std::string& topic = (*keys)[0];
+    const std::string& token = (*keys)[1];
+    if (topic.empty() || settings.ntfy_url.empty()) {
+        return Unsendable::incomplete;
+    }
+    if (!is_server_url(settings.ntfy_url) || !is_ntfy_topic(topic)) {
+        return Unsendable::bad_address;
+    }
+    return ntfy_request(settings.ntfy_url, topic, token, settings.ntfy_priority, message.run.outcome, message.title,
+                        message.text, message.fallback());
+}
+
+Planned plan_pushbullet(const Message& message) {
+    const auto keys = keys_of(message.settings, {&Settings::pushbullet_token});
+    if (!keys) {
+        return Unsendable::unreadable;
+    }
+    const std::string& token = (*keys)[0];
+    if (token.empty()) {
+        return Unsendable::incomplete;
+    }
+    return pushbullet_request(token, message.settings.pushbullet_device, message.title, message.text,
+                              message.fallback());
+}
+
+Planned plan_slack(const Message& message) {
+    const auto keys = keys_of(message.settings, {&Settings::slack_webhook});
+    if (!keys) {
+        return Unsendable::unreadable;
+    }
+    const std::string& webhook = (*keys)[0];
+    if (webhook.empty()) {
+        return Unsendable::incomplete;
+    }
+    if (!is_slack_webhook(webhook)) {
+        return Unsendable::bad_address;
+    }
+    return slack_request(webhook, message.title, message.text, message.fallback());
+}
+
+Planned plan_telegram(const Message& message) {
+    const Settings& settings = message.settings;
+    const auto keys = keys_of(settings, {&Settings::telegram_token});
+    if (!keys) {
+        return Unsendable::unreadable;
+    }
+    const std::string& token = (*keys)[0];
+    if (token.empty() || settings.telegram_chat.empty()) {
+        return Unsendable::incomplete;
+    }
+    if (token.find_first_of("/?# \t\r\n") != std::string::npos) {
+        return Unsendable::bad_address;  // a token is "123456:ABC...": nothing that changes the URL
+    }
+    return telegram_request(token, settings.telegram_chat, settings.telegram_silent, message.title, message.text,
+                            message.fallback());
+}
+
+Planned plan_webhook(const Message& message) {
+    const auto keys = keys_of(message.settings, {&Settings::webhook_url, &Settings::webhook_header});
+    if (!keys) {
+        return Unsendable::unreadable;
+    }
+    const std::string& url = (*keys)[0];
+    const std::string& header = (*keys)[1];
+    if (url.empty()) {
+        return Unsendable::incomplete;
+    }
+    const std::size_t colon = header.find(':');
+    const bool header_named = colon != std::string::npos && header.find_first_not_of(" \t") != colon;
+    if (!is_server_url(url) || (!header.empty() && !header_named)) {
+        return Unsendable::bad_address;
+    }
+    return webhook_request(url, header, message.run, message.title, message.text, message.utc_timestamp);
+}
+
+// Each service, in the window's order. A new one is a line here, its
+// settings (settings.h, and settings.cpp's table: its switch and address
+// `service`, its keys `secret`) and its page in Settings > Notifications
+// (app/settings_notifications.cpp).
+struct Service {
+    std::string_view name;  // as the window and the log show it
+    bool Settings::*enabled;
+    Planned (*plan)(const Message& message);
+};
+constexpr Service services[] = {
+    {"Pushover", &Settings::pushover_enabled, plan_pushover},
+    {"Discord", &Settings::discord_enabled, plan_discord},
+    {"Gotify", &Settings::gotify_enabled, plan_gotify},
+    {"ntfy", &Settings::ntfy_enabled, plan_ntfy},
+    {"Pushbullet", &Settings::pushbullet_enabled, plan_pushbullet},
+    {"Slack", &Settings::slack_enabled, plan_slack},
+    {"Telegram", &Settings::telegram_enabled, plan_telegram},
+    {"Webhook", &Settings::webhook_enabled, plan_webhook},
+};
+
+}  // namespace
+
+const std::vector<std::string_view>& notification_services() {
+    static const std::vector<std::string_view> names = [] {
+        std::vector<std::string_view> list;
+        for (const Service& service : services) {
+            list.push_back(service.name);
+        }
+        return list;
+    }();
+    return names;
+}
+
+bool service_enabled(const Settings& settings, std::string_view service) {
+    const auto* const found = std::ranges::find(services, service, &Service::name);
+    return found != std::end(services) && settings.*found->enabled;
+}
+
+std::optional<NotificationSkip> notification_skipped(const Settings& settings, RunOutcome outcome, double seconds) {
+    if (std::none_of(notification_services().begin(), notification_services().end(),
+                     [&settings](std::string_view name) { return service_enabled(settings, name); })) {
+        return NotificationSkip::no_service;
+    }
+    const bool wanted = outcome == RunOutcome::finished                 ? settings.notify_finished
+                        : outcome == RunOutcome::finished_with_failures ? settings.notify_with_failures
+                                                                        : settings.notify_cancelled;
+    if (!wanted) {
+        return NotificationSkip::outcome_off;
+    }
+    if (seconds < settings.notify_min_minutes * 60.0) {
+        return NotificationSkip::too_short;
+    }
+    return std::nullopt;
+}
+
 NotificationPlan plan_notification(const Settings& settings, const NotifiedRun& run, std::string_view utc_timestamp,
                                    std::string_view only) {
+    const Message message{settings, run, render_notification(settings.notify_title, run, settings.notify_video_line),
+                          render_notification(settings.notify_message, run, settings.notify_video_line),
+                          utc_timestamp};
     NotificationPlan plan;
-    const std::string title = render_notification(settings.notify_title, run, settings.notify_video_line);
-    const std::string message = render_notification(settings.notify_message, run, settings.notify_video_line);
-    const auto wanted = [&only, &settings](std::string_view service) {
-        return only.empty() ? service_enabled(settings, service) : only == service;
-    };
-    // Each secret read back; nothing where one cannot be (another user's).
-    const auto read = [](std::initializer_list<const std::string*> stored) {
-        std::vector<std::string> secrets;
-        for (const std::string* one : stored) {
-            std::optional<std::string> secret = secret_of(*one);
-            if (!secret) {
-                return std::optional<std::vector<std::string>>();
-            }
-            secrets.push_back(std::move(*secret));
+    for (const Service& service : services) {
+        if (only.empty() ? !(settings.*service.enabled) : only != service.name) {
+            continue;
         }
-        return std::optional(secrets);
-    };
-    const std::string& fallback = run.outcome_text;
-    if (wanted("Pushover")) {
-        if (const auto keys = read({&settings.pushover_user, &settings.pushover_token}); !keys) {
-            plan.unreadable.emplace_back("Pushover");
-        } else if ((*keys)[0].empty() || (*keys)[1].empty()) {
-            plan.incomplete.emplace_back("Pushover");
-        } else {
-            plan.requests.push_back(
-                pushover_request((*keys)[0], (*keys)[1], settings.pushover_priority, title, message, fallback));
+        Planned planned = service.plan(message);
+        if (auto* const request = std::get_if<NotificationRequest>(&planned)) {
+            plan.requests.push_back(std::move(*request));
+            continue;
         }
-    }
-    if (wanted("Discord")) {
-        if (const auto keys = read({&settings.discord_webhook}); !keys) {
-            plan.unreadable.emplace_back("Discord");
-        } else if ((*keys)[0].empty()) {
-            plan.incomplete.emplace_back("Discord");
-        } else if (!is_discord_webhook((*keys)[0])) {
-            plan.bad_address.emplace_back("Discord");
-        } else {
-            DiscordOptions options;
-            const bool problem = run.outcome != RunOutcome::finished;
-            if (settings.discord_mention_when == "always" ||
-                (settings.discord_mention_when == "problems" && problem)) {
-                options.mention = settings.discord_mention;
-            }
-            options.silent = settings.discord_silent;
-            // The videos as fields: the message without its {videos}.
-            std::string without(settings.notify_message);
-            for (std::size_t at = without.find("{videos}"); at != std::string::npos; at = without.find("{videos}")) {
-                without.erase(at, 8);
-            }
-            std::string shown = render_notification(without, run, settings.notify_video_line);
-            while (shown.find("\n\n\n") != std::string::npos) {
-                shown.replace(shown.find("\n\n\n"), 3, "\n\n");
-            }
-            shown.erase(shown.find_last_not_of(" \t\r\n") + 1);
-            options.run = &run;
-            options.video_line = settings.notify_video_line;
-            options.message_without_videos = shown;
-            if (without == settings.notify_message) {
-                options.run = nullptr;  // the message lists no videos: none as fields either
-            }
-            plan.requests.push_back(discord_request((*keys)[0], title, message, run.outcome, run.app, utc_timestamp,
-                                                    fallback, options));
-        }
-    }
-    if (wanted("Gotify")) {
-        if (const auto keys = read({&settings.gotify_token}); !keys) {
-            plan.unreadable.emplace_back("Gotify");
-        } else if ((*keys)[0].empty() || settings.gotify_url.empty()) {
-            plan.incomplete.emplace_back("Gotify");
-        } else if (!is_server_url(settings.gotify_url)) {
-            plan.bad_address.emplace_back("Gotify");
-        } else {
-            plan.requests.push_back(
-                gotify_request(settings.gotify_url, (*keys)[0], settings.gotify_priority, title, message, fallback));
-        }
-    }
-    if (wanted("ntfy")) {
-        if (const auto keys = read({&settings.ntfy_topic, &settings.ntfy_token}); !keys) {
-            plan.unreadable.emplace_back("ntfy");
-        } else if ((*keys)[0].empty() || settings.ntfy_url.empty()) {
-            plan.incomplete.emplace_back("ntfy");
-        } else if (!is_server_url(settings.ntfy_url) || !is_ntfy_topic((*keys)[0])) {
-            plan.bad_address.emplace_back("ntfy");
-        } else {
-            plan.requests.push_back(ntfy_request(settings.ntfy_url, (*keys)[0], (*keys)[1], settings.ntfy_priority,
-                                                 run.outcome, title, message, fallback));
-        }
-    }
-    if (wanted("Pushbullet")) {
-        if (const auto keys = read({&settings.pushbullet_token}); !keys) {
-            plan.unreadable.emplace_back("Pushbullet");
-        } else if ((*keys)[0].empty()) {
-            plan.incomplete.emplace_back("Pushbullet");
-        } else {
-            plan.requests.push_back(
-                pushbullet_request((*keys)[0], settings.pushbullet_device, title, message, fallback));
-        }
-    }
-    if (wanted("Slack")) {
-        if (const auto keys = read({&settings.slack_webhook}); !keys) {
-            plan.unreadable.emplace_back("Slack");
-        } else if ((*keys)[0].empty()) {
-            plan.incomplete.emplace_back("Slack");
-        } else if (!is_slack_webhook((*keys)[0])) {
-            plan.bad_address.emplace_back("Slack");
-        } else {
-            plan.requests.push_back(slack_request((*keys)[0], title, message, fallback));
-        }
-    }
-    if (wanted("Telegram")) {
-        if (const auto keys = read({&settings.telegram_token}); !keys) {
-            plan.unreadable.emplace_back("Telegram");
-        } else if ((*keys)[0].empty() || settings.telegram_chat.empty()) {
-            plan.incomplete.emplace_back("Telegram");
-        } else if ((*keys)[0].find_first_of("/?# \t\r\n") != std::string::npos) {
-            plan.bad_address.emplace_back("Telegram");  // a token is "123456:ABC...": nothing that changes the URL
-        } else {
-            plan.requests.push_back(telegram_request((*keys)[0], settings.telegram_chat, settings.telegram_silent,
-                                                     title, message, fallback));
-        }
-    }
-    if (wanted("Webhook")) {
-        if (const auto keys = read({&settings.webhook_url, &settings.webhook_header}); !keys) {
-            plan.unreadable.emplace_back("Webhook");
-        } else if ((*keys)[0].empty()) {
-            plan.incomplete.emplace_back("Webhook");
-        } else if (!is_server_url((*keys)[0]) ||
-                   (!(*keys)[1].empty() && ((*keys)[1].find(':') == std::string::npos ||
-                                            (*keys)[1].find_first_not_of(" \t") == (*keys)[1].find(':')))) {
-            plan.bad_address.emplace_back("Webhook");
-        } else {
-            plan.requests.push_back(webhook_request((*keys)[0], (*keys)[1], run, title, message, utc_timestamp));
-        }
+        const Unsendable why = std::get<Unsendable>(planned);
+        (why == Unsendable::unreadable   ? plan.unreadable
+         : why == Unsendable::incomplete ? plan.incomplete
+                                         : plan.bad_address)
+            .emplace_back(service.name);
     }
     return plan;
 }

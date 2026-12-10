@@ -23,7 +23,10 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "i18n.h"
 #include "label_widgets.h"
@@ -338,17 +341,22 @@ QGroupBox* SettingsPanel::build_services_box() {
                 "message and each test video's statistics. An http:// address sends it unencrypted: use it only on "
                 "your own network.")));
 
-    for (QWidget* page : {pushover, discord, gotify, ntfy, pushbullet, slack, telegram, webhook}) {
-        service_pages->addWidget(page);
-    }
+    // Each service's page and its box, by the service's name.
+    const std::map<std::string_view, std::pair<QWidget*, QCheckBox*>> controls{
+        {"Pushover", {pushover, pushover_enabled}},       {"Discord", {discord, discord_enabled}},
+        {"Gotify", {gotify, gotify_enabled}},             {"ntfy", {ntfy, ntfy_enabled}},
+        {"Pushbullet", {pushbullet, pushbullet_enabled}}, {"Slack", {slack, slack_enabled}},
+        {"Telegram", {telegram, telegram_enabled}},       {"Webhook", {webhook, webhook_enabled}}};
+    std::vector<QCheckBox*> boxes;  // as the list's rows
     for (const std::string_view name : notification_services()) {
+        const auto& [page, enabled] = controls.at(name);
+        service_pages->addWidget(page);
+        boxes.push_back(enabled);
         auto* item = new QListWidgetItem(text_of(std::string(name)), notify_services);
         item->setData(Qt::UserRole, text_of(std::string(name)));
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(service_enabled(settings_, name) ? Qt::Checked : Qt::Unchecked);
     }
-    const std::vector<QCheckBox*> boxes{pushover_enabled,   discord_enabled, gotify_enabled,   ntfy_enabled,
-                                        pushbullet_enabled, slack_enabled,   telegram_enabled, webhook_enabled};
     connect(notify_services, &QListWidget::itemChanged, this, [this, boxes](QListWidgetItem* item) {
         boxes[static_cast<std::size_t>(notify_services->row(item))]->setChecked(item->checkState() == Qt::Checked);
     });
