@@ -162,11 +162,12 @@ inline constexpr std::string_view waiting_task = "wait";
 int run_waiting_task(std::string_view warm_up, const std::string& pipe_path,
                      std::span<const IsolatedTask> more_tasks = {});
 
-// For a pass's request: whether each video's packets repeat timestamps (gpu_frames.h's
-// timestamps_repeat_early), asked here once for the life of this process, so that each pass's own process
-// does not ask ffprobe again for the same files. Null where there is no answer.
-nlohmann::json timestamps_repeat_json(const std::string& ffprobe, const std::filesystem::path& source,
-                                      const std::filesystem::path& distorted);
+// Puts into a pass's `request` what this process knows of its two videos, for a pass that opens the app's decoders
+// itself: whether those were found not to take the pair (app_decoding_refused), and whether each video's packets
+// repeat timestamps (timestamps_repeat_early; null where there is no answer), asked here once for the life of this
+// process, so that each pass's own process does not ask ffprobe again for the same files.
+void add_pair_facts(nlohmann::json& request, const std::string& ffprobe, const std::filesystem::path& source,
+                    const std::filesystem::path& distorted);
 
 // The child's side: sends a message to the parent. Any thread may call it.
 void send_isolated_message(const nlohmann::json& message);

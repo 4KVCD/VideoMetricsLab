@@ -167,10 +167,9 @@ RunStatus decoding_why_status(const HardwareDecoding& plan, const VideoInfo& sou
 nlohmann::json status_json(const RunStatus& status);
 RunStatus status_from_json(const nlohmann::json& json);
 
-// A video's hwaccel (HardwareDecoding's) in a process's request (null for
-// none), and back.
-nlohmann::json hwaccel_json(const std::optional<std::string>& hwaccel);
-std::optional<std::string> hwaccel_from(const nlohmann::json& text);
+// Where each video is decoded, in a process's request or status (an hwaccel, null for none), and back.
+nlohmann::json decoding_json(const HardwareDecoding& decoding);
+HardwareDecoding decoding_from(const nlohmann::json& text);
 
 // Where a GPU's decoder failed (error.gpu_decoder()): the GPU's video decoding
 // is not trusted again in this run (distrust_gpu_decoding), and a
@@ -187,6 +186,13 @@ void turn_off_vvdec(const std::string& reason, const StatusCallback& on_status);
 // (gpu_decoder_failed) and vvdec-vulkan turned off (vvdec_off) hold here too, and `vvdec_used` is set where the
 // process opened vvdec-vulkan (vvdec_used), as a failure of its pass is then tried once more without it.
 void take_child_status(const RunStatus& status, const StatusCallback& on_status, bool& vvdec_used);
+
+// What a pass in a process of its own reports as it goes, its progress and its statuses: sent there
+// (send_isolated_message), and a message of it taken in here (a status by take_child_status).
+void send_child_progress(long long done, long long whole, double fps);
+void send_child_status(const RunStatus& status);
+void take_child_report(const nlohmann::json& message, const ProgressCallback& on_progress,
+                       const StatusCallback& on_status, bool& vvdec_used);
 
 // The run's options as a process of its own gets them: vvdec-vulkan off there too once it is off here.
 VmafOptions child_options(VmafOptions options);

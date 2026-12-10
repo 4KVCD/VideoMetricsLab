@@ -122,15 +122,16 @@ std::vector<std::filesystem::path> request_videos(const nlohmann::json& request)
 
 }  // namespace isolated_parts
 
-nlohmann::json timestamps_repeat_json(const std::string& ffprobe, const std::filesystem::path& source,
-                                      const std::filesystem::path& distorted) {
+void add_pair_facts(nlohmann::json& request, const std::string& ffprobe, const std::filesystem::path& source,
+                    const std::filesystem::path& distorted) {
+    request["app_decoding_refused"] = app_decoding_refused(source, distorted);
     nlohmann::json answers = nlohmann::json::object();
     for (const auto& [side, file] : {std::pair{"source", &source}, std::pair{"distorted", &distorted}}) {
         timestamps_repeat_early(ffprobe, *file);  // remembered here: asked once a file
         const std::optional<bool> known = timestamps_repeat_known(*file);
         answers[side] = known ? nlohmann::json(*known) : nlohmann::json(nullptr);
     }
-    return answers;
+    request["timestamps_repeat"] = std::move(answers);
 }
 
 namespace isolated_parts {
@@ -140,7 +141,7 @@ void apply_parent_notes(const nlohmann::json& request) {
     if (request.value("range_seek_off", false) && !range_seek_turned_off()) {
         turn_off_range_seek("its parent process turned them off");
     }
-    // Its parent's answers to whether the videos repeat timestamps (timestamps_repeat_json): not asked again.
+    // Its parent's answers to whether the videos repeat timestamps (add_pair_facts): not asked again.
     if (const auto repeats = request.find("timestamps_repeat"); repeats != request.end() && repeats->is_object() &&
                                                                 request.contains("source") &&
                                                                 request.contains("distorted")) {

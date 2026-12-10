@@ -1050,19 +1050,15 @@ HardwareDecoding gpu_feeds(const PerceptualRequest& request, const StatusCallbac
     return feeds;
 }
 
-// What a "cpu-perceptual" task's process is given.
+// What a "cpu-perceptual" task's process is given: without add_pair_facts, as the feeds were decided with them here
+// (gpu_feeds).
 nlohmann::json cpu_task_request(const PerceptualRequest& request, const std::vector<std::string>& keys,
                                 const CropPair& crops, const HardwareDecoding& gpu_feed) {
-    return {{"ffmpeg", request.environment.ffmpeg},
-            {"ffprobe", request.environment.ffprobe},
-            {"source", video_json(request.source)},
-            {"distorted", video_json(request.distorted)},
-            {"options", options_json(child_options(request.options))},
-            {"backends", request.backends},
-            {"keys", keys},
-            {"source_crop", crop_json(crops.first)},
-            {"distorted_crop", crop_json(crops.second)},
-            {"gpu_feed", {{"source", hwaccel_json(gpu_feed.source)}, {"distorted", hwaccel_json(gpu_feed.distorted)}}}};
+    nlohmann::json text = pair_json(request.environment, request.source, request.distorted, request.options, crops);
+    text["backends"] = request.backends;
+    text["keys"] = keys;
+    text["gpu_feed"] = decoding_json(gpu_feed);
+    return text;
 }
 
 // score_cpu_task in this program's own process (isolated.h), in the app:
@@ -1080,15 +1076,7 @@ PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, cons
     try {
         run_isolated(
             "cpu-perceptual", "SSIMULACRA2/Butteraugli", cpu_task_request(request, keys, crops, gpu_feed),
-            [&](const nlohmann::json& message) {
-                if (message.contains("progress") && on_progress) {
-                    const nlohmann::json& counts = message["progress"];
-                    on_progress(counts.at(0).get<long long>(), counts.at(1).get<long long>(),
-                                counts.at(2).get<double>());
-                } else if (message.contains("status")) {
-                    take_child_status(status_from_json(message["status"]), on_status, vvdec_used);
-                }
-            },
+            [&](const nlohmann::json& message) { take_child_report(message, on_progress, on_status, vvdec_used); },
             cancel, [&](const nlohmann::json& result, const std::filesystem::path& folder) {
                 if (result.contains("cut_short")) {
                     cut_short = result.at("cut_short").get<std::string>();
@@ -1179,24 +1167,17 @@ PerceptualTaskOutput run_cpu_perceptual_task(const PerceptualRequest& request, c
 }
 
 nlohmann::json cpu_perceptual_task(const nlohmann::json& request, const std::filesystem::path& folder) {
-    PerceptualRequest perceptual;
-    perceptual.environment.ffmpeg = request.at("ffmpeg").get<std::string>();
-    perceptual.environment.ffprobe = request.at("ffprobe").get<std::string>();
-    perceptual.source = video_from(request.at("source"));
-    perceptual.distorted = video_from(request.at("distorted"));
-    perceptual.options = options_from(request.at("options"));
-    request.at("backends").get_to(perceptual.backends);
-    const auto keys = request.at("keys").get<std::vector<std::string>>();
-    const CropPair crops{crop_from(request.at("source_crop")), crop_from(request.at("distorted_crop"))};
-    const nlohmann::json& fed = request.at("gpu_feed");
-    const HardwareDecoding gpu_feed{hwaccel_from(fed.at("source")), hwaccel_from(fed.at("distorted"))};
+    const PassPair pair = pair_from(request);
+    const PerceptualRequest perceptual{.environment = pair.environment,
+                                       .source = pair.source,
+                                       .distorted = pair.distorted,
+                                       .options = pair.options,
+                                       .backends = request.at("backends").get<PerceptualBackends>(),
+                                       .cvvdp = {}};
     try {
         const PerceptualTaskOutput output = score_cpu_task(
-            perceptual, keys, crops, gpu_feed,
-            [](long long done, long long whole, double fps) {
-                send_isolated_message({{"progress", {done, whole, fps}}});
-            },
-            [](const RunStatus& status) { send_isolated_message({{"status", status_json(status)}}); },
+            perceptual, request.at("keys").get<std::vector<std::string>>(), pair.crops,
+            decoding_from(request.at("gpu_feed")), send_child_progress, send_child_status,
             isolated_stop_token());  // the parent's Cancel: asked where it decodes on a GPU, else ended (ChildGpu)
         return perceptual_output_json(output, folder);
     } catch (const ComparisonCutShortError& error) {

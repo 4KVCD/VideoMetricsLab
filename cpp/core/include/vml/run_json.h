@@ -10,6 +10,7 @@
 
 #include "vml/options.h"
 #include "vml/perceptual.h"
+#include "vml/run_environment.h"
 #include "vml/video.h"
 
 namespace vml {
@@ -23,6 +24,20 @@ VmafOptions options_from(const nlohmann::json& text);
 // A crop, or null for none.
 nlohmann::json crop_json(const std::optional<CropBox>& crop);
 std::optional<CropBox> crop_from(const nlohmann::json& text);
+
+// The pair a pass scores, as each pass's request holds it beside the pass's own keys. Of the environment, the
+// programs go.
+struct PassPair {
+    RunEnvironment environment;
+    VideoInfo source;
+    VideoInfo distorted;
+    VmafOptions options;
+    CropPair crops;  // the source's, the test video's
+};
+// The options as the pass's process gets them now (child_options): made for each attempt of a pass.
+nlohmann::json pair_json(const RunEnvironment& environment, const VideoInfo& source, const VideoInfo& distorted,
+                         const VmafOptions& options, const CropPair& crops);
+PassPair pair_from(const nlohmann::json& request);
 
 // A perceptual task's output, sent back from the process that made it: its
 // metrics' numbers in a file in `folder` (too many for a message), each to

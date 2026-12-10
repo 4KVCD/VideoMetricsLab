@@ -408,8 +408,7 @@ bool plan_opens_vulkan(const GpuPlan& plan) {
 
 nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem::path& folder) {
     const GpuPlan plan = plan_from(request.at("plan"));
-    const nlohmann::json& decoders = request.at("decoding");
-    const HardwareDecoding decoding{hwaccel_from(decoders.at("source")), hwaccel_from(decoders.at("distorted"))};
+    const HardwareDecoding decoding = decoding_from(request.at("decoding"));
     // VideoToolbox's set-up on a thread of its own, where its decoder decodes a video here.
     const std::future<void> apple_warmup = warm_apple_decoder(decoding);
     // The GPU's Vulkan driver loaded on a thread of its own while the decoders start, where the plan opens the
@@ -426,25 +425,14 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
             }
         });
     }
-    RunEnvironment environment;
-    environment.ffmpeg = request.at("ffmpeg").get<std::string>();
-    environment.ffprobe = request.at("ffprobe").get<std::string>();
-    const VideoInfo source = video_from(request.at("source"));
-    const VideoInfo distorted = video_from(request.at("distorted"));
-    const std::optional<CropBox> source_crop = crop_from(request.at("source_crop"));
-    const std::optional<CropBox> distorted_crop = crop_from(request.at("distorted_crop"));
+    const PassPair pair = pair_from(request);
     // The parent's Cancel asks this process to stop where the pass holds GPU state, else ends it (ChildGpu).
     const CancelToken& cancel = isolated_stop_token();
     // The plan was made in the parent, with the metrics that follow VMAF's place already placed.
-    const RunFrames run{environment,   source,      distorted,      source_crop,
-                        distorted_crop, plan.width, plan.height,    plan.bit_depth,
-                        request.at("total_frames").get<long long>(), decoding, cancel, std::nullopt};
-    const ParsedScores scores = score_plan(
-        run, options_from(request.at("options")), plan,
-        [](long long done, long long whole, double fps) {
-            send_isolated_message({{"progress", {done, whole, fps}}});
-        },
-        [](const RunStatus& status) { send_isolated_message({{"status", status_json(status)}}); });
+    const RunFrames run{pair.environment, pair.source, pair.distorted, pair.crops.first, pair.crops.second,
+                        plan.width,       plan.height, plan.bit_depth, request.at("total_frames").get<long long>(),
+                        decoding,         cancel,      std::nullopt};
+    const ParsedScores scores = score_plan(run, pair.options, plan, send_child_progress, send_child_status);
     std::ofstream file(folder / scores_file, std::ios::binary);
     file.write(reinterpret_cast<const char*>(scores.frame.data()),
                static_cast<std::streamsize>(scores.frame.size() * sizeof(int)));

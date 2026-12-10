@@ -758,31 +758,16 @@ namespace {
 ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const VmafOptions& options,
                             const GpuPlan& plan, const ProgressCallback& on_progress, const StatusCallback& on_status,
                             bool& vvdec_used) {
-    const nlohmann::json request{
-        {"ffmpeg", run.environment.ffmpeg},
-        {"ffprobe", run.environment.ffprobe},
-        {"source", video_json(run.source)},
-        {"distorted", video_json(run.distorted)},
-        {"options", options_json(child_options(options))},
-        {"source_crop", crop_json(run.source_crop)},
-        {"distorted_crop", crop_json(run.distorted_crop)},
-        {"plan", plan_json(plan)},
-        {"total_frames", run.total_frames},
-        {"decoding",
-         {{"source", hwaccel_json(run.decoding.source)}, {"distorted", hwaccel_json(run.decoding.distorted)}}},
-        {"app_decoding_refused", app_decoding_refused(run.source.path, run.distorted.path)},
-        {"timestamps_repeat", timestamps_repeat_json(run.environment.ffprobe, run.source.path, run.distorted.path)}};
+    nlohmann::json request =
+        pair_json(run.environment, run.source, run.distorted, options, {run.source_crop, run.distorted_crop});
+    request["plan"] = plan_json(plan);
+    request["total_frames"] = run.total_frames;
+    request["decoding"] = decoding_json(run.decoding);
+    add_pair_facts(request, run.environment.ffprobe, run.source.path, run.distorted.path);
     ParsedScores scores;
     run_isolated(
         task, "libvmaf", request,
-        [&](const nlohmann::json& message) {
-            if (message.contains("progress") && on_progress) {
-                const nlohmann::json& counts = message["progress"];
-                on_progress(counts.at(0).get<long long>(), counts.at(1).get<long long>(), counts.at(2).get<double>());
-            } else if (message.contains("status")) {
-                take_child_status(status_from_json(message["status"]), on_status, vvdec_used);
-            }
-        },
+        [&](const nlohmann::json& message) { take_child_report(message, on_progress, on_status, vvdec_used); },
         run.cancel,
         [&](const nlohmann::json& result, const std::filesystem::path& folder) {
             scores = read_scores(result, folder, run.distorted.fps);

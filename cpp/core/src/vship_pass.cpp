@@ -924,24 +924,16 @@ private:
 // ------------------------------------------------- a pass in its own process
 
 nlohmann::json request_json(const PerceptualRequest& request, const PassPlan& plan) {
-    return {{"ffmpeg", request.environment.ffmpeg},
-            {"ffprobe", request.environment.ffprobe},
-            {"source", video_json(request.source)},
-            {"distorted", video_json(request.distorted)},
-            {"options", options_json(child_options(request.options))},
-            {"backends", request.backends},
-            {"cvvdp", request.cvvdp.parameters()},
-            {"keys", plan.keys},
-            {"device", vship_device_json(plan.device)},
-            {"source_crop", crop_json(plan.source_crop)},
-            {"distorted_crop", crop_json(plan.distorted_crop)},
-            {"decoding",
-             {{"source", plan.decoding.source ? nlohmann::json(*plan.decoding.source) : nlohmann::json()},
-              {"distorted", plan.decoding.distorted ? nlohmann::json(*plan.decoding.distorted) : nlohmann::json()}}},
-            {"vship_build", std::string(vship_build_value(plan.build))},
-            {"app_decoding_refused", app_decoding_refused(request.source.path, request.distorted.path)},
-            {"timestamps_repeat",
-             timestamps_repeat_json(request.environment.ffprobe, request.source.path, request.distorted.path)}};
+    nlohmann::json text = pair_json(request.environment, request.source, request.distorted, request.options,
+                                    {plan.source_crop, plan.distorted_crop});
+    text["backends"] = request.backends;
+    text["cvvdp"] = request.cvvdp.parameters();
+    text["keys"] = plan.keys;
+    text["device"] = vship_device_json(plan.device);
+    text["decoding"] = decoding_json(plan.decoding);
+    text["vship_build"] = std::string(vship_build_value(plan.build));
+    add_pair_facts(text, request.environment.ffprobe, request.source.path, request.distorted.path);
+    return text;
 }
 
 // One pass in this process (the Python app's _score_vship_pass), with the
@@ -965,14 +957,7 @@ void run_vship_child(const PerceptualRequest& request, const PassPlan& plan, con
                      PerceptualTaskOutput& output, std::optional<std::string>& cut_short) {
     run_isolated(
         "vship-pass", "Vship", request_json(request, plan),
-        [&](const nlohmann::json& message) {
-            if (message.contains("progress") && on_progress) {
-                const nlohmann::json& counts = message["progress"];
-                on_progress(counts.at(0).get<long long>(), counts.at(1).get<long long>(), counts.at(2).get<double>());
-            } else if (message.contains("status")) {
-                take_child_status(status_from_json(message["status"]), on_status, vvdec_used);
-            }
-        },
+        [&](const nlohmann::json& message) { take_child_report(message, on_progress, on_status, vvdec_used); },
         cancel, [&](const nlohmann::json& result, const std::filesystem::path& folder) {
             if (result.contains("cut_short")) {
                 cut_short = result.at("cut_short").get<std::string>();
@@ -1032,36 +1017,25 @@ PerceptualTaskOutput run_vship_pass(const PerceptualRequest& request, const Pass
 }  // namespace vship_parts
 
 nlohmann::json vship_pass_task(const nlohmann::json& request, const std::filesystem::path& folder) {
-    PerceptualRequest perceptual;
-    perceptual.environment.ffmpeg = request.at("ffmpeg").get<std::string>();
-    perceptual.environment.ffprobe = request.at("ffprobe").get<std::string>();
-    perceptual.source = video_from(request.at("source"));
-    perceptual.distorted = video_from(request.at("distorted"));
-    perceptual.options = options_from(request.at("options"));
-    request.at("backends").get_to(perceptual.backends);
-    perceptual.cvvdp = CvvdpSettings::from_parameters(request.at("cvvdp"));
+    const PassPair pair = pair_from(request);
+    const PerceptualRequest perceptual{.environment = pair.environment,
+                                       .source = pair.source,
+                                       .distorted = pair.distorted,
+                                       .options = pair.options,
+                                       .backends = request.at("backends").get<PerceptualBackends>(),
+                                       .cvvdp = CvvdpSettings::from_parameters(request.at("cvvdp"))};
     PassPlan plan;
     request.at("keys").get_to(plan.keys);
     plan.device = vship_device_from(request.at("device")).value();
-    plan.source_crop = crop_from(request.at("source_crop"));
-    plan.distorted_crop = crop_from(request.at("distorted_crop"));
-    const nlohmann::json& decoding = request.at("decoding");
-    plan.decoding.source =
-        decoding.at("source").is_null() ? std::nullopt : std::optional(decoding.at("source").get<std::string>());
-    plan.decoding.distorted = decoding.at("distorted").is_null()
-                                  ? std::nullopt
-                                  : std::optional(decoding.at("distorted").get<std::string>());
+    std::tie(plan.source_crop, plan.distorted_crop) = pair.crops;
+    plan.decoding = decoding_from(request.at("decoding"));
     // VideoToolbox's set-up while the pass plans and opens its videos, where its decoder decodes one.
     const std::future<void> apple_warmup = warm_apple_decoder(plan.decoding);
     plan.build = vship_build_from(request.value("vship_build", std::string()));
     try {
-        const PerceptualTaskOutput output = score_vship_pass(
-            perceptual, plan,
-            [](long long done, long long whole, double fps) {
-                send_isolated_message({{"progress", {done, whole, fps}}});
-            },
-            [](const RunStatus& status) { send_isolated_message({{"status", status_json(status)}}); },
-            isolated_stop_token());  // the parent's Cancel asks this process to stop (ChildGpu)
+        const PerceptualTaskOutput output =
+            score_vship_pass(perceptual, plan, send_child_progress, send_child_status,
+                             isolated_stop_token());  // the parent's Cancel asks this process to stop (ChildGpu)
         return perceptual_output_json(output, folder);
     } catch (const ComparisonCutShortError& error) {
         return {{"cut_short", error.what()}};

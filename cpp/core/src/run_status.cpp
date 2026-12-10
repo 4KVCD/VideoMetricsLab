@@ -16,6 +16,7 @@
 #include "vml/app_log.h"
 #include "vml/crop_detect.h"
 #include "vml/gpu_frames.h"
+#include "vml/isolated.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -121,19 +122,41 @@ RunStatus gpu_decoding_off_status(const std::string& reason) {
             StatusKind::gpu_decoding_off};
 }
 
-nlohmann::json hwaccel_json(const std::optional<std::string>& hwaccel) {
-    return hwaccel ? nlohmann::json(*hwaccel) : nlohmann::json();
+void send_child_progress(long long done, long long whole, double fps) {
+    send_isolated_message({{"progress", {done, whole, fps}}});
 }
 
-std::optional<std::string> hwaccel_from(const nlohmann::json& text) {
-    return text.is_null() ? std::nullopt : std::optional(text.get<std::string>());
+void send_child_status(const RunStatus& status) { send_isolated_message({{"status", status_json(status)}}); }
+
+void take_child_report(const nlohmann::json& message, const ProgressCallback& on_progress,
+                       const StatusCallback& on_status, bool& vvdec_used) {
+    if (message.contains("progress") && on_progress) {
+        const nlohmann::json& counts = message["progress"];
+        on_progress(counts.at(0).get<long long>(), counts.at(1).get<long long>(), counts.at(2).get<double>());
+    } else if (message.contains("status")) {
+        take_child_status(status_from_json(message["status"]), on_status, vvdec_used);
+    }
+}
+
+nlohmann::json decoding_json(const HardwareDecoding& decoding) {
+    const auto hwaccel = [](const std::optional<std::string>& name) {
+        return name ? nlohmann::json(*name) : nlohmann::json();
+    };
+    return {{"source", hwaccel(decoding.source)}, {"distorted", hwaccel(decoding.distorted)}};
+}
+
+HardwareDecoding decoding_from(const nlohmann::json& text) {
+    const auto hwaccel = [&text](const char* side) {
+        const nlohmann::json& name = text.at(side);
+        return name.is_null() ? std::nullopt : std::optional(name.get<std::string>());
+    };
+    return {hwaccel("source"), hwaccel("distorted")};
 }
 
 nlohmann::json status_json(const RunStatus& status) {
     nlohmann::json json{{"text", status.text}, {"kind", static_cast<int>(status.kind)}, {"brief", status.brief}};
     if (status.decoding) {
-        json["decoding"] = {{"source", hwaccel_json(status.decoding->source)},
-                            {"distorted", hwaccel_json(status.decoding->distorted)}};
+        json["decoding"] = decoding_json(*status.decoding);
     }
     if (const std::optional<StepProgress>& progress = status.progress) {
         json["progress"] = {{"done", progress->done},
@@ -148,8 +171,7 @@ RunStatus status_from_json(const nlohmann::json& json) {
     RunStatus status{json.at("text").get<std::string>(), static_cast<StatusKind>(json.at("kind").get<int>()),
                      json.at("brief").get<std::string>()};
     if (const auto decoding = json.find("decoding"); decoding != json.end()) {
-        status.decoding =
-            HardwareDecoding{hwaccel_from(decoding->at("source")), hwaccel_from(decoding->at("distorted"))};
+        status.decoding = decoding_from(*decoding);
     }
     if (const auto progress = json.find("progress"); progress != json.end()) {
         const nlohmann::json& left = progress->at("seconds_left");

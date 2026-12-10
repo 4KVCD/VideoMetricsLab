@@ -7,6 +7,7 @@
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/result_json.h"
+#include "vml/run_status.h"
 
 namespace vml {
 
@@ -355,6 +356,28 @@ std::optional<CropBox> crop_from(const nlohmann::json& text) {
         return std::nullopt;
     }
     return CropBox{text.at("w").get<int>(), text.at("h").get<int>(), text.at("x").get<int>(), text.at("y").get<int>()};
+}
+
+nlohmann::json pair_json(const RunEnvironment& environment, const VideoInfo& source, const VideoInfo& distorted,
+                         const VmafOptions& options, const CropPair& crops) {
+    return {{"ffmpeg", environment.ffmpeg},
+            {"ffprobe", environment.ffprobe},
+            {"source", video_json(source)},
+            {"distorted", video_json(distorted)},
+            {"options", options_json(child_options(options))},
+            {"source_crop", crop_json(crops.first)},
+            {"distorted_crop", crop_json(crops.second)}};
+}
+
+PassPair pair_from(const nlohmann::json& request) {
+    PassPair pair;
+    request.at("ffmpeg").get_to(pair.environment.ffmpeg);
+    request.at("ffprobe").get_to(pair.environment.ffprobe);
+    pair.source = video_from(request.at("source"));
+    pair.distorted = video_from(request.at("distorted"));
+    pair.options = options_from(request.at("options"));
+    pair.crops = {crop_from(request.at("source_crop")), crop_from(request.at("distorted_crop"))};
+    return pair;
 }
 
 }  // namespace vml
