@@ -497,10 +497,16 @@ TEST(TableSelection, FilesDroppedOnTheFrozenColumnsReachTheTable) {
     // widget under the mouse, which hands it up to the one that takes drops.
     const QPointF name = frozen->viewport()->mapFrom(
         table.viewport(), table.visualRect(table.model()->index(1, 1)).center());
-    QDragEnterEvent enter(name, Qt::CopyAction, &files, Qt::NoButton, {});
+    // A drag's events are made from a QPointF since Qt 6.12, which deprecates the QPoint they took before.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    const QPointF over = name;
+#else
+    const QPoint over = name.toPoint();
+#endif
+    QDragEnterEvent enter(over, Qt::CopyAction, &files, Qt::NoButton, {});
     QCoreApplication::sendEvent(frozen->viewport(), &enter);
     EXPECT_TRUE(enter.isAccepted());
-    QDragMoveEvent move(name, Qt::CopyAction, &files, Qt::NoButton, {});
+    QDragMoveEvent move(over, Qt::CopyAction, &files, Qt::NoButton, {});
     QCoreApplication::sendEvent(frozen->viewport(), &move);
     EXPECT_TRUE(move.isAccepted());
     QDropEvent drop(name, Qt::CopyAction, &files, Qt::NoButton, {});
