@@ -9,7 +9,6 @@
 #include "compare.h"
 #include "vml/build_info.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
 
 namespace vml::cli {
 
@@ -37,12 +36,7 @@ int refuse_input(const BdrateArguments& arguments, const std::string& why, const
         const Json document{{"app", "VideoMetricsLab"}, {"version", VML_VERSION}, {"commit", build_commit()},
                             {"format", bd_rate_format}, {"anchor", arguments.anchor}, {"test", arguments.test},
                             {"error", why},             {"error_code", code}};
-        if (*arguments.json_path == "-") {
-            print_results(python_json_dumps(document) + "\n");
-        } else if (const std::optional<std::string> failure =
-                       write_json_file(python_path(*arguments.json_path), document)) {
-            print_error("The JSON file could not be written: " + *failure);
-        }
+        write_json_answer(*arguments.json_path, document);
     }
     return exit_input;
 }
@@ -97,19 +91,8 @@ int bdrate(const BdrateArguments& arguments) {
     const auto name_of = [](const std::string& path) { return platform::path_text(python_path(path).filename()); };
     const Json document =
         bd_rate_json(report, arguments.anchor, arguments.test, name_of(arguments.anchor), name_of(arguments.test));
-    if (arguments.json_path && *arguments.json_path == "-") {
-        return print_results(python_json_dumps(document) + "\n") ? exit_ok : exit_failed;
-    }
-    if (!print_results(bd_rate_table(report, name_of(arguments.anchor), name_of(arguments.test)))) {
-        return exit_failed;
-    }
-    if (arguments.json_path) {
-        if (const std::optional<std::string> failure = write_json_file(python_path(*arguments.json_path), document)) {
-            print_error("The JSON file could not be written: " + *failure);
-            return exit_failed;
-        }
-    }
-    return exit_ok;
+    const std::string table = bd_rate_table(report, name_of(arguments.anchor), name_of(arguments.test));
+    return write_answer(arguments.json_path, document, table) ? exit_ok : exit_failed;
 }
 
 }  // namespace vml::cli

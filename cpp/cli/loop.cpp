@@ -18,7 +18,6 @@
 #include "vml/bd_rate_report.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
 #include "vml/results_summary.h"
 #include "vml/settings.h"
 #include "vml/text_table.h"
@@ -30,24 +29,6 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// Writes `document` where --json says: on standard output for -, which then
-// stands for the text, or to its file after the text. The exit code.
-int write_outputs(const std::optional<std::string>& json_path, const Json& document, const std::string& text) {
-    if (json_path && *json_path == "-") {
-        return print_results(python_json_dumps(document) + "\n") ? exit_ok : exit_failed;
-    }
-    if (!print_results(text)) {
-        return exit_failed;
-    }
-    if (json_path) {
-        if (const std::optional<std::string> failure = write_json_file(python_path(*json_path), document)) {
-            print_error("The JSON file could not be written: " + *failure);
-            return exit_failed;
-        }
-    }
-    return exit_ok;
-}
-
 // A command that could not read what it was given (exit_input): `why`
 // printed, and with --json the document of the error.
 int refuse(const std::optional<std::string>& json_path, const char* format, const std::string& why,
@@ -57,11 +38,7 @@ int refuse(const std::optional<std::string>& json_path, const char* format, cons
         Json document = document_head(format);
         document["error"] = why;
         document["error_code"] = code;
-        if (*json_path == "-") {
-            print_results(python_json_dumps(document) + "\n");
-        } else if (const std::optional<std::string> failure = write_json_file(python_path(*json_path), document)) {
-            print_error("The JSON file could not be written: " + *failure);
-        }
+        write_json_answer(*json_path, document);
     }
     return exit_input;
 }
@@ -124,8 +101,8 @@ int target(const TargetArguments& arguments) {
             print_error("warning: " + warning);
         }
     }
-    const int written = write_outputs(arguments.json_path, answers.document, answers.text);
-    return written != exit_ok ? written : answers.all_answered ? exit_ok : exit_failed;
+    return write_answer(arguments.json_path, answers.document, answers.text) && answers.all_answered ? exit_ok
+                                                                                                     : exit_failed;
 }
 
 namespace {
@@ -264,7 +241,7 @@ int diff(const SavedArguments& arguments, const Settings& settings) {
     for (const std::string& line : lines) {
         text += line + "\n";
     }
-    return write_outputs(output.json_path, document, text);
+    return write_answer(output.json_path, document, text) ? exit_ok : exit_failed;
 }
 
 }  // namespace vml::cli

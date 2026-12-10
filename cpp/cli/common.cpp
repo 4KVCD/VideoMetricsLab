@@ -118,6 +118,26 @@ std::optional<std::string> write_bytes_file(const std::filesystem::path& path, c
     return std::nullopt;
 }
 
+bool write_json_answer(const std::string& json_path, const nlohmann::ordered_json& document) {
+    if (json_path == "-") {
+        return print_results(python_json_dumps(document) + "\n");
+    }
+    if (const std::optional<std::string> failure = write_json_file(python_path(json_path), document)) {
+        print_error("The JSON file could not be written: " + *failure);
+        return false;
+    }
+    return true;
+}
+
+bool write_answer(const std::optional<std::string>& json_path, const nlohmann::ordered_json& document,
+                  const std::string& text) {
+    if (json_path == "-") {
+        return write_json_answer(*json_path, document);
+    }
+    const bool printed = print_results(text);
+    return (!json_path || write_json_answer(*json_path, document)) && printed;
+}
+
 std::optional<std::string> output_names_an_input(const std::vector<OutputFile>& outputs,
                                                  const std::vector<InputFile>& inputs) {
     for (const auto& [option, value] : outputs) {

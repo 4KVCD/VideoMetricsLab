@@ -13,7 +13,6 @@
 #include "vml/pair_alignment.h"
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
 #include "vml/text_table.h"
 #include "vml/time_format.h"
 
@@ -259,19 +258,7 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
         unchecked = unchecked_options(found);
     }
     const Json document = align_document(reference, test, arguments.black_bars, found);
-    bool ok = true;
-    if (json_only) {
-        ok = print_results(python_json_dumps(document) + "\n");
-    } else {
-        ok = print_results(alignment_text(found, unchecked));
-        if (arguments.json_path) {
-            if (const std::optional<std::string> failure =
-                    write_json_file(python_path(*arguments.json_path), document)) {
-                print_error("The JSON file could not be written: " + *failure);
-                ok = false;
-            }
-        }
-    }
+    const bool ok = write_answer(arguments.json_path, document, alignment_text(found, unchecked));
     // 0 where compare --align on compares the pair: lined up from the start or at an offset.
     return found.common && ok ? exit_ok : exit_failed;
 }

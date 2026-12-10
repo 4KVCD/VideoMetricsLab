@@ -48,8 +48,9 @@ inline constexpr const char* devices_format = "devices-1";
 // Runs the devices command: prints the app's name and version, then
 // device_lines for this PC, by `settings` (the app's, --settings' or the
 // defaults), or with `json_path` devices_json ("-": printed in their place).
-// Returns the exit code: 0, 1 when the JSON file could not be written, or 2
-// when FFmpeg cannot be used.
+// Returns the exit code: 0, 1 when the text or the JSON could not be written
+// (the output's reader has gone, the file cannot be made), or else 2 when
+// FFmpeg cannot be used.
 int devices(const Settings& settings, const std::optional<std::string>& json_path);
 
 }  // namespace vml::cli

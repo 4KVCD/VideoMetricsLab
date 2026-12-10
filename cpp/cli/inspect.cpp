@@ -10,7 +10,6 @@
 #include "vml/gpu_frames.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
 #include "vml/python_text.h"
 #include "vml/results_summary.h"
 
@@ -192,19 +191,8 @@ int inspect(const InspectArguments& arguments, const ChosenSettings& chosen) {
     const bool all_read = std::all_of(videos.begin(), videos.end(), [](const InspectedVideo& video) {
         return video.info.has_value();
     });
-    const Json document = inspect_json(videos);
-    bool ok = true;
-    if (arguments.json_path && *arguments.json_path == "-") {
-        ok = print_results(python_json_dumps(document) + "\n");
-    } else {
-        ok = print_results(inspect_text(videos, arguments.keyframes > 0));
-        if (arguments.json_path) {
-            if (const std::optional<std::string> failure = write_json_file(python_path(*arguments.json_path), document)) {
-                print_error("The JSON file could not be written: " + *failure);
-                ok = false;
-            }
-        }
-    }
+    const bool ok =
+        write_answer(arguments.json_path, inspect_json(videos), inspect_text(videos, arguments.keyframes > 0));
     return !all_read ? exit_input : ok ? exit_ok : exit_failed;
 }
 

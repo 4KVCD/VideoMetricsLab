@@ -85,6 +85,15 @@ std::optional<std::string> write_json_file(const std::filesystem::path& path, co
 // write_json_file for any file: `bytes` as they are.
 std::optional<std::string> write_bytes_file(const std::filesystem::path& path, const std::string& bytes);
 
+// Writes a command's JSON `document` where --json says (`json_path`): to standard output for "-", and "-" alone, else
+// to that file. False, having said why, when it could not be.
+bool write_json_answer(const std::string& json_path, const nlohmann::ordered_json& document);
+// A command's answer: its `text` printed, and with --json its `document` written; with --json -, the document stands
+// for the text. Each is written whether or not the other could be: a reader that stops early (`| head`) takes no file
+// away. False, having said why, when one could not be.
+bool write_answer(const std::optional<std::string>& json_path, const nlohmann::ordered_json& document,
+                  const std::string& text);
+
 // A file an option of a command writes: the option ("--json") and its value as given (none: not given; "-", the
 // standard output, names no file).
 using OutputFile = std::pair<std::string, std::optional<std::string>>;

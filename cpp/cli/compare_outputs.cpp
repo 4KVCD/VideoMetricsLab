@@ -37,7 +37,6 @@
 #include "vml/model_select.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
 #include "vml/settings.h"
 #include "vml/time_format.h"
 namespace vml::cli {
@@ -363,18 +362,15 @@ bool write_results(const CompareArguments& arguments, const Comparisons& compari
             progress.message("Weak segments of every test video in " + platform::path_text(file));
         }
     }
-    const std::optional<std::filesystem::path> json_file =
-        arguments.json_path ? std::optional(python_path(*arguments.json_path)) : std::nullopt;
-    if (json_file && platform::path_text(*json_file) == "-") {
-        return print_results(python_json_dumps(document) + "\n") && written;
+    if (arguments.json_path == "-") {
+        return write_json_answer(*arguments.json_path, document) && written;
     }
     written = print_results(tables + "\n") && written;
-    if (json_file) {
-        if (const std::optional<std::string> failure = write_json_file(*json_file, document)) {
-            print_error("The JSON file could not be written: " + *failure);
+    if (arguments.json_path) {
+        if (!write_json_answer(*arguments.json_path, document)) {
             return false;
         }
-        progress.message("Results as JSON in " + platform::path_text(*json_file));
+        progress.message("Results as JSON in " + platform::path_text(python_path(*arguments.json_path)));
     }
     return written;
 }
@@ -560,12 +556,7 @@ void write_error_json(const CompareArguments& given, const std::string& error, c
             ? std::nullopt
             : std::optional(platform::path_text(absolute_path(python_path(*arguments.reference))));
     const nlohmann::ordered_json document = error_document(reference, error, code);
-    if (*arguments.json_path == "-") {
-        print_results(python_json_dumps(document) + "\n");
-    } else if (const std::optional<std::string> failure =
-                   write_json_file(python_path(*arguments.json_path), document)) {
-        print_error("The JSON file could not be written: " + *failure);
-    }
+    write_json_answer(*arguments.json_path, document);
 }
 
 // The bitrate statistics of each test video compared and of its reference

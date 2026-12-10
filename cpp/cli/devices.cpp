@@ -19,7 +19,6 @@
 #include "vml/metrics.h"
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
 #include "vml/results_summary.h"
 #include "vml/settings.h"
 
@@ -232,26 +231,19 @@ int devices(const Settings& settings, const std::optional<std::string>& json_pat
     found.cpu_metrics_in_app = cpu_metrics_in_app();
     found.libvmaf_fast_version = libvmaf_fast_version();
     const int code = found.tools.ok() ? exit_ok : exit_usage;
+    nlohmann::ordered_json document;
     if (json_path) {
         std::vector<std::string> gpus;
         for (const platform::GpuAdapter& adapter : platform::gpu_adapters()) {
             gpus.push_back(adapter.name);
         }
-        const nlohmann::ordered_json document = devices_json(found, gpus);
-        if (*json_path == "-") {
-            return print_results(python_json_dumps(document) + "\n") ? code : exit_failed;
-        }
-        if (const std::optional<std::string> failure = write_json_file(python_path(*json_path), document)) {
-            print_error("The JSON file could not be written: " + *failure);
-            return exit_failed;
-        }
+        document = devices_json(found, gpus);
     }
     std::string text = version_line() + "\n";
     for (const std::string& line : device_lines(found)) {
         text += line + "\n";
     }
-    platform::write_text(platform::Stream::output, text);
-    return code;
+    return write_answer(json_path, document, text) ? code : exit_failed;
 }
 
 }  // namespace vml::cli

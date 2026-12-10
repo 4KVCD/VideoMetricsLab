@@ -20,7 +20,6 @@
 #include "vml/number_format.h"
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
 #include "vml/python_text.h"
 #include "vml/settings.h"
 #include "vml/temp_files.h"
@@ -363,18 +362,7 @@ int bitrate(const BitrateArguments& arguments, const ChosenSettings& chosen) {
         from_settings.emplace_back("--cache-dir");
     }
     document["profile"] = profile_json(chosen, saved, from_settings);
-    if (arguments.json_path && *arguments.json_path == "-") {
-        ok = print_results(python_json_dumps(document) + "\n") && ok;
-    } else {
-        ok = print_results(bitrate_table(*videos, difference)) && ok;
-        if (arguments.json_path) {
-            const std::optional<std::string> failure = write_json_file(python_path(*arguments.json_path), document);
-            if (failure) {
-                print_error("The JSON file could not be written: " + *failure);
-                ok = false;
-            }
-        }
-    }
+    ok = write_answer(arguments.json_path, document, bitrate_table(*videos, difference)) && ok;
     return !all_read ? exit_input : ok ? exit_ok : exit_failed;
 }
 

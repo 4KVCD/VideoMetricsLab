@@ -22,7 +22,6 @@
 #include "vml/metrics.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
 #include "vml/python_text.h"
 #include "vml/results_summary.h"
 #include "vml/run_file.h"
@@ -199,13 +198,12 @@ bool report_groups(SavedArguments arguments, const Settings& settings, std::vect
     }
     // One reference: its document; several: {"batch": [...]}, as compare --batch writes them.
     const Json document = batch.size() == 1 ? batch.front() : Json{{"batch", batch}};
-    if (output.json_path && *output.json_path == "-") {
-        return print_results(python_json_dumps(document) + "\n") && written;
+    if (output.json_path == "-") {
+        return write_json_answer(*output.json_path, document) && written;
     }
     written = print_results(tables + "\n") && written;
     if (output.json_path) {
-        if (const std::optional<std::string> failure = write_json_file(python_path(*output.json_path), document)) {
-            failed("The JSON file could not be written: " + *failure);
+        if (!write_json_answer(*output.json_path, document)) {
             return false;
         }
         message("Results as JSON in " + platform::path_text(python_path(*output.json_path)));
@@ -377,18 +375,7 @@ int relocate(const SavedArguments& arguments, const std::vector<SavedComparison>
     // Nothing that could be rewritten is a relocation that failed at its job.
     failed = failed || (arguments.dry_run ? verified == 0 : count == 0);
     const Json json = saved_relocate_json(from, to, arguments.dry_run, plan, results);
-    const std::optional<std::string>& json_path = arguments.output.json_path;
-    if (json_path && *json_path == "-") {
-        return print_results(python_json_dumps(json) + "\n") && !failed ? exit_ok : exit_failed;
-    }
-    bool ok = print_results(text);
-    if (json_path) {
-        if (const std::optional<std::string> failure = write_json_file(python_path(*json_path), json)) {
-            print_error("The JSON file could not be written: " + *failure);
-            ok = false;
-        }
-    }
-    return ok && !failed ? exit_ok : exit_failed;
+    return write_answer(arguments.output.json_path, json, text) && !failed ? exit_ok : exit_failed;
 }
 
 }  // namespace
@@ -529,8 +516,8 @@ int audit(const SavedArguments& arguments, const Settings& settings, const std::
     const CompareArguments& output = arguments.output;
     const AuditCounts counts = audit_counts(found);
     bool written = true;
-    if (output.json_path && *output.json_path == "-") {
-        written = print_results(python_json_dumps(saved_audit_json(found, report)) + "\n");
+    if (output.json_path == "-") {
+        written = write_json_answer(*output.json_path, saved_audit_json(found, report));
     } else {
         std::string text;
         if (report != AuditReport::card) {
@@ -549,12 +536,10 @@ int audit(const SavedArguments& arguments, const Settings& settings, const std::
                 "not timed yet with them.\n";
         written = print_results(text);
         if (output.json_path) {
-            const std::filesystem::path file = python_path(*output.json_path);
-            if (const std::optional<std::string> failure = write_json_file(file, saved_audit_json(found, report))) {
-                print_error("The JSON file could not be written: " + *failure);
+            if (!write_json_answer(*output.json_path, saved_audit_json(found, report))) {
                 written = false;
             } else if (!output.quiet) {
-                print_error("The reports as JSON in " + platform::path_text(file));
+                print_error("The reports as JSON in " + platform::path_text(python_path(*output.json_path)));
             }
         }
     }
@@ -628,19 +613,8 @@ int saved_list(const SavedArguments& arguments, const std::vector<SavedCompariso
         }
     }
     const std::optional<std::string>& json = arguments.output.json_path;
-    if (json && *json == "-") {
-        return print_results(python_json_dumps(saved_list_json(shown)) + "\n") ? exit_ok : exit_failed;
-    }
-    if (!print_results(saved_list_text(shown))) {
-        return exit_failed;
-    }
-    if (json) {
-        if (const std::optional<std::string> failure = write_json_file(python_path(*json), saved_list_json(shown))) {
-            print_error("The JSON file could not be written: " + *failure);
-            return exit_failed;
-        }
-    }
-    return exit_ok;
+    const nlohmann::ordered_json document = json ? saved_list_json(shown) : nlohmann::ordered_json();
+    return write_answer(json, document, json == "-" ? std::string() : saved_list_text(shown)) ? exit_ok : exit_failed;
 }
 
 // The comparisons saved delete or saved show names: each item's, each once, in the order named.

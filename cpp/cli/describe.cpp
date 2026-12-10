@@ -9,7 +9,6 @@
 #include "exit_codes.h"
 #include "rules.h"
 #include "vml/metrics.h"
-#include "vml/python_json.h"
 #include "vml/python_text.h"
 #include "vml/results_summary.h"
 
@@ -375,15 +374,7 @@ Json describe_json() {
 }
 
 int describe(const DescribeArguments& arguments) {
-    const Json document = describe_json();
-    if (!arguments.json_path || *arguments.json_path == "-") {
-        return print_results(python_json_dumps(document) + "\n") ? exit_ok : exit_failed;
-    }
-    if (const std::optional<std::string> failure = write_json_file(python_path(*arguments.json_path), document)) {
-        print_error("The JSON file could not be written: " + *failure);
-        return exit_failed;
-    }
-    return exit_ok;
+    return write_json_answer(arguments.json_path.value_or("-"), describe_json()) ? exit_ok : exit_failed;
 }
 
 }  // namespace vml::cli
