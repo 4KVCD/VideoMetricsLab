@@ -15,9 +15,6 @@ namespace vml::cache_parts {
 // One of a comparison's two videos ("source" and "distorted" in its files).
 enum class VideoSide { reference, test };
 
-// The side a public function's `reference` says.
-inline VideoSide side_of(bool reference) { return reference ? VideoSide::reference : VideoSide::test; }
-
 // A test video's frame rate as identity.json records it.
 std::string rate_text(double fps);
 
@@ -52,6 +49,7 @@ public:
     // missing or not a JSON object. `unread`: set where it could not be read for
     // the moment (read_json).
     static std::optional<SavedIdentity> read_file(const std::filesystem::path& folder, bool& unread);
+    static std::optional<SavedIdentity> read_file(const std::filesystem::path& folder);
     // The same without the streams that may be a cover's (forget_cover_streams),
     // as every lookup and every change of it reads it. `unread` set too where
     // context.json, which tells them, could not be read: it may then lack a

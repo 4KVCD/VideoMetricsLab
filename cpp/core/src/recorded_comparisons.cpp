@@ -126,8 +126,7 @@ namespace {
 // Its folder's files read.
 ReadComparison read_comparison(const std::filesystem::path& folder, std::filesystem::file_time_type folder_time) {
     const std::optional<nlohmann::json> context = read_json(folder / "context.json");
-    bool unread = false;  // looked into below: whether the file is there
-    const std::optional<SavedIdentity> identity = SavedIdentity::read_file(folder, unread);
+    const std::optional<SavedIdentity> identity = SavedIdentity::read_file(folder);
     // The saved paths as the index takes them (saved_index.cpp), only where
     // they are needed: reading the whole comparison takes longer. Not for an
     // identity.json there and unreadable (held open by another program): a

@@ -46,12 +46,6 @@ nlohmann::json context_json(const ComparisonResult& result, const std::string& l
 // then not read, rather than read with a direction it was not made with.
 ScaleDirection saved_scale_direction(const nlohmann::json& context, std::optional<ScaleDirection> unsaved);
 
-// Whether a comparison's context.json is a resolution test's.
-bool context_resolution_test(const nlohmann::json& context);
-
-// The two videos' colour tags as a comparison's context.json has them.
-std::vector<ColourTags> context_colour_tags(const nlohmann::json& context);
-
 // What the rules on its scores ask of a comparison's pair, from its context.json
 // (anything but an object: none is known). Asked once its videos' profiles are
 // filled in (with_profiles_read_now): H.264 of no known profile counts as maybe
@@ -68,14 +62,12 @@ std::optional<Size> compared_size(const nlohmann::json& context);
 // their identity in recipe_hash), so the profiles read now are theirs.
 void with_profiles_read_now(nlohmann::json& context, const ComparisonRecipe& recipe);
 
-// A result's FramesShort as context.json keeps it (null without one), and
-// read back (nothing from null, a missing key or anything malformed): a run
-// that loads the scores then need not count the frames again. A verdict
-// saved under an earlier "counts_rule" (frame_counts_rule_version), or
+// A result's FramesShort as context.json kept it, read back (nothing from null,
+// a missing key or anything malformed): a run that loads the scores then need
+// not count the frames again. A verdict saved under an earlier "counts_rule" (frame_counts_rule_version), or
 // none, loses its counts or refusal unless `source` and `test` (its videos'
 // saved paths) are both MP4s: counted again, or "may be out of sync" until
 // then.
-nlohmann::json frames_short_json(const std::optional<FramesShort>& short_of);
 std::optional<FramesShort> frames_short_from_json(const nlohmann::json& saved, const std::filesystem::path& source,
                                                   const std::filesystem::path& test);
 

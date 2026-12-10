@@ -36,16 +36,6 @@ const nlohmann::json& field_of(const nlohmann::json& object, const char* name) {
     return found != object.end() ? *found : none;
 }
 
-// Whether a comparison's context.json is a resolution test's.
-bool context_resolution_test(const nlohmann::json& context) {
-    if (!context.is_object()) {
-        return false;
-    }
-    const nlohmann::json recipe = context.value("recipe", nlohmann::json());
-    return python_truthy(context.value("resample_target", nlohmann::json())) ||
-           (recipe.is_object() && python_truthy(recipe.value("resample_test", nlohmann::json())));
-}
-
 // Writes `bytes` to `path` through a temporary file that is then renamed
 // over it, so that a crash never leaves half a file.
 void write_atomically(const std::filesystem::path& path, const std::string& bytes) {
@@ -92,6 +82,27 @@ nlohmann::json optional_text(const std::optional<std::string>& text) {
     return text ? nlohmann::json(*text) : nlohmann::json(nullptr);
 }
 
+// A result's FramesShort as context.json keeps it; null without one.
+nlohmann::json frames_short_json(const std::optional<FramesShort>& short_of) {
+    if (!short_of) {
+        return nullptr;
+    }
+    const auto count = [](const std::optional<long long>& value) {
+        return value ? nlohmann::json(*value) : nlohmann::json(nullptr);
+    };
+    nlohmann::json saved = {{"scored_pairs", short_of->scored_pairs},
+                            {"length_frames", short_of->length_frames},
+                            {"source_frames", count(short_of->source_frames)},
+                            {"test_frames", count(short_of->test_frames)},
+                            {"source_length", count(short_of->source_length)},
+                            {"test_length", count(short_of->test_length)}};
+    if (short_of->counts_refused) {
+        saved["counts_refused"] = true;  // only where it is: a verdict saved before it has none
+    }
+    saved["counts_rule"] = frame_counts_rule_version;
+    return saved;
+}
+
 }  // namespace
 
 // The comparison's context.json: its files, crops, frame rate and recipe.
@@ -133,30 +144,26 @@ nlohmann::json context_json(const ComparisonResult& result, const std::string& l
     return context;
 }
 
-// The two videos' colour tags as a comparison's context.json has them.
-std::vector<ColourTags> context_colour_tags(const nlohmann::json& context) {
-    std::vector<ColourTags> infos;
-    if (!context.is_object()) {
-        return infos;
-    }
-    for (const char* key : {"source_info", "distorted_info"}) {
-        const nlohmann::json info = context.value(key, nlohmann::json());
-        if (info.is_object()) {
-            const auto text = [&info](const char* name) {
-                const nlohmann::json value = info.value(name, nlohmann::json());
-                return value.is_null() ? std::string() : python_str(value);
-            };
-            const nlohmann::json height = info.value("height", nlohmann::json());
-            infos.push_back({text("pix_fmt"), text("color_transfer"), text("chroma_location"), text("color_space"),
-                             text("color_range"), height.is_number_integer() ? height.get<int>() : 0,
-                             text("color_primaries")});
-        }
-    }
-    return infos;
-}
-
 PairFacts pair_facts(const nlohmann::json& context) {
-    return {context_colour_tags(context), decoding_marks(context), context_resolution_test(context)};
+    PairFacts pair;
+    for (const char* video : {"source_info", "distorted_info"}) {
+        const nlohmann::json& info = field_of(context, video);
+        if (!info.is_object()) {
+            continue;
+        }
+        const auto text = [&info](const char* name) {
+            const nlohmann::json& value = field_of(info, name);
+            return value.is_null() ? std::string() : python_str(value);
+        };
+        const nlohmann::json& height = field_of(info, "height");
+        pair.colours.push_back({text("pix_fmt"), text("color_transfer"), text("chroma_location"), text("color_space"),
+                                text("color_range"), height.is_number_integer() ? height.get<int>() : 0,
+                                text("color_primaries")});
+    }
+    pair.marks = decoding_marks(context);
+    pair.resolution_test = python_truthy(field_of(context, "resample_target")) ||
+                           python_truthy(field_of(field_of(context, "recipe"), "resample_test"));
+    return pair;
 }
 
 // The size this comparison's frames are compared at, worked out from the
@@ -183,26 +190,6 @@ std::optional<Size> compared_size(const nlohmann::json& context) {
     } catch (const std::invalid_argument&) {
         return std::nullopt;
     }
-}
-
-nlohmann::json frames_short_json(const std::optional<FramesShort>& short_of) {
-    if (!short_of) {
-        return nullptr;
-    }
-    const auto count = [](const std::optional<long long>& value) {
-        return value ? nlohmann::json(*value) : nlohmann::json(nullptr);
-    };
-    nlohmann::json saved = {{"scored_pairs", short_of->scored_pairs},
-                            {"length_frames", short_of->length_frames},
-                            {"source_frames", count(short_of->source_frames)},
-                            {"test_frames", count(short_of->test_frames)},
-                            {"source_length", count(short_of->source_length)},
-                            {"test_length", count(short_of->test_length)}};
-    if (short_of->counts_refused) {
-        saved["counts_refused"] = true;  // only where it is: a verdict saved before it has none
-    }
-    saved["counts_rule"] = frame_counts_rule_version;
-    return saved;
 }
 
 std::optional<FramesShort> frames_short_from_json(const nlohmann::json& saved, const std::filesystem::path& source,

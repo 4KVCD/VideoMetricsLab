@@ -119,8 +119,7 @@ bool reference_where_saved(const std::filesystem::path& folder) {
     if (!context || !context->is_object() || !context->contains("source")) {
         return true;  // not a comparison this app can read: nothing to keep it for
     }
-    bool unread = false;  // as one not recorded
-    const std::optional<SavedIdentity> identity = SavedIdentity::read_file(folder, unread);
+    const std::optional<SavedIdentity> identity = SavedIdentity::read_file(folder);
     const SavedVideo recorded = identity ? identity->video(VideoSide::reference) : SavedVideo();
     return reference_still_there(platform::path_from_text(python_str(context->at("source"))), recorded.path,
                                  recorded.sampled);
@@ -228,6 +227,13 @@ ClearedResults clear_saved_results(const std::filesystem::path& base) {
     }
     return cleared;
 }
+
+namespace {
+
+// The side a public function's `reference` says.
+VideoSide side_of(bool reference) { return reference ? VideoSide::reference : VideoSide::test; }
+
+}  // namespace
 
 bool saved_file_at(const std::filesystem::path& folder, bool reference, const std::filesystem::path& path) {
     std::error_code error;

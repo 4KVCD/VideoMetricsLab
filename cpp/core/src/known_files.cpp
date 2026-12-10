@@ -44,6 +44,8 @@ std::optional<std::string> sampled_of(const std::filesystem::path& file) {
     return hash;
 }
 
+namespace {
+
 // The video fingerprint of the file of identity `identity` that this process
 // has: made here, or recorded by a saved comparison it has read (another one
 // of the same reference). None for neither. `known`'s mutex held.
@@ -61,6 +63,8 @@ std::optional<std::optional<std::string>> known_video_locked(KnownFiles& known, 
     }
     return std::nullopt;
 }
+
+}  // namespace
 
 // The video fingerprint of `file`, made once per process: a caller asking
 // while another makes it waits for that answer (without the mutex). One

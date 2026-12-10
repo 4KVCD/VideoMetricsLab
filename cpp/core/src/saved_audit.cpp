@@ -350,9 +350,8 @@ SavedAudit audit_saved(const std::vector<SavedComparison>& list, const AuditOpti
         }
         const nlohmann::json context =
             cache_parts::read_json(comparison.folder / "context.json").value_or(nlohmann::json());
-        bool unread = false;  // as one not recorded
         const std::optional<cache_parts::SavedIdentity> identity =
-            cache_parts::SavedIdentity::read_file(comparison.folder, unread);
+            cache_parts::SavedIdentity::read_file(comparison.folder);
         LoadedComparison loaded = cache_parts::comparison_of(context);
         const std::string range =
             range_text(context.is_object() ? context.value("recipe", nlohmann::json()) : nlohmann::json());

@@ -129,6 +129,11 @@ std::optional<SavedIdentity> SavedIdentity::read_file(const std::filesystem::pat
     return data && data->is_object() ? std::optional(SavedIdentity(std::move(*data))) : std::nullopt;
 }
 
+std::optional<SavedIdentity> SavedIdentity::read_file(const std::filesystem::path& folder) {
+    bool unread = false;
+    return read_file(folder, unread);
+}
+
 std::optional<SavedIdentity> SavedIdentity::read_without_covers(const std::filesystem::path& folder, bool& unread) {
     std::optional<SavedIdentity> identity = read_file(folder, unread);
     if (identity) {

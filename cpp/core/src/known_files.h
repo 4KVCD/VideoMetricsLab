@@ -62,9 +62,7 @@ KnownFiles& known_files();
 
 std::optional<std::string> sampled_of(const std::filesystem::path& file);
 
-// The video fingerprint of the file of `identity` that this process has, or of
-// `file`, made where it has none. `known`'s mutex held for the first.
-std::optional<std::optional<std::string>> known_video_locked(KnownFiles& known, const std::string& identity);
+// The video fingerprint of `file`: the one this process has, else made.
 std::optional<std::string> video_of(const std::filesystem::path& file, const CancelToken& cancel = CancelToken());
 
 // What a test video's stream fingerprint is made of: its first
