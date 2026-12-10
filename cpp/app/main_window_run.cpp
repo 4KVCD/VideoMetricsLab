@@ -720,9 +720,9 @@ bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
     // the window's thread. The app's default build's and VMAF's start with
     // the app, but take seconds, and waited for on it, a run asked for before
     // they were done would hold the window still until they were. A failure
-    // of VMAF's check a minute old is checked again (stale_failure): it may
-    // have passed, and kept, the plan would send VMAF to the CPU for as long
-    // as the window stays open.
+    // of VMAF's or VMAF v1's check a minute old is checked again
+    // (stale_failure): it may have passed, and kept, the plan would send them
+    // to the CPU for as long as the window stays open.
     const PerceptualBackends& backends = automatic_perceptual_backends;
     GpuChecks checks;
     for (const int row : checked) {

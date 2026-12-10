@@ -1689,13 +1689,13 @@ V1Probe probe_v1() {
     try {
         const VulkanProbe vulkan = probe_vulkan();
         if (!vulkan.available) {
-            return {false, vulkan.text, vulkan.failed};
+            return {.text = vulkan.text, .failed = vulkan.failed, .lasting = vulkan.failed};
         }
         for (const auto& [model, bits] : probe_models) {
             const std::filesystem::path path = resource_folder() / "models" / platform::path_from_text(model);
             std::error_code error;
             if (!std::filesystem::is_regular_file(path, error)) {
-                return {false, "the VMAF v1 models are not bundled"};
+                return {.text = "the VMAF v1 models are not bundled", .lasting = true};
             }
             const VulkanProbeFrames frames = v1_probe_frames(bits);
             const V1Reference expected =
@@ -1714,8 +1714,9 @@ V1Probe probe_v1() {
                 // Bit for bit: the same doubles, NaN for NaN.
                 if (mine.size() != theirs.size() ||
                     (!mine.empty() && std::memcmp(mine.data(), theirs.data(), mine.size() * sizeof(double)) != 0)) {
-                    return {false, "the GPU calculates VMAF v1 wrongly (" + std::to_string(bits) + "-bit self-test)",
-                            true};
+                    return {.text = "the GPU calculates VMAF v1 wrongly (" + std::to_string(bits) + "-bit self-test)",
+                            .failed = true,
+                            .lasting = true};
                 }
             }
         }
@@ -1729,15 +1730,29 @@ V1Probe probe_v1() {
 
 namespace {
 
-// The probe's result, kept for the process, and the lock held while it runs.
+// The probe's result and when it was found, kept for the process, and the lock held while it runs.
 std::timed_mutex v1_probe_mutex;  // held for the whole of a probe
 std::optional<V1Probe> v1_probed;
+std::chrono::steady_clock::time_point v1_probed_at;
+
+// Whether the kept answer is a failure to ask about again; v1_probe_mutex held.
+bool v1_answer_stale() {
+    return v1_probed &&
+           stale_failure(!v1_probed->available && !v1_probed->lasting, std::chrono::steady_clock::now() - v1_probed_at);
+}
 
 }  // namespace
 
 bool v1_probe_ready() {
     const std::unique_lock lock(v1_probe_mutex, std::try_to_lock);
-    return lock.owns_lock() && v1_probed.has_value();
+    return lock.owns_lock() && v1_probed.has_value() && !v1_answer_stale();
+}
+
+void forget_failed_v1_probe() {
+    const std::lock_guard lock(v1_probe_mutex);
+    if (v1_answer_stale()) {
+        v1_probed.reset();
+    }
 }
 
 V1Probe v1_available(const CancelToken& cancel) {
@@ -1751,7 +1766,7 @@ V1Probe v1_available(const CancelToken& cancel) {
                 const nlohmann::json result =
                     run_gpu_check("vmaf-v1-probe", "the GPU VMAF v1 probe", nlohmann::json::object(), cancel);
                 probed = V1Probe{result.at("available").get<bool>(), result.at("text").get<std::string>(),
-                                 result.value("failed", false)};
+                                 result.value("failed", false), result.value("lasting", false)};
             }
         } catch (const IsolatedCrashError& error) {
             probed = V1Probe{false, error.what(), true};
@@ -1761,6 +1776,7 @@ V1Probe v1_available(const CancelToken& cancel) {
             logger.warning(std::string("The GPU VMAF v1 probe failed: ") + error.what());
             probed = V1Probe{false, std::string("the GPU probe failed: ") + error.what(), true};
         }
+        v1_probed_at = std::chrono::steady_clock::now();
         logger.info(std::string("VMAF v1 with the GPU") + (probed->available ? "" : " unavailable") + ": " +
                     probed->text);
     }

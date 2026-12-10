@@ -287,6 +287,10 @@ struct V1Probe {
     // The check crashed, failed with an error or gave wrong values, rather
     // than finding no GPU that calculates VMAF v1.
     bool failed = false;
+    // No later check in this process would pass: the models are not there, or
+    // the GPU gave wrong values (a check takes 1 to 5 s). Any other failure may
+    // have passed a minute later (stale_failure, gpu_vmaf.h).
+    bool lasting = false;
 };
 
 // The check of the GPU, in this process: the Vulkan check of the shaders
@@ -300,8 +304,11 @@ V1Probe probe_v1();
 // run it is set (isolated.h), under `cancel` (as gpu_vmaf_backend's).
 V1Probe v1_available(const CancelToken& cancel);
 // Whether v1_available would answer now, without probing or waiting for a
-// probe in progress.
+// probe in progress, with an answer a run keeps (as gpu_vmaf_probe_ready).
 bool v1_probe_ready();
+// The window's check before a run: forgets a failure that may have passed, so
+// that v1_available asks again (as forget_failed_gpu_vmaf_probe).
+void forget_failed_v1_probe();
 
 // Whether a run's VMAF v1 is calculated with the GPU: `model` (its
 // "path=<file>", or empty while Auto is not yet resolved) is a VMAF v1 model,

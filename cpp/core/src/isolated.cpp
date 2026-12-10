@@ -1028,7 +1028,10 @@ constexpr IsolatedTask app_tasks[] = {
     {"vmaf-v1-probe",
      [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
          const V1Probe probe = probe_v1();
-         return {{"available", probe.available}, {"text", probe.text}, {"failed", probe.failed}};
+         return {{"available", probe.available},
+                 {"text", probe.text},
+                 {"failed", probe.failed},
+                 {"lasting", probe.lasting}};
      }},
     {"cuda-probe",
      [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {

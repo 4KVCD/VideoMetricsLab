@@ -2116,7 +2116,10 @@ void run_gpu_checks(const GpuChecks& checks) {
         }));
     }
     if (checks.v1) {
-        running.push_back(std::async(std::launch::async, [] { v1_available(gpu_probes_token()); }));
+        running.push_back(std::async(std::launch::async, [] {
+            forget_failed_v1_probe();
+            v1_available(gpu_probes_token());
+        }));
     }
     if (checks.gpu_kind) {
         running.push_back(std::async(std::launch::async, [] { small_integrated_gpu(gpu_probes_token()); }));

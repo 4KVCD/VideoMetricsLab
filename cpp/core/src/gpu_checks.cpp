@@ -246,8 +246,8 @@ nlohmann::json run_gpu_check(std::string_view task, std::string_view what, const
 
 namespace {
 // Set once, never cleared: a check that found Vulkan working is never asked again in this process (only failures
-// are: forget_failed_gpu_vmaf_probe, Vship's stale failures). Atomic, read without a lock: the GPU pass reads it as
-// a task starts, while a probe may hold its own lock.
+// are: forget_failed_gpu_vmaf_probe, forget_failed_v1_probe, Vship's stale failures). Atomic, read without a lock:
+// the GPU pass reads it as a task starts, while a probe may hold its own lock.
 std::atomic<bool> vulkan_proven_here{false};
 }  // namespace
 

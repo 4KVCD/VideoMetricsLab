@@ -130,11 +130,11 @@ void add(GpuChecks& into, const GpuChecks& more);
 // What a run's children started ahead warm up (ChildrenAhead, isolated.h) for a video: the GPU's Vulkan driver for a
 // metric on the GPU (checks.gpu_kind). `into` gets a video's more: a run of several.
 void add_child_warm_up(ChildWarmUp& into, const GpuChecks& checks);
-// Whether every check `checks` has is answered and kept: a failure of VMAF's a minute old is not (stale_failure,
-// gpu_vmaf.h), as it may pass now.
+// Whether every check `checks` has is answered and kept: a failure of VMAF's or VMAF v1's a minute old is not
+// (stale_failure, gpu_vmaf.h), as it may pass now.
 bool gpu_checks_ready(const GpuChecks& checks);
 // Runs `checks` together under gpu_probes_token() and returns when every one has answered (a kept answer at once).
-// A stale failure of VMAF's check is checked again.
+// A stale failure of VMAF's check, or VMAF v1's, is checked again.
 void run_gpu_checks(const GpuChecks& checks);
 
 // What plan_tasks plans a video's tasks from: its two videos, the options and metrics asked for, where SSIMULACRA2
