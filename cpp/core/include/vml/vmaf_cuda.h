@@ -1,6 +1,6 @@
 // VMAF and VMAF NEG with libvmaf's own CUDA code, on an NVIDIA GPU: what the
 // GPU backend setting "CUDA" asks for, and what scores VMAF on an NVIDIA GPU
-// where Vulkan cannot (gpu_vmaf.h chooses). The CUDA feature extractors
+// where Vulkan cannot (gpu_vmaf_backend.h chooses). The CUDA feature extractors
 // (VIF, ADM and motion) are the bundled libvmaf's, libvmaf-fast, a fork of
 // libvmaf with the fixes to its CUDA code merged; the Vulkan engine
 // (vmaf_vulkan.h) is their port and gives the same scores. A port of the

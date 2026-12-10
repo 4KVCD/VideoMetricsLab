@@ -36,7 +36,7 @@
 namespace vml {
 
 class GpuFrameStream;  // gpu_frames.h
-struct GpuPlan;        // gpu_vmaf.h
+struct GpuPlan;        // gpu_plan.h
 struct PairRequest;    // pair_pass.h
 
 // What an HDR VMAF model asks its pictures to be converted to (its JSON's

@@ -74,7 +74,7 @@ void resolve_chosen_gpu();
 // first GPU. 0 where nothing is chosen; where the GPU chosen is not one of
 // the NVIDIA GPUs of `adapters` (DirectX's list: NVIDIA's decoder is then
 // only tried after the chosen GPU's maker's, as before, and CUDA VMAF is not
-// used, gpu_vmaf.cpp); and where it is the only NVIDIA GPU there. Else the
+// used, gpu_vmaf_backend.cpp); and where it is the only NVIDIA GPU there. Else the
 // one of `cuda_gpus()` (CUDA's GPUs in its order, asked only then, as it
 // starts CUDA) with the chosen adapter's LUID: the very card DirectX lists,
 // two cards of one name included, whose order CUDA (fastest first) and

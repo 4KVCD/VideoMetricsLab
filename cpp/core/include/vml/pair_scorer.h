@@ -1,7 +1,7 @@
 // What scores frame pairs outside FFmpeg, whichever library does it: the
 // Vulkan engine for VMAF and NEG (vmaf_vulkan.h), libvmaf's own CPU
 // extractors for PSNR, SSIM and XPSNR (libvmaf_cpu.h). The pipe route
-// (gpu_vmaf.h's GpuAttempt) feeds either the frames each video's FFmpeg
+// (gpu_attempt.h's GpuAttempt) feeds either the frames each video's FFmpeg
 // writes, as the Python app's vmaf_gpu.GpuAttempt does.
 #pragma once
 

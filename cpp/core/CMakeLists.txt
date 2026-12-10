@@ -8,6 +8,7 @@ add_library(vml_core
     src/av2_stream.cpp
     src/bd_rate.cpp
     src/bd_rate_report.cpp
+    src/beside_scorer.cpp
     src/bitrate.cpp
     src/bitrate_stats.cpp
     src/bitrate_store.cpp
@@ -73,13 +74,16 @@ add_library(vml_core
     src/geometry.cpp
     src/gpu_decoders.cpp
     src/gpu_frames.cpp
+    src/gpu_attempt.cpp
     src/gpu_pass.cpp
+    src/gpu_plan.cpp
     src/gpu_checks.cpp
     src/gpu_choice.cpp
     src/chroma_vmaf.cpp
     src/gpu_cpu_metrics.cpp
     src/gpu_share.cpp
     src/gpu_vmaf.cpp
+    src/gpu_vmaf_backend.cpp
     src/grain_feed.cpp
     src/joining_thread.cpp
     src/keyframe_listing.cpp
@@ -150,6 +154,7 @@ add_library(vml_core
     src/soundtrack_clock.cpp
     src/splot_library.cpp
     src/stats.cpp
+    src/stream_reader.cpp
     src/temp_files.cpp
     src/text_case.cpp
     src/time_format.cpp
