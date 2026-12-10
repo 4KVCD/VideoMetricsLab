@@ -25,6 +25,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 #include <exception>
 #include <map>
@@ -35,6 +36,7 @@
 #include "metric_order.h"
 #include "popup_panel.h"
 #include "rate_curve_chart.h"
+#include "table_widgets.h"
 #include "text_panel.h"
 #include "theme.h"
 #include "vml/append.h"
@@ -183,20 +185,26 @@ RateTable table_of(RateTable::Encode encode) {
     return table;
 }
 
-// The take a scored video is (BdRatePanel::Side::video_takes): the file it
-// decodes, which for a row standing in for another's file (its path made
-// up) is that file, and its reference.
-std::pair<std::filesystem::path, std::filesystem::path> take_of(const ComparisonResult& result) {
-    return {result.distorted_info.path.empty() ? result.distorted : result.distorted_info.path, result.source};
+// A scored video as a side keeps it. The file it decodes is, for a row
+// standing in for another's file (its path made up), that file.
+BdRatePanel::Side::ScoredVideo scored_video(const ComparisonResult& result) {
+    return {result.distorted, result.distorted_info.path.empty() ? result.distorted : result.distorted_info.path,
+            result.source};
 }
 
-}  // namespace
-
-// Where a scored video's encodes are kept in a side's sources.
+// A scored video's BdRatePanel::Side::Source::key.
 QString video_source_key(const GraphPanel::Run& run) {
     return QStringLiteral("video:") +
            (run.identity.empty() ? qt_text(platform::path_text(run.result->distorted)) : qt_text(run.identity));
 }
+
+// Adds `source` to `side`, in place of one it has of that key.
+void put_source(BdRatePanel::Side& side, BdRatePanel::Side::Source source) {
+    std::erase_if(side.sources, [&source](const auto& other) { return other.key == source.key; });
+    side.sources.push_back(std::move(source));
+}
+
+}  // namespace
 
 BdRatePanel::BdRatePanel(std::function<std::vector<GraphPanel::Run>()> runs, PanelExports& exports, QWidget* parent)
     : QWidget(parent), runs_(std::move(runs)), exports_(exports) {
@@ -493,20 +501,15 @@ void BdRatePanel::add_chosen_videos(Side& side, const std::vector<GraphPanel::Ru
         // Its file scored another way (a film grain twin, a "Test both" companion, another display's CVVDP)
         // already here: refused, said, rather than a second point at the same bitrate (the command line's
         // bdrate leaves such takes out too). The user picks which take the side has.
-        const auto take = take_of(*run.result);
-        if (std::ranges::any_of(side.video_takes,
-                                [&key, &take](const auto& item) { return item.first != key && item.second == take; })) {
+        const Side::ScoredVideo video = scored_video(*run.result);
+        if (std::ranges::any_of(side.sources, [&key, &video](const Side::Source& source) {
+                return source.key != key && source.video && source.video->decoded == video.decoded &&
+                       source.video->reference == video.reference;
+            })) {
             refused.push_back({.video = name, .another_take = true});
             continue;
         }
-        std::erase_if(side.sources, [&key](const auto& source) { return source.first == key; });
-        side.sources.emplace_back(key, table_of(*encode));
-        side.video_files[key] = run.result->distorted;
-        side.video_takes[key] = take;
-        side.whole_file_rates.erase(key);
-        if (run.result->distorted_info.bit_rate_whole_file) {
-            side.whole_file_rates[key] = name;
-        }
+        put_source(side, {key, table_of(*encode), video});
     }
     show_bitrate_note(side, refused, false);
     side_changed(side);
@@ -533,8 +536,7 @@ void BdRatePanel::showEvent(QShowEvent* event) {
 
 void BdRatePanel::bring_videos_up_to_date() {
     const auto has_videos = [](const Side& side) {
-        return std::ranges::any_of(side.sources,
-                                   [](const auto& source) { return source.first.startsWith(QStringLiteral("video:")); });
+        return std::ranges::any_of(side.sources, [](const Side::Source& source) { return source.video.has_value(); });
     };
     if (!has_videos(anchor) && !has_videos(test)) {
         return;
@@ -635,59 +637,40 @@ bool BdRatePanel::update_videos_of(Side& side, const std::vector<GraphPanel::Run
         return std::ranges::any_of(runs, [&key](const GraphPanel::Run& run) { return video_source_key(run) == key; });
     };
     const auto added = [&side](const QString& key) {
-        return std::ranges::any_of(side.sources, [&key](const auto& source) { return source.first == key; });
+        return std::ranges::any_of(side.sources, [&key](const Side::Source& source) { return source.key == key; });
     };
-    for (auto& [key, table] : side.sources) {
-        const auto file = side.video_files.find(key);
-        if (file == side.video_files.end() || listed(key) || table.encodes.empty()) {
+    for (Side::Source& source : side.sources) {
+        if (!source.video || listed(source.key)) {
             continue;
         }
         const GraphPanel::Run* follows = nullptr;
         int lines = 0;
         for (const GraphPanel::Run& run : runs) {
-            if (run.result->distorted == file->second &&
-                platform::path_text(run.result->source) == table.encodes.front().reference &&
+            if (run.result->distorted == source.video->file && run.result->source == source.video->reference &&
                 !added(video_source_key(run))) {
                 follows = &run;
                 ++lines;
             }
         }
-        if (lines != 1) {
-            continue;
+        if (lines == 1) {
+            source.key = video_source_key(*follows);
+            source.video = scored_video(*follows->result);  // its scores: below
         }
-        const QString now = video_source_key(*follows);
-        side.video_files.erase(file);
-        side.video_files[now] = follows->result->distorted;
-        side.video_takes.erase(key);
-        side.video_takes[now] = take_of(*follows->result);
-        if (const auto whole = side.whole_file_rates.find(key); whole != side.whole_file_rates.end()) {
-            side.whole_file_rates[now] = whole->second;
-            side.whole_file_rates.erase(key);
-        }
-        key = now;  // brought up to date below
     }
     for (const GraphPanel::Run& run : runs) {
-        const QString key = video_source_key(run);
-        const auto source =
-            std::ranges::find_if(side.sources, [&key](const auto& item) { return item.first == key; });
+        const auto source = std::ranges::find(side.sources, video_source_key(run), &Side::Source::key);
         if (source == side.sources.end()) {
             continue;
         }
         const std::optional<RateTable::Encode> encode = rate_encode(*run.result);
-        const QString name = qt_text(platform::path_text(run.result->distorted.filename()));
         if (!encode) {
             side.sources.erase(source);
-            side.whole_file_rates.erase(key);
-            side.video_files.erase(key);
-            side.video_takes.erase(key);
-            without_rate.push_back({.video = name, .reason = rate_refusal(*run.result)});
+            without_rate.push_back({.video = qt_text(platform::path_text(run.result->distorted.filename())),
+                                    .reason = rate_refusal(*run.result)});
             changed = true;
-        } else if (source->second.encodes.front() != *encode) {
-            source->second = table_of(*encode);
-            side.whole_file_rates.erase(key);
-            if (run.result->distorted_info.bit_rate_whole_file) {
-                side.whole_file_rates[key] = name;
-            }
+        } else if (source->table.encodes.front() != *encode) {
+            source->table = table_of(*encode);
+            source->video = scored_video(*run.result);
             changed = true;
         }
     }
@@ -718,18 +701,7 @@ void BdRatePanel::import_file(Side& side, const QString& path) {
         exports_.notify_failed(failed_line, qt_text(error.what()));
         return;
     }
-    const QString key = QStringLiteral("file:") + QFileInfo(path).absoluteFilePath();
-    std::erase_if(side.sources, [&key](const auto& source) { return source.first == key; });
-    // Its encodes whose bitrate is the whole file's, warned of as a scored
-    // video's is: keyed by the file and the encode's place in it.
-    std::erase_if(side.whole_file_rates,
-                  [&key](const auto& item) { return item.first.startsWith(key + QLatin1Char('\n')); });
-    for (std::size_t index = 0; index < table.encodes.size(); ++index) {
-        if (const std::string& video = table.encodes[index].whole_file_video; !video.empty()) {
-            side.whole_file_rates[key + QLatin1Char('\n') + QString::number(index)] = qt_text(video);
-        }
-    }
-    side.sources.emplace_back(key, std::move(table));
+    put_source(side, {QStringLiteral("file:") + QFileInfo(path).absoluteFilePath(), std::move(table), std::nullopt});
     if (side.name_edit->text().trimmed().isEmpty()) {
         side.name_edit->setText(QFileInfo(path).completeBaseName());
     }
@@ -738,9 +710,6 @@ void BdRatePanel::import_file(Side& side, const QString& path) {
 
 void BdRatePanel::on_clear(Side& side) {
     side.sources.clear();
-    side.whole_file_rates.clear();
-    side.video_files.clear();
-    side.video_takes.clear();
     side.name_edit->clear();  // it named what was cleared
     show_bitrate_note(side, {}, false);
     side_changed(side);
@@ -755,7 +724,7 @@ void BdRatePanel::side_changed(Side& side) {
 RateTable BdRatePanel::merged(const Side& side) {
     RateTable all;
     std::set<std::string> metric_keys;
-    for (const auto& [_, table] : side.sources) {
+    for (const auto& [_, table, video] : side.sources) {
         metric_keys.insert(table.metric_keys.begin(), table.metric_keys.end());
         for (const std::string& column : table.columns) {
             if (std::ranges::count(all.columns, column) == 0) {
@@ -851,14 +820,16 @@ void BdRatePanel::recalculate() {
             heading_label->setText(qt_text(error.what()));
         }
     }
-    for (const Side* side : {&anchor, &test}) {
-        for (const auto& [_, video] : side->whole_file_rates) {
-            warnings_.append(app::tr("{video}: its bitrate is the whole file's, soundtrack included",
-                                     {{"video", video}}));
-            if (report_) {
-                // In the JSON as the command line writes it: in English.
-                report_->warnings.push_back(whole_file_rate_warning(video.toStdString()));
+    for (const RateTable* table : {&anchor_table, &test_table}) {
+        for (const RateTable::Encode& encode : table->encodes) {
+            if (!encode.whole_file_video.empty()) {
+                warnings_.append(app::tr("{video}: its bitrate is the whole file's, soundtrack included",
+                                         {{"video", encode.whole_file_video}}));
             }
+        }
+        if (report_) {
+            // In the JSON as the command line writes it: in English.
+            std::ranges::move(whole_file_rate_warnings(*table), std::back_inserter(report_->warnings));
         }
     }
     if (report_) {

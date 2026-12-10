@@ -72,11 +72,9 @@ std::string rate_table_csv(const RateTable& table);
 // test video's bitrate is not known.
 std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result);
 
-// The warning for a video whose bitrate is the whole file's, soundtrack
-// included, as both programs write it (the window shows it translated).
-std::string whole_file_rate_warning(const std::string& video);
-// whole_file_rate_warning for each encode of `table` whose bitrate is the
-// whole file's (Encode::whole_file_video).
+// The warning for each encode of `table` whose bitrate is the whole file's,
+// soundtrack included (Encode::whole_file_video), as both programs write it
+// (the window shows it translated).
 std::vector<std::string> whole_file_rate_warnings(const RateTable& table);
 
 }  // namespace vml

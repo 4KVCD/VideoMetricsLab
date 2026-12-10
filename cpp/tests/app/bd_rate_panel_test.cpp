@@ -200,8 +200,8 @@ TEST(BdRatePanel, ShowsTheBdRatesOfTwoEncoders) {
     EXPECT_FALSE(panel.anchor.note->toolTip().isEmpty());  // its name
     EXPECT_TRUE(panel.test.note->text().isEmpty());
     EXPECT_EQ(panel.anchor.sources.size(), 3u);
-    EXPECT_EQ(panel.anchor.sources.back().second.encodes.front().sequence, "baseball");
-    EXPECT_EQ(panel.anchor.sources.back().second.encodes.front().kbps, 2000);
+    EXPECT_EQ(panel.anchor.sources.back().table.encodes.front().sequence, "baseball");
+    EXPECT_EQ(panel.anchor.sources.back().table.encodes.front().kbps, 2000);
     EXPECT_TRUE(panel.warnings().contains("q37.mkv: its bitrate is the whole file's, soundtrack included"));
     EXPECT_TRUE(panel.warnings().contains("baseball: only in the anchor, left out"));
     ASSERT_TRUE(panel.report());  // its JSON warns of the whole file's rate too, as the command line's does
@@ -266,7 +266,7 @@ TEST(BdRatePanel, ScoredVideosFollowTheirLines) {
     panel.dialogs.inform = [&informed](const QString& title, const QString&) { informed.append(title); };
     panel.anchor.add_videos_button->click();
     const auto rate_of = [&panel](const std::size_t source) {
-        return panel.anchor.sources.at(source).second.encodes.front().kbps;
+        return panel.anchor.sources.at(source).table.encodes.front().kbps;
     };
     ASSERT_EQ(panel.anchor.sources.size(), 2u);
     EXPECT_EQ(rate_of(0), 2000);
@@ -353,6 +353,24 @@ TEST(BdRatePanel, SaysWhyEachVideoIsLeftOut) {
     EXPECT_EQ(panel.anchor.note->toolTip(), panel.anchor.note->text() + "\nq27.mkv");
 }
 
+// Scores of a part are rated by that part's own packets: no warning that the
+// bitrate is the whole file's, though the file's is (RB82).
+TEST(BdRatePanel, APartsOwnBitrateIsNotWarnedOf) {
+    auto part = std::make_shared<ComparisonResult>(*scored_run("refs/clip.mkv", 2000000, true, "q27").result);
+    part->metric_results = {};
+    FrameMetricResult scores{"vmaf", {0}, {0.0}, {90.0F}, {}};
+    scores.provenance.parameters["range_frames"] = "[0,1]";
+    part->metric_results.add(scores);
+    part->scored_bit_rate = 1500000;
+    FakeExports exports;
+    BdRatePanel panel([&part] { return std::vector<GraphPanel::Run>{{part, QString(), "q27"}}; }, exports);
+    panel.choose_videos = answer([](const QStringList&) { return std::vector<int>{0}; });
+    panel.anchor.add_videos_button->click();
+    ASSERT_EQ(panel.anchor.sources.size(), 1u);
+    EXPECT_EQ(panel.anchor.sources[0].table.encodes.front().kbps, 1500);
+    EXPECT_TRUE(panel.warnings().isEmpty()) << panel.warnings().join('\n').toStdString();
+}
+
 // A file that won't import says so where the window says what an action did
 // (the tab bar's indicator), the reason on asking: no window.
 // A file scored another way (a film grain twin, a "Test both" companion, another display's CVVDP: a row whose
@@ -372,7 +390,7 @@ TEST(BdRatePanel, AFileIsOneTakeOnASide) {
     panel.choose_videos = answer([&chosen](const QStringList&) { return chosen; });
     panel.test.add_videos_button->click();
     ASSERT_EQ(panel.test.sources.size(), 2U);  // q27 and q32
-    EXPECT_EQ(panel.test.sources[0].second.encodes.front().scores.at("vmaf"), 90.0);
+    EXPECT_EQ(panel.test.sources[0].table.encodes.front().scores.at("vmaf"), 90.0);
     EXPECT_EQ(panel.test.note->text(), "1 video not added: the same file is already on this side, scored another way.");
     EXPECT_EQ(panel.test.note->toolTip(), panel.test.note->text() + "\nq27 [without film grain].mkv");
     // Added again, a take replaces itself; the twin on the other side is the file's take there.
@@ -383,7 +401,7 @@ TEST(BdRatePanel, AFileIsOneTakeOnASide) {
     chosen = {1};
     panel.anchor.add_videos_button->click();
     ASSERT_EQ(panel.anchor.sources.size(), 1U);
-    EXPECT_EQ(panel.anchor.sources[0].second.encodes.front().scores.at("vmaf"), 80.0);
+    EXPECT_EQ(panel.anchor.sources[0].table.encodes.front().scores.at("vmaf"), 80.0);
     // Cleared, the side takes the other take.
     panel.test.clear_button->click();
     panel.test.add_videos_button->click();
@@ -431,7 +449,7 @@ TEST(BdRatePanel, AVideoScoredAgainKeepsItsPlace) {
     runs[0] = run_of("run:2", 3000000);  // scored again
     panel.bring_videos_up_to_date();
     ASSERT_EQ(panel.anchor.sources.size(), 1u);
-    EXPECT_EQ(panel.anchor.sources.front().second.encodes.front().kbps, 3000);
+    EXPECT_EQ(panel.anchor.sources.front().table.encodes.front().kbps, 3000);
     panel.anchor.add_videos_button->click();
     EXPECT_EQ(panel.anchor.sources.size(), 1u);
 
@@ -440,7 +458,7 @@ TEST(BdRatePanel, AVideoScoredAgainKeepsItsPlace) {
     runs = {run_of("run:3", 4000000), run_of("run:4", 5000000)};
     panel.bring_videos_up_to_date();
     ASSERT_EQ(panel.anchor.sources.size(), 1u);
-    EXPECT_EQ(panel.anchor.sources.front().second.encodes.front().kbps, 3000);
+    EXPECT_EQ(panel.anchor.sources.front().table.encodes.front().kbps, 3000);
 }
 
 // Sequences go by the reference's file name: two files of one name are said.
@@ -556,7 +574,7 @@ TEST(BdRatePanel, AddVideosAsksInAPanelUnderTheButton) {
     ASSERT_TRUE(add->isEnabled());
     add->click();
     ASSERT_EQ(panel.anchor.sources.size(), 1U);
-    EXPECT_EQ(panel.anchor.sources[0].second.encodes.front().kbps, 1000);
+    EXPECT_EQ(panel.anchor.sources[0].table.encodes.front().kbps, 1000);
 
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // the first panel gone
     EXPECT_EQ(panel.window()->findChild<PopupPanel*>("addScoredVideos"), nullptr);

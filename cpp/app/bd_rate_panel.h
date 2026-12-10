@@ -92,21 +92,27 @@ public:
         // (left_out_text); each reason with its videos' names in its
         // tooltip. Empty when none.
         QLabel* note = nullptr;
-        // Its encodes by where they came from: a CSV or JSON file ("file:"
-        // and its path) or a scored video ("video:" and its line's identity). Adding
-        // one again replaces it.
-        std::vector<std::pair<QString, RateTable>> sources;
-        // Its scored videos whose bitrate is the whole file's, soundtrack
-        // included (VideoInfo::bit_rate_whole_file), by source key.
-        std::map<QString, QString> whole_file_rates;
-        // Its scored videos' files, by source key: a line scored again has
-        // another identity, and the video follows it (update_videos_of).
-        std::map<QString, std::filesystem::path> video_files;
-        // Its scored videos' takes, by source key: the file each decodes (a
-        // film grain twin's, a "Test both" companion's and another display's
-        // row's is the video's own) and its reference. A file is one take on
-        // a side: two at one bitrate would make its curve wrong.
-        std::map<QString, std::pair<std::filesystem::path, std::filesystem::path>> video_takes;
+        // A scored video of the side.
+        struct ScoredVideo {
+            // Its file: a line scored again has another identity, and the
+            // video follows it by its file (update_videos_of).
+            std::filesystem::path file;
+            // Its take: the file it decodes (a film grain twin's, a "Test
+            // both" companion's and another display's row's is the video's
+            // own) and its reference. A file is one take on a side: two at
+            // one bitrate would make its curve wrong.
+            std::filesystem::path decoded;
+            std::filesystem::path reference;
+        };
+        // Where encodes came from: a CSV or JSON file ("file:" and its path)
+        // or a scored video ("video:" and its line's identity). Adding one
+        // again replaces it.
+        struct Source {
+            QString key;
+            RateTable table;
+            std::optional<ScoredVideo> video;  // none: a file's
+        };
+        std::vector<Source> sources;
     };
     Side anchor;
     Side test;
@@ -135,7 +141,7 @@ public:
         QString video;  // its file name
         RateRefusal reason = RateRefusal::none;
         // Not added: its file is on the side already, scored another way
-        // (Side::video_takes); `reason` none.
+        // (Side::ScoredVideo); `reason` none.
         bool another_take = false;
     };
     // The note's sentence for `count` videos left out (or `taken_out`) for

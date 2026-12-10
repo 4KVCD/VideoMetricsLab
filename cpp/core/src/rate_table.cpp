@@ -332,15 +332,11 @@ std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result) {
     return encode;
 }
 
-std::string whole_file_rate_warning(const std::string& video) {
-    return video + ": its bitrate is the whole file's, soundtrack included";
-}
-
 std::vector<std::string> whole_file_rate_warnings(const RateTable& table) {
     std::vector<std::string> warnings;
     for (const RateTable::Encode& encode : table.encodes) {
         if (!encode.whole_file_video.empty()) {
-            warnings.push_back(whole_file_rate_warning(encode.whole_file_video));
+            warnings.push_back(encode.whole_file_video + ": its bitrate is the whole file's, soundtrack included");
         }
     }
     return warnings;
