@@ -147,8 +147,8 @@ void take_run_kind(RowData& row_data, const ComparisonResult& result) {
 void MainWindow::remove_replaced_row(const std::filesystem::path& path) {
     if (const std::optional<int> existing = row_index_of_path(path)) {
         const RowData& replaced = *rows_[static_cast<std::size_t>(*existing)];
-        if (replaced.completed_run && !graph_panel_->remove_by_identity(replaced.completed_run->graph_identity)) {
-            graph_panel_->remove_by_path(replaced.path);
+        if (replaced.completed_run) {
+            graph_panel_->remove_by_identities({replaced.completed_run->graph_identity}, {replaced.path});
         }
         videos_->remove(*existing);
     }

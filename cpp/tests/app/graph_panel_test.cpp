@@ -1970,7 +1970,7 @@ TEST_F(GraphPanelTest, AHiddenPanelShowsWhatAShownOneDoesOnceShown) {
                         {shared(b), "b", "b"},
                         {shared(vmaf_result("c.mkv", {70.0F, 71.0F, 72.0F})), "c", "c"}});
         panel.add_run({shared(vmaf_result("a.mkv", {60.0F, 61.0F, 62.0F})), "a", "a"});  // a's new result
-        panel.remove_by_identity("c");
+        panel.remove_by_identities({"c"});
         panel.set_order({"b", "a"});
     };
     change(always);

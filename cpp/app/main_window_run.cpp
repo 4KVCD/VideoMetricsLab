@@ -1110,8 +1110,8 @@ std::shared_ptr<CompletedRun> MainWindow::make_completed_run(const RowData& row_
     const std::shared_ptr<CompletedRun> previous = row_data.completed_run;
     // The video's own result so far, before this piece: its line is updated.
     const bool continuing = previous && previous->partial;
-    if (previous && !continuing && !graph_panel_->remove_by_identity(previous->graph_identity)) {
-        graph_panel_->remove_by_path(row_data.path);
+    if (previous && !continuing) {
+        graph_panel_->remove_by_identities({previous->graph_identity}, {row_data.path});
     }
     auto run = std::make_shared<CompletedRun>();
     run->result = result;

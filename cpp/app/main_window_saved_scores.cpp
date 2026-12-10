@@ -565,9 +565,7 @@ void MainWindow::drop_metric_results(int row, const std::vector<std::string>& ke
     }
     row_data.analysis_status.reset();
     if (kept.empty()) {
-        if (!graph_panel_->remove_by_identity(run->graph_identity)) {
-            graph_panel_->remove_by_path(row_data.path);
-        }
+        graph_panel_->remove_by_identities({run->graph_identity}, {row_data.path});
         row_data.completed_run.reset();
         row_data.status_detail.clear();
     } else {

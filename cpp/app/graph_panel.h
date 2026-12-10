@@ -104,10 +104,9 @@ public:
     // date once.
     void add_runs(const std::vector<Run>& runs);
 
-    // Removes lines: of a test video, of a row (its identity), or several at
-    // once, each by identity or, for one not found, by the path beside it.
-    bool remove_by_path(const std::filesystem::path& distorted);
-    bool remove_by_identity(const std::string& identity);
+    // Removes the lines of rows, each by its identity or, for one not found,
+    // by its test video's path in `paths`: left, a line would show a
+    // comparison just discarded, with no row to remove it from.
     void remove_by_identities(const std::vector<std::string>& identities,
                               const std::vector<std::filesystem::path>& paths = {});
     // Removes lines by series.

@@ -798,34 +798,10 @@ bool GraphPanel::apply_order() {
     return true;
 }
 
-bool GraphPanel::remove_by_path(const std::filesystem::path& distorted) {
-    // A test video's line, when its row goes: left, it would show a
-    // comparison just discarded, with no row to remove it from.
-    for (const auto& [id, entry] : entries_) {
-        if (same_path(entry.result->distorted, distorted)) {
-            remove_runs({id});
-            return true;
-        }
-    }
-    return false;
-}
-
-bool GraphPanel::remove_by_identity(const std::string& identity) {
-    for (const auto& [id, entry] : entries_) {
-        if (entry.identity == identity) {
-            remove_runs({id});
-            return true;
-        }
-    }
-    return false;
-}
-
 void GraphPanel::remove_by_identities(const std::vector<std::string>& identities,
                                       const std::vector<std::filesystem::path>& paths) {
-    // remove_by_identity for each, or for one not found remove_by_path for
-    // the path beside it (a line added by path). The table, the frame range
-    // and the pages brought up to date once: one at a time, three hundred
-    // lines would take 12 s.
+    // The table, the frame range and the pages brought up to date once: one
+    // at a time, three hundred lines would take 12 s.
     std::map<std::string, int> by_identity;
     for (const auto& [id, entry] : entries_) {
         by_identity.emplace(entry.identity, id);
