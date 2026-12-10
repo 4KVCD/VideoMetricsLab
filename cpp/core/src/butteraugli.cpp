@@ -262,11 +262,20 @@ Schedule make_schedule(std::size_t ysize, std::size_t half_ysize, bool has_half,
 // 24.0 s and 1,130 MB with 64 (Core Ultra 9 285K, 120 frames). With few threads each step
 // ends when its slowest row does and the threads wait more often: with both
 // metrics, 4 pairs at a time and Butteraugli on 5 threads each, 4 rows took
-// 33.0 s against 30.9 s with 64. A test build with
+// 33.0 s against 30.9 s with 64. Apple's chips take 64 for any number of
+// threads: there the waiting at a step's end, while its last rows are made,
+// costs more than small rings win (M1 Pro, a 4K pair on 8 threads: 43 ms of
+// waiting a thread with 4 rows, 1.4 with 64; 170 ms a pair against 125). A
+// test build with
 // VML_BUTTERAUGLI_BAND_FROM_ENV takes the band from VML_BUTTERAUGLI_BAND, to
 // show that every band gives the same map.
 std::int64_t band_rows(std::size_t threads) {
-    const std::int64_t band = threads >= 8 ? 4 : 64;
+#if defined(__APPLE__)
+    constexpr std::size_t kManyThreads = std::numeric_limits<std::size_t>::max();
+#else
+    constexpr std::size_t kManyThreads = 8;
+#endif
+    const std::int64_t band = threads >= kManyThreads ? 4 : 64;
 #if defined(VML_BUTTERAUGLI_BAND_FROM_ENV) && defined(_WIN32)
     char* text = nullptr;
     std::size_t length = 0;
