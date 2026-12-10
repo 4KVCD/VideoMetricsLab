@@ -1,0 +1,1279 @@
+VMAF
+    planned: vmaf_gpu: vmaf
+    gpu-run, the first, whole:
+        app_decoding_refused = false
+        decoding.distorted = null
+        decoding.source = null
+        distorted.average_fps = 24.0
+        distorted.bit_rate = 0
+        distorted.bit_rate_whole_file = false
+        distorted.chroma_location = ""
+        distorted.codec_name = "hevc"
+        distorted.color_primaries = "bt2020"
+        distorted.color_range = "tv"
+        distorted.color_space = "bt2020nc"
+        distorted.color_transfer = "smpte2084"
+        distorted.duration = 10.0
+        distorted.format_name = "matroska,webm"
+        distorted.fps = 24.0
+        distorted.height = 1080
+        distorted.lead_in = 0.0
+        distorted.nb_frames = 240
+        distorted.nominal_fps = 24.0
+        distorted.path = "<videos>/test.mkv"
+        distorted.pix_fmt = "yuv420p10le"
+        distorted.profile = ""
+        distorted.sar = "1:1"
+        distorted.start_offset = 0.0
+        distorted.timed_raw = false
+        distorted.width = 1920
+        distorted_crop = null
+        ffmpeg = "<this program>"
+        ffprobe = "<this program>"
+        options.cambi_on_gpu = true
+        options.ciede2000_on_gpu = true
+        options.compute_cambi = false
+        options.compute_ciede2000 = false
+        options.compute_ms_ssim = false
+        options.compute_ms_ssim_yuv = false
+        options.compute_psnr_hvs = false
+        options.compute_psnr_yuv = false
+        options.compute_psnr_yuv_mse = false
+        options.compute_ssim_yuv = false
+        options.compute_vmaf = true
+        options.compute_vmaf_hdr = false
+        options.compute_vmaf_neg = false
+        options.compute_vmaf_v1 = false
+        options.compute_vmaf_yuv = false
+        options.compute_xpsnr = false
+        options.crop_mode = 1
+        options.custom_model_path = ""
+        options.extra_features = []
+        options.gpu_decode = false
+        options.gpu_vendor = 0
+        options.manual_source_crop = [0, 0, 0, 0]
+        options.manual_test_crop = [0, 0, 0, 0]
+        options.model = "version=vmaf_v0.6.1"
+        options.model_choice = "__auto__"
+        options.model_choice_hdr = "__auto__"
+        options.model_choice_v1 = "__auto__"
+        options.model_hdr = ""
+        options.model_v1 = ""
+        options.ms_ssim_on_gpu = true
+        options.n_subsample = 1
+        options.n_threads = 0
+        options.range_end = 0
+        options.range_in_frames = false
+        options.range_in_milliseconds = false
+        options.range_start = 0
+        options.scale_algorithm = "bicubic"
+        options.scale_direction = 0
+        options.vmaf_on_gpu = true
+        options.vship_build = 0
+        options.vvc_on_gpu = false
+        plan.backend = "vulkan"
+        plan.beside = []
+        plan.bit_depth = 10
+        plan.cambi = [0, 0, 0, false]
+        plan.device = 0
+        plan.extra_gpu = null
+        plan.frame_rate = 0
+        plan.hdr_colours = [[0, 0, 0, 0], [0, 0, 0, 0]]
+        plan.hdr_gpu = null
+        plan.hdr_model_file = ""
+        plan.hdr_threads = 0
+        plan.height = 1080
+        plan.kept_on_cpu = []
+        plan.models = [["vmaf", "vmaf_v0.6.1"]]
+        plan.threads = 0
+        plan.vmaf_model = ""
+        plan.vmaf_on_vulkan = false
+        plan.width = 1920
+        range_proofs.grids = []
+        range_proofs.landings = []
+        source.average_fps = 24.0
+        source.bit_rate = 0
+        source.bit_rate_whole_file = false
+        source.chroma_location = ""
+        source.codec_name = "hevc"
+        source.color_primaries = "bt2020"
+        source.color_range = "tv"
+        source.color_space = "bt2020nc"
+        source.color_transfer = "smpte2084"
+        source.duration = 10.0
+        source.format_name = "matroska,webm"
+        source.fps = 24.0
+        source.height = 1080
+        source.lead_in = 0.0
+        source.nb_frames = 240
+        source.nominal_fps = 24.0
+        source.path = "<videos>/reference.mkv"
+        source.pix_fmt = "yuv420p10le"
+        source.profile = ""
+        source.sar = "1:1"
+        source.start_offset = 0.0
+        source.timed_raw = false
+        source.width = 1920
+        source_crop = null
+        timestamps_repeat.distorted = null
+        timestamps_repeat.source = null
+        total_frames = 240
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":""}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+VMAF, NEG and v1
+    planned: vmaf_gpu: vmaf vmaf_neg vmaf_v1
+    gpu-run, but for:
+        options.compute_vmaf_neg = true
+        options.compute_vmaf_v1 = true
+        options.model_v1 = "path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_3d0h.json"
+        plan.models = [["vmaf", "vmaf_v0.6.1"], ["vmaf_neg", "vmaf_v0.6.1neg"], ["vmaf_v1", "path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_3d0h.json"]]
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":"path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_3d0h.json"}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+    = vmaf_neg: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1neg\""}
+    = vmaf_v1: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\vmaf_v1.0.16\\\\vmaf_v1.0.16_3d0h.json\""}
+v1 alone
+    planned: vmaf_gpu: vmaf_v1
+    gpu-run, but for:
+        options.compute_vmaf = false
+        options.compute_vmaf_v1 = true
+        options.model_v1 = "path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_3d0h.json"
+        plan.models = [["vmaf_v1", "path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_3d0h.json"]]
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"","model HDR":"","model v1":"path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_3d0h.json"}
+    = vmaf_v1: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\vmaf_v1.0.16\\\\vmaf_v1.0.16_3d0h.json\""}
+VMAF on the CPU
+    planned: ffmpeg: vmaf psnr; VMAF on the CPU; heavy
+    cpu-metrics, the first, whole:
+        app_decoding_refused = false
+        decoding.distorted = null
+        decoding.source = null
+        distorted.average_fps = 24.0
+        distorted.bit_rate = 0
+        distorted.bit_rate_whole_file = false
+        distorted.chroma_location = ""
+        distorted.codec_name = "hevc"
+        distorted.color_primaries = "bt2020"
+        distorted.color_range = "tv"
+        distorted.color_space = "bt2020nc"
+        distorted.color_transfer = "smpte2084"
+        distorted.duration = 10.0
+        distorted.format_name = "matroska,webm"
+        distorted.fps = 24.0
+        distorted.height = 1080
+        distorted.lead_in = 0.0
+        distorted.nb_frames = 240
+        distorted.nominal_fps = 24.0
+        distorted.path = "<videos>/test.mkv"
+        distorted.pix_fmt = "yuv420p10le"
+        distorted.profile = ""
+        distorted.sar = "1:1"
+        distorted.start_offset = 0.0
+        distorted.timed_raw = false
+        distorted.width = 1920
+        distorted_crop = null
+        ffmpeg = "<this program>"
+        ffprobe = "<this program>"
+        options.cambi_on_gpu = true
+        options.ciede2000_on_gpu = true
+        options.compute_cambi = false
+        options.compute_ciede2000 = false
+        options.compute_ms_ssim = false
+        options.compute_ms_ssim_yuv = false
+        options.compute_psnr_hvs = false
+        options.compute_psnr_yuv = false
+        options.compute_psnr_yuv_mse = false
+        options.compute_ssim_yuv = false
+        options.compute_vmaf = true
+        options.compute_vmaf_hdr = false
+        options.compute_vmaf_neg = false
+        options.compute_vmaf_v1 = false
+        options.compute_vmaf_yuv = false
+        options.compute_xpsnr = false
+        options.crop_mode = 1
+        options.custom_model_path = ""
+        options.extra_features = ["name=psnr"]
+        options.gpu_decode = false
+        options.gpu_vendor = 0
+        options.manual_source_crop = [0, 0, 0, 0]
+        options.manual_test_crop = [0, 0, 0, 0]
+        options.model = "version=vmaf_v0.6.1"
+        options.model_choice = "__auto__"
+        options.model_choice_hdr = "__auto__"
+        options.model_choice_v1 = "__auto__"
+        options.model_hdr = ""
+        options.model_v1 = ""
+        options.ms_ssim_on_gpu = true
+        options.n_subsample = 1
+        options.n_threads = 0
+        options.range_end = 0
+        options.range_in_frames = false
+        options.range_in_milliseconds = false
+        options.range_start = 0
+        options.scale_algorithm = "bicubic"
+        options.scale_direction = 0
+        options.vmaf_on_gpu = false
+        options.vship_build = 0
+        options.vvc_on_gpu = false
+        plan.backend = "cpu"
+        plan.beside = []
+        plan.bit_depth = 10
+        plan.cambi = [1920, 1080, 10, true]
+        plan.device = 0
+        plan.extra_gpu = null
+        plan.frame_rate = 0
+        plan.hdr_colours = [[0, 0, 0, 0], [0, 0, 0, 0]]
+        plan.hdr_gpu = null
+        plan.hdr_model_file = ""
+        plan.hdr_threads = 0
+        plan.height = 1080
+        plan.kept_on_cpu = []
+        plan.models = [["vmaf", "version=vmaf_v0.6.1"], ["psnr", "psnr"]]
+        plan.threads = 16
+        plan.vmaf_model = ""
+        plan.vmaf_on_vulkan = false
+        plan.width = 1920
+        range_proofs.grids = []
+        range_proofs.landings = []
+        source.average_fps = 24.0
+        source.bit_rate = 0
+        source.bit_rate_whole_file = false
+        source.chroma_location = ""
+        source.codec_name = "hevc"
+        source.color_primaries = "bt2020"
+        source.color_range = "tv"
+        source.color_space = "bt2020nc"
+        source.color_transfer = "smpte2084"
+        source.duration = 10.0
+        source.format_name = "matroska,webm"
+        source.fps = 24.0
+        source.height = 1080
+        source.lead_in = 0.0
+        source.nb_frames = 240
+        source.nominal_fps = 24.0
+        source.path = "<videos>/reference.mkv"
+        source.pix_fmt = "yuv420p10le"
+        source.profile = ""
+        source.sar = "1:1"
+        source.start_offset = 0.0
+        source.timed_raw = false
+        source.width = 1920
+        source_crop = null
+        timestamps_repeat.distorted = null
+        timestamps_repeat.source = null
+        total_frames = 240
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":""}
+    = vmaf: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+    = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+VMAF, PSNR, SSIM and XPSNR
+    planned: vmaf_gpu: vmaf psnr ssim xpsnr; beside: psnr ssim xpsnr
+    gpu-run, but for:
+        options.compute_xpsnr = true
+        options.extra_features = ["name=psnr", "name=float_ssim"]
+        plan.beside = ["psnr", "ssim", "xpsnr"]
+        plan.cambi = [1920, 1080, 10, true]
+        plan.frame_rate = 24
+        plan.threads = 16
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":""}
+    = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+    = ssim: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+    = xpsnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-xpsnr-v2, {}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+PSNR
+    planned: ffmpeg: psnr
+    cpu-metrics, but for:
+        options.compute_vmaf = false
+        options.vmaf_on_gpu = true
+        plan.models = [["psnr", "psnr"]]
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"","model HDR":"","model v1":""}
+    = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+XPSNR of every 3rd frame
+    planned: ffmpeg: xpsnr
+    cpu-metrics, but for:
+        options.compute_vmaf = false
+        options.compute_xpsnr = true
+        options.extra_features = []
+        options.vmaf_on_gpu = true
+        plan.frame_rate = 24
+        plan.models = [["xpsnr", "xpsnr"]]
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"","model HDR":"","model v1":""}
+    = xpsnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-xpsnr-v2, {}
+XPSNR at 8 bits
+    planned: ffmpeg: xpsnr
+    cpu-metrics, but for:
+        distorted.pix_fmt = "yuv420p"
+        options.compute_vmaf = false
+        options.compute_xpsnr = true
+        options.extra_features = []
+        options.vmaf_on_gpu = true
+        plan.bit_depth = 8
+        plan.cambi = [1920, 1080, 8, true]
+        plan.frame_rate = 24
+        plan.models = [["xpsnr", "xpsnr"]]
+        source.pix_fmt = "yuv420p"
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"","model HDR":"","model v1":""}
+    = xpsnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-xpsnr-v2, {}
+the engine's metrics
+    planned: ffmpeg on the engine: ms_ssim cambi ciede2000; planned for the GPU: ms_ssim cambi ciede2000
+    cpu-metrics, but for:
+        options.compute_cambi = true
+        options.compute_ciede2000 = true
+        options.compute_ms_ssim = true
+        options.compute_vmaf = false
+        options.extra_features = []
+        options.vmaf_on_gpu = true
+        plan.extra_gpu = 0
+        plan.models = [["ms_ssim", "ms_ssim"], ["cambi", "cambi"], ["ciede2000", "ciede2000"]]
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"","model HDR":"","model v1":""}
+    = ms_ssim: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {}
+    = cambi: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {}
+    = ciede2000: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {}
+the engine's metrics, CAMBI on the CPU
+    planned: ffmpeg: cambi; heavy | ffmpeg on the engine: ms_ssim ciede2000; planned for the GPU: ms_ssim ciede2000
+    cpu-metrics, but for:
+        options.cambi_on_gpu = false
+        options.compute_cambi = true
+        options.compute_ciede2000 = true
+        options.compute_ms_ssim = true
+        options.compute_vmaf = false
+        options.extra_features = []
+        options.vmaf_on_gpu = true
+        plan.extra_gpu = 0
+        plan.kept_on_cpu = ["cambi"]
+        plan.models = [["ms_ssim", "ms_ssim"], ["cambi", "cambi"], ["ciede2000", "ciede2000"]]
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"","model HDR":"","model v1":""}
+    = ms_ssim: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {}
+    = cambi: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+    = ciede2000: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {}
+VMAF with its U and V
+    planned: vmaf_gpu: vmaf psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v vmaf_yuv_u vmaf_yuv_v; beside: psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v
+    gpu-run, but for:
+        options.compute_psnr_yuv = true
+        options.compute_vmaf_yuv_u = true
+        options.compute_vmaf_yuv_v = true
+        plan.beside = ["psnr_yuv", "vmaf_yuv_u", "vmaf_yuv_v"]
+        plan.cambi = [1920, 1080, 10, true]
+        plan.extra_gpu = 0
+        plan.threads = 16
+        plan.vmaf_model = "version=vmaf_v0.6.1"
+        plan.vmaf_on_vulkan = true
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":""}
+    = psnr_yuv: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+    = vmaf_yuv_u: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+    = vmaf_yuv_v: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+HDR VMAF
+    planned: ffmpeg: vmaf_hdr
+    cpu-metrics, but for:
+        options.compute_vmaf = false
+        options.compute_vmaf_hdr = true
+        options.extra_features = []
+        options.model_hdr = "path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json"
+        options.vmaf_on_gpu = true
+        plan.backend = "hdr"
+        plan.cambi = [0, 0, 0, false]
+        plan.hdr_colours = [[1, 2, 2, 2], [1, 2, 2, 2]]
+        plan.hdr_gpu = 0
+        plan.hdr_model_file = "<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json"
+        plan.hdr_threads = 8
+        plan.models = [["vmaf_hdr", "<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json"]]
+        plan.threads = 0
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"","model HDR":"path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json","model v1":""}
+    = vmaf_hdr: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\hdr_vmaf_v1.1.8\\\\hdr_vmaf_v1.1.8_3d0h.json\""}
+HDR VMAF beside the others
+    planned: vmaf_gpu: vmaf vmaf_v1 vmaf_hdr psnr vmaf_yuv_u vmaf_yuv_v; beside: vmaf_hdr psnr vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v | ffmpeg on the engine: cambi; planned for the GPU: cambi
+    gpu-run, but for:
+        options.compute_cambi = true
+        options.compute_vmaf_v1 = true
+        options.compute_vmaf_yuv_u = true
+        options.compute_vmaf_yuv_v = true
+        options.extra_features = ["name=psnr"]
+        options.model_hdr = "path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json"
+        options.model_v1 = "path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_3d0h.json"
+        plan.beside = ["psnr", "cambi", "vmaf_yuv_u", "vmaf_yuv_v", "vmaf_hdr"]
+        plan.cambi = [1920, 1080, 10, true]
+        plan.extra_gpu = 0
+        plan.hdr_colours = [[1, 2, 2, 2], [1, 2, 2, 2]]
+        plan.hdr_gpu = 0
+        plan.hdr_model_file = "<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json"
+        plan.hdr_threads = 8
+        plan.models = [["vmaf", "vmaf_v0.6.1"], ["vmaf_v1", "path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_3d0h.json"]]
+        plan.threads = 16
+        plan.vmaf_model = "version=vmaf_v0.6.1"
+        plan.vmaf_on_vulkan = true
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json","model v1":"path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_3d0h.json"}
+    = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+    = cambi: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {}
+    = vmaf_yuv_u: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+    = vmaf_yuv_v: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+    = vmaf_hdr: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\hdr_vmaf_v1.1.8\\\\hdr_vmaf_v1.1.8_3d0h.json\""}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+    = vmaf_v1: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\vmaf_v1.0.16\\\\vmaf_v1.0.16_3d0h.json\""}
+HDR VMAF of SDR
+    planned: vmaf_gpu: vmaf vmaf_hdr; beside: vmaf_hdr
+    gpu-run, but for:
+        distorted.color_transfer = "bt709"
+        options.model_hdr = "path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json"
+        source.color_transfer = "bt709"
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":""}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+    = vmaf_hdr failed: HDR VMAF scores PQ (HDR10) video only: the source's transfer is bt709.
+an odd size
+    planned: ffmpeg: vmaf psnr; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy
+    cpu-metrics, but for:
+        distorted.width = 1919
+        options.compute_ciede2000 = true
+        options.vmaf_on_gpu = true
+        plan.cambi = [1919, 1080, 10, true]
+        plan.extra_gpu = 0
+        plan.models = [["vmaf", "version=vmaf_v0.6.1"], ["psnr", "psnr"], ["ciede2000", "ciede2000"]]
+        plan.width = 1919
+        source.width = 1919
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":""}
+    = vmaf: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+    = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+    = ciede2000: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {}
+the 4K model chosen
+    planned: vmaf_gpu: vmaf vmaf_neg
+    gpu-run, but for:
+        options.compute_vmaf_neg = true
+        options.model = "version=vmaf_4k_v0.6.1"
+        options.model_choice = "version=vmaf_4k_v0.6.1"
+        plan.models = [["vmaf", "vmaf_4k_v0.6.1"], ["vmaf_neg", "vmaf_v0.6.1neg"]]
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_4k_v0.6.1","model HDR":"","model v1":""}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_4k_v0.6.1\""}
+    = vmaf_neg: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1neg\""}
+5 threads
+    planned: vmaf_gpu: vmaf vmaf_hdr psnr; beside: vmaf_hdr psnr
+    gpu-run, but for:
+        options.extra_features = ["name=psnr"]
+        options.model_hdr = "path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json"
+        options.n_threads = 5
+        plan.beside = ["psnr", "vmaf_hdr"]
+        plan.cambi = [1920, 1080, 10, true]
+        plan.hdr_colours = [[1, 2, 2, 2], [1, 2, 2, 2]]
+        plan.hdr_gpu = 0
+        plan.hdr_model_file = "<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json"
+        plan.hdr_threads = 5
+        plan.threads = 5
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json","model v1":""}
+    = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+    = vmaf_hdr: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\hdr_vmaf_v1.1.8\\\\hdr_vmaf_v1.1.8_3d0h.json\""}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+decoded by NVIDIA's decoder
+    planned: vmaf_gpu: vmaf psnr xpsnr; beside: psnr xpsnr
+    gpu-run, but for:
+        decoding.distorted = "cuda"
+        decoding.source = "cuda"
+        options.compute_xpsnr = true
+        options.extra_features = ["name=psnr"]
+        options.gpu_decode = true
+        plan.beside = ["psnr", "xpsnr"]
+        plan.cambi = [1920, 1080, 10, true]
+        plan.frame_rate = 24
+        plan.threads = 16
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":""}
+    = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+    = xpsnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-xpsnr-v2, {}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+4K, every VMAF model
+    planned: vmaf_gpu: vmaf vmaf_v1 vmaf_hdr; beside: vmaf_hdr | ffmpeg on the engine: cambi; planned for the GPU: cambi
+    gpu-run, but for:
+        distorted.height = 2160
+        distorted.width = 3840
+        options.compute_cambi = true
+        options.compute_vmaf_v1 = true
+        options.model_hdr = "path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_1d5h_2160.json"
+        options.model_v1 = "path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_1d5h_2160.json"
+        plan.beside = ["cambi", "vmaf_hdr"]
+        plan.cambi = [3840, 2160, 10, true]
+        plan.extra_gpu = 0
+        plan.hdr_colours = [[1, 2, 2, 2], [1, 2, 2, 2]]
+        plan.hdr_gpu = 0
+        plan.hdr_model_file = "<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_1d5h_2160.json"
+        plan.hdr_threads = 8
+        plan.height = 2160
+        plan.models = [["vmaf", "vmaf_4k_v0.6.1"], ["vmaf_v1", "path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_1d5h_2160.json"]]
+        plan.threads = 16
+        plan.width = 3840
+        source.height = 2160
+        source.width = 3840
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_4k_v0.6.1","model HDR":"path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_1d5h_2160.json","model v1":"path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_1d5h_2160.json"}
+    = cambi: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {}
+    = vmaf_hdr: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\hdr_vmaf_v1.1.8\\\\hdr_vmaf_v1.1.8_1d5h_2160.json\""}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_4k_v0.6.1\""}
+    = vmaf_v1: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\vmaf_v1.0.16\\\\vmaf_v1.0.16_1d5h_2160.json\""}
+a 4K reference against 1080p, the bars cut by hand
+    planned: vmaf_gpu: vmaf vmaf_v1 psnr; beside: psnr | ffmpeg on the engine: cambi; planned for the GPU: cambi
+    gpu-run, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        options.compute_cambi = true
+        options.compute_vmaf_v1 = true
+        options.crop_mode = 3
+        options.extra_features = ["name=psnr"]
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.model_v1 = "path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_3d0h.json"
+        plan.beside = ["psnr", "cambi"]
+        plan.cambi = [1920, 802, 10, true]
+        plan.extra_gpu = 0
+        plan.height = 802
+        plan.models = [["vmaf", "vmaf_v0.6.1"], ["vmaf_v1", "path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_3d0h.json"]]
+        plan.threads = 16
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+    = scored with: {"crops":[{"h":1604,"w":3840,"x":0,"y":276},{"h":802,"w":1920,"x":0,"y":138}],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":"path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_3d0h.json"}
+    = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+    = cambi: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+    = vmaf_v1: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\vmaf_v1.0.16\\\\vmaf_v1.0.16_3d0h.json\""}
+a 1080p test scaled to its 4K reference
+    planned: vmaf_gpu: vmaf vmaf_v1 vmaf_hdr xpsnr; beside: vmaf_hdr xpsnr
+    gpu-run, but for:
+        options.compute_vmaf_v1 = true
+        options.compute_xpsnr = true
+        options.model_hdr = "path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_1d5h_2160.json"
+        options.model_v1 = "path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_1d5h_2160.json"
+        options.scale_algorithm = "lanczos"
+        options.scale_direction = 1
+        plan.beside = ["xpsnr", "vmaf_hdr"]
+        plan.cambi = [1920, 1080, 10, true]
+        plan.frame_rate = 24
+        plan.hdr_colours = [[1, 2, 2, 2], [1, 2, 2, 2]]
+        plan.hdr_gpu = 0
+        plan.hdr_model_file = "<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_1d5h_2160.json"
+        plan.hdr_threads = 8
+        plan.height = 2160
+        plan.models = [["vmaf", "vmaf_4k_v0.6.1"], ["vmaf_v1", "path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_1d5h_2160.json"]]
+        plan.threads = 16
+        plan.width = 3840
+        source.height = 2160
+        source.width = 3840
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_4k_v0.6.1","model HDR":"path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_1d5h_2160.json","model v1":"path=<tree>\\resources\\models\\vmaf_v1.0.16\\vmaf_v1.0.16_1d5h_2160.json"}
+    = xpsnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-xpsnr-v2, {}
+    = vmaf_hdr: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\hdr_vmaf_v1.1.8\\\\hdr_vmaf_v1.1.8_1d5h_2160.json\""}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_4k_v0.6.1\""}
+    = vmaf_v1: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\vmaf_v1.0.16\\\\vmaf_v1.0.16_1d5h_2160.json\""}
+a range and a lead
+    planned: vmaf_gpu: vmaf psnr ssim; beside: psnr ssim
+    gpu-run, but for:
+        options.extra_features = ["name=psnr", "name=float_ssim"]
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        options.source_lead_frames = 0
+        options.test_lead_frames = 36
+        plan.beside = ["psnr", "ssim"]
+        plan.cambi = [1920, 1080, 10, true]
+        plan.threads = 16
+        total_frames = 121
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,36],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":""}
+    = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {"range_frames":"[48,144]"}
+    = ssim: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {"range_frames":"[48,144]"}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\"","range_frames":"[48,144]"}
+VVC's film grain, added and left out
+    planned: vmaf_gpu: vmaf psnr; beside: psnr
+    gpu-run, but for:
+        distorted.codec_name = "vvc"
+        distorted.film_grain = ["h274"]
+        distorted.with_film_grain = false
+        options.extra_features = ["name=psnr"]
+        options.gpu_decode = true
+        options.vvc_on_gpu = true
+        plan.beside = ["psnr"]
+        plan.cambi = [1920, 1080, 10, true]
+        plan.threads = 16
+        source.codec_name = "vvc"
+        source.film_grain = ["h274"]
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":""}
+    = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+AV1's film grain, left out and added
+    planned: vmaf_gpu: vmaf psnr; beside: psnr
+    gpu-run, but for:
+        distorted.codec_name = "av1"
+        distorted.film_grain = ["av1"]
+        options.extra_features = ["name=psnr"]
+        plan.beside = ["psnr"]
+        plan.cambi = [1920, 1080, 10, true]
+        plan.threads = 16
+        source.codec_name = "av1"
+        source.film_grain = ["av1"]
+        source.with_film_grain = false
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":""}
+    = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+a resolution test
+    planned: vmaf_gpu: vmaf psnr; beside: psnr | ffmpeg on the engine: cambi; planned for the GPU: cambi
+    gpu-run, but for:
+        distorted.path = "<videos>/reference.mkv"
+        distorted.resample_via = [1280, 720]
+        options.compute_cambi = true
+        options.extra_features = ["name=psnr"]
+        options.resample_test.label = "720p"
+        options.resample_test.width = 1280
+        plan.beside = ["psnr", "cambi"]
+        plan.cambi = [1280, 720, 10, true]
+        plan.extra_gpu = 0
+        plan.threads = 16
+    program ["-hide_banner","-nostdin","-v","error","-filter_complex","color=c=black:s=96x64:r=1:d=1,format=yuv420p,geq=lum='mod(X*X*7+Y*13+X*Y*3,256)':cb='mod(X*29+Y*Y*5,256)':cr='mod((X+Y)*(X+3),256)',setparams=chroma_location=left,split=4[in][s0][s1][s2];[in]pad=150:64[in2];[s0]scale=150:100:flags=bicubic,pad=150:100[s0p];[s1]scale=52:34:flags=bicubic,pad=150:34[s1p];[s2]scale=40:26:flags=bicubic,pad=150:26[s2p];[in2][s0p][s1p][s2p]vstack=4[out]","-map","[out]","-frames:v","1","-f","rawvideo","-pix_fmt","yuv420p","pipe:1"]
+    program ["-hide_banner","-nostdin","-v","error","-filter_complex","color=c=black:s=96x64:r=1:d=1,format=yuv420p10le,geq=lum='mod(X*X*7+Y*13+X*Y*3,1024)':cb='mod(X*29+Y*Y*5,1024)':cr='mod((X+Y)*(X+3),1024)',setparams=chroma_location=left,split=4[in][s0][s1][s2];[in]pad=150:64[in2];[s0]scale=150:100:flags=bicubic,pad=150:100[s0p];[s1]scale=52:34:flags=bicubic,pad=150:34[s1p];[s2]scale=40:26:flags=bicubic,pad=150:26[s2p];[in2][s0p][s1p][s2p]vstack=4[out]","-map","[out]","-frames:v","1","-f","rawvideo","-pix_fmt","yuv420p10le","pipe:1"]
+    = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":""}
+    = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
+    = cambi: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {}
+    = vmaf: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+Every metric planned
+    on the GPU: ffmpeg: vmaf_hdr psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v | vmaf_gpu: vmaf vmaf_neg vmaf_v1 | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000; planned for the GPU: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000
+    on the GPU, decoded once: vmaf_gpu: vmaf vmaf_neg vmaf_v1 vmaf_hdr psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v vmaf_yuv_u vmaf_yuv_v; beside: vmaf_hdr psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000; planned for the GPU: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000
+    on the CPU: ffmpeg: vmaf psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_v1; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: cambi; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | perceptual: cvvdp | perceptual_cpu: ssimulacra2 butteraugli; heavy
+Vship's metrics
+    cpu-perceptual, the first, whole:
+        backends = {}
+        distorted.average_fps = 24.0
+        distorted.bit_rate = 0
+        distorted.bit_rate_whole_file = false
+        distorted.chroma_location = ""
+        distorted.codec_name = "hevc"
+        distorted.color_primaries = "bt2020"
+        distorted.color_range = "tv"
+        distorted.color_space = "bt2020nc"
+        distorted.color_transfer = "smpte2084"
+        distorted.duration = 10.0
+        distorted.format_name = "matroska,webm"
+        distorted.fps = 24.0
+        distorted.height = 1080
+        distorted.lead_in = 0.0
+        distorted.nb_frames = 240
+        distorted.nominal_fps = 24.0
+        distorted.path = "<videos>/test.mkv"
+        distorted.pix_fmt = "yuv420p10le"
+        distorted.profile = ""
+        distorted.sar = "1:1"
+        distorted.start_offset = 0.0
+        distorted.timed_raw = false
+        distorted.width = 1920
+        distorted_crop = null
+        ffmpeg = "<this program>"
+        ffprobe = "<this program>"
+        gpu_feed.distorted = null
+        gpu_feed.source = null
+        keys = ["ssimulacra2"]
+        options.cambi_on_gpu = true
+        options.ciede2000_on_gpu = true
+        options.compute_cambi = false
+        options.compute_ciede2000 = false
+        options.compute_ms_ssim = false
+        options.compute_ms_ssim_yuv = false
+        options.compute_psnr_hvs = false
+        options.compute_psnr_yuv = false
+        options.compute_psnr_yuv_mse = false
+        options.compute_ssim_yuv = false
+        options.compute_vmaf = false
+        options.compute_vmaf_hdr = false
+        options.compute_vmaf_neg = false
+        options.compute_vmaf_v1 = false
+        options.compute_vmaf_yuv = false
+        options.compute_xpsnr = false
+        options.crop_mode = 1
+        options.custom_model_path = ""
+        options.extra_features = []
+        options.gpu_decode = false
+        options.gpu_vendor = 0
+        options.manual_source_crop = [0, 0, 0, 0]
+        options.manual_test_crop = [0, 0, 0, 0]
+        options.model = "version=vmaf_v0.6.1"
+        options.model_choice = "__auto__"
+        options.model_choice_hdr = "__auto__"
+        options.model_choice_v1 = "__auto__"
+        options.model_hdr = ""
+        options.model_v1 = ""
+        options.ms_ssim_on_gpu = true
+        options.n_subsample = 1
+        options.n_threads = 0
+        options.range_end = 0
+        options.range_in_frames = false
+        options.range_in_milliseconds = false
+        options.range_start = 0
+        options.scale_algorithm = "bicubic"
+        options.scale_direction = 0
+        options.vmaf_on_gpu = true
+        options.vship_build = 0
+        options.vvc_on_gpu = false
+        range_proofs.grids = []
+        range_proofs.landings = []
+        source.average_fps = 24.0
+        source.bit_rate = 0
+        source.bit_rate_whole_file = false
+        source.chroma_location = ""
+        source.codec_name = "hevc"
+        source.color_primaries = "bt2020"
+        source.color_range = "tv"
+        source.color_space = "bt2020nc"
+        source.color_transfer = "smpte2084"
+        source.duration = 10.0
+        source.format_name = "matroska,webm"
+        source.fps = 24.0
+        source.height = 1080
+        source.lead_in = 0.0
+        source.nb_frames = 240
+        source.nominal_fps = 24.0
+        source.path = "<videos>/reference.mkv"
+        source.pix_fmt = "yuv420p10le"
+        source.profile = ""
+        source.sar = "1:1"
+        source.start_offset = 0.0
+        source.timed_raw = false
+        source.width = 1920
+        source_crop = null
+    vship-pass, the first, whole:
+        app_decoding_refused = false
+        backends = {}
+        cvvdp.display.ambient_lux = 250.0
+        cvvdp.display.contrast = 1000.0
+        cvvdp.display.diagonal_inches = 30.0
+        cvvdp.display.exposure = 1.0
+        cvvdp.display.hdr = false
+        cvvdp.display.peak_luminance = 200.0
+        cvvdp.display.reflectivity = 0.005
+        cvvdp.display.resolution = [3840, 2160]
+        cvvdp.display.viewing_distance_m = 0.7472
+        cvvdp.resize_to_display = false
+        decoding.distorted = null
+        decoding.source = null
+        device.backend = "Vulkan"
+        device.build = "vship-fast"
+        device.gpu_id = 0
+        device.gpus = []
+        device.name = "stand-in"
+        device.vendor = "nvidia"
+        device.version = "0"
+        distorted.average_fps = 24.0
+        distorted.bit_rate = 0
+        distorted.bit_rate_whole_file = false
+        distorted.chroma_location = ""
+        distorted.codec_name = "hevc"
+        distorted.color_primaries = "bt2020"
+        distorted.color_range = "tv"
+        distorted.color_space = "bt2020nc"
+        distorted.color_transfer = "smpte2084"
+        distorted.duration = 10.0
+        distorted.format_name = "matroska,webm"
+        distorted.fps = 24.0
+        distorted.height = 1080
+        distorted.lead_in = 0.0
+        distorted.nb_frames = 240
+        distorted.nominal_fps = 24.0
+        distorted.path = "<videos>/test.mkv"
+        distorted.pix_fmt = "yuv420p10le"
+        distorted.profile = ""
+        distorted.sar = "1:1"
+        distorted.start_offset = 0.0
+        distorted.timed_raw = false
+        distorted.width = 1920
+        distorted_crop = null
+        ffmpeg = "<this program>"
+        ffprobe = "<this program>"
+        keys = ["butteraugli"]
+        options.cambi_on_gpu = true
+        options.ciede2000_on_gpu = true
+        options.compute_cambi = false
+        options.compute_ciede2000 = false
+        options.compute_ms_ssim = false
+        options.compute_ms_ssim_yuv = false
+        options.compute_psnr_hvs = false
+        options.compute_psnr_yuv = false
+        options.compute_psnr_yuv_mse = false
+        options.compute_ssim_yuv = false
+        options.compute_vmaf = false
+        options.compute_vmaf_hdr = false
+        options.compute_vmaf_neg = false
+        options.compute_vmaf_v1 = false
+        options.compute_vmaf_yuv = false
+        options.compute_xpsnr = false
+        options.crop_mode = 1
+        options.custom_model_path = ""
+        options.extra_features = []
+        options.gpu_decode = false
+        options.gpu_vendor = 0
+        options.manual_source_crop = [0, 0, 0, 0]
+        options.manual_test_crop = [0, 0, 0, 0]
+        options.model = "version=vmaf_v0.6.1"
+        options.model_choice = "__auto__"
+        options.model_choice_hdr = "__auto__"
+        options.model_choice_v1 = "__auto__"
+        options.model_hdr = ""
+        options.model_v1 = ""
+        options.ms_ssim_on_gpu = true
+        options.n_subsample = 1
+        options.n_threads = 0
+        options.range_end = 0
+        options.range_in_frames = false
+        options.range_in_milliseconds = false
+        options.range_start = 0
+        options.scale_algorithm = "bicubic"
+        options.scale_direction = 0
+        options.vmaf_on_gpu = true
+        options.vship_build = 0
+        options.vvc_on_gpu = false
+        range_proofs.grids = []
+        range_proofs.landings = []
+        source.average_fps = 24.0
+        source.bit_rate = 0
+        source.bit_rate_whole_file = false
+        source.chroma_location = ""
+        source.codec_name = "hevc"
+        source.color_primaries = "bt2020"
+        source.color_range = "tv"
+        source.color_space = "bt2020nc"
+        source.color_transfer = "smpte2084"
+        source.duration = 10.0
+        source.format_name = "matroska,webm"
+        source.fps = 24.0
+        source.height = 1080
+        source.lead_in = 0.0
+        source.nb_frames = 240
+        source.nominal_fps = 24.0
+        source.path = "<videos>/reference.mkv"
+        source.pix_fmt = "yuv420p10le"
+        source.profile = ""
+        source.sar = "1:1"
+        source.start_offset = 0.0
+        source.timed_raw = false
+        source.width = 1920
+        source_crop = null
+        timestamps_repeat.distorted = null
+        timestamps_repeat.source = null
+        vship_build = "vship"
+    vship-pass, but for:
+        vship_build = "vship-fast"
+    vship-pass, but for:
+        keys = ["cvvdp"]
+    vship-pass, but for:
+        keys = ["cvvdp"]
+        vship_build = "vship-fast"
+    vship-pass, but for:
+        keys = ["ssimulacra2"]
+    vship-pass, but for:
+        keys = ["ssimulacra2"]
+        vship_build = "vship-fast"
+    = threw: failed on purpose
+Vship's metrics, in one pass
+    cpu-perceptual, but for:
+    vship-pass, but for:
+    vship-pass, but for:
+        vship_build = "vship-fast"
+    vship-pass, but for:
+        keys = ["cvvdp"]
+    vship-pass, but for:
+        keys = ["cvvdp"]
+        vship_build = "vship-fast"
+    vship-pass, but for:
+        keys = ["ssimulacra2", "butteraugli", "cvvdp"]
+    vship-pass, but for:
+        keys = ["ssimulacra2", "butteraugli", "cvvdp"]
+        vship_build = "vship-fast"
+    vship-pass, but for:
+        keys = ["ssimulacra2"]
+    vship-pass, but for:
+        keys = ["ssimulacra2"]
+        vship_build = "vship-fast"
+    = threw: failed on purpose
+Vship's metrics, SSIMULACRA2 on the CPU
+    cpu-perceptual, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+    vship-pass, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+    vship-pass, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+        vship_build = "vship-fast"
+    vship-pass, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+        keys = ["cvvdp"]
+    vship-pass, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+        keys = ["cvvdp"]
+        vship_build = "vship-fast"
+    = threw: failed on purpose
+Vship's metrics, SSIMULACRA2 on the CPU, in one pass
+    cpu-perceptual, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+    vship-pass, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+        keys = ["butteraugli", "cvvdp"]
+    vship-pass, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+        keys = ["butteraugli", "cvvdp"]
+        vship_build = "vship-fast"
+    vship-pass, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+    vship-pass, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+        vship_build = "vship-fast"
+    vship-pass, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+        keys = ["cvvdp"]
+    vship-pass, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+        keys = ["cvvdp"]
+        vship_build = "vship-fast"
+    = threw: failed on purpose
+Vship's metrics of a 4K reference against 1080p, cut by hand, of every 2nd frame of a range
+    cpu-perceptual, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+        vship_build = "vship-fast"
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        keys = ["cvvdp"]
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        keys = ["cvvdp"]
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+        vship_build = "vship-fast"
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        keys = ["ssimulacra2"]
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        keys = ["ssimulacra2"]
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+        vship_build = "vship-fast"
+    = threw: failed on purpose
+Vship's metrics of a 4K reference against 1080p, cut by hand, of every 2nd frame of a range, in one pass
+    cpu-perceptual, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+        vship_build = "vship-fast"
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        keys = ["cvvdp"]
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        keys = ["cvvdp"]
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+        vship_build = "vship-fast"
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        keys = ["ssimulacra2", "butteraugli"]
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        keys = ["ssimulacra2", "butteraugli"]
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+        vship_build = "vship-fast"
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        keys = ["ssimulacra2"]
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+    vship-pass, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        keys = ["ssimulacra2"]
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+        vship_build = "vship-fast"
+    = threw: failed on purpose

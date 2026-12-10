@@ -128,6 +128,8 @@ set_target_properties(vml_fake_vship PROPERTIES PREFIX "" OUTPUT_NAME libvship
                       LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fake_vship")
 add_dependencies(vml_tests vml_test_child vml_test_library vml_fake_vship vml-cli)
 
+add_subdirectory(frozen)  # temporary, until the refactor ends
+
 # Unit tests only, each at most 100 ms (gtest's own time, in a Release
 # build): the check before every commit. Real videos are scored by the
 # golden suite (tests/golden); playback and the window are checked by hand.
