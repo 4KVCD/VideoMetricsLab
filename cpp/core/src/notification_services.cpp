@@ -1,114 +1,28 @@
-#include "vml/notifications.h"
+#include "vml/notification_services.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <cstdint>
-#include <cstdio>
-#include <thread>
+#include <cstddef>
+#include <initializer_list>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
-#include "vml/metrics.h"
-#include "vml/platform/system.h"
-#include "vml/results.h"
+#include "notification_parts.h"
+#include "vml/notification_message.h"
+#include "vml/notification_sending.h"
 #include "vml/settings.h"
+#include "vml/stored_secrets.h"
 
 namespace vml {
 
+using namespace notification_parts;
+
 namespace {
-
-constexpr std::string_view encrypted_prefix = "dpapi:";
-
-// What statistic each field suffix is.
-std::optional<double> statistic(const ScoreStats& stats, std::string_view name) {
-    if (stats.count == 0) {
-        return std::nullopt;
-    }
-    if (name == "mean") {
-        return stats.mean;
-    }
-    if (name == "min") {
-        return stats.minimum;
-    }
-    if (name == "max") {
-        return stats.maximum;
-    }
-    if (name == "median") {
-        return stats.median;
-    }
-    if (name == "worst_10") {
-        return stats.worst_10_percent;
-    }
-    if (name == "worst_5") {
-        return stats.worst_5_percent;
-    }
-    if (name == "worst_1") {
-        return stats.worst_1_percent;
-    }
-    if (name == "worst_0_1") {
-        return stats.worst_0_1_percent;
-    }
-    return std::nullopt;
-}
-
-bool is_statistic(std::string_view name) {
-    const auto& names = notification_statistics();
-    return std::find(names.begin(), names.end(), name) != names.end();
-}
-
-// A metric's score as the app shows it, with its unit.
-std::string shown(const MetricDefinition& metric, std::optional<double> value) {
-    std::string text = metric.format_value(value);
-    if (value && std::isfinite(*value)) {
-        text += metric.value_suffix;
-    }
-    return text;
-}
-
-// Each metric's `name` statistic: "VMAF v0.6.1 95.21 · PSNR 44.10 dB".
-std::string scores_line(const NotifiedVideo& video, std::string_view name) {
-    std::string line;
-    for (const auto& [key, stats] : video.metrics) {
-        const MetricDefinition* metric = find_metric(key);
-        if (metric == nullptr) {
-            continue;
-        }
-        if (!line.empty()) {
-            line += " · ";
-        }
-        line += std::string(metric->short_label) + " " + shown(*metric, statistic(stats, name));
-    }
-    return line;
-}
-
-std::string duration_text(double seconds) {
-    const long long total = std::max(0LL, std::llround(seconds));
-    char text[32];
-    std::snprintf(text, sizeof text, "%lld:%02lld:%02lld", total / 3600, total / 60 % 60, total % 60);
-    return text;
-}
-
-std::string videos_text(const NotifiedRun& run, std::string_view video_line) {
-    std::vector<std::string> lines;
-    bool several_lines = false;
-    for (const NotifiedVideo& video : run.videos) {
-        std::string line = render_notification(video_line, run, video_line, &video);
-        if (line.empty()) {
-            continue;
-        }
-        several_lines = several_lines || line.find('\n') != std::string::npos;
-        lines.push_back(std::move(line));
-    }
-    std::string text;
-    for (const std::string& line : lines) {
-        if (!text.empty()) {
-            text += several_lines ? "\n\n" : "\n";
-        }
-        text += line;
-    }
-    return text;
-}
 
 std::string percent_encoded(std::string_view text) {
     static constexpr char hex[] = "0123456789ABCDEF";
@@ -127,190 +41,11 @@ std::string percent_encoded(std::string_view text) {
     return out;
 }
 
-std::string base64(std::string_view bytes) {
-    static constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    std::size_t at = 0;
-    for (; at + 2 < bytes.size(); at += 3) {
-        const std::uint32_t n = (static_cast<unsigned char>(bytes[at]) << 16) |
-                                (static_cast<unsigned char>(bytes[at + 1]) << 8) |
-                                static_cast<unsigned char>(bytes[at + 2]);
-        out += alphabet[n >> 18];
-        out += alphabet[(n >> 12) & 63];
-        out += alphabet[(n >> 6) & 63];
-        out += alphabet[n & 63];
-    }
-    if (at < bytes.size()) {
-        std::uint32_t n = static_cast<unsigned char>(bytes[at]) << 16;
-        if (at + 1 < bytes.size()) {
-            n |= static_cast<unsigned char>(bytes[at + 1]) << 8;
-        }
-        out += alphabet[n >> 18];
-        out += alphabet[(n >> 12) & 63];
-        out += at + 1 < bytes.size() ? alphabet[(n >> 6) & 63] : '=';
-        out += '=';
-    }
-    return out;
-}
-
-std::optional<std::string> from_base64(std::string_view text) {
-    std::string out;
-    std::uint32_t bits = 0;
-    int count = 0;
-    for (const char c : text) {
-        int value = -1;
-        if (c >= 'A' && c <= 'Z') {
-            value = c - 'A';
-        } else if (c >= 'a' && c <= 'z') {
-            value = c - 'a' + 26;
-        } else if (c >= '0' && c <= '9') {
-            value = c - '0' + 52;
-        } else if (c == '+') {
-            value = 62;
-        } else if (c == '/') {
-            value = 63;
-        } else if (c == '=') {
-            break;
-        } else {
-            return std::nullopt;
-        }
-        bits = (bits << 6) | static_cast<std::uint32_t>(value);
-        count += 6;
-        if (count >= 8) {
-            count -= 8;
-            out += static_cast<char>((bits >> count) & 0xFF);
-        }
-    }
-    return out;
-}
-
 std::string_view text_or(std::string_view text, std::string_view fallback) {
     return text.find_first_not_of(" \t\r\n") == std::string_view::npos ? fallback : text;
 }
 
 }  // namespace
-
-std::vector<std::pair<std::string, ScoreStats>> notified_metrics(const ComparisonResult& result,
-                                                                 const std::vector<std::string>& order) {
-    std::vector<std::pair<std::string, ScoreStats>> metrics;
-    for (const MetricDefinition* ordered : ordered_metrics(order)) {
-        const MetricDefinition& metric = *ordered;
-        const std::string key(metric.key);
-        if (const FrameMetricResult* frames = result.metric_results.frame(key)) {
-            const std::vector<double> values(frames->values.begin(), frames->values.end());
-            metrics.emplace_back(key, compute_stats(values, {}, metric.aggregation, metric.direction));
-        } else if (const SequenceMetricResult* sequence = result.metric_results.sequence(key)) {
-            ScoreStats stats;
-            if (sequence->has_timeline()) {
-                const std::vector<double> values(sequence->values.begin(), sequence->values.end());
-                stats = compute_stats(values, {}, metric.aggregation, metric.direction);
-            }
-            if (stats.count == 0) {
-                stats.count = 1;
-                stats.minimum = stats.maximum = stats.median = sequence->score;
-                stats.worst_10_percent = stats.worst_5_percent = stats.worst_1_percent =
-                    stats.worst_0_1_percent = sequence->score;
-            }
-            stats.mean = sequence->score;
-            metrics.emplace_back(key, stats);
-        }
-    }
-    return metrics;
-}
-
-const std::vector<std::string_view>& notification_statistics() {
-    static const std::vector<std::string_view> names{"mean",     "min",     "max",     "median",
-                                                     "worst_10", "worst_5", "worst_1", "worst_0_1"};
-    return names;
-}
-
-std::optional<std::string> notification_field(std::string_view field, const NotifiedRun& run,
-                                              const NotifiedVideo* video, std::string_view video_line) {
-    if (video != nullptr) {
-        if (field == "name") {
-            return video->name;
-        }
-        if (field == "status" || field == "result") {  // {result}: its old name, in templates saved with it
-            return video->result;
-        }
-        if (field == "frames") {
-            return std::to_string(video->frames);
-        }
-        const std::size_t dot = field.find('.');
-        const std::string_view head = field.substr(0, dot);
-        const std::string_view stat = dot == std::string_view::npos ? "mean" : field.substr(dot + 1);
-        if (head == "scores" && is_statistic(stat)) {
-            return video->scored ? scores_line(*video, stat) : video->result;
-        }
-        if (const MetricDefinition* metric = find_metric(head); metric != nullptr && is_statistic(stat)) {
-            for (const auto& [key, stats] : video->metrics) {
-                if (key == head) {
-                    return shown(*metric, statistic(stats, stat));
-                }
-            }
-            return metric->format_value(std::nullopt);
-        }
-    }
-    if (field == "outcome") {
-        return run.outcome_text;
-    }
-    if (field == "duration") {
-        return duration_text(run.seconds);
-    }
-    if (field == "reference") {
-        return run.reference;
-    }
-    if (field == "finished") {
-        return run.finished_at;
-    }
-    if (field == "app") {
-        return run.app;
-    }
-    if (field == "video_count") {
-        return std::to_string(run.videos.size());
-    }
-    if (field == "scored_count") {
-        return std::to_string(
-            std::count_if(run.videos.begin(), run.videos.end(), [](const NotifiedVideo& v) { return v.scored; }));
-    }
-    if (field == "failed_count") {
-        return std::to_string(
-            std::count_if(run.videos.begin(), run.videos.end(), [](const NotifiedVideo& v) { return v.failed; }));
-    }
-    if (field == "videos" && video == nullptr) {
-        return videos_text(run, video_line);
-    }
-    return std::nullopt;
-}
-
-std::string render_notification(std::string_view text, const NotifiedRun& run, std::string_view video_line,
-                                const NotifiedVideo* video) {
-    std::string out;
-    std::size_t at = 0;
-    while (at < text.size()) {
-        const std::size_t open = text.find('{', at);
-        if (open == std::string_view::npos) {
-            out += text.substr(at);
-            break;
-        }
-        out += text.substr(at, open - at);
-        const std::size_t close = text.find('}', open + 1);
-        const std::size_t next_open = text.find('{', open + 1);
-        if (close == std::string_view::npos || next_open < close) {
-            out += '{';
-            at = open + 1;
-            continue;
-        }
-        const std::string_view field = text.substr(open + 1, close - open - 1);
-        if (const std::optional<std::string> value = notification_field(field, run, video, video_line)) {
-            out += *value;
-        } else {
-            out += text.substr(open, close - open + 1);
-        }
-        at = close + 1;
-    }
-    return out;
-}
 
 const std::vector<std::string_view>& notification_services() {
     static const std::vector<std::string_view> names{"Pushover",   "Discord", "Gotify",   "ntfy",
@@ -328,10 +63,6 @@ bool service_enabled(const Settings& settings, std::string_view service) {
            : service == "Telegram"   ? settings.telegram_enabled
            : service == "Webhook"    ? settings.webhook_enabled
                                      : false;
-}
-
-RunOutcome run_outcome(bool cancelled, bool any_failed) {
-    return cancelled ? RunOutcome::cancelled : any_failed ? RunOutcome::finished_with_failures : RunOutcome::finished;
 }
 
 std::optional<NotificationSkip> notification_skipped(const Settings& settings, RunOutcome outcome, double seconds) {
@@ -386,147 +117,6 @@ NotificationRequest pushover_request(std::string_view user, std::string_view tok
         body += "&title=" + percent_encoded(cut_title);
     }
     return {"Pushover", "https://api.pushover.net/1/messages.json", "application/x-www-form-urlencoded", body};
-}
-
-namespace {
-
-// `text` with each `secret` in it replaced by `name`.
-std::string replaced(std::string text, const std::string& secret, const std::string& name) {
-    if (secret.empty()) {
-        return text;
-    }
-    for (std::size_t at = text.find(secret); at != std::string::npos; at = text.find(secret, at + name.size())) {
-        text.replace(at, secret.size(), name);
-    }
-    return text;
-}
-
-}  // namespace
-
-std::string without_secret_url(std::string text, const std::string& url, const std::string& name) {
-    text = replaced(std::move(text), url, name);
-    const std::size_t scheme = url.find("://");
-    const std::size_t path = url.find('/', scheme == std::string::npos ? 0 : scheme + 3);
-    if (path == std::string::npos || path + 1 >= url.size()) {
-        return text;  // no path: nothing more to hide
-    }
-    text = replaced(std::move(text), url.substr(path), name);
-    // The path without its query, where it is more than "/": every "/" in
-    // an error ("Cannot POST /") would be the service's name.
-    const std::string bare = url.substr(path, url.find('?', path) - path);
-    return bare.size() > 1 ? replaced(std::move(text), bare, name) : text;
-}
-
-std::string without_secrets(std::string text, const NotificationRequest& request) {
-    text = without_secret_url(std::move(text), request.url, request.service);
-    for (const std::string& secret : request.secrets) {
-        // A short one is left: as text it would be found in other words
-        // ("401" holds a header value of "1"), and it is no key worth keeping.
-        if (secret.size() >= 6) {
-            text = replaced(std::move(text), secret, request.service);
-        }
-    }
-    return text;
-}
-
-std::string service_answer(std::string_view body) {
-    const nlohmann::json answer = nlohmann::json::parse(body, nullptr, false);
-    if (answer.is_object()) {
-        const auto text_at = [&answer](const char* key) -> std::string {
-            const auto found = answer.find(key);
-            return found != answer.end() && found->is_string() ? found->get<std::string>() : std::string();
-        };
-        if (const auto errors = answer.find("errors"); errors != answer.end() && errors->is_array()) {
-            std::string joined;
-            for (const nlohmann::json& error : *errors) {
-                if (error.is_string()) {
-                    joined += (joined.empty() ? "" : "; ") + error.get<std::string>();
-                }
-            }
-            if (!joined.empty()) {
-                return joined;  // Pushover
-            }
-        }
-        if (const auto error = answer.find("error"); error != answer.end() && error->is_object()) {
-            if (const auto message = error->find("message"); message != error->end() && message->is_string()) {
-                return message->get<std::string>();  // Pushbullet
-            }
-        }
-        for (const char* key : {"description", "errorDescription", "error", "message"}) {
-            if (std::string text = text_at(key); !text.empty()) {
-                return text;  // Telegram; Gotify; ntfy (and Gotify's short form); Discord
-            }
-        }
-    }
-    std::string start(body.substr(0, 200));  // Slack's "invalid_payload", a proxy's page
-    std::replace(start.begin(), start.end(), '\n', ' ');
-    std::replace(start.begin(), start.end(), '\r', ' ');
-    return start;
-}
-
-std::optional<double> retry_after(int status, std::string_view body) {
-    if (status != 429) {
-        return std::nullopt;
-    }
-    const nlohmann::json answer = nlohmann::json::parse(body, nullptr, false);
-    if (!answer.is_object() || !answer.contains("retry_after") || !answer["retry_after"].is_number()) {
-        return std::nullopt;
-    }
-    const double seconds = answer["retry_after"].get<double>();
-    return std::isfinite(seconds) && seconds >= 0 ? std::optional(seconds) : std::nullopt;
-}
-
-namespace {
-
-// Waits `wait`, or less where `stop` says so first (asked every 100 ms):
-// whether it waited it all.
-bool waited_for(std::chrono::milliseconds wait, const std::function<bool()>& stop) {
-    const auto end = std::chrono::steady_clock::now() + wait;
-    for (;;) {
-        if (stop && stop()) {
-            return false;
-        }
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= end) {
-            return true;
-        }
-        std::this_thread::sleep_for(
-            std::min<std::chrono::steady_clock::duration>(end - now, std::chrono::milliseconds(100)));
-    }
-}
-
-}  // namespace
-
-NotificationAnswer send_notification(const NotificationRequest& request, const std::function<bool()>& stop,
-                                     const NotificationPost& post) {
-    const platform::HttpRequest asked{request.url,     request.content_type, request.body,
-                                      request.headers, request.plain_http,   "VideoMetricsLab/" VML_VERSION};
-    const auto send = [&] {
-        return post ? post(asked, stop) : platform::http_post(asked, std::chrono::seconds(20), stop);
-    };
-    platform::HttpResponse answer = send();
-    // Discord asks to wait a moment when sent to too often: once, a short wait.
-    if (const std::optional<double> wait = retry_after(answer.status, answer.body); wait && *wait <= 5.0) {
-        if (waited_for(std::chrono::milliseconds(std::llround(*wait * 1000)), stop)) {
-            answer = send();
-        } else {
-            answer = platform::HttpResponse{0, "", "stopped", false, true};
-        }
-    }
-    NotificationAnswer result;
-    result.sent = answer.status >= 200 && answer.status < 300;
-    result.refused_url = answer.refused_url;
-    result.stopped = answer.stopped;
-    if (!result.sent) {
-        const std::string why = answer.status == 0
-                                    ? answer.error
-                                    : "HTTP " + std::to_string(answer.status) +
-                                          (answer.body.empty() ? std::string() : ": " + service_answer(answer.body));
-        // An error can hold the URL, which for a webhook is its key, or its
-        // path alone (the token in it); an answer could repeat a key.
-        result.error = without_secrets(why, request);
-    }
-    return result;
 }
 
 bool is_discord_webhook(std::string_view url) {
@@ -1029,28 +619,5 @@ NotificationPlan plan_notification(const Settings& settings, const NotifiedRun& 
     }
     return plan;
 }
-
-std::string stored_secret(std::string_view secret, bool encrypted) {
-    if (encrypted && !secret.empty()) {
-        if (const std::optional<std::string> sealed = platform::protect_for_user(secret)) {
-            return std::string(encrypted_prefix) + base64(*sealed);
-        }
-    }
-    return std::string(secret);
-}
-
-std::optional<std::string> secret_of(std::string_view stored) {
-    if (!secret_is_encrypted(stored)) {
-        return std::string(stored);
-    }
-    const std::optional<std::string> sealed = from_base64(stored.substr(encrypted_prefix.size()));
-    return sealed ? platform::reveal_for_user(*sealed) : std::nullopt;
-}
-
-bool secret_is_encrypted(std::string_view stored) {
-    return stored.substr(0, encrypted_prefix.size()) == encrypted_prefix;
-}
-
-bool secrets_can_be_encrypted() { return platform::protect_for_user("check").has_value(); }
 
 }  // namespace vml

@@ -21,6 +21,10 @@ add_library(vml_core
     src/alignment_reader.cpp
     src/sample_place.cpp
     src/output_names.cpp
+    src/notification_message.cpp
+    src/notification_sending.cpp
+    src/notification_services.cpp
+    src/stored_secrets.cpp
     src/cpu_pair_scorer.cpp
     src/crop_boxes.cpp
     src/crop_detect.cpp
@@ -82,7 +86,6 @@ add_library(vml_core
     src/metric_cache_lookup.cpp
     src/metric_cache_maintenance.cpp
     src/metrics.cpp
-    src/notifications.cpp
     src/model_select.cpp
     src/native_playback.cpp
     src/npz.cpp

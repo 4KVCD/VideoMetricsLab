@@ -1,5 +1,5 @@
 // An HTTP POST without a GUI toolkit, for the notifications of both programs
-// (notifications.h's send_notification): WinHTTP on Windows, through the
+// (notification_sending.h's send_notification): WinHTTP on Windows, through the
 // system's proxy settings; elsewhere the system's curl, given its request on
 // a descriptor of its own, so that a URL, a header or a body holding a key is
 // never on a command line, through macOS's proxy settings there (curl reads
