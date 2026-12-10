@@ -48,7 +48,7 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
 | SSIMULACRA2, Butteraugli, CVVDP | `vship.cpp`, `vship_run.cpp`, `vship_pass.cpp` (on the GPU), `perceptual_routing.cpp` (where each is calculated), `perceptual_cpu.cpp`, `cpu_pair_scorer.cpp`, `ssimulacra2.cpp`, `butteraugli.cpp` (on the CPU, the app's own engines), `perceptual.cpp`, `cvvdp.cpp` |
 | Metric registry | `metrics.cpp` |
 | Results and persistence | `results.cpp`, `metric_cache.cpp` (with `metric_cache_load.cpp`, `metric_cache_lookup.cpp`, `metric_cache_maintenance.cpp`), `run_file.cpp`, `result_json.cpp`, `export_csv.cpp`, `settings.cpp` |
-| Statistics and graphs | `stats.cpp`; `app/graph_panel.cpp`, `app/graph_lines.cpp` (its lines' frames, times and figures), `app/chart.cpp`, `app/export_image.cpp` (Graph as PNG) |
+| Statistics and graphs | `stats.cpp`; `app/graph_panel.cpp`, `app/graph_lines.cpp` (its lines' frames, times and figures), `app/chart.cpp`, `app/chart_drawing.h`, `app/export_image.cpp` (Graph as PNG) |
 | The Videos list | `app/rows_model.cpp` (the rows and the reference), `app/videos_table.cpp` (the table, the only code that changes the rows), `app/row_cells.cpp` (what each cell shows), `app/row_metrics.cpp` (the rows' metric rules) |
 | The window's runs | `comparison_run.cpp` (the run, as the command line's), `app/window_run.cpp` (its bookkeeping: jobs, counts, clock, progress), `app/main_window_run.cpp` (its events on the rows, graph and status line), `run_line.cpp` |
 | Still comparison | `frame_extract.cpp`, `app/frame_compare_panel.cpp` |

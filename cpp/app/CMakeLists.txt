@@ -16,6 +16,7 @@ add_library(vml_app STATIC
     black_bars_ahead.cpp
     bitrate_panel.cpp
     chart.cpp
+    chart_drawing.cpp
     chevron_icons.cpp
     click_twice.cpp
     combo_behaviour.cpp
