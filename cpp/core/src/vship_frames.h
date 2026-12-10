@@ -26,6 +26,7 @@
 #include <utility>
 #include <vector>
 
+#include "chroma_split.h"
 #include "vml/gpu_frames.h"
 #include "vml/grain_feed.h"
 #include "vml/platform/pipe.h"
@@ -639,19 +640,10 @@ private:
         if (chroma == staging_.size()) {
             std::uint8_t* u = frame + split_->luma;
             std::uint8_t* v = u + split_->plane;
-            const std::uint8_t* pair = staging_.data();
             if (split_->wide) {
-                for (std::size_t at = 0; at < split_->plane; at += 2, pair += 4) {
-                    u[at] = pair[0];
-                    u[at + 1] = pair[1];
-                    v[at] = pair[2];
-                    v[at + 1] = pair[3];
-                }
+                split_p010_chroma(staging_.data(), u, v, split_->plane / 2);
             } else {
-                for (std::size_t at = 0; at < split_->plane; ++at, pair += 2) {
-                    u[at] = pair[0];
-                    v[at] = pair[1];
-                }
+                split_nv12_chroma(staging_.data(), u, v, split_->plane);
             }
         }
         return received + chroma;
