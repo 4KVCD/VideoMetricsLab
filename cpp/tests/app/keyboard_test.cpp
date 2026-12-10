@@ -1271,12 +1271,23 @@ TEST(Keyboard, AnArrowShowsTheRingOnlyIfItMovedTheFocus) {
     auto* table = new QTableWidget(3, 1);
     layout->addWidget(clicked);
     layout->addWidget(table);
-    struct EatsArrows : QObject {
+    // As a panel's: Right does something else, Down goes to the table. Not as Tab goes there, which shows the ring
+    // by itself (a push button's own Down does so).
+    struct PanelsArrows : QObject {
+        explicit PanelsArrows(QWidget* below) : below_(below) {}
         bool eventFilter(QObject* /*watched*/, QEvent* event) override {
-            return event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Right;
+            if (event->type() != QEvent::KeyPress) {
+                return false;
+            }
+            const int key = static_cast<QKeyEvent*>(event)->key();
+            if (key == Qt::Key_Down) {
+                below_->setFocus(Qt::OtherFocusReason);
+            }
+            return key == Qt::Key_Down || key == Qt::Key_Right;
         }
-    } eats;
-    clicked->installEventFilter(&eats);
+        QWidget* below_;
+    } arrows(table);
+    clicked->installEventFilter(&arrows);
     window.show();
     window.activateWindow();
     ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
@@ -1286,12 +1297,10 @@ TEST(Keyboard, AnArrowShowsTheRingOnlyIfItMovedTheFocus) {
     QApplication::processEvents();
     EXPECT_FALSE(keyboard::focus_visible());
     // A focus moved by an arrow: shown.
-    QWidget::setTabOrder(clicked, table);
-    QTest::keyClick(clicked, Qt::Key_Down);  // a push button's Down moves to the next control
+    QTest::keyClick(clicked, Qt::Key_Down);
     QApplication::processEvents();
-    if (QApplication::focusWidget() != clicked) {
-        EXPECT_TRUE(keyboard::focus_visible());
-    }
+    ASSERT_EQ(QApplication::focusWidget(), table);
+    EXPECT_TRUE(keyboard::focus_visible());
     keyboard::set_focus_visible(false);
 }
 

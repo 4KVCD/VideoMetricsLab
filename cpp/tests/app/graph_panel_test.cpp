@@ -2202,11 +2202,20 @@ TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
     VideoColors colors;
     FakeExports exports;
     FakeGraphHost host;
-    QWidget window;
     // Windows' own font, where there is one: Qt's offscreen platform's
-    // stand-in has widths no window has.
-    if (static const int segoe = QFontDatabase::addApplicationFont("C:/Windows/Fonts/segoeui.ttf"); segoe >= 0) {
-        window.setFont(QFont(QFontDatabase::applicationFontFamilies(segoe).value(0), 9));
+    // stand-in has widths no window has. Taken out again after the window:
+    // it stays for every later test in the program otherwise.
+    struct WindowsFont {
+        ~WindowsFont() {
+            if (id >= 0) {
+                QFontDatabase::removeApplicationFont(id);
+            }
+        }
+        const int id = QFontDatabase::addApplicationFont("C:/Windows/Fonts/segoeui.ttf");
+    } const segoe;
+    QWidget window;
+    if (segoe.id >= 0) {
+        window.setFont(QFont(QFontDatabase::applicationFontFamilies(segoe.id).value(0), 9));
     }
     auto* layout = new QVBoxLayout(&window);
     auto* panel_owned = new GraphPanel(&colors, test_session().writes(), exports, host);
@@ -2224,8 +2233,22 @@ TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
             QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
         }
     };
+    // Two widths by the tables as this PC's fonts lay them out: in one the
+    // narrowest metric's fits and the widest's scrolls, in the other all fit.
+    window.resize(1600, 900);
+    int narrowest = std::numeric_limits<int>::max();
+    int widest = 0;
+    for (const std::string& key : keys) {
+        page(panel, key);
+        settle();
+        narrowest = std::min(narrowest, table(panel).horizontalHeader()->length());
+        widest = std::max(widest, table(panel).horizontalHeader()->length());
+    }
+    const int around = window.width() - table(panel).viewport()->width();
+    const int some_scroll = (narrowest + widest) / 2 + around;
+    ASSERT_GT(widest - narrowest, 2);
     std::set<bool> scroll_bar_shown;
-    for (const int width : {1366, 1600}) {
+    for (const int width : {some_scroll, widest + around}) {
         SCOPED_TRACE(width);
         window.resize(width, 900);
         // Where the parts are with each metric chosen, in the window's
@@ -2263,7 +2286,9 @@ TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
                 EXPECT_EQ(note_label.toolTip(), note) << key;
             }
             tallest_readout = std::max(tallest_readout, readout_height(shown));
-            scroll_bar_shown.insert(table(panel).horizontalScrollBar()->isVisible());
+            if (width == some_scroll) {
+                scroll_bar_shown.insert(table(panel).horizontalScrollBar()->isVisible());
+            }
         }
         // Each state as the first metric's in the same state, but for the readout's own height (its text's):
         // it floats over the chart only while it reads a frame (hidden before), and nothing else moves.

@@ -215,16 +215,19 @@ FramePixels frame_pixels() { return std::make_shared<std::vector<unsigned char>>
 // A frame is shown only when the source and the test video both have it.
 TEST_F(PlaybackTest, APairIsShownOnlyAtAFrameBothVideosHave) {
     const auto view = make_view(1);
-    const FramePixels pixels = frame_pixels();
-    decoder(*view, "s:").frames = {{24, pixels}};
-    decoder(*view, "d:0").frames = {{25, pixels}};
+    // Each side's and frame's own, so that another's shown in its place is seen.
+    const FramePixels source_24 = frame_pixels();
+    const FramePixels test_24 = frame_pixels();
+    const FramePixels test_25 = frame_pixels();
+    decoder(*view, "s:").frames = {{24, source_24}};
+    decoder(*view, "d:0").frames = {{25, test_25}};
     tick(*view);
     EXPECT_EQ(presented(*view), -1);
-    decoder(*view, "d:0").frames.insert(decoder(*view, "d:0").frames.begin(), {24, pixels});
+    decoder(*view, "d:0").frames.insert(decoder(*view, "d:0").frames.begin(), {24, test_24});
     tick(*view);
     EXPECT_EQ(presented(*view), 24);
-    EXPECT_EQ(shown(source_surface(*view)), pixels);
-    EXPECT_EQ(shown(distorted_surface(*view)), pixels);
+    EXPECT_EQ(shown(source_surface(*view)), source_24);
+    EXPECT_EQ(shown(distorted_surface(*view)), test_24);
 }
 
 // The video is one Tab stop, the view (which the tab's keys reach the panel

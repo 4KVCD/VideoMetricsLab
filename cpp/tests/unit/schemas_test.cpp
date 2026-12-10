@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -52,8 +53,9 @@ Json load_schema(const std::string& name) {
 }
 
 // The part of JSON Schema (2020-12) the schemas use: $ref to their own
-// $defs, type, const, enum, required, properties, additionalProperties,
-// items and anyOf. Says each place `value` does not hold, in `errors`.
+// $defs, type, const, enum, minimum, required, properties,
+// additionalProperties, items and anyOf (unknown_keywords finds any other).
+// Says each place `value` does not hold, in `errors`.
 class Validator {
 public:
     explicit Validator(const Json& root) : root_(root) {}
@@ -73,6 +75,10 @@ public:
         if (schema.contains("enum") &&
             std::find(schema["enum"].begin(), schema["enum"].end(), value) == schema["enum"].end()) {
             errors.push_back(at + ": " + value.dump() + " is none of " + schema["enum"].dump());
+        }
+        if (schema.contains("minimum") && value.is_number() &&
+            value.get<double>() < schema["minimum"].get<double>()) {
+            errors.push_back(at + ": " + value.dump() + " is under " + schema["minimum"].dump());
         }
         if (schema.contains("anyOf")) {
             bool any = false;
@@ -132,10 +138,34 @@ private:
     const Json& root_;
 };
 
+// The keywords in all of `schema` that Validator does not check, where they
+// are: passed over, what they ask for would look checked.
+void unknown_keywords(const Json& schema, const std::string& at, std::vector<std::string>& errors) {
+    static const std::set<std::string> checked{"$ref",     "type",       "const",                "enum",  "minimum",
+                                               "required", "properties", "additionalProperties", "items", "anyOf"};
+    static const std::set<std::string> say_nothing_of_values{"$schema", "$id", "$defs", "title", "description"};
+    if (!schema.is_object()) {
+        return;  // additionalProperties: false
+    }
+    for (const auto& [keyword, rule] : schema.items()) {
+        const std::string here = at + "/" + keyword;
+        if (!checked.contains(keyword) && !say_nothing_of_values.contains(keyword)) {
+            errors.push_back(here + ": a keyword this test does not check");
+        } else if (keyword == "properties" || keyword == "$defs" || keyword == "anyOf") {
+            for (const auto& [name, part] : rule.items()) {  // a list's are numbered
+                unknown_keywords(part, here + "/" + name, errors);
+            }
+        } else if (keyword == "items" || keyword == "additionalProperties") {
+            unknown_keywords(rule, here, errors);
+        }
+    }
+}
+
 // The places `document` does not hold to the schema `name`.
 std::vector<std::string> schema_errors(const std::string& name, const nlohmann::ordered_json& document) {
     const Json schema = load_schema(name);
     std::vector<std::string> errors;
+    unknown_keywords(schema, "", errors);
     Validator(schema).check(schema, Json::parse(document.dump()), "", errors);
     return errors;
 }
