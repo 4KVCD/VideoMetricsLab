@@ -150,10 +150,13 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
 // where one can and on the CPU without one (so that a score of theirs saved
 // from the CPU is calculated again where the GPU can); on the CPU with --cpu.
 PerceptualBackends perceptual_backends(const CompareArguments& arguments) {
-    if (!arguments.cpu) {
-        return automatic_perceptual_backends;
+    PerceptualBackends backends = automatic_perceptual_backends;
+    if (arguments.cpu) {
+        for (auto& [key, device] : backends) {
+            device = Device::cpu;
+        }
     }
-    return {{"ssimulacra2", Device::cpu}, {"butteraugli", Device::cpu}};
+    return backends;
 }
 
 namespace {

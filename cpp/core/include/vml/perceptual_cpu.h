@@ -74,8 +74,8 @@ double parse_score(std::string_view metric, std::string_view output);
 double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, std::size_t width);
 
 // The frames a CPU SSIMULACRA2/Butteraugli run of `options` compares and
-// decodes (frame_range.h), every `step`-th: these metrics look at no frame
-// but the one they score.
+// decodes (frame_range.h), every `step`-th. One range for every metric these
+// engines score: neither looks at a frame but the one it scores.
 FrameRange cpu_range(const VmafOptions& options, const VideoInfo& source, int step);
 
 // How many frames such a run is expected to decode: those of `range`

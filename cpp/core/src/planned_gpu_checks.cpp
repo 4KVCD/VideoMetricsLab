@@ -15,6 +15,7 @@
 #include "vml/task_plan.h"
 #include "vml/vmaf_v1_gpu.h"
 #include "vml/vship.h"
+#include "vml/vship_run.h"
 
 namespace vml {
 
@@ -23,7 +24,7 @@ using namespace job_parts;
 GpuChecks gpu_checks_for(const VmafOptions& options, const std::vector<std::string>& metric_keys,
                          const PerceptualBackends& perceptual_backends) {
     GpuChecks checks;
-    if (perceptual_on_vship(metric_keys, perceptual_backends) || contains(metric_keys, "cvvdp")) {
+    if (perceptual_on_vship(metric_keys, perceptual_backends) || std::ranges::any_of(metric_keys, is_vship_only)) {
         checks.vship.insert(options.vship_build);
     }
     checks.vmaf = (options.vmaf_on_gpu && (contains(metric_keys, "vmaf") || contains(metric_keys, "vmaf_neg"))) ||

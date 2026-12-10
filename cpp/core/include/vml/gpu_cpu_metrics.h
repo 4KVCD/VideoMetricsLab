@@ -91,9 +91,10 @@ public:
     // The metrics it calculates.
     const std::vector<std::string>& metrics() const;
 
-    // Whether it reads the reference picture: CIEDE2000 and MS-SSIM do, CAMBI
-    // reads the test picture's luma alone. Without it, add takes any
-    // reference picture, as its planes are not read.
+    // Whether one of its metrics reads the reference picture
+    // (MetricDefinition::reads_reference): all do but CAMBI, which reads the
+    // test picture's luma. Without it, add takes any reference picture, as
+    // its planes are not read.
     bool reads_reference() const;
 
     // Scores one more pair, libvmaf's pictures of it (4:2:0 where CIEDE2000
@@ -101,7 +102,7 @@ public:
     // copied before it returns.
     void add(const VmafPicture& reference, const VmafPicture& distorted);
 
-    // Whether it reads nothing but the two luma planes: MS-SSIM (with CAMBI
+    // Whether it reads the two luma planes and nothing else: MS-SSIM (with CAMBI
     // or not) without MS-SSIM YUV or CIEDE2000. A caller whose pictures
     // nothing else reads then gives it the planes alone (add_luma,
     // add_decoded), skipping the copy into libvmaf's picture.

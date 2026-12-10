@@ -112,7 +112,7 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     {.key = "cvvdp", .label = "CVVDP", .short_label = "CVVDP", .table_header = "CVVDP", .axis_label = "CVVDP (JOD)",
      .decimals = 3, .kind = sequence, .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 10.0,
      .weak_limit = 9.0,
-     .scorer = vship_only, .looks_around = false, .reads_chroma = true,
+     .scorer = vship_only, .looks_around = true, .reads_chroma = true,
      .smallest_side = 0,
      .section = MetricSection::general_purpose},
     // PSNR and SSIM of the three planes weighted 6:1:1 ((6 Y + Cb + Cr) / 8),
@@ -231,7 +231,7 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .decimals = 3, .kind = frame, .direction = lower_is_better, .aggregation = arithmetic,
      .weak_limit = 5.0,
      .scorer = libvmaf_or_engine, .route_choice = RouteChoice::cambi, .looks_around = false, .reads_chroma = false,
-     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_cambi")},
+     .reads_reference = false, .smallest_side = 0, .ffmpeg_binding = bool_option("compute_cambi")},
     // CIEDE2000: the mean color difference ΔE00 of the frame's pixels
     // (0 identical, about 1 just noticeable).
     {.key = "ciede2000", .label = "CIEDE2000 (ΔE)", .short_label = "CIEDE2000", .table_header = "CIEDE2000 (ΔE)",

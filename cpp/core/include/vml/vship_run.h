@@ -35,6 +35,9 @@ namespace vml {
 // Whether `key` is one of the perceptual metrics: SSIMULACRA2, Butteraugli
 // and CVVDP.
 bool is_perceptual_metric(std::string_view key);
+// Whether Vship alone calculates `key` (MetricScorer::vship_only: CVVDP), so
+// that no CPU engine can take it over.
+bool is_vship_only(std::string_view key);
 
 // What a task reports beside its progress and statuses: each GPU pass's
 // scores as soon as the pass finishes (on_pass_done), so that they are
@@ -59,14 +62,14 @@ std::vector<std::vector<std::string>> vship_passes(const std::vector<std::string
                                                    bool together);
 
 // The frames a Vship pass scoring every `step`-th frame decodes (`pass`, moved by the leads) and those CVVDP, if
-// the pass scores it (`with_cvvdp`), scores: whole seconds, those nearest a range of frames, and the frames before
-// each that it looks at.
+// the pass scores it (it is one of `keys`), scores: whole seconds, those nearest a range of frames, and the frames
+// before each that it looks at.
 struct VshipRanges {
     FrameRange pass;
     FrameRange cvvdp;
 };
 VshipRanges vship_ranges(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted, int step,
-                         bool with_cvvdp);
+                         const std::vector<std::string>& keys);
 
 // The steps run_perceptual_task takes a task's metrics through, each a
 // function, so that the tests can stand in for them (the Python app's tests

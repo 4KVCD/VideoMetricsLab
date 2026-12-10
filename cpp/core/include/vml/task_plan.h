@@ -20,7 +20,7 @@
 namespace vml {
 
 // Whether Vship on the GPU calculates metric `key`, or the app's own engine on the CPU.
-inline bool vship_or_cpu(const std::string& key) { return scorer_of(key) == MetricScorer::vship_or_cpu; }
+inline bool is_vship_or_cpu(const std::string& key) { return scorer_of(key) == MetricScorer::vship_or_cpu; }
 
 // What a failed check of the GPU leaves to the CPU: the note of it, and its metrics.
 struct LeftToCpu {

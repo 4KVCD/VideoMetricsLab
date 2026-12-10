@@ -5,6 +5,8 @@
 #include <array>
 
 #include "vml/frame_range.h"
+#include "vml/metrics.h"
+#include "vml/vship_run.h"
 
 namespace vml::app {
 
@@ -131,8 +133,15 @@ std::optional<std::vector<std::string>> decided_metrics(PanelField field) {
         return std::vector<std::string>{"vmaf_v1"};
     case PanelField::model_hdr:
         return std::vector<std::string>{"vmaf_hdr"};
-    case PanelField::vship_build:
-        return std::vector<std::string>{"ssimulacra2", "butteraugli", "cvvdp"};
+    case PanelField::vship_build: {
+        std::vector<std::string> keys;
+        for (const MetricDefinition& metric : metrics()) {
+            if (is_perceptual_metric(metric.key)) {
+                keys.emplace_back(metric.key);
+            }
+        }
+        return keys;
+    }
     default:
         return std::nullopt;
     }

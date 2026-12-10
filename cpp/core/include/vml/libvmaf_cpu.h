@@ -41,6 +41,10 @@ enum class CpuMetricsCost {
     heavy,   // MS-SSIM, MS-SSIM YUV, CAMBI, CIEDE2000: every thread
 };
 
+// How a metric's extractor is started: with libvmaf's own defaults, or with
+// options, which extractors_for has to give it (else it throws).
+enum class ExtractorStart { with_defaults, with_options };
+
 // The libvmaf CPU extractor of each metric the app scores this way: the
 // extractor, the feature that is the metric's score, and the decimals kept.
 // They match what FFmpeg's libvmaf filter is asked for ("name=psnr",
@@ -70,6 +74,7 @@ struct CpuFeature {
     std::string_view feature;
     int decimals;
     CpuMetricsCost cost = MustBeGiven();  // a plane's: its metric's
+    ExtractorStart start = MustBeGiven();
     Value value = Value::feature;
     std::string_view cb = {};  // a 6:1:1 metric's chroma features; empty otherwise
     std::string_view cr = {};
@@ -77,6 +82,11 @@ struct CpuFeature {
 
 // The extractor of metric `key`, or nullptr for one not scored this way.
 const CpuFeature* cpu_feature(std::string_view key);
+
+// Whether libvmaf's helper threads share the work of each pair of `key`
+// (cpu_threads), so that it needs no task of its own on the CPU
+// (heavy_cpu_unit): MS-SSIM and MS-SSIM YUV, whole and by plane.
+bool helpers_share_pairs(std::string_view key);
 
 // Whether `metrics` (cpu_feature keys and VMAF's, is_vmaf_model_key) read
 // the chroma planes: the 6:1:1 metrics, PSNR-HVS-M, CIEDE2000 and VMAF v1

@@ -32,6 +32,7 @@
 #include "vml/grain_feed.h"
 #include "vml/isolated.h"
 #include "vml/memory_fit.h"
+#include "vml/metrics.h"
 #include "vml/cpu_pair_scorer.h"
 #include "vml/decode_fallback.h"
 #include "vml/platform/process.h"
@@ -434,7 +435,11 @@ double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, st
 }
 
 FrameRange cpu_range(const VmafOptions& options, const VideoInfo& source, int step) {
-    return with_leads(frame_range(options.compared_range(), source.fps, step, false), options.pair_leads(), step);
+    const bool looks_around = std::ranges::any_of(metrics(), [](const MetricDefinition& metric) {
+        return metric.scorer == MetricScorer::vship_or_cpu && metric.looks_around;
+    });
+    return with_leads(frame_range(options.compared_range(), source.fps, step, looks_around), options.pair_leads(),
+                      step);
 }
 
 long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, const FrameRange& range) {

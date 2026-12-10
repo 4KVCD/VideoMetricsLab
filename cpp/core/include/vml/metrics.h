@@ -92,9 +92,11 @@ struct MetricDefinition {
     RouteChoice route_choice = RouteChoice::vmaf;
     // Whether its score of a frame reads the frames around it, as VMAF's motion and XPSNR do: a range's run then
     // decodes those too (run_range), without which the range's first scores are wrong. Not VMAF YUV and its Y, made
-    // from others' scores; CVVDP looks back in a pass of its own (cvvdp_look_back).
+    // from others' scores.
     bool looks_around = MustBeGiven();
     bool reads_chroma = MustBeGiven();  // whether its pass reads the U and V planes; a plane's: its metric's
+    // False for CAMBI, which scores the test picture by itself: the engine is given no reference for it alone.
+    bool reads_reference = true;
     // The smallest width and height the metric gives a real score at (0:
     // any); smaller pictures are refused (too_small_problem). SSIM's 11x11
     // window, SSIMULACRA2's and Butteraugli's 8x8 (libjxl's own tool refuses

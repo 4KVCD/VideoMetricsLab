@@ -312,20 +312,20 @@ std::optional<WeakCondition> starting_condition_for(const std::vector<WeakCondit
 // metric's (VMAF Y, VMAF YUV's), and one without bands that runs on
 // another's scale that one's (bands_of: MS-SSIM SSIM's).
 static const MetricDefinition& judged_as(const MetricDefinition& metric) {
-    const MetricDefinition& whole = metric_definition(scored_by(metric.key));
+    const MetricDefinition& whole = metric.is_plane() ? metric_definition(metric.plane_of) : metric;
     return whole.bands_of.empty() ? whole : metric_definition(whole.bands_of);
 }
 
 WeakCondition default_weak_condition(const MetricDefinition& metric) {
     const std::string key(metric.key);
     const MetricDefinition& judged = judged_as(metric);
+    const char worse = judged.direction == MetricDirection::lower_is_better ? '>' : '<';
     for (const Threshold& band : judged.thresholds) {
-        if (band.comparison == '<') {
-            return {key, '<', band.value};
+        if (band.comparison == worse) {  // the mildest of the bands on the bad side
+            return {key, worse, band.value};
         }
     }
-    const bool worst_is_high = judged.direction == MetricDirection::lower_is_better;
-    return {key, worst_is_high ? '>' : '<', judged.weak_limit.value()};  // each has one: AddingAMetric's test
+    return {key, worse, judged.weak_limit.value()};  // each has one: AddingAMetric's test
 }
 
 SegmentRules scored_rules(const MetricResultSet& results, const SegmentRules& rules,

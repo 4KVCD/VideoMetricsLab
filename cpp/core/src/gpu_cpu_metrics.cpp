@@ -315,7 +315,8 @@ GpuMetricsScorer::~GpuMetricsScorer() = default;
 const std::vector<std::string>& GpuMetricsScorer::metrics() const { return state_->metrics; }
 
 bool GpuMetricsScorer::reads_reference() const {
-    return has(state_->metrics, "ciede2000") || state_->ms_ssim_planes != 0;
+    return std::ranges::any_of(state_->metrics,
+                               [](const std::string& key) { return metric_definition(key).reads_reference; });
 }
 
 void GpuMetricsScorer::add(const VmafPicture& reference, const VmafPicture& distorted) {
@@ -347,7 +348,7 @@ void GpuMetricsScorer::add(const VmafPicture& reference, const VmafPicture& dist
 }
 
 bool GpuMetricsScorer::takes_luma_alone() const {
-    return !state_->reads_chroma() && state_->ms_ssim_planes != 0;
+    return reads_reference() && !state_->reads_chroma();
 }
 
 void GpuMetricsScorer::add_luma(Plane reference, Plane distorted) {

@@ -167,10 +167,13 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
                 // frames fill it are part of what the score means.
                 spec.parameters = cvvdp.parameters();
                 spec.coverage = FrameCoverage{"full", 1};
-                spec.implementation_compatibility_id =
-                    std::string(vship51 ? score_identity::vship51_cvvdp : score_identity::cvvdp);
             } else {
                 spec.coverage = FrameCoverage{subsampled ? "sampled" : "full", options.n_subsample};
+            }
+            if (definition.scorer == MetricScorer::vship_only) {
+                spec.implementation_compatibility_id =
+                    vship51 ? score_identity::vship51_gpu(key) : score_identity::vship_gpu(key);
+            } else {
                 spec.implementation_compatibility_id =
                     vship51 ? score_identity::vship51_gpu_or_cpu(key) : score_identity::gpu_or_cpu(key);
             }

@@ -4212,8 +4212,8 @@ TEST(MetricCache, OldScoresAreKeptButForAPairALaterColourFixReadsOtherwise) {
     EXPECT_TRUE(answers(fast_spec, fast, full_gray, false));
     EXPECT_FALSE(answers(spec, fast, tagged, false));
     EXPECT_FALSE(answers(fast_spec, gpu, tagged, false));
-    const MetricProvenance fast_cvvdp{"Vship/cvvdp", "Vship-fast 5.1.2", "gpu", std::string(score_identity::cvvdp), {}};
-    const MetricProvenance cvvdp51{"Vship/cvvdp", "Vship 5.1.2", "gpu", std::string(score_identity::vship51_cvvdp), {}};
+    const MetricProvenance fast_cvvdp{"Vship/cvvdp", "Vship-fast 5.1.2", "gpu", score_identity::vship_gpu("cvvdp"), {}};
+    const MetricProvenance cvvdp51{"Vship/cvvdp", "Vship 5.1.2", "gpu", score_identity::vship51_gpu("cvvdp"), {}};
     EXPECT_TRUE(answers(*fast_request.metric("cvvdp"), fast_cvvdp, tagged, false));
     EXPECT_FALSE(answers(*fast_request.metric("cvvdp"), cvvdp51, tagged, false));
     EXPECT_TRUE(answers(*request.metric("cvvdp"), cvvdp51, tagged, false));

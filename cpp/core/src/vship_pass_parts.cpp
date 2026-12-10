@@ -21,11 +21,7 @@ namespace {
 // The id a score of `key` is saved under (score_identity.h): Vship-fast's,
 // or Vship 5.1's for stock Vship's builds.
 std::string score_id(VshipBuild build, const std::string& key) {
-    const bool vship51 = build != VshipBuild::fast;
-    if (key == "cvvdp") {
-        return std::string(vship51 ? score_identity::vship51_cvvdp : score_identity::cvvdp);
-    }
-    return vship51 ? score_identity::vship51_gpu(key) : score_identity::vship_gpu(key);
+    return build != VshipBuild::fast ? score_identity::vship51_gpu(key) : score_identity::vship_gpu(key);
 }
 
 // CVVDP's score, with each second's JOD at the second's first frame. A
@@ -131,9 +127,7 @@ PassFrames plan_frames(const PerceptualRequest& request, const std::vector<std::
     if (std::ranges::any_of(keys, [&](const std::string& key) { return request.step_of(key) != frames.step; })) {
         throw VshipUnavailableError("Perceptual metrics in one task must use the same frame coverage.");
     }
-    const bool with_cvvdp = std::ranges::find(keys, "cvvdp") != keys.end();
-    const VshipRanges ranges =
-        vship_ranges(request.options, request.source, request.distorted, frames.step, with_cvvdp);
+    const VshipRanges ranges = vship_ranges(request.options, request.source, request.distorted, frames.step, keys);
     frames.range = ranges.pass;
     frames.cvvdp_range = ranges.cvvdp;
     const long long pairs = pair_frames(request.options, request.source, request.distorted);

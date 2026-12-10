@@ -60,7 +60,7 @@ std::optional<std::pair<int, int>> planned_size(const VideoInfo& source, const V
 bool perceptual_on_vship(const std::vector<std::string>& metric_keys, const PerceptualBackends& perceptual_backends) {
     return std::any_of(metric_keys.begin(), metric_keys.end(), [&](const std::string& key) {
         const auto chosen = perceptual_backends.find(key);
-        return vship_or_cpu(key) &&
+        return is_vship_or_cpu(key) &&
                (chosen == perceptual_backends.end() || chosen->second != Device::cpu);
     });
 }
@@ -126,7 +126,7 @@ std::string heavy_cpu_unit(const std::string& key, const TaskRoutes& routes) {
     }
     // MS-SSIM on the CPU stays with the CPU-only metrics, as before its GPU route: libvmaf's helper threads split
     // its pairs (cpu_threads), and a task of its own would decode the videos again.
-    if (metric_definition(key).route_choice == RouteChoice::ms_ssim) {  // MS-SSIM, MS-SSIM YUV and its planes
+    if (helpers_share_pairs(key)) {
         return "";
     }
     if (follows_vulkan_engine(key)) {
@@ -284,7 +284,7 @@ std::pair<MetricTask, MetricTask> place_perceptual(const PlanInputs& inputs, con
         if (is_perceptual_metric(key)) {
             const auto chosen = inputs.perceptual_backends.find(key);
             const bool cpu =
-                vship_or_cpu(key) && chosen != inputs.perceptual_backends.end() && chosen->second == Device::cpu;
+                is_vship_or_cpu(key) && chosen != inputs.perceptual_backends.end() && chosen->second == Device::cpu;
             (cpu ? perceptual_cpu : vship).metric_keys.push_back(key);
         }
     }
@@ -292,7 +292,7 @@ std::pair<MetricTask, MetricTask> place_perceptual(const PlanInputs& inputs, con
     // (MetricRouting::run_on_cpu).
     perceptual_cpu.heavy_cpu = true;
     vship.heavy_cpu =
-        !inputs.gpu.vship && std::any_of(vship.metric_keys.begin(), vship.metric_keys.end(), vship_or_cpu);
+        !inputs.gpu.vship && std::any_of(vship.metric_keys.begin(), vship.metric_keys.end(), is_vship_or_cpu);
     return {std::move(vship), std::move(perceptual_cpu)};
 }
 

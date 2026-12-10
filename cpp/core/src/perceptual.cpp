@@ -7,11 +7,12 @@
 #include "vml/geometry.h"
 #include "vml/metrics.h"
 #include "vml/perceptual_cpu.h"
+#include "vml/vship_run.h"
 
 namespace vml {
 
 Device PerceptualRequest::device_of(std::string_view key) const {
-    if (key == "cvvdp") {
+    if (is_vship_only(key)) {
         return Device::gpu;
     }
     const auto found = backends.find(key);

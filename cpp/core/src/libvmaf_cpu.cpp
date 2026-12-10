@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
-#include <set>
 #include <stdexcept>
 #include <string_view>
 
@@ -39,6 +38,7 @@ void copy_strided_rows(Plane from, std::size_t row_bytes, std::size_t rows, std:
 
 using Value = CpuFeature::Value;
 using enum CpuMetricsCost;
+using enum ExtractorStart;
 
 // `scorer`'s `error` after it started, as GpuMetricsFailed: score_plan then
 // calculates its metrics in libvmaf instead.
@@ -54,32 +54,33 @@ constexpr std::string_view cambi_default_feature = "Cambi_feature_cambi_score";
 // the feature its metric's extractor gives for that plane, read in the same
 // pass (extractors_for starts the extractor for its metric).
 constexpr std::array<CpuFeature, 25> cpu_features{{
-    {"psnr", "psnr", "psnr_y", 6, light},
-    {"ssim", "float_ssim", "float_ssim", 6, light},
-    {"xpsnr", "xpsnr", "xpsnr_y", 4, light},
-    {"psnr_yuv", "psnr", "psnr_y", 6, light, Value::planes_611, "psnr_cb", "psnr_cr"},
-    {"psnr_yuv_mse", "psnr", "psnr_y", 6, light, Value::planes_611_mse, "psnr_cb", "psnr_cr"},
-    {"psnr_yuv_y", "psnr", "psnr_y", 6, light},
-    {"psnr_yuv_u", "psnr", "psnr_cb", 6, light},
-    {"psnr_yuv_v", "psnr", "psnr_cr", 6, light},
-    {"ssim_yuv", "float_ssim", "float_ssim", 6, light, Value::planes_611, "float_ssim_cb", "float_ssim_cr"},
-    {"ssim_yuv_y", "float_ssim", "float_ssim", 6, light},
-    {"ssim_yuv_u", "float_ssim", "float_ssim_cb", 6, light},
-    {"ssim_yuv_v", "float_ssim", "float_ssim_cr", 6, light},
-    {"cambi", "cambi", cambi_default_feature, 6, heavy},
-    {"ms_ssim", "float_ms_ssim", "float_ms_ssim", 6, heavy},
-    {"ms_ssim_yuv", "float_ms_ssim", "float_ms_ssim", 6, heavy, Value::planes_611, "float_ms_ssim_cb",
+    {"psnr", "psnr", "psnr_y", 6, light, with_options},
+    {"ssim", "float_ssim", "float_ssim", 6, light, with_options},
+    {"xpsnr", "xpsnr", "xpsnr_y", 4, light, with_options},
+    {"psnr_yuv", "psnr", "psnr_y", 6, light, with_options, Value::planes_611, "psnr_cb", "psnr_cr"},
+    {"psnr_yuv_mse", "psnr", "psnr_y", 6, light, with_options, Value::planes_611_mse, "psnr_cb", "psnr_cr"},
+    {"psnr_yuv_y", "psnr", "psnr_y", 6, light, with_options},
+    {"psnr_yuv_u", "psnr", "psnr_cb", 6, light, with_options},
+    {"psnr_yuv_v", "psnr", "psnr_cr", 6, light, with_options},
+    {"ssim_yuv", "float_ssim", "float_ssim", 6, light, with_options, Value::planes_611, "float_ssim_cb",
+     "float_ssim_cr"},
+    {"ssim_yuv_y", "float_ssim", "float_ssim", 6, light, with_options},
+    {"ssim_yuv_u", "float_ssim", "float_ssim_cb", 6, light, with_options},
+    {"ssim_yuv_v", "float_ssim", "float_ssim_cr", 6, light, with_options},
+    {"cambi", "cambi", cambi_default_feature, 6, heavy, with_options},
+    {"ms_ssim", "float_ms_ssim", "float_ms_ssim", 6, heavy, with_options},
+    {"ms_ssim_yuv", "float_ms_ssim", "float_ms_ssim", 6, heavy, with_options, Value::planes_611, "float_ms_ssim_cb",
      "float_ms_ssim_cr"},
-    {"ms_ssim_yuv_y", "float_ms_ssim", "float_ms_ssim", 6, heavy},
-    {"ms_ssim_yuv_u", "float_ms_ssim", "float_ms_ssim_cb", 6, heavy},
-    {"ms_ssim_yuv_v", "float_ms_ssim", "float_ms_ssim_cr", 6, heavy},
-    {"psnr_hvs", "psnr_hvs", "psnr_hvs", 6, medium},
-    {"psnr_hvs_y", "psnr_hvs", "psnr_hvs_y", 6, medium},
-    {"psnr_hvs_u", "psnr_hvs", "psnr_hvs_cb", 6, medium},
-    {"psnr_hvs_v", "psnr_hvs", "psnr_hvs_cr", 6, medium},
-    {"ciede2000", "ciede", "ciede2000", 6, heavy, Value::delta_e},
-    {"vmaf_yuv_u", "", "", 6, light, Value::chroma_vmaf},
-    {"vmaf_yuv_v", "", "", 6, light, Value::chroma_vmaf},
+    {"ms_ssim_yuv_y", "float_ms_ssim", "float_ms_ssim", 6, heavy, with_options},
+    {"ms_ssim_yuv_u", "float_ms_ssim", "float_ms_ssim_cb", 6, heavy, with_options},
+    {"ms_ssim_yuv_v", "float_ms_ssim", "float_ms_ssim_cr", 6, heavy, with_options},
+    {"psnr_hvs", "psnr_hvs", "psnr_hvs", 6, medium, with_defaults},
+    {"psnr_hvs_y", "psnr_hvs", "psnr_hvs_y", 6, medium, with_defaults},
+    {"psnr_hvs_u", "psnr_hvs", "psnr_hvs_cb", 6, medium, with_defaults},
+    {"psnr_hvs_v", "psnr_hvs", "psnr_hvs_cr", 6, medium, with_defaults},
+    {"ciede2000", "ciede", "ciede2000", 6, heavy, with_defaults, Value::delta_e},
+    {"vmaf_yuv_u", "", "", 6, light, with_defaults, Value::chroma_vmaf},
+    {"vmaf_yuv_v", "", "", 6, light, with_defaults, Value::chroma_vmaf},
 }};
 
 // The PSNR of the planes' squared errors weighted (6 Y + Cb + Cr) / 8, from
@@ -251,18 +252,20 @@ std::vector<Extractor> extractors_for(const std::vector<std::string>& requested,
             extractors.back().options.emplace_back("enable_chroma", "true");
         }
     }
-    // The other metrics' (PSNR-HVS-M's, CIEDE2000's) take no options.
-    constexpr std::array<std::string_view, 5> above{"psnr", "float_ssim", "xpsnr", "cambi", "float_ms_ssim"};
-    std::set<std::string_view> others;
     for (const std::string& key : requested) {
         const CpuFeature* const feature = cpu_feature(key);
-        if (feature == nullptr || feature->extractor.empty() ||
-            std::ranges::find(above, feature->extractor) != above.end()) {
-            continue;  // a VMAF model's, VMAF YUV's U or V (ChromaVmaf), or started above
+        if (feature == nullptr || feature->extractor.empty()) {
+            continue;  // a VMAF model's, or VMAF YUV's U or V (ChromaVmaf)
         }
-        if (others.insert(feature->extractor).second) {
-            extractors.push_back({std::string(feature->extractor), {}});
+        const bool started = std::ranges::any_of(
+            extractors, [feature](const Extractor& extractor) { return extractor.name == feature->extractor; });
+        if (started || (xpsnr && feature->extractor == "psnr")) {  // the luma's PSNR: XPSNR's
+            continue;
         }
+        if (feature->start == with_options) {
+            throw std::logic_error("extractors_for starts no " + std::string(feature->extractor) + " for " + key);
+        }
+        extractors.push_back({std::string(feature->extractor), {}});
     }
     return extractors;
 }
@@ -346,6 +349,11 @@ double yuv_score(std::string_view key, double y, double u, double v) {
         throw std::invalid_argument(std::string(key) + " is not made of its planes' scores");
     }
     return python_round(combined(*feature, y, u, v), feature->decimals);
+}
+
+bool helpers_share_pairs(std::string_view key) {
+    const CpuFeature* feature = cpu_feature(key);
+    return feature != nullptr && feature->extractor == "float_ms_ssim";
 }
 
 bool cpu_metrics_read_chroma(const std::vector<std::string>& metrics) {
@@ -933,10 +941,6 @@ CpuThreads cpu_threads(int width, int height, int bit_depth, int threads, const 
     if (metrics.empty()) {
         return {2, static_cast<unsigned>(std::min(threads, 2)), 0};
     }
-    const auto is_ms_ssim = [](const std::string& key) {
-        const std::string_view metric = scored_by(key);
-        return metric == "ms_ssim" || metric == "ms_ssim_yuv";
-    };
     // MS-SSIM alone: each pair gets up to three threads (its frame thread and
     // two helpers), the rest go to more pairs. Each frame thread keeps its own
     // MS-SSIM buffers and a pair of pictures, so a third of the frame threads
@@ -945,7 +949,7 @@ CpuThreads cpu_threads(int width, int height, int bit_depth, int threads, const 
     // peak, 8 frame threads + 16 helpers 58-61 fps and 834 MB (1080p 8-bit:
     // 369-376 fps and 458 MB, 362-368 fps and 310 MB). With any other metric,
     // fewer frame threads would slow that one, which is not split.
-    const bool ms_ssim_alone = std::all_of(metrics.begin(), metrics.end(), is_ms_ssim);
+    const bool ms_ssim_alone = std::all_of(metrics.begin(), metrics.end(), helpers_share_pairs);
     const int busy = ms_ssim_alone ? (threads + ms_ssim_threads_per_pair - 1) / ms_ssim_threads_per_pair : threads;
     const int pairs = cpu_pairs(width, height, bit_depth, busy, has(metrics, "xpsnr"), chroma,
                                 cpu_metrics_cost(metrics));
@@ -955,7 +959,7 @@ CpuThreads cpu_threads(int width, int height, int bit_depth, int threads, const 
     const int frame_threads = std::min(busy, pairs);
     // The threads left over share each pair's MS-SSIM (with other metrics,
     // only those the pairs' memory limit leaves idle, at 8K).
-    const bool ms_ssim = std::any_of(metrics.begin(), metrics.end(), is_ms_ssim);
+    const bool ms_ssim = std::any_of(metrics.begin(), metrics.end(), helpers_share_pairs);
     const int helpers = ms_ssim ? threads - frame_threads : 0;
     return {pairs, static_cast<unsigned>(frame_threads), static_cast<unsigned>(helpers)};
 }

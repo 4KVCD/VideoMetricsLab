@@ -4,6 +4,7 @@
 
 #include "vml/ffmpeg_run.h"
 #include "vml/vmaf_hdr.h"
+#include "vml/vship_run.h"
 
 namespace vml {
 
@@ -11,12 +12,10 @@ std::optional<MetricUnavailable> metric_unavailable(std::string_view key, const 
                                                     const VideoInfo* source, const VideoInfo* test,
                                                     const std::function<bool(VshipBuild)>& vship_usable) {
     using Why = MetricUnavailable::Why;
-    if (key == "cvvdp") {
-        // CVVDP judges each frame together with the frames before it, and
-        // the app has no CPU version of it.
-        if (options.n_subsample > 1) {
-            return MetricUnavailable{Why::needs_every_frame, {}};
-        }
+    if (key == "cvvdp" && options.n_subsample > 1) {
+        return MetricUnavailable{Why::needs_every_frame, {}};  // it judges each frame together with those before it
+    }
+    if (is_vship_only(key)) {
         if (!vship_usable(options.vship_build)) {
             return MetricUnavailable{Why::no_gpu, {}};
         }

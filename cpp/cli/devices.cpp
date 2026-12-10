@@ -21,6 +21,7 @@
 #include "vml/platform/system.h"
 #include "vml/results_summary.h"
 #include "vml/settings.h"
+#include "vml/vship_run.h"
 
 namespace vml::cli {
 
@@ -88,17 +89,17 @@ std::vector<std::string> device_lines(const DeviceFindings& found) {
             lines.push_back("FFmpeg: NOT USABLE: " + problem);
         }
     }
-    if (found.vship) {
-        const std::string vship = "GPU: " + found.vship->name + " (" + vship_build_name(*found.vship) + ", " +
-                                  vship_build_api(found.vship->build) + ")";
-        lines.push_back("CVVDP: " + vship);
-        for (const std::string key : {"ssimulacra2", "butteraugli"}) {
-            lines.push_back(std::string(metric_definition(key).label) + ": " + vship);
-        }
-    } else {
-        lines.push_back("CVVDP: not available (" + found.no_vship + ")");
-        for (const std::string key : {"ssimulacra2", "butteraugli"}) {
-            lines.push_back(std::string(metric_definition(key).label) + ": CPU");
+    const std::string vship = found.vship ? "GPU: " + found.vship->name + " (" + vship_build_name(*found.vship) + ", " +
+                                                vship_build_api(found.vship->build) + ")"
+                                          : "";
+    for (const MetricScorer scorer : {MetricScorer::vship_only, MetricScorer::vship_or_cpu}) {
+        for (const MetricDefinition& metric : metrics()) {
+            if (metric.scorer == scorer) {
+                lines.push_back(std::string(metric.label) + ": " +
+                                (found.vship                         ? vship
+                                 : scorer == MetricScorer::vship_only ? "not available (" + found.no_vship + ")"
+                                                                      : "CPU"));
+            }
         }
     }
     if (found.other_vship) {
@@ -172,16 +173,15 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
                 ? where("gpu", vmaf_gpu, vmaf_detail + (exception.empty() ? "" : "; " + exception))
                 : where("cpu", std::nullopt, cpu_detail);
     }
-    if (found.vship) {
-        const std::string detail = vship_build_name(*found.vship) + ", " + vship_build_api(found.vship->build);
-        for (const char* key : {"ssimulacra2", "butteraugli", "cvvdp"}) {
-            metrics[key] = where("gpu", found.vship->name, detail);
+    for (const MetricDefinition& metric : vml::metrics()) {
+        if (is_perceptual_metric(metric.key)) {
+            metrics[std::string(metric.key)] =
+                found.vship ? where("gpu", found.vship->name,
+                                    vship_build_name(*found.vship) + ", " + vship_build_api(found.vship->build))
+                : metric.scorer == MetricScorer::vship_or_cpu
+                    ? where("cpu", std::nullopt, "no GPU for Vship: " + found.no_vship)
+                    : where(nullptr, std::nullopt, "not available: " + found.no_vship);
         }
-    } else {
-        for (const char* key : {"ssimulacra2", "butteraugli"}) {
-            metrics[key] = where("cpu", std::nullopt, "no GPU for Vship: " + found.no_vship);
-        }
-        metrics["cvvdp"] = where(nullptr, std::nullopt, "not available: " + found.no_vship);
     }
     json["metrics"] = std::move(metrics);
     if (found.other_vship) {

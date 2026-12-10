@@ -153,7 +153,13 @@ std::vector<double> CpuPairScorer::score() {
     }
     std::vector<double> values;
     for (const std::string& key : s.keys) {
-        values.push_back(key == "ssimulacra2" ? ssimulacra2 : butteraugli);
+        if (key == "ssimulacra2") {
+            values.push_back(ssimulacra2);
+        } else if (key == "butteraugli") {
+            values.push_back(butteraugli);
+        } else {
+            throw std::logic_error("the in-app engines have no score for " + key);
+        }
     }
     return values;
 }

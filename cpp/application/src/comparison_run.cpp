@@ -604,7 +604,7 @@ private:
         const std::vector<std::string>& keys = starting.metric_keys;
         if (std::find(keys.begin(), keys.end(), "cvvdp") != keys.end()) {  // CVVDP's pass reads further back
             ranges.push_back(vship_ranges(options, source, starting.distorted_info,
-                                          perceptual_step("cvvdp", options.n_subsample), true)
+                                          perceptual_step("cvvdp", options.n_subsample), {"cvvdp"})
                                  .pass);
         }
         prove_range_seeks_ahead(source, starting.distorted_info, ranges, environment_.ffmpeg, environment_.ffprobe,

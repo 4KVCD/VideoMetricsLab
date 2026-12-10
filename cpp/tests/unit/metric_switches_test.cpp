@@ -27,14 +27,6 @@ std::vector<std::string_view> switched_keys() {
     return keys;
 }
 
-// Every on/off metric's option is named "compute_" and its key: the child request's keys are those names.
-TEST(MetricSwitches, EachOptionIsComputeAndTheMetricsKey) {
-    ASSERT_EQ(switched_keys().size(), 29U);
-    for (const std::string_view key : switched_keys()) {
-        EXPECT_EQ(metric_definition(key).ffmpeg_binding->bool_option, "compute_" + std::string(key));
-    }
-}
-
 TEST(MetricSwitches, DefaultOptionsAskForVmafAlone) {
     EXPECT_EQ(VmafOptions{}.requested_metrics(), std::vector<std::string>{"vmaf"});
 }

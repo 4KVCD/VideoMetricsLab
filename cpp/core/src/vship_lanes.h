@@ -242,10 +242,12 @@ private:
             vship_api::ScoreSsimulacra2 score;
             error = compute_pair(handler, &score, job);
             value = score.score;
-        } else {
+        } else if (key_ == "butteraugli") {
             vship_api::ScoreButteraugli score;  // dstp nullptr: no distortion map
             error = compute_pair(handler, &score, job);
             value = score.norm3;
+        } else {
+            throw std::logic_error("no Vship score for " + key_);
         }
         if (error != 0) {
             throw VshipUnavailableError("Vship " + label + " failed: " + library.handler_error(handler, error));

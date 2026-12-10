@@ -48,7 +48,7 @@ public:
         : request_(request), keys_(keys), together_(together), hooks_(hooks), cancel_(cancel), routes_(routes) {
         for (const std::string& key : keys) {
             (request.device_of(key) == Device::gpu ? gpu_ : cpu_).push_back(key);
-            if (key == "cvvdp") {
+            if (is_vship_only(key)) {
                 gpu_only_.push_back(key);
             } else {
                 retryable_.push_back(key);  // what may be calculated on the CPU
@@ -431,7 +431,7 @@ private:
         PerceptualFailures failures = gpu_output.failures;
         std::vector<std::string> gpu_failed;
         for (const std::string& key : gpu_) {
-            if (key != "cvvdp" && failure_of(failures, key) != nullptr && !refused_.contains(key)) {
+            if (!is_vship_only(key) && failure_of(failures, key) != nullptr && !refused_.contains(key)) {
                 gpu_failed.push_back(key);
             }
         }

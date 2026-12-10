@@ -197,7 +197,7 @@ TaskSnapshot JobRun::snapshot_of(std::size_t task, TaskKind kind, Device lane,
     }
     if (planned.perceptual() && planned.heavy_cpu && pool_of(task) == Device::gpu && state.cpu_keys.empty() &&
         !state.progress) {
-        std::copy_if(keys.begin(), keys.end(), std::back_inserter(snapshot.cpu_planned), vship_or_cpu);
+        std::copy_if(keys.begin(), keys.end(), std::back_inserter(snapshot.cpu_planned), is_vship_or_cpu);
     }
     snapshot.activity = state.activity;
     snapshot.activity_progress = state.activity_progress;

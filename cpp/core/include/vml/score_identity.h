@@ -27,17 +27,16 @@ inline constexpr std::string_view xpsnr = "ffmpeg-xpsnr-v2";
 // calculated again for a pair whose
 // colours a later fix reads otherwise (stale_score in score_validity.cpp).
 
-// CVVDP, which only Vship calculates, on the GPU: Vship-fast's, Vship 5.1's.
-inline constexpr std::string_view cvvdp = "cvvdp-vship-gpu-v2";
-inline constexpr std::string_view vship51_cvvdp = "cvvdp-vship-gpu-v1";
-
-// SSIMULACRA2 or Butteraugli (`key`): calculated by Vship on the GPU, by
-// the app's engines on the CPU (libjxl 0.12.0's tools' scores, so they keep
-// the tools' "libjxl-cpu" ids), and the requests that take a score from either,
-// one per Vship build. Vship 5.1's GPU ids are "<key>-vship-gpu-v1", and
-// before that had its version inside ("<key>-vship-5.1.0-gpu-v1").
-inline std::string vship_gpu(std::string_view key) { return std::string(key) + "-vship-gpu-v2"; }
-inline std::string vship51_gpu(std::string_view key) { return std::string(key) + "-vship-gpu-v1"; }
+// A metric (`key`) calculated by Vship on the GPU, and SSIMULACRA2 or
+// Butteraugli calculated by the app's engines on the CPU (libjxl 0.12.0's
+// tools' scores, so they keep the tools' "libjxl-cpu" ids), with the requests
+// that take a score of theirs from either, one per Vship build. Vship 5.1's
+// GPU ids are "<key>-vship-gpu-v1", and SSIMULACRA2's and Butteraugli's had
+// Vship's version inside before that ("<key>-vship-5.1.0-gpu-v1").
+inline constexpr std::string_view vship_gpu_suffix = "-vship-gpu-v2";
+inline constexpr std::string_view vship51_gpu_suffix = "-vship-gpu-v1";
+inline std::string vship_gpu(std::string_view key) { return std::string(key) + std::string(vship_gpu_suffix); }
+inline std::string vship51_gpu(std::string_view key) { return std::string(key) + std::string(vship51_gpu_suffix); }
 inline bool is_vship51_gpu(std::string_view key, std::string_view id) {
     const std::string prefix = std::string(key) + "-vship-";
     return id.starts_with(prefix) && id.ends_with("-gpu-v1");
@@ -52,12 +51,10 @@ inline std::string vship51_gpu_or_cpu(std::string_view key) {
 
 // Whether a score's id is one of Vship 5.1's on the GPU.
 inline bool is_vship51_id(std::string_view id) {
-    return id == vship51_cvvdp || is_vship51_gpu("ssimulacra2", id) || is_vship51_gpu("butteraugli", id);
+    return id.ends_with(vship51_gpu_suffix) || is_vship51_gpu("ssimulacra2", id) || is_vship51_gpu("butteraugli", id);
 }
 // Whether a score's id is one of Vship-fast's.
-inline bool is_vship_fast_id(std::string_view id) {
-    return id == cvvdp || id == vship_gpu("ssimulacra2") || id == vship_gpu("butteraugli");
-}
+inline bool is_vship_fast_id(std::string_view id) { return id.ends_with(vship_gpu_suffix); }
 
 // A video's film grain as a score was made with it, where it records that
 // (film_grain_identity in film_grain_scoring.h): H.274's added by VVdeC,

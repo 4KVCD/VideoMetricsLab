@@ -300,20 +300,22 @@ private:
 // ----------------------------------------------------------------- public
 
 bool is_perceptual_metric(std::string_view key) {
-    const std::optional<MetricScorer> scorer = scorer_of(key);
-    return scorer == MetricScorer::vship_or_cpu || scorer == MetricScorer::vship_only;
+    return scorer_of(key) == MetricScorer::vship_or_cpu || is_vship_only(key);
 }
 
+bool is_vship_only(std::string_view key) { return scorer_of(key) == MetricScorer::vship_only; }
+
 VshipRanges vship_ranges(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted, int step,
-                         bool with_cvvdp) {
+                         const std::vector<std::string>& keys) {
     // Each video's lead (frame_range.h's with_leads): the frames stay the reference's, the test video's moved by the
     // leads.
     const Leads leads = options.pair_leads();
     const ComparedRange compared = options.compared_range();
-    // CVVDP looks at the frames before the one it scores.
-    FrameRange pass = frame_range(compared, source.fps, step, with_cvvdp);
+    const bool looks_around =
+        std::ranges::any_of(keys, [](const std::string& key) { return metric_definition(key).looks_around; });
+    FrameRange pass = frame_range(compared, source.fps, step, looks_around);
     FrameRange cvvdp = pass;
-    if (with_cvvdp && !compared.in_seconds()) {
+    if (std::ranges::find(keys, "cvvdp") != keys.end() && !compared.in_seconds()) {
         // CVVDP scores whole seconds: those nearest a range of frames, decoded with the frames the others compare.
         cvvdp = frame_range(cvvdp_seconds(compared, source.fps, source.estimated_frame_count(),
                                           distorted.estimated_frame_count(), leads),

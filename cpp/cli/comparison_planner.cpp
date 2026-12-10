@@ -130,15 +130,12 @@ std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, Pair
                                  std::vector<VmafJob>& jobs) {
     // The request the window makes for a row: what the saved scores are
     // looked up and saved under, so that the window and vml-cli find each other's.
-    const auto asks = [&video](std::string_view key) {
-        return std::find(video.metrics.begin(), video.metrics.end(), key) != video.metrics.end();
-    };
-    const auto on_gpu = [&asks, &backends](const char* key) {
+    const auto on_vship = [&backends](const std::string& key) {
         const auto chosen = backends.find(key);
-        return asks(key) && (chosen == backends.end() || chosen->second == Device::gpu);
+        return is_perceptual_metric(key) && (chosen == backends.end() || chosen->second == Device::gpu);
     };
     if (video.options.vship_build == VshipBuild::fast && vship_build_bundled(VshipBuild::stock) &&
-        (asks("cvvdp") || on_gpu("ssimulacra2") || on_gpu("butteraugli"))) {
+        std::ranges::any_of(video.metrics, on_vship)) {
         // Vship-fast's probe, started with the run (start_gpu_checks),
         // answered first: where only 5.1.2 found a GPU, the request asks for
         // 5.1.2's scores (vship_build_in_use), which is what is calculated.
@@ -781,7 +778,7 @@ void ComparisonPlanner::leave_out_unavailable(TestVideo& video, const VmafOption
             why = "CVVDP needs every frame: it is not calculated with --subsample above 1";
             break;
         case MetricUnavailable::Why::no_gpu:
-            why = "CVVDP is calculated on the GPU only, and no GPU that " +
+            why = std::string(metric_definition(key).label) + " is calculated on the GPU only, and no GPU that " +
                   std::string(vship_build_label(options.vship_build)) + " can use was found";
             code = codes::no_gpu;
             break;

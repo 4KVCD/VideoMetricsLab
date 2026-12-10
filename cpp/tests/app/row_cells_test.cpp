@@ -27,7 +27,7 @@ TEST_F(Cells, AnotherVshipBuildsScoreIsMarkedAndNotCompared) {
     SequenceMetricResult cvvdp;
     cvvdp.key = "cvvdp";
     cvvdp.score = 9.5;
-    cvvdp.provenance.implementation_compatibility_id = std::string(score_identity::cvvdp);  // Vship-fast's
+    cvvdp.provenance.implementation_compatibility_id = score_identity::vship_gpu("cvvdp");  // Vship-fast's
     row.completed_run->result.metric_results.add(std::move(cvvdp));
     const MetricCellLook look = metric_cell_look(row, *metric_column_of(col_cvvdp), metrics, QString());
     EXPECT_EQ(look.kind, MetricCellLook::Kind::score);

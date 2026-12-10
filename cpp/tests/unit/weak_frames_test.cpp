@@ -534,6 +534,12 @@ TEST(WeakFrames, ScoreAtLastFrameAndDefaultCondition) {
     EXPECT_EQ(default_weak_condition(metric_definition("ms_ssim_yuv_u")).text(), "ms_ssim_yuv_u<0.97");
     EXPECT_EQ(default_weak_condition(metric_definition("psnr_hvs")).text(), "psnr_hvs<35");
     EXPECT_EQ(default_weak_condition(metric_definition("cambi")).text(), "cambi>5");
+    // Bands of a metric whose low scores are the good ones: '<' says good there, and weak starts at the first '>'.
+    static constexpr std::array<Threshold, 4> low_is_good{{{'<', 1.0}, {'<', 2.0}, {'>', 3.0}, {'>', 6.0}}};
+    MetricDefinition lower_is_better = metric_definition("cambi");
+    lower_is_better.thresholds = low_is_good;
+    lower_is_better.weak_limit.reset();
+    EXPECT_EQ(default_weak_condition(lower_is_better).text(), "cambi>3");
     for (const MetricDefinition& metric : metrics()) {
         if (metric.key != "cvvdp") {
             EXPECT_NE(default_weak_condition(metric).threshold, 9.0) << metric.key;  // CVVDP's JOD alone
