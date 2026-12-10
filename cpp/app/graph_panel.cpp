@@ -296,8 +296,6 @@ MetricPage* GraphPanel::build_page(const MetricDefinition& metric) {
     page->set_readout_style(readout_style_);
     page->set_difference(difference_on_);
     page->set_selected_frames(selected_frames());
-    connect(&page->chart(), &ChartWidget::hovered, this,
-            [this, page](double x, double y) { page->on_hover(x, y, entries_); });
     connect(&page->chart(), &ChartWidget::range_dragged, this,
             [this, page](double start, double now, bool finished) { on_range_dragged(page, start, now, finished); });
     page->chart().setContextMenuPolicy(Qt::CustomContextMenu);
@@ -388,7 +386,7 @@ void GraphPanel::set_readout_style(const ReadoutStyle& style) {
     for (const auto& [key, page] : pages_) {
         page->set_readout_style(style);
         if (page->readout_shown()) {
-            page->refresh_readout(entries_);  // in its new form; one not shown stays hidden
+            page->refresh_readout();  // in its new form; one not shown stays hidden
         }
     }
 }
@@ -535,7 +533,7 @@ QWidget* GraphPanel::build_action_bar() {
 }
 
 void GraphPanel::on_frame_requested(int frame) {
-    pages_.at(std::string(current_metric().key))->show_frame(frame, entries_);
+    pages_.at(std::string(current_metric().key))->show_frame(frame);
 }
 
 std::optional<std::pair<int, int>> GraphPanel::selected_frames() const { return frame_controls_->selected_frames(); }
@@ -911,7 +909,7 @@ void GraphPanel::refresh_view() {
     // A readout shown tells the lines as they are now, a line added or given
     // new scores too, as it does a line ticked on (set_visible).
     for (const auto& [key, page] : pages_) {
-        page->refresh_readout(entries_);
+        page->refresh_readout();
     }
 }
 
@@ -1077,7 +1075,7 @@ void GraphPanel::set_visible(int series_id, bool visible) {
     found->second.visible = visible;
     for (const auto& [key, page] : pages_) {
         page->set_visible(series_id, visible);
-        page->refresh_readout(entries_);
+        page->refresh_readout();
     }
 }
 
@@ -1536,15 +1534,15 @@ void GraphPanel::fill_graph_menu(QMenu& menu, MetricPage& page, const QPoint& po
     // does not have (a saved line, a results file's) is offered as well:
     // show_in_video_compare says why it cannot be shown.
     const ChartWidget& chart = page.chart();
-    std::vector<std::pair<const SeriesEntry*, int>> frames;
+    std::vector<std::pair<const MetricCurve*, int>> frames;
     if (const std::optional<double> keys_at = chart.keys_menu_time()) {
         // The keys' menu: the frame at their cursor, as their readout reports
-        // it (the keys' infinite height, find_hover_index). A time read back
+        // it (the keys' infinite height, find_hover_point). A time read back
         // from the menu's pixel could be a frame or more off when frames are
         // narrower than a pixel (frame 1499 for 1500 on a long video).
-        frames = page.frames_at(*keys_at, std::numeric_limits<double>::infinity(), entries_);
+        frames = page.frames_at(*keys_at, std::numeric_limits<double>::infinity());
     } else if (chart.plot_rect().contains(position)) {
-        frames = page.frames_at(chart.time_at(position.x()), chart.value_at(position.y()), entries_);
+        frames = page.frames_at(chart.time_at(position.x()), chart.value_at(position.y()));
     }
     const auto add_open = [this](QMenu& into, const QString& text, std::string identity, int frame) {
         connect(into.addAction(text), &QAction::triggered, this,
@@ -1556,9 +1554,9 @@ void GraphPanel::fill_graph_menu(QMenu& menu, MetricPage& page, const QPoint& po
     } else if (!frames.empty()) {
         // Several lines: whose video, as the readout names them.
         QMenu* videos = menu.addMenu(app::tr("Show frame in Video Compare"));
-        for (const auto& [entry, frame] : frames) {
-            add_open(*videos, app::tr("{video}: frame {frame}", {{"video", shown_label(*entry)}, {"frame", frame}}),
-                     entry->identity, frame);
+        for (const auto& [line, frame] : frames) {
+            add_open(*videos, app::tr("{video}: frame {frame}", {{"video", line->label}, {"frame", frame}}),
+                     line->identity, frame);
         }
     }
     if (!frames.empty()) {

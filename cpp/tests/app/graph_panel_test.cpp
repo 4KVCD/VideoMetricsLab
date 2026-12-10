@@ -330,10 +330,9 @@ TEST_F(GraphPanelTest, ShowsTheRunsAsThePythonApp) {
             panel.set_series_visible(id_of(panel, "b"), hidden.empty());
             if (case_.contains("frame")) {
                 SCOPED_TRACE("frame " + std::to_string(case_.at("frame").get<int>()));
-                shown.show_frame(case_.at("frame").get<int>(), entries(panel));
+                shown.show_frame(case_.at("frame").get<int>());
             } else {
-                shown.on_hover(*test::reference_number(case_.at("x")), *test::reference_number(case_.at("y")),
-                               entries(panel));
+                shown.on_hover(*test::reference_number(case_.at("x")), *test::reference_number(case_.at("y")));
             }
             EXPECT_EQ(readout(shown).toStdString(), case_.at("text").get<std::string>());
         }
@@ -615,7 +614,7 @@ TEST_F(GraphPanelTest, TheReadoutPairsTheLinesByFrame) {
         GraphPanel& panel = rig.panel;
         panel.add_runs({{shared(at_25), "p25", "p25"}, {shared(at_24), "p24", "p24"}});
         MetricPage& vmaf = page(panel, "vmaf");
-        vmaf.on_hover(0.8, 1000.0, entries(panel));  // every point at or below: the nearest in time, p25's frame 20
+        vmaf.on_hover(0.8, 1000.0);  // every point at or below: the nearest in time, p25's frame 20
         const QString text = readout(vmaf);
         EXPECT_EQ(text.count(QStringLiteral("frame     20")), 2) << text.toStdString();
         EXPECT_TRUE(text.contains(QStringLiteral("Δ (p25 − p24) = +70.00"))) << text.toStdString();
@@ -631,7 +630,7 @@ TEST_F(GraphPanelTest, TheReadoutPairsTheLinesByFrame) {
                     {shared(vmaf_result("a.mkv", dip)), "a", {}}});
     MetricPage& vmaf = page(panel, "vmaf");
     vmaf.chart().resize(800, 400);
-    vmaf.on_hover(5 / 30.0, 60.0, entries(panel));
+    vmaf.on_hover(5 / 30.0, 60.0);
     const QString text = readout(vmaf);
     EXPECT_TRUE(text.contains(QStringLiteral("frame      5   t=0:00:00.17   VMAF v0.6.1=30.00"))) << text.toStdString();
     EXPECT_FALSE(text.contains(QStringLiteral("Δ"))) << text.toStdString();
@@ -642,7 +641,7 @@ TEST_F(GraphPanelTest, TheReadoutPairsTheLinesByFrame) {
     std::vector<float> unscored(10, 90.0F);
     unscored[5] = std::numeric_limits<float>::quiet_NaN();
     panel.add_run({shared(vmaf_result("c.mkv", unscored)), "c", {}});
-    vmaf.on_hover(5 / 30.0, 60.0, entries(panel));
+    vmaf.on_hover(5 / 30.0, 60.0);
     EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("Δ"))) << readout(vmaf).toStdString();
 }
 
@@ -669,7 +668,7 @@ TEST_F(GraphPanelTest, TheReadoutsStyleSetsItsMetricsCornerAndFlip) {
     MetricPage& vmaf = page(panel, "vmaf");
     vmaf.chart().resize(800, 400);
 
-    vmaf.show_frame(5, entries(panel));
+    vmaf.show_frame(5);
     QString text = readout(vmaf);
     EXPECT_TRUE(text.contains(QStringLiteral("PSNR"))) << text.toStdString();  // every metric
     EXPECT_TRUE(text.contains(QStringLiteral("t=0:00:00.17"))) << text.toStdString();
@@ -709,7 +708,7 @@ TEST_F(GraphPanelTest, TheReadoutsStyleSetsItsMetricsCornerAndFlip) {
         QApplication::sendEvent(&vmaf.chart(), &move);
     };
     panel.set_readout_style({.compact = true, .corner = Corner::upper_left, .flip = true});
-    vmaf.show_frame(5, entries(panel));
+    vmaf.show_frame(5);
     const QRect home = readout_panel(vmaf).geometry();
     move_to(home.center());
     EXPECT_GT(readout_panel(vmaf).geometry().center().x(), middle_wide.x());
@@ -729,7 +728,7 @@ TEST_F(GraphPanelTest, TheReadoutsStyleSetsItsMetricsCornerAndFlip) {
     EXPECT_EQ(readout_panel(vmaf).geometry(), narrower);
     // From a lower corner: to the other side, at its own height.
     panel.set_readout_style({.compact = true, .corner = Corner::lower_right, .flip = true});
-    vmaf.show_frame(5, entries(panel));
+    vmaf.show_frame(5);
     const QRect lower = readout_panel(vmaf).geometry();
     move_to(lower.center());
     EXPECT_LT(readout_panel(vmaf).geometry().center().x(), middle_wide.x());
@@ -737,7 +736,7 @@ TEST_F(GraphPanelTest, TheReadoutsStyleSetsItsMetricsCornerAndFlip) {
     move_to(middle_wide);
     EXPECT_EQ(readout_panel(vmaf).geometry(), lower);
     panel.set_readout_style({.compact = true, .corner = Corner::upper_left, .flip = false});
-    vmaf.show_frame(5, entries(panel));
+    vmaf.show_frame(5);
     move_to(readout_panel(vmaf).geometry().center());
     EXPECT_EQ(readout_panel(vmaf).geometry().topLeft(), home.topLeft());
 
@@ -745,7 +744,7 @@ TEST_F(GraphPanelTest, TheReadoutsStyleSetsItsMetricsCornerAndFlip) {
     // a gap: flipped, it goes down instead, on its own side.
     vmaf.chart().resize(420, 400);
     panel.set_readout_style({.compact = false, .corner = Corner::upper_left, .flip = true});
-    vmaf.show_frame(5, entries(panel));
+    vmaf.show_frame(5);
     const QRect wide = readout_panel(vmaf).geometry();
     ASSERT_GT(2 * wide.width() + 24, plot(vmaf).width());
     move_to(wide.center());
@@ -762,7 +761,7 @@ TEST_F(GraphPanelTest, TheReadoutsStyleSetsItsMetricsCornerAndFlip) {
     // Hovering in the compact readout: its one time is the frame's that the
     // rows give (snapped to), not the pointer's.
     panel.set_readout_style({.compact = true, .corner = Corner::upper_left, .flip = false});
-    vmaf.on_hover(5.4 / 30.0, 1000.0, entries(panel));
+    vmaf.on_hover(5.4 / 30.0, 1000.0);
     text = readout(vmaf);
     const QRegularExpressionMatch row = QRegularExpression(QStringLiteral(R"(\[a\]  frame +(\d+))")).match(text);
     ASSERT_TRUE(row.hasMatch()) << text.toStdString();
@@ -771,7 +770,7 @@ TEST_F(GraphPanelTest, TheReadoutsStyleSetsItsMetricsCornerAndFlip) {
     // The full readout's too, as its rows' t= give it: it was the pointer's
     // (0:00:00.18 here), between the frames.
     panel.set_readout_style({.compact = false, .corner = Corner::upper_left, .flip = false});
-    vmaf.on_hover(5.4 / 30.0, 1000.0, entries(panel));
+    vmaf.on_hover(5.4 / 30.0, 1000.0);
     text = readout(vmaf);
     EXPECT_TRUE(text.startsWith(QStringLiteral("Time: ") + frame_time + "\n")) << text.toStdString();
     EXPECT_TRUE(text.contains(QStringLiteral("t=") + frame_time)) << text.toStdString();
@@ -843,7 +842,7 @@ TEST_F(GraphPanelTest, APageBuiltLaterTakesTheReadoutsStyle) {
     panel.show();
     panel.add_runs({{shared(std::move(a)), "a", {}}});
     MetricPage& psnr = page(panel, "psnr");  // built now
-    psnr.show_frame(5, entries(panel));
+    psnr.show_frame(5);
     const QString text = readout(psnr);
     EXPECT_TRUE(text.startsWith(QStringLiteral("Frame 5   Time: "))) << text.toStdString();
     EXPECT_FALSE(text.contains(QStringLiteral("VMAF"))) << text.toStdString();
@@ -864,19 +863,19 @@ TEST_F(GraphPanelTest, TheKeysReadOutTheFrameAtTheirCursor) {
     panel.add_runs({{shared(vmaf_result("c.mkv", unscored)), "c", {}}});
     MetricPage& vmaf = page(panel, "vmaf");
     vmaf.chart().resize(800, 400);
-    vmaf.on_hover(4 / 30.0, infinity, entries(panel));  // no score at frame 4
+    vmaf.on_hover(4 / 30.0, infinity);  // no score at frame 4
     EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("frame      4"))) << readout(vmaf).toStdString();
-    vmaf.on_hover(6 / 30.0, infinity, entries(panel));
+    vmaf.on_hover(6 / 30.0, infinity);
     EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("frame      6"))) << readout(vmaf).toStdString();
     // Two lines, neither with a score at frame 4 in one case, a dip beside
     // the cursor in the other: each line's row at the cursor's frame.
     unscored[5] = 90.0F;
     std::vector<float> also_unscored = unscored;
     panel.add_run({shared(vmaf_result("d.mkv", also_unscored)), "d", {}});
-    vmaf.on_hover(4 / 30.0, infinity, entries(panel));
+    vmaf.on_hover(4 / 30.0, infinity);
     EXPECT_EQ(readout(vmaf).count(QStringLiteral("frame      4")), 2) << readout(vmaf).toStdString();
     panel.add_run({shared(vmaf_result("a.mkv", dip)), "a", {}});
-    vmaf.on_hover(6 / 30.0, infinity, entries(panel));
+    vmaf.on_hover(6 / 30.0, infinity);
     EXPECT_EQ(readout(vmaf).count(QStringLiteral("frame      6")), 3) << readout(vmaf).toStdString();
     EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("nan"))) << readout(vmaf).toStdString();
 }
@@ -939,7 +938,7 @@ TEST_F(GraphPanelTest, TheReadoutFollowsTheLinesShown) {
                                 .boundingRect(QRect(0, 0, 2000, 2000), Qt::AlignLeft | Qt::AlignTop, shown_readout(vmaf));
         return drawn.height() + 12 <= readout_height(vmaf);
     };
-    vmaf.on_hover(5 / 30.0, 1000.0, entries(panel));
+    vmaf.on_hover(5 / 30.0, 1000.0);
     EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("[c]"))) << readout(vmaf).toStdString();
     for (const auto& [label, shown] : std::vector<std::pair<QString, bool>>{
              {"c", false}, {"b", false}, {"c", true}, {"b", true}, {"a", false}, {"c", false}}) {
@@ -950,7 +949,7 @@ TEST_F(GraphPanelTest, TheReadoutFollowsTheLinesShown) {
     }
     // Go to frame's readout too: b alone, then a and b with their Δ, then b
     // alone again, without it.
-    vmaf.show_frame(3, entries(panel));
+    vmaf.show_frame(3);
     tick_row(panel, id_of(panel, "a"), true);
     EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("Δ (a − b)"))) << readout(vmaf).toStdString();
     tick_row(panel, id_of(panel, "a"), false);
@@ -984,9 +983,9 @@ TEST_F(GraphPanelTest, AReadoutTallerThanThePlotSaysWhatIsNotShown) {
         SCOPED_TRACE(hover ? "hover" : "frame");
         vmaf.chart().resize(800, 200);
         if (hover) {
-            vmaf.on_hover(5 / 30.0, 1000.0, entries(panel));
+            vmaf.on_hover(5 / 30.0, 1000.0);
         } else {
-            vmaf.show_frame(5, entries(panel));
+            vmaf.show_frame(5);
         }
         ASSERT_EQ(readout(vmaf).count(QStringLiteral("[v")), videos) << readout(vmaf).toStdString();
         const QString shown = shown_readout(vmaf);
@@ -1016,7 +1015,7 @@ TEST_F(GraphPanelTest, TheReadoutTellsALineAddedOrRescored) {
     panel.add_run({shared(vmaf_result("a.mkv", std::vector<float>(10, 90.0F))), "a", "row a"});
     MetricPage& vmaf = page(panel, "vmaf");
     vmaf.chart().resize(800, 400);
-    vmaf.show_frame(3, entries(panel));
+    vmaf.show_frame(3);
     ASSERT_TRUE(readout(vmaf).contains(QStringLiteral("[a]"))) << readout(vmaf).toStdString();
     panel.add_run({shared(vmaf_result("b.mkv", std::vector<float>(10, 80.0F))), "b", "row b"});
     EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("[b]"))) << readout(vmaf).toStdString();
@@ -1059,7 +1058,7 @@ TEST_F(GraphPanelTest, TheReadoutWrapsTheOtherMetricsInColumns) {
         vmaf.resize(room + 28 + margins.left() + margins.right(), 400);
         QResizeEvent resized(vmaf.size(), QSize());  // resize() sends none to a hidden widget
         QCoreApplication::sendEvent(&vmaf, &resized);
-        vmaf.show_frame(1, entries(panel));
+        vmaf.show_frame(1);
 
         const QString shown = shown_readout(vmaf);
         const QStringList rows = shown.split(QLatin1Char('\n'));
@@ -1108,7 +1107,7 @@ TEST_F(GraphPanelTest, ALongReadoutDoesNotWidenTheTab) {
         return vmaf.minimumSizeHint().width();
     };
     const int before = least_width();
-    vmaf.on_hover(5 / 30.0, 1000.0, entries(panel));
+    vmaf.on_hover(5 / 30.0, 1000.0);
     ASSERT_TRUE(readout(vmaf).contains(name));
     const auto* label = vmaf.findChild<ReadoutLabel*>();
     ASSERT_NE(label, nullptr);
@@ -1131,9 +1130,9 @@ TEST_F(GraphPanelTest, TheReadoutsDeltaOfAnIdenticalXpsnrFrame) {
     GraphPanel& panel = rig.panel;
     panel.add_runs({{shared(a), "a", {}}, {shared(b), "b", {}}});
     MetricPage& xpsnr = page(panel, "xpsnr");
-    xpsnr.show_frame(0, entries(panel));
+    xpsnr.show_frame(0);
     EXPECT_TRUE(readout(xpsnr).contains(QStringLiteral("Δ (a − b) = +0.00"))) << readout(xpsnr).toStdString();
-    xpsnr.show_frame(1, entries(panel));
+    xpsnr.show_frame(1);
     EXPECT_FALSE(readout(xpsnr).contains(QStringLiteral("Δ"))) << readout(xpsnr).toStdString();
 }
 
@@ -1147,7 +1146,7 @@ TEST_F(GraphPanelTest, TheReadoutsDeltaHasTheNamesAsShown) {
     panel.add_runs({{shared(vmaf_result("a.mkv", {90.0F})), show + "20", "a", show + "20"},
                     {shared(vmaf_result("b.mkv", {80.0F})), show + "22", "b", show + "22"}});
     MetricPage& vmaf = page(panel, "vmaf");
-    vmaf.show_frame(0, entries(panel));
+    vmaf.show_frame(0);
     readout_panel(vmaf).layout()->activate();
     const QString delta = readout(vmaf).section('\n', -1);
     const QString first = shown_label(entries(panel).at(id_of(panel, show + "20")));
@@ -1266,7 +1265,7 @@ TEST_F(GraphPanelTest, AnUpdatedLineKeepsItsPlace) {
     ASSERT_EQ(entries(panel).size(), 2u);  // updated, not doubled
     EXPECT_EQ(entries(panel).at(id_of(panel, "a")).means.at("vmaf"), 91.0);
 
-    ASSERT_TRUE(vmaf.show_frame(1, entries(panel)));
+    ASSERT_TRUE(vmaf.show_frame(1));
     const QStringList lines = readout(vmaf).split('\n');
     ASSERT_EQ(lines.size(), 4) << readout(vmaf).toStdString();
     EXPECT_EQ((QStringList{lines[1].left(3), lines[2].left(3)}), (QStringList{"[a]", "[b]"}));
@@ -1444,7 +1443,7 @@ TEST_F(GraphPanelTest, TheReadoutReportsCvvdpsSecond) {
     MetricPage& vmaf = page(panel, "vmaf");
     const std::string cvvdp(find_metric("cvvdp")->label);
     const auto shown = [&](int frame) {
-        vmaf.show_frame(frame, entries(panel));
+        vmaf.show_frame(frame);
         return readout(vmaf).toStdString();
     };
     const auto jod = [&](double value) { return cvvdp + "=" + find_metric("cvvdp")->format_value(value); };
@@ -1462,7 +1461,7 @@ TEST_F(GraphPanelTest, TheReadoutReportsCvvdpsSecond) {
     whole.show();
     whole.add_run({shared(std::move(reached)), "b", {}});
     MetricPage& whole_vmaf = page(whole, "vmaf");
-    whole_vmaf.show_frame(9, entries(whole));
+    whole_vmaf.show_frame(9);
     EXPECT_NE(readout(whole_vmaf).toStdString().find(jod(8.0)), std::string::npos) << readout(whole_vmaf).toStdString();
 }
 
@@ -2140,7 +2139,7 @@ TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
             MetricPage& shown = page(panel, key);
             for (const bool readout : {false, true}) {
                 if (readout) {
-                    shown.show_frame(5, entries(panel));
+                    shown.show_frame(5);
                 }
                 settle();
                 const QRect stats(table(panel).mapTo(&window, QPoint(0, 0)), table(panel).size());

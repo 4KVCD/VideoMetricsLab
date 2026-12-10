@@ -737,8 +737,6 @@
   "save {name}": "{name} を保存",
   "export {name}": "{name} をエクスポート",
   "no {metric}": "{metric} なし",
-  "Hover to inspect a point (locks onto the lowest nearby score at or below your cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "カーソルを合わせると点を調べられます（カーソル位置以下の近くで最も低いスコアに吸着するので、落ち込みを捉えやすくなります）。\nスクロールでズーム、ドラッグで移動、Shift+ドラッグでフレームを選択、ダブルクリックでリセット。",
-  "Hover to inspect a point (locks onto the worst nearby score at or below your cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "カーソルを合わせると点を調べられます（カーソル位置以下の近くで最も悪いスコアに吸着するので、落ち込みを捉えやすくなります）。\nスクロールでズーム、ドラッグで移動、Shift+ドラッグでフレームを選択、ダブルクリックでリセット。",
   "{axis_label} (lower is better)": "{axis_label}（低いほど良い）",
   "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "表示中の系列に {label} のデータがありません。ここに表示するには、実行前に {label} の列見出しにチェックを入れてください。",
   "{series}  second from frame {frame:>6}   t={time}   ": "{series}  フレーム {frame:>6} からの 1 秒   t={time}   ",

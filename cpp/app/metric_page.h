@@ -15,7 +15,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -133,18 +132,17 @@ public:
 
     // The pointer at time `x`, value `y`: the frames to report, and the
     // crosshair on the moment chosen.
-    void on_hover(double x, double y, const std::map<int, SeriesEntry>& entries);
+    void on_hover(double x, double y);
     // Each shown line's frame that the readout reports for the pointer at
     // time `x`, value `y` (the graph's right-click: that frame in Video
     // Compare); none when no line is shown.
-    std::vector<std::pair<const SeriesEntry*, int>> frames_at(double x, double y,
-                                                              const std::map<int, SeriesEntry>& entries) const;
+    std::vector<std::pair<const MetricCurve*, int>> frames_at(double x, double y) const;
     // Every shown line at exactly `frame`; whether any has it.
-    bool show_frame(int frame, const std::map<int, SeriesEntry>& entries);
+    bool show_frame(int frame);
     // The readout written again for the point it shows (the last hover or
     // Go to frame), for the lines shown now: after a line is shown or
     // hidden. The crosshair and the view stay where they are.
-    void refresh_readout(const std::map<int, SeriesEntry>& entries);
+    void refresh_readout();
 
     // Draws the difference of the two shown lines, the first (in the
     // table's order) minus the second, in a band under them, while exactly
@@ -183,6 +181,7 @@ private:
     // the panel moves to the other side while the pointer is over its own place.
     void follow_pointer(std::optional<QPoint> position);
     void fit_readout_margins();
+    std::vector<const MetricCurve*> shown_curves() const;
     std::vector<QString> visible_labels() const;
     QString readout_prefix(const QString& label, int frame, double time) const;
     // Go to frame's first line in the compact readout: the frame and its time.
@@ -208,10 +207,10 @@ private:
     // taller than the plot, cut after the last whole video that fits, with
     // a line that says how many more there are.
     QString fitted_readout() const;
-    void hover_readout(double x, double y, const std::map<int, SeriesEntry>& entries, bool place_cursor);
-    bool frame_readout(int frame, const std::map<int, SeriesEntry>& entries, bool place_cursor);
-    // A line's row in the readout: its run, line and point.
-    using ReadoutPick = std::tuple<const SeriesEntry*, const MetricCurve*, std::size_t>;
+    void hover_readout(double x, double y, bool place_cursor);
+    bool frame_readout(int frame, bool place_cursor);
+    // A line's row in the readout: the line and its point.
+    using ReadoutPick = std::pair<const MetricCurve*, std::size_t>;
     // The shown lines' rows for the pointer at time `x`, value `y`, in the
     // table's order (none when no line is shown), and where the crosshair
     // goes: nothing for the first row's point.
@@ -219,12 +218,11 @@ private:
         std::vector<ReadoutPick> picks;
         std::optional<double> cursor_time;
     };
-    ReadoutPicks readout_picks(double x, double y, const std::map<int, SeriesEntry>& entries) const;
+    ReadoutPicks readout_picks(double x, double y) const;
     std::optional<QString> delta_row(const ReadoutPick& first, const ReadoutPick& second) const;
 
     const MetricDefinition* metric_;
     PageLines lines_;  // only lines with data
-    QString placeholder_;
     bool metric_named_ = true;  // set_metric_named
     bool difference_on_ = false;
     // Batches open, and what they put off until the last ends.
@@ -237,8 +235,8 @@ private:
     std::size_t hover_videos_ = 0;  // the videos' lines in it (set_hover_text)
     ReadoutStyle style_{.compact = false, .corner = ReadoutStyle::Corner::upper_left, .flip = false};
     bool flipped_ = false;  // on the side opposite style_.corner's (follow_pointer)
-    // What the readout shows, for refresh_readout: nothing (the hint), the
-    // pointer's place, or a frame asked for.
+    // What the readout shows, for refresh_readout: nothing, the pointer's
+    // place, or a frame asked for.
     struct HoverAt {
         double x = 0;
         double y = 0;
@@ -247,10 +245,11 @@ private:
         int frame = 0;
     };
     std::variant<std::monostate, HoverAt, FrameAt> readout_of_;
-    // The readout's monospaced font, which the label takes from the first
-    // hover on; the placeholder before it is in the window's.
+    // The readout's monospaced font. Its rows are counted, and the label's
+    // most width is measured, in it as it is here, at Qt's 12 points; the
+    // label draws it in the window's size (9 at 100 % text size), so that
+    // the rows take three quarters of the page's width there.
     QFont readout_font_;
-    bool showing_readout_ = false;
     // The readout's columns, worked out when the lines change, not at each
     // move of the pointer.
     int series_width_ = 0;

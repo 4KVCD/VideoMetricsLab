@@ -738,8 +738,6 @@
   "save {name}": "сохранить {name}",
   "export {name}": "экспортировать {name}",
   "no {metric}": "нет {metric}",
-  "Hover to inspect a point (locks onto the lowest nearby score at or below your cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Наведите, чтобы изучить точку (привязывается к самой низкой оценке рядом с курсором или под ним, чтобы легко попадать в провалы).\nКолесо — масштаб, перетаскивание — сдвиг, Shift+перетаскивание — выбор кадров, двойной щелчок — сброс.",
-  "Hover to inspect a point (locks onto the worst nearby score at or below your cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Наведите, чтобы изучить точку (привязывается к худшей оценке рядом с курсором или под ним, чтобы легко попадать в провалы).\nКолесо — масштаб, перетаскивание — сдвиг, Shift+перетаскивание — выбор кадров, двойной щелчок — сброс.",
   "{axis_label} (lower is better)": "{axis_label} (меньше — лучше)",
   "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "Среди видимых рядов нет данных {label} — отметьте заголовок столбца {label} перед расчётом, чтобы увидеть их здесь.",
   "{series}  second from frame {frame:>6}   t={time}   ": "{series}  секунда от кадра {frame:>6}   t={time}   ",

@@ -737,8 +737,6 @@
   "save {name}": "保存 {name}",
   "export {name}": "导出 {name}",
   "no {metric}": "无 {metric}",
-  "Hover to inspect a point (locks onto the lowest nearby score at or below your cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "悬停以查看数据点（会吸附到光标处或下方附近的最低分，便于找到低谷）。\n滚动缩放，拖动平移，Shift+拖动选择帧，双击复位。",
-  "Hover to inspect a point (locks onto the worst nearby score at or below your cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "悬停以查看数据点（会吸附到光标处或下方附近的最差分数，便于找到低谷）。\n滚动缩放，拖动平移，Shift+拖动选择帧，双击复位。",
   "{axis_label} (lower is better)": "{axis_label}（越低越好）",
   "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "当前可见的系列中没有 {label} 数据——运行前勾选 {label} 列标题即可在此看到。",
   "{series}  second from frame {frame:>6}   t={time}   ": "{series}  从第 {frame:>6} 帧起的一秒   t={time}   ",

@@ -737,8 +737,6 @@
   "save {name}": "{name} 저장",
   "export {name}": "{name} 내보내기",
   "no {metric}": "{metric} 없음",
-  "Hover to inspect a point (locks onto the lowest nearby score at or below your cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "마우스를 올려 점을 살펴보세요(커서 위치 이하의 가까운 최저 점수에 붙어 급락 지점을 쉽게 짚을 수 있습니다).\n스크롤로 확대/축소, 드래그로 이동, Shift+드래그로 프레임 선택, 두 번 클릭으로 초기화합니다.",
-  "Hover to inspect a point (locks onto the worst nearby score at or below your cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "마우스를 올려 점을 살펴보세요(커서 위치 이하의 가까운 가장 나쁜 점수에 붙어 급락 지점을 쉽게 짚을 수 있습니다).\n스크롤로 확대/축소, 드래그로 이동, Shift+드래그로 프레임 선택, 두 번 클릭으로 초기화합니다.",
   "{axis_label} (lower is better)": "{axis_label}(낮을수록 좋음)",
   "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "표시 중인 계열에 {label} 데이터가 없습니다. 여기서 보려면 실행 전에 {label} 열 머리글을 체크하세요.",
   "{series}  second from frame {frame:>6}   t={time}   ": "{series}  프레임 {frame:>6}부터 1초   t={time}   ",

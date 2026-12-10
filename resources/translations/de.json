@@ -738,8 +738,6 @@
   "save {name}": "Speichern von {name}",
   "export {name}": "Exportieren von {name}",
   "no {metric}": "kein {metric}",
-  "Hover to inspect a point (locks onto the lowest nearby score at or below your cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Zeigen Sie auf einen Punkt, um ihn zu untersuchen (rastet am niedrigsten Wert in der Nähe auf oder unter dem Mauszeiger ein, damit Einbrüche leicht zu treffen sind).\nMausrad zum Zoomen, Ziehen zum Verschieben, Umschalt+Ziehen zum Auswählen von Bildern, Doppelklick zum Zurücksetzen.",
-  "Hover to inspect a point (locks onto the worst nearby score at or below your cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Zeigen Sie auf einen Punkt, um ihn zu untersuchen (rastet am schlechtesten Wert in der Nähe auf oder unter dem Mauszeiger ein, damit Einbrüche leicht zu treffen sind).\nMausrad zum Zoomen, Ziehen zum Verschieben, Umschalt+Ziehen zum Auswählen von Bildern, Doppelklick zum Zurücksetzen.",
   "{axis_label} (lower is better)": "{axis_label} (niedriger ist besser)",
   "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "Keine {label}-Daten in den sichtbaren Reihen – haken Sie vor dem Berechnen den Spaltenkopf {label} an, um sie hier zu sehen.",
   "{series}  second from frame {frame:>6}   t={time}   ": "{series}  Sekunde ab Bild {frame:>6}   t={time}   ",

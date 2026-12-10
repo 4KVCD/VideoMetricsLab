@@ -29,6 +29,7 @@ struct MetricCurve {
     std::span<const double> times;
     std::shared_ptr<const void> owner;
     QString label;
+    std::string identity;  // its run's (GraphPanel::Run)
     bool visible = true;
     // A per-second line (CVVDP): each second's start; each point is drawn at
     // the middle of its second. Empty for a per-frame line.
@@ -169,17 +170,16 @@ public:
     std::optional<double> time_of_frame(int frame) const;
     std::optional<int> frame_at_time(double seconds, bool at_or_after) const;
 
-    // The frame to report for a line at time `x`, value `y` of the pointer: the
-    // worst nearby, so that a dip is easy to land on. An infinite `y` (the
-    // graph's keys): the frame nearest in time.
-    std::size_t find_hover_index(const MetricCurve& curve, double x, double y, double half_window) const;
     // A line's point.
     struct HoverPoint {
         const MetricCurve* curve = nullptr;
         std::size_t index = 0;
     };
-    // The same for several lines: one point for all of them.
-    std::optional<HoverPoint> find_shared_hover_point(const std::vector<const MetricCurve*>& shown, double x, double y,
+    // The point to report for the lines of `shown` at time `x`, value `y` of
+    // the pointer, one for all of them: the worst nearby, so that a dip is
+    // easy to land on. An infinite `y` (the graph's keys): the point nearest
+    // in time. Nothing when no line has a scored point near.
+    std::optional<HoverPoint> find_hover_point(const std::vector<const MetricCurve*>& shown, double x, double y,
                                                       double x_per_pixel) const;
 
 private:

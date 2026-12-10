@@ -738,8 +738,6 @@
   "save {name}": "حفظ {name}",
   "export {name}": "تصدير {name}",
   "no {metric}": "بلا {metric}",
-  "Hover to inspect a point (locks onto the lowest nearby score at or below your cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "مرّر المؤشر لفحص نقطة (يلتصق بأدنى درجة قريبة عند المؤشر أو تحته، لتسهيل الوقوع على الانخفاضات).\nمرّر العجلة للتكبير، واسحب للتحريك، واسحب مع Shift لتحديد إطارات، وانقر مرتين لإعادة الضبط.",
-  "Hover to inspect a point (locks onto the worst nearby score at or below your cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "مرّر المؤشر لفحص نقطة (يلتصق بأسوأ درجة قريبة عند المؤشر أو تحته، لتسهيل الوقوع على الانخفاضات).\nمرّر العجلة للتكبير، واسحب للتحريك، واسحب مع Shift لتحديد إطارات، وانقر مرتين لإعادة الضبط.",
   "{axis_label} (lower is better)": "{axis_label} (الأقل أفضل)",
   "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "لا بيانات {label} بين السلاسل الظاهرة — حدّد رأس عمود {label} قبل التشغيل لرؤيتها هنا.",
   "{series}  second from frame {frame:>6}   t={time}   ": "{series}  ثانية من الإطار {frame:>6}   t={time}   ",

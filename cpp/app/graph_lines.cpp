@@ -417,59 +417,13 @@ std::optional<int> PageLines::frame_at_time(double seconds, bool at_or_after) co
     return frame;
 }
 
-std::size_t PageLines::find_hover_index(const MetricCurve& curve, double x, double y, double half_window) const {
-    // The frame to report for the line at the pointer. Not merely the one
-    // nearest in time, which makes a narrow dip hard to land on: of the
-    // points within `half_window`, the one nearest in time at or below the
-    // pointer's height, else the lowest (mirrored for a lower-is-better
-    // metric: the worst frame either way).
-    const std::span<const double> times = curve.times;
-    const auto lo =
-        static_cast<std::size_t>(std::lower_bound(times.begin(), times.end(), x - half_window) - times.begin());
-    const auto hi =
-        static_cast<std::size_t>(std::upper_bound(times.begin(), times.end(), x + half_window) - times.begin());
-    if (lo >= hi) {
-        return nearest_index(times, x);
-    }
-    if (std::isinf(y)) {
-        // The graph's keys (ChartWidget::move_key_cursor): the frame at
-        // their cursor itself, scored or not, never a dip near it.
-        return nearest_index(times, x);
-    }
-    // Compared as 32-bit floats, as numpy compares the scores with the
-    // pointer. NaN is never at or below it.
-    const auto at_or_below = static_cast<float>(y * sign_);
-    std::optional<std::size_t> nearest;
-    double nearest_distance = 0;
-    std::optional<std::size_t> lowest;
-    float lowest_value = 0;
-    for (std::size_t i = lo; i < hi; ++i) {
-        const float value = curve.values[i] * sign_;
-        if (value <= at_or_below) {
-            const double distance = std::abs(times[i] - x);
-            if (!nearest || distance < nearest_distance) {
-                nearest = i;
-                nearest_distance = distance;
-            }
-        }
-        if (std::isfinite(value) && (!lowest || value < lowest_value)) {
-            lowest = i;
-            lowest_value = value;
-        }
-    }
-    if (nearest) {
-        return *nearest;
-    }
-    // Every point near the pointer missing this metric: the nearest frame in
-    // time, whose readout says it has no value.
-    return lowest ? *lowest : nearest_index(times, x);
-}
-
-std::optional<PageLines::HoverPoint> PageLines::find_shared_hover_point(const std::vector<const MetricCurve*>& shown,
-                                                                       double x, double y, double x_per_pixel) const {
-    // find_hover_index for several lines: one point for all of them, by the
-    // same rule over their points together, whose moment and frame every
-    // line's readout is of. Nothing when no line has a scored point near `x`.
+std::optional<PageLines::HoverPoint> PageLines::find_hover_point(const std::vector<const MetricCurve*>& shown, double x,
+                                                                double y, double x_per_pixel) const {
+    // Not merely the point nearest in time, which makes a narrow dip hard to
+    // land on: of the points a few steps either side, the one nearest in time
+    // at or below the pointer's height, else the lowest (mirrored for a
+    // lower-is-better metric: the worst frame either way). Its moment and
+    // frame are what every line's readout is of.
     if (std::isinf(y)) {
         // The graph's keys (ChartWidget::move_key_cursor): the point nearest
         // their cursor in time, scored or not; the first line's of two as
@@ -489,6 +443,8 @@ std::optional<PageLines::HoverPoint> PageLines::find_shared_hover_point(const st
         }
         return nearest;
     }
+    // Compared as 32-bit floats, as numpy compares the scores with the
+    // pointer. NaN is never at or below it.
     const auto at_or_below = static_cast<float>(y * sign_);
     std::optional<HoverPoint> best;
     double best_distance = 0;

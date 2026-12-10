@@ -170,13 +170,6 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     : QWidget(parent), metric_(&metric), lines_(metric) {
     // The readout's other metrics in their new order (extra_columns).
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { refresh_readout_layout(); });
-    placeholder_ = worst_is_high(metric)
-                       ? app::tr("Hover to inspect a point (locks onto the worst nearby score at or below your "
-                                 "cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to "
-                                 "select frames, double-click to reset.")
-                       : app::tr("Hover to inspect a point (locks onto the lowest nearby score at or below your "
-                                 "cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to "
-                                 "select frames, double-click to reset.");
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
 
@@ -200,9 +193,10 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     // taller than the plot it shows the videos that fit and says how many
     // more there are (fitted_readout): it takes no wheel turns or clicks
     // (ReadoutPanel), so it could not be scrolled.
-    hover_label_ = new ReadoutLabel(placeholder_);
+    hover_label_ = new ReadoutLabel;
     readout_font_ = QFont(QString::fromLatin1(number_font_family));
     readout_font_.setStyleHint(QFont::Monospace);
+    hover_label_->setFont(readout_font_);
     auto* hover_box = new QWidget;
     auto* hover_row = new QHBoxLayout(hover_box);
     hover_row->setContentsMargins(0, 0, 0, 0);
@@ -229,7 +223,7 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
         chart_->set_cursor_time(std::nullopt);
         readout_panel_->hide();  // nothing read now
     });
-    // GraphPanel takes the chart's hovered: the readout needs its runs.
+    connect(chart_, &ChartWidget::hovered, this, &MetricPage::on_hover);
 }
 
 void MetricPage::set_curve(int series_id, const SeriesEntry& entry) {
@@ -242,6 +236,7 @@ void MetricPage::set_curve(int series_id, const SeriesEntry& entry) {
         line->drawn.visible = entry.visible;
         chart_->set_series(series_id, std::move(line->drawn));
         line->curve.label = shown_label(entry);
+        line->curve.identity = entry.identity;
         line->curve.visible = entry.visible;
         if (metric_->kind == MetricKind::frame) {
             line->curve.others = other_metrics(*entry.result, *metric_);
@@ -256,8 +251,7 @@ void MetricPage::set_curve(int series_id, const SeriesEntry& entry) {
 
 void MetricPage::remove_curves(const std::vector<int>& series_ids) {
     if (erase_curves(series_ids)) {
-        hover_label_->set_hint(placeholder_);  // it may be saying a gone line's numbers
-        hover_text_.clear();
+        hover_text_.clear();  // it may be saying a gone line's numbers
         hover_videos_ = 0;
         readout_panel_->hide();
         readout_of_ = std::monostate();
@@ -378,7 +372,7 @@ void MetricPage::set_readout_style(const ReadoutStyle& style) {
     fit_hover_label();  // compact or full: other columns and widths (refresh_readout_layout)
 }
 
-bool MetricPage::readout_shown() const { return readout_panel_ != nullptr && !readout_panel_->isHidden(); }
+bool MetricPage::readout_shown() const { return !readout_panel_->isHidden(); }
 
 void MetricPage::update_no_data_label() { no_data_label_->setVisible(metric_named_ && curves().empty()); }
 
@@ -408,33 +402,19 @@ void MetricPage::fit_hover_label() {
     if (labels.size() == 2) {
         lines.append(difference_line(*metric_, labels[0], labels[1], widest_difference));
     }
-    // The label shows the placeholder, in the window's font, until the
-    // pointer first comes over the chart, then the readout, as wide for
-    // both: sized to the readout alone, a short name left the placeholder
-    // cut off.
     // Its rows as shown: wrapped where the other metrics do not fit.
     lines = wrapped(lines.join(QLatin1Char('\n'))).split(QLatin1Char('\n'));
-    const QStringList placeholder_lines = placeholder_.split('\n');
-    const QFontMetrics hint(font());
-    constexpr int padding = readout_padding;
     int width = 0;
     for (const QString& line : lines) {
         width = std::max(width, metrics.horizontalAdvance(line));
     }
-    if (!showing_readout_) {  // the label's text, until a frame is read
-        for (const QString& line : placeholder_lines) {
-            width = std::max(width, hint.horizontalAdvance(line));
-        }
-    }
     // A maximum, not a fixed width: the label takes no more room than its
     // text needs, and can still shrink with the window.
-    hover_label_->setMaximumWidth(width + padding);
+    hover_label_->setMaximumWidth(width + readout_padding);
     // The label as tall as the text it can show; place_readout fits it to
     // the text it shows now. It floats over the chart, so the chart keeps
     // one height from metric to metric whatever the readout's.
-    const int hint_height = static_cast<int>(placeholder_lines.size()) * hint.lineSpacing();
-    hover_label_->setFixedHeight(
-        (showing_readout_ ? static_cast<int>(lines.size()) * metrics.lineSpacing() : hint_height) + padding);
+    hover_label_->setFixedHeight(static_cast<int>(lines.size()) * metrics.lineSpacing() + readout_padding);
     place_readout();
 }
 
@@ -443,12 +423,7 @@ void MetricPage::place_readout() {
     // (it floats: its size moves nothing), up to the plot's size less a
     // margin. Where many videos, or the other metrics wrapped onto rows,
     // make it taller than that, the text is cut to fit (fitted_readout).
-    if (readout_panel_ == nullptr) {
-        return;
-    }
-    if (showing_readout_) {
-        hover_label_->set_text(fitted_readout());  // for the plot's height now
-    }
+    hover_label_->set_text(fitted_readout());  // for the plot's height now
     const QRect plot = chart_->plot_rect();
     // Its own text's height, not the most it could show: the label's sizeHint
     // is never below its minimum, which fit_hover_label set to that most.
@@ -485,10 +460,10 @@ void MetricPage::follow_pointer(std::optional<QPoint> position) {
     // away, the pointer would no longer be under it, and it would come back
     // at once) it goes to the other side; off that place, it comes back.
     bool flip = false;
-    if (style_.flip && position && readout_panel_ != nullptr) {
+    if (style_.flip && position) {
         flip = readout_place(style_.corner, readout_panel_->size()).contains(*position);
     }
-    if (flip != flipped_ && readout_panel_ != nullptr) {
+    if (flip != flipped_) {
         // Moved, never resized: measured again, the same text can come out a
         // pixel wider or narrower (fractional advances, as macOS draws them),
         // and the panel would not come back exactly where it was. Its size is
@@ -513,7 +488,6 @@ bool MetricPage::eventFilter(QObject* watched, QEvent* event) {
 void MetricPage::fit_readout_margins() {
     // The room around the readout's text: a 6 px margin, the text indented
     // by half an x where it starts and at the top, and room for a whole x.
-    // In the label's font, the window's or the readout's.
     const int x = hover_label_->fontMetrics().horizontalAdvance(QLatin1Char('x'));
     hover_label_->set_indent(x / 2, x - x / 2);
     hover_label_->setContentsMargins(6, 6, 6, 6);
@@ -521,10 +495,8 @@ void MetricPage::fit_readout_margins() {
 
 std::vector<QString> MetricPage::visible_labels() const {
     std::vector<QString> labels;
-    for (const auto& [id, curve] : curves()) {
-        if (curve.visible) {
-            labels.push_back(curve.label);
-        }
+    for (const MetricCurve* curve : shown_curves()) {
+        labels.push_back(curve->label);
     }
     return labels;
 }
@@ -560,11 +532,9 @@ std::vector<const MetricDefinition*> MetricPage::extra_columns() const {
         return {};
     }
     std::set<const MetricDefinition*> present;
-    for (const auto& [id, curve] : curves()) {
-        if (curve.visible) {
-            for (const MetricCurve::Other& other : curve.others) {
-                present.insert(other.metric);
-            }
+    for (const MetricCurve* curve : shown_curves()) {
+        for (const MetricCurve::Other& other : curve->others) {
+            present.insert(other.metric);
         }
     }
     std::vector<const MetricDefinition*> columns;
@@ -752,12 +722,6 @@ void MetricPage::set_hover_text(const QString& text, std::size_t videos) {
     if (text != hover_text_ || videos != hover_videos_) {
         hover_text_ = text;
         hover_videos_ = videos;
-        if (!showing_readout_) {  // the hint gives way, once
-            showing_readout_ = true;
-            hover_label_->setFont(readout_font_);
-            fit_readout_margins();
-            fit_hover_label();  // the readout's height, not the hint's
-        }
         place_readout();  // the text shown, and its size following it
     }
     if (!readout_panel_->isVisible()) {
@@ -774,8 +738,8 @@ std::optional<QString> MetricPage::delta_row(const ReadoutPick& first, const Rea
     // The two lines' difference, as the Difference band pairs them: only for
     // the same frame (CVVDP: the same second), and only where both have a
     // score; XPSNR's infinity in both is 0, in one alone no difference.
-    const auto& [first_entry, first_curve, first_index] = first;
-    const auto& [second_entry, second_curve, second_index] = second;
+    const auto& [first_curve, first_index] = first;
+    const auto& [second_curve, second_index] = second;
     if (pairing_key(*first_curve, first_index) != pairing_key(*second_curve, second_index)) {
         return std::nullopt;
     }
@@ -783,93 +747,83 @@ std::optional<QString> MetricPage::delta_row(const ReadoutPick& first, const Rea
     if (std::isnan(delta)) {
         return std::nullopt;
     }
-    return difference_line(*metric_, shown_label(*first_entry), shown_label(*second_entry), delta);
+    return difference_line(*metric_, first_curve->label, second_curve->label, delta);
 }
 
-void MetricPage::on_hover(double x, double y, const std::map<int, SeriesEntry>& entries) {
+void MetricPage::on_hover(double x, double y) {
     readout_of_ = HoverAt{x, y};
-    hover_readout(x, y, entries, true);
+    hover_readout(x, y, true);
 }
 
-bool MetricPage::show_frame(int frame, const std::map<int, SeriesEntry>& entries) {
+bool MetricPage::show_frame(int frame) {
     readout_of_ = FrameAt{frame};
-    return frame_readout(frame, entries, true);
+    return frame_readout(frame, true);
 }
 
-void MetricPage::refresh_readout(const std::map<int, SeriesEntry>& entries) {
+void MetricPage::refresh_readout() {
     // The readout's height is fitted to the lines shown (fit_hover_label):
     // its text, left listing the lines shown before, would be cut off, or
     // leave room under it, until the pointer came back to the chart.
     if (const auto* hover = std::get_if<HoverAt>(&readout_of_)) {
-        hover_readout(hover->x, hover->y, entries, false);
+        hover_readout(hover->x, hover->y, false);
     } else if (const auto* frame = std::get_if<FrameAt>(&readout_of_)) {
-        frame_readout(frame->frame, entries, false);
+        frame_readout(frame->frame, false);
     }
 }
 
-MetricPage::ReadoutPicks MetricPage::readout_picks(double x, double y,
-                                                   const std::map<int, SeriesEntry>& entries) const {
-    std::vector<std::pair<const SeriesEntry*, const MetricCurve*>> shown;
+std::vector<const MetricCurve*> MetricPage::shown_curves() const {
+    std::vector<const MetricCurve*> shown;
     for (const auto& [id, curve] : curves()) {
-        const auto entry = entries.find(id);
-        if (curve.visible && entry != entries.end()) {
-            shown.emplace_back(&entry->second, &curve);
+        if (curve.visible) {
+            shown.push_back(&curve);
         }
     }
+    return shown;
+}
+
+MetricPage::ReadoutPicks MetricPage::readout_picks(double x, double y) const {
+    const std::vector<const MetricCurve*> shown = shown_curves();
     ReadoutPicks result;
-    if (shown.empty()) {
-        return result;
-    }
-    std::vector<ReadoutPick>& picks = result.picks;
-    const double x_per_pixel = chart_->seconds_per_pixel();
     if (metric_->kind == MetricKind::sequence) {
         // A per-second line: the second under the pointer. Snapping to dips
         // would look five whole seconds either side.
-        for (const auto& [entry, curve] : shown) {
-            picks.emplace_back(entry, curve, second_at(*curve, x));
+        for (const MetricCurve* curve : shown) {
+            result.picks.emplace_back(curve, second_at(*curve, x));
         }
-    } else if (shown.size() > 1) {
-        // Every line at the same frame, the one the pointer picked, as the
-        // runs are scored and Go to frame shows them (each snapped to its own
-        // dip would compare different frames); a line without that frame (a
-        // shorter or subsampled run) at the point nearest its moment.
-        std::vector<const MetricCurve*> curves;
-        for (const auto& [entry, curve] : shown) {
-            curves.push_back(curve);
-        }
-        const std::optional<PageLines::HoverPoint> anchor = lines_.find_shared_hover_point(curves, x, y, x_per_pixel);
-        const double target = anchor ? anchor->curve->times[anchor->index] : x;  // nothing near: the pointer's time
-        for (const auto& [entry, curve] : shown) {
-            // The anchor's own line finds its own point: frames are in order, each once.
-            const std::optional<std::size_t> index =
-                anchor ? index_of_frame(*curve, anchor->curve->frames[anchor->index]) : std::nullopt;
-            picks.emplace_back(entry, curve, index.value_or(nearest_index(curve->times, target)));
-        }
-        if (anchor) {
-            result.cursor_time = target;
-        }
-    } else {
-        const auto& [entry, curve] = shown.front();
-        const double half_window = std::max(step_of(curve->times), x_per_pixel) * hover_search_steps;
-        picks.emplace_back(entry, curve, lines_.find_hover_index(*curve, x, y, half_window));
+        return result;
+    }
+    // Every line at the same frame, the one the pointer picked, as the runs
+    // are scored and Go to frame shows them (each snapped to its own dip
+    // would compare different frames); a line without that frame (a shorter
+    // or subsampled run) at the point nearest its moment.
+    const std::optional<PageLines::HoverPoint> anchor =
+        lines_.find_hover_point(shown, x, y, chart_->seconds_per_pixel());
+    if (anchor) {
+        result.cursor_time = anchor->curve->times[anchor->index];
+    }
+    for (const MetricCurve* curve : shown) {
+        // The anchor's own line finds its own point: frames are in order, each once.
+        const std::optional<std::size_t> index =
+            anchor ? index_of_frame(*curve, anchor->curve->frames[anchor->index]) : std::nullopt;
+        // Nothing near the pointer: the point nearest its time.
+        result.picks.emplace_back(curve, index.value_or(nearest_index(curve->times, result.cursor_time.value_or(x))));
     }
     return result;
 }
 
-std::vector<std::pair<const SeriesEntry*, int>> MetricPage::frames_at(double x, double y,
-                                                                      const std::map<int, SeriesEntry>& entries) const {
-    std::vector<std::pair<const SeriesEntry*, int>> frames;
-    for (const auto& [entry, curve, index] : readout_picks(x, y, entries).picks) {
-        frames.emplace_back(entry, curve->frames[index]);
+std::vector<std::pair<const MetricCurve*, int>> MetricPage::frames_at(double x, double y) const {
+    std::vector<std::pair<const MetricCurve*, int>> frames;
+    for (const auto& [curve, index] : readout_picks(x, y).picks) {
+        frames.emplace_back(curve, curve->frames[index]);
     }
     return frames;
 }
 
-void MetricPage::hover_readout(double x, double y, const std::map<int, SeriesEntry>& entries, bool place_cursor) {
+void MetricPage::hover_readout(double x, double y, bool place_cursor) {
     const auto time_line = [](double time) {
         return app::tr("Time: {time}", {{"time", qt_text(format_hms(time, 2))}});
     };
-    const auto [picks, cursor_time] = readout_picks(x, y, entries);
+    const auto [picks, cursor_time] = readout_picks(x, y);
     if (picks.empty()) {
         if (place_cursor) {
             chart_->set_cursor_time(x);
@@ -880,11 +834,11 @@ void MetricPage::hover_readout(double x, double y, const std::map<int, SeriesEnt
     // The first line's time is the frame read's (the first row's, as its t=
     // gives it in the full readout), not the pointer's, which a snap to a dip
     // five steps away (seconds on a long video) would leave far from it.
-    QStringList lines{time_line(start_time(*std::get<1>(picks.front()), std::get<2>(picks.front())))};
-    for (const auto& [entry, curve, index] : picks) {
+    QStringList lines{time_line(start_time(*picks.front().first, picks.front().second))};
+    for (const auto& [curve, index] : picks) {
         const double value = curve->values[index];
         const int frame = curve->frames[index];
-        const QString prefix = readout_prefix(shown_label(*entry), frame, start_time(*curve, index));
+        const QString prefix = readout_prefix(curve->label, frame, start_time(*curve, index));
         // NaN: the run has the metric but not this frame (subsampled, or a
         // metric that failed on some frames).
         lines.append(readout_row(prefix, std::isnan(value) ? std::nullopt : std::optional(value),
@@ -896,23 +850,17 @@ void MetricPage::hover_readout(double x, double y, const std::map<int, SeriesEnt
         }
     }
     if (place_cursor) {
-        const auto& [entry, curve, index] = picks.front();
+        const auto& [curve, index] = picks.front();
         chart_->set_cursor_time(cursor_time.value_or(curve->times[index]));
     }
     set_hover_text(lines.join('\n'), picks.size());
 }
 
-bool MetricPage::frame_readout(int frame, const std::map<int, SeriesEntry>& entries, bool place_cursor) {
+bool MetricPage::frame_readout(int frame, bool place_cursor) {
     // Every shown line at exactly `frame`: unlike hovering, which snaps to a
     // dip nearby, this is the frame asked for, so that two runs can be
     // compared at one moment.
-    std::vector<std::pair<const SeriesEntry*, const MetricCurve*>> shown;
-    for (const auto& [id, curve] : curves()) {
-        const auto entry = entries.find(id);
-        if (curve.visible && entry != entries.end()) {
-            shown.emplace_back(&entry->second, &curve);
-        }
-    }
+    const std::vector<const MetricCurve*> shown = shown_curves();
     if (shown.empty()) {
         set_hover_text(app::tr("Frame {frame}: no visible series.", {{"frame", frame}}));
         return false;
@@ -921,13 +869,13 @@ bool MetricPage::frame_readout(int frame, const std::map<int, SeriesEntry>& entr
     std::vector<ReadoutPick> found;  // the lines with a score at the frame
     std::optional<double> cursor_time;
     std::optional<double> first_time;  // the first line with the frame: its time, as its row's t= gives it
-    for (const auto& [entry, curve] : shown) {
+    for (const MetricCurve* curve : shown) {
         std::size_t index = 0;
         if (!curve->starts.empty()) {
             // A per-second line: the second the frame is in.
             const std::optional<std::size_t> second = last_at_or_before(curve->frames, frame);
             if (!second) {
-                lines.append(readout_missing_frame(shown_label(*entry), frame));
+                lines.append(readout_missing_frame(curve->label, frame));
                 continue;
             }
             index = *second;
@@ -936,13 +884,13 @@ bool MetricPage::frame_readout(int frame, const std::map<int, SeriesEntry>& entr
             // to be missing, not shown with a neighbour's score.
             const std::optional<std::size_t> at = index_of_frame(*curve, frame);
             if (!at) {
-                lines.append(readout_missing_frame(shown_label(*entry), frame));
+                lines.append(readout_missing_frame(curve->label, frame));
                 continue;
             }
             index = *at;
         }
         const double value = curve->values[index];
-        const QString prefix = readout_prefix(shown_label(*entry), curve->frames[index], start_time(*curve, index));
+        const QString prefix = readout_prefix(curve->label, curve->frames[index], start_time(*curve, index));
         if (!first_time) {
             first_time = start_time(*curve, index);
         }
@@ -952,7 +900,7 @@ bool MetricPage::frame_readout(int frame, const std::map<int, SeriesEntry>& entr
             continue;
         }
         lines.append(readout_row(prefix, value, others));
-        found.emplace_back(entry, curve, index);
+        found.emplace_back(curve, index);
         if (!cursor_time) {
             cursor_time = curve->times[index];
         }
