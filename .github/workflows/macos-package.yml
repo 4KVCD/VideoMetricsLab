@@ -20,10 +20,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
-      # Meson and zimg (HDR VMAF's colour conversion) for libvmaf-fast, Ninja
-      # for the app, and FFmpeg 9 (with libvmaf) for the tests and the self-test.
+      # Meson for libvmaf-fast, Ninja for the app, and FFmpeg 9 (with libvmaf)
+      # for the tests and the self-test.
       - name: Install the tools
-        run: brew install meson zimg ninja ffmpeg sevenzip
+        run: brew install meson ninja ffmpeg sevenzip
       # Qt 6.12's macOS build (universal): qtbase, and Qt's translations of
       # its own dialogs, from Qt's own servers, each checked against the
       # SHA-1 Qt publishes beside it, as ci.yml installs Windows'.

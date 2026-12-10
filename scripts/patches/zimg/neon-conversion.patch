@@ -1,0 +1,565 @@
+HDR VMAF's picture conversion on Apple's chips: the same pictures in about a third less CPU time.
+
+For zimg f819b14e8f39d1282400b0d9543e8ef73c1b2bbd (macos_zimg_commit in scripts/pins.json), put on by
+scripts/build_libvmaf_fast_macos.sh. It
+- does a row's colour steps (matrix, PQ to light, matrix, light to PQ, matrix) in one pass, 64 pixels at a time;
+- doubles and halves the chroma's width with fixed weights;
+- tells zimg the size of the performance cores' L2 cache, so that it cuts a picture into wider tiles.
+
+The same pictures: compare_conversions.sh beside this file sends random conversions (formats, sizes, filters, noise
+and ramps) through zimg with the patch and without it and compares every sample. Run it after changing the patch or
+zimg's commit. The app's test HdrVmaf.PicturesAreConvertedToBt2100sColours checks the colours themselves.
+
+diff --git a/src/zimg/colorspace/arm/operation_impl_arm.h b/src/zimg/colorspace/arm/operation_impl_arm.h
+index b4d5049..cdfd311 100644
+--- a/src/zimg/colorspace/arm/operation_impl_arm.h
++++ b/src/zimg/colorspace/arm/operation_impl_arm.h
+@@ -30,6 +30,14 @@ std::unique_ptr<Operation> create_inverse_gamma_operation_neon(const TransferFun
+ 
+ std::unique_ptr<Operation> create_inverse_gamma_operation_arm(const TransferFunction &transfer, const OperationParams &params, CPUClass cpu);
+ 
++/**
++ * Join a row's operations into one pass over it, where there is a kernel for them.
++ *
++ * @param ops the operations in order, null after the last; the result refers to them
++ * @return an operation that does the work of all, or null
++ */
++std::unique_ptr<Operation> create_fused_operation_neon(const std::unique_ptr<Operation> ops[6]);
++
+ } // namespace colorspace
+ } // namespace zimg
+ 
+diff --git a/src/zimg/colorspace/arm/operation_impl_neon.cpp b/src/zimg/colorspace/arm/operation_impl_neon.cpp
+index 861d391..4f9e667 100644
+--- a/src/zimg/colorspace/arm/operation_impl_neon.cpp
++++ b/src/zimg/colorspace/arm/operation_impl_neon.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <algorithm>
+ #include <cstdint>
++#include <cstring>
+ #include <vector>
+ #include <arm_neon.h>
+ #include "common/align.h"
+@@ -16,8 +17,10 @@
+ 
+ #if defined(_M_ARM) || defined(__arm__)
+   #define vcvtnq_s32_f32_(x) vcvtq_s32_f32(vaddq_f32(x, vdupq_n_f32(0.49999997f)))
++  #define vcvtnq_u32_f32_(x) vcvtq_u32_f32(vaddq_f32(x, vdupq_n_f32(0.49999997f)))
+ #else
+   #define vcvtnq_s32_f32_ vcvtnq_s32_f32
++  #define vcvtnq_u32_f32_ vcvtnq_u32_f32
+ #endif
+ 
+ namespace zimg {
+@@ -26,6 +29,7 @@ namespace colorspace {
+ namespace {
+ 
+ constexpr unsigned LUT_DEPTH = 16;
++constexpr unsigned FUSED_BLOCK = 64;  // Columns that FusedConversionNeon takes through all its steps at a time.
+ 
+ void to_linear_lut_filter_line(const float *RESTRICT lut, unsigned lut_depth, const float *src, float *dst, unsigned left, unsigned right)
+ {
+@@ -98,32 +102,30 @@ void to_gamma_lut_filter_line(const float *RESTRICT lut, const float *src, float
+ #endif // !defined(_MSC_VER) || defined(_M_ARM64)
+ 
+ 
+-inline FORCE_INLINE void matrix_filter_line_neon_xiter(unsigned j, const float *src0, const float *src1, const float *src2,
+-	                                                   const float32x4_t &c00, const float32x4_t &c01, const float32x4_t &c02,
+-	                                                   const float32x4_t &c10, const float32x4_t &c11, const float32x4_t &c12,
+-	                                                   const float32x4_t &c20, const float32x4_t &c21, const float32x4_t &c22,
+-                                                       float32x4_t &out0, float32x4_t &out1, float32x4_t &out2)
+-{
+-	float32x4_t a = vld1q_f32(src0 + j);
+-	float32x4_t b = vld1q_f32(src1 + j);
+-	float32x4_t c = vld1q_f32(src2 + j);
+-	float32x4_t x, y, z;
+-
+-	x = vmulq_f32(c00, a);
+-	x = vfmaq_f32(x, c01, b);
+-	x = vfmaq_f32(x, c02, c);
+-	out0 = x;
+-
+-	y = vmulq_f32(c10, a);
+-	y = vfmaq_f32(y, c11, b);
+-	y = vfmaq_f32(y, c12, c);
+-	out1 = y;
+-
+-	z = vmulq_f32(c20, a);
+-	z = vfmaq_f32(z, c21, b);
+-	z = vfmaq_f32(z, c22, c);
+-	out2 = z;
+-}
++struct MatrixNeon {
++	float32x4_t m_coeff[9];
++
++	explicit MatrixNeon(const float *matrix)
++	{
++		for (unsigned n = 0; n < 9; ++n) {
++			m_coeff[n] = vdupq_n_f32(matrix[n]);
++		}
++	}
++
++	inline FORCE_INLINE float32x4_t row(unsigned n, float32x4_t a, float32x4_t b, float32x4_t c) const
++	{
++		float32x4_t x = vmulq_f32(m_coeff[n * 3 + 0], a);
++		x = vfmaq_f32(x, m_coeff[n * 3 + 1], b);
++		return vfmaq_f32(x, m_coeff[n * 3 + 2], c);
++	}
++
++	inline FORCE_INLINE void apply(float32x4_t a, float32x4_t b, float32x4_t c, float32x4_t &out0, float32x4_t &out1, float32x4_t &out2) const
++	{
++		out0 = row(0, a, b, c);
++		out1 = row(1, a, b, c);
++		out2 = row(2, a, b, c);
++	}
++};
+ 
+ void matrix_filter_line_neon(const float *matrix, const float * const * RESTRICT src, float * const * RESTRICT dst, unsigned left, unsigned right)
+ {
+@@ -134,24 +136,15 @@ void matrix_filter_line_neon(const float *matrix, const float * const * RESTRICT
+ 	float *dst1 = dst[1];
+ 	float *dst2 = dst[2];
+ 
+-	const float32x4_t c00 = vdupq_n_f32(matrix[0]);
+-	const float32x4_t c01 = vdupq_n_f32(matrix[1]);
+-	const float32x4_t c02 = vdupq_n_f32(matrix[2]);
+-	const float32x4_t c10 = vdupq_n_f32(matrix[3]);
+-	const float32x4_t c11 = vdupq_n_f32(matrix[4]);
+-	const float32x4_t c12 = vdupq_n_f32(matrix[5]);
+-	const float32x4_t c20 = vdupq_n_f32(matrix[6]);
+-	const float32x4_t c21 = vdupq_n_f32(matrix[7]);
+-	const float32x4_t c22 = vdupq_n_f32(matrix[8]);
++	const MatrixNeon matrix_neon(matrix);
+ 	float32x4_t out0, out1, out2;
+ 
+ 	unsigned vec_left = ceil_n(left, 4);
+ 	unsigned vec_right = floor_n(right, 4);
+ 
+-#define XITER matrix_filter_line_neon_xiter
+-#define XARGS src0, src1, src2, c00, c01, c02, c10, c11, c12, c20, c21, c22, out0, out1, out2
++#define XITER(j) matrix_neon.apply(vld1q_f32(src0 + (j)), vld1q_f32(src1 + (j)), vld1q_f32(src2 + (j)), out0, out1, out2)
+ 	if (left != vec_left) {
+-		XITER(vec_left - 4, XARGS);
++		XITER(vec_left - 4);
+ 
+ 		neon_store_idxhi_f32(dst0 + vec_left - 4, out0, left % 4);
+ 		neon_store_idxhi_f32(dst1 + vec_left - 4, out1, left % 4);
+@@ -159,7 +152,7 @@ void matrix_filter_line_neon(const float *matrix, const float * const * RESTRICT
+ 	}
+ 
+ 	for (unsigned j = vec_left; j < vec_right; j += 4) {
+-		XITER(j, XARGS);
++		XITER(j);
+ 
+ 		vst1q_f32(dst0 + j, out0);
+ 		vst1q_f32(dst1 + j, out1);
+@@ -167,14 +160,13 @@ void matrix_filter_line_neon(const float *matrix, const float * const * RESTRICT
+ 	}
+ 
+ 	if (right != vec_right) {
+-		XITER(vec_right, XARGS);
++		XITER(vec_right);
+ 
+ 		neon_store_idxlo_f32(dst0 + vec_right, out0, right % 4);
+ 		neon_store_idxlo_f32(dst1 + vec_right, out1, right % 4);
+ 		neon_store_idxlo_f32(dst2 + vec_right, out2, right % 4);
+ 	}
+ #undef XITER
+-#undef XARGS
+ }
+ 
+ 
+@@ -193,6 +185,9 @@ public:
+ 		}
+ 	}
+ 
++	const float *lut() const { return m_lut.data(); }
++	unsigned lut_depth() const { return m_lut_depth; }
++
+ 	void process(const float * const *src, float * const *dst, unsigned left, unsigned right) const override
+ 	{
+ 		to_linear_lut_filter_line(m_lut.data(), m_lut_depth, src[0], dst[0], left, right);
+@@ -215,6 +210,8 @@ public:
+ 		}
+ 	}
+ 
++	const float *lut() const { return m_lut.data(); }
++
+ 	void process(const float * const *src, float * const *dst, unsigned left, unsigned right) const override
+ 	{
+ 		to_gamma_lut_filter_line(m_lut.data(), src[0], dst[0], left, right);
+@@ -230,15 +227,147 @@ public:
+ 		MatrixOperationImpl(m)
+ 	{}
+ 
++	const float *matrix() const { return &m_matrix[0][0]; }
++
+ 	void process(const float * const *src, float * const *dst, unsigned left, unsigned right) const override
+ 	{
+ 		matrix_filter_line_neon(static_cast<const float *>(&m_matrix[0][0]), src, dst, left, right);
+ 	}
+ };
+ 
++#if !defined(_MSC_VER) || defined(_M_ARM64)
++inline FORCE_INLINE float load_f32(const float *ptr)
++{
++	float x = *ptr;
++#if defined(__GNUC__)
++	// Keeps clang from joining the loads into one of each lane after the other,
++	// each of which waits for the one before.
++	asm("" : "+w"(x));
++#endif
++	return x;
++}
++
++inline FORCE_INLINE float32x4_t lookup4_neon(const float *lut, size_t a, size_t b, size_t c, size_t d)
++{
++	float32x2_t lo = vset_lane_f32(load_f32(lut + b), vdup_n_f32(load_f32(lut + a)), 1);
++	float32x2_t hi = vset_lane_f32(load_f32(lut + d), vdup_n_f32(load_f32(lut + c)), 1);
++	return vcombine_f32(lo, hi);
++}
++
++inline FORCE_INLINE float32x4_t lookup4_neon(const float *lut, const uint32_t *idx)
++{
++	return lookup4_neon(lut, idx[0], idx[1], idx[2], idx[3]);
++}
++
++inline FORCE_INLINE float32x4_t lookup4_neon(const float *lut, const uint16_t *idx)
++{
++	uint64_t x;  // One load instead of four.
++	std::memcpy(&x, idx, sizeof(x));
++	return lookup4_neon(lut, x & 0xFFFF, (x >> 16) & 0xFFFF, (x >> 32) & 0xFFFF, x >> 48);
++}
++
++// Matrix, to linear, matrix, to gamma, matrix: between two gamma-encoded
++// spaces of different primaries or matrices. The same arithmetic as in the
++// five operations, a short block at a time through all of them.
++class FusedConversionNeon final : public Operation {
++	const MatrixOperationNeon &m_first;
++	const ToLinearLutOperationNeon &m_linear;
++	const MatrixOperationNeon &m_second;
++	const ToGammaLutOperationNeon &m_gamma;
++	const MatrixOperationNeon &m_third;
++
++	// Convert N columns, a multiple of 4.
++	inline FORCE_INLINE void convert(const float * const src[3], float * const dst[3], unsigned n) const
++	{
++		alignas(16) uint32_t linear_idx[3][FUSED_BLOCK];
++		alignas(16) uint16_t gamma_idx[3][FUSED_BLOCK];
++
++		const MatrixNeon first(m_first.matrix());
++		const MatrixNeon second(m_second.matrix());
++		const MatrixNeon third(m_third.matrix());
++		const float *linear = m_linear.lut();
++		const float *gamma = m_gamma.lut();
++
++		const uint32_t lut_limit = static_cast<uint32_t>(1U) << m_linear.lut_depth();
++		const float32x4_t scale = vdupq_n_f32(0.5f * lut_limit);
++		const float32x4_t offset = vdupq_n_f32(0.25f * lut_limit);
++		const uint32x4_t limit = vdupq_n_u32(lut_limit);
++		float32x4_t a, b, c;
++
++		for (unsigned j = 0; j < n; j += 4) {
++			first.apply(vld1q_f32(src[0] + j), vld1q_f32(src[1] + j), vld1q_f32(src[2] + j), a, b, c);
++			// Unsigned: below the table is 0 without a maximum.
++			vst1q_u32(linear_idx[0] + j, vminq_u32(vcvtnq_u32_f32_(vfmaq_f32(offset, a, scale)), limit));
++			vst1q_u32(linear_idx[1] + j, vminq_u32(vcvtnq_u32_f32_(vfmaq_f32(offset, b, scale)), limit));
++			vst1q_u32(linear_idx[2] + j, vminq_u32(vcvtnq_u32_f32_(vfmaq_f32(offset, c, scale)), limit));
++		}
++		for (unsigned j = 0; j < n; j += 4) {
++			second.apply(lookup4_neon(linear, linear_idx[0] + j), lookup4_neon(linear, linear_idx[1] + j), lookup4_neon(linear, linear_idx[2] + j), a, b, c);
++			vst1_u16(gamma_idx[0] + j, vreinterpret_u16_f16(vcvt_f16_f32(a)));
++			vst1_u16(gamma_idx[1] + j, vreinterpret_u16_f16(vcvt_f16_f32(b)));
++			vst1_u16(gamma_idx[2] + j, vreinterpret_u16_f16(vcvt_f16_f32(c)));
++		}
++		for (unsigned j = 0; j < n; j += 4) {
++			third.apply(lookup4_neon(gamma, gamma_idx[0] + j), lookup4_neon(gamma, gamma_idx[1] + j), lookup4_neon(gamma, gamma_idx[2] + j), a, b, c);
++			vst1q_f32(dst[0] + j, a);
++			vst1q_f32(dst[1] + j, b);
++			vst1q_f32(dst[2] + j, c);
++		}
++	}
++public:
++	FusedConversionNeon(const MatrixOperationNeon &first, const ToLinearLutOperationNeon &linear, const MatrixOperationNeon &second,
++	                    const ToGammaLutOperationNeon &gamma, const MatrixOperationNeon &third) :
++		m_first(first),
++		m_linear(linear),
++		m_second(second),
++		m_gamma(gamma),
++		m_third(third)
++	{}
++
++	void process(const float * const *src, float * const *dst, unsigned left, unsigned right) const override
++	{
++		for (unsigned j = floor_n(left, 4); j < right; j += FUSED_BLOCK) {
++			const unsigned first = std::max(left, j);
++			const unsigned last = std::min(right, j + FUSED_BLOCK);
++			const bool whole = last - first == FUSED_BLOCK;
++
++			alignas(16) float tmp[3][FUSED_BLOCK];
++			const float *src_p[3];
++			float *dst_p[3];
++
++			for (unsigned p = 0; p < 3; ++p) {
++				src_p[p] = src[p] + j;
++				dst_p[p] = whole ? dst[p] + j : tmp[p];
++			}
++			convert(src_p, dst_p, ceil_n(last - j, 4));
++			if (!whole) {  // Only LEFT to RIGHT may be written.
++				for (unsigned p = 0; p < 3; ++p) {
++					std::copy(tmp[p] + (first - j), tmp[p] + (last - j), dst[p] + first);
++				}
++			}
++		}
++	}
++};
++#endif // !defined(_MSC_VER) || defined(_M_ARM64)
++
+ } // namespace
+ 
+ 
++std::unique_ptr<Operation> create_fused_operation_neon(const std::unique_ptr<Operation> ops[6])
++{
++#if !defined(_MSC_VER) || defined(_M_ARM64)
++	const auto *first = dynamic_cast<const MatrixOperationNeon *>(ops[0].get());
++	const auto *linear = dynamic_cast<const ToLinearLutOperationNeon *>(ops[1].get());
++	const auto *second = dynamic_cast<const MatrixOperationNeon *>(ops[2].get());
++	const auto *gamma = dynamic_cast<const ToGammaLutOperationNeon *>(ops[3].get());
++	const auto *third = dynamic_cast<const MatrixOperationNeon *>(ops[4].get());
++
++	if (first && linear && second && gamma && third && !ops[5])
++		return ztd::make_unique<FusedConversionNeon>(*first, *linear, *second, *gamma, *third);
++#endif
++	return nullptr;
++}
++
+ std::unique_ptr<Operation> create_matrix_operation_neon(const Matrix3x3 &m)
+ {
+ 	return ztd::make_unique<MatrixOperationNeon>(m);
+diff --git a/src/zimg/colorspace/colorspace.cpp b/src/zimg/colorspace/colorspace.cpp
+index 2843017..a8ddb29 100644
+--- a/src/zimg/colorspace/colorspace.cpp
++++ b/src/zimg/colorspace/colorspace.cpp
+@@ -11,6 +11,10 @@
+ #include "graph.h"
+ #include "operation.h"
+ 
++#ifdef ZIMG_ARM
++  #include "arm/operation_impl_arm.h"
++#endif
++
+ namespace zimg {
+ namespace colorspace {
+ 
+@@ -18,6 +22,7 @@ namespace {
+ 
+ class ColorspaceConversionImpl final : public graph::ImageFilterBase {
+ 	std::array<std::unique_ptr<Operation>, 6> m_operations;
++	std::unique_ptr<Operation> m_fused;  // All of them in one pass, if not null.
+ 	unsigned m_width;
+ 	unsigned m_height;
+ public:
+@@ -35,6 +40,9 @@ public:
+ 		for (size_t i = 0; i < path.size(); ++i) {
+ 			m_operations[i] = path[i](params, cpu);
+ 		}
++#ifdef ZIMG_ARM
++		m_fused = create_fused_operation_neon(m_operations.data());
++#endif
+ 	}
+ 
+ 	filter_flags get_flags() const override
+@@ -63,6 +71,11 @@ public:
+ 			dst_ptr[p] = static_cast<float *>(dst[p][i]);
+ 		}
+ 
++		if (m_fused) {
++			m_fused->process(src_ptr, dst_ptr, left, right);
++			return;
++		}
++
+ 		m_operations[0]->process(src_ptr, dst_ptr, left, right);
+ 
+ 		if (!m_operations[1])
+diff --git a/src/zimg/common/cpuinfo.cpp b/src/zimg/common/cpuinfo.cpp
+index daf907e..adf813d 100644
+--- a/src/zimg/common/cpuinfo.cpp
++++ b/src/zimg/common/cpuinfo.cpp
+@@ -2,6 +2,9 @@
+ 
+ #ifdef ZIMG_X86
+   #include "x86/cpuinfo_x86.h"
++#elif defined(__APPLE__) && defined(__aarch64__)
++  #include <cstddef>
++  #include <sys/sysctl.h>
+ #endif
+ 
+ namespace zimg {
+@@ -11,6 +14,11 @@ unsigned long cpu_cache_size() noexcept
+ 	unsigned long ret = 0;
+ #ifdef ZIMG_X86
+ 	ret = cpu_cache_size_x86();
++#elif defined(__APPLE__) && defined(__aarch64__)
++	// The performance cores' L2 cache. The default cuts a 4K picture into narrow
++	// tiles, which took longer on an M1 Pro, with one thread and with eight.
++	size_t size = sizeof(ret);
++	sysctlbyname("hw.perflevel0.l2cachesize", &ret, &size, nullptr, 0);
+ #endif
+ 	return ret ? ret : 1024 * 1024UL;
+ }
+diff --git a/src/zimg/resize/arm/resize_impl_neon.cpp b/src/zimg/resize/arm/resize_impl_neon.cpp
+index 85d08fe..cd24bd5 100644
+--- a/src/zimg/resize/arm/resize_impl_neon.cpp
++++ b/src/zimg/resize/arm/resize_impl_neon.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <algorithm>
+ #include <cstdint>
++#include <cstring>
+ #include <stdexcept>
+ #include <arm_neon.h>
+ #include "common/align.h"
+@@ -706,6 +707,48 @@ const resize_line_v_f32_neon_jt::func_type resize_line_v_f32_neon_jt::table_b[8]
+ };
+ 
+ 
++// Twice as many columns, two taps: every second output column has the same
++// coefficients, one input column on. SRC and C: of an even and an odd column.
++void resize_line_h_double_f32_neon(const float * const src[2], const float * const c[2], float * RESTRICT dst, unsigned n)
++{
++	const float32x4_t zero = vdupq_n_f32(0.0f);
++	const float32x4_t a0 = vdupq_n_f32(c[0][0]);
++	const float32x4_t a1 = vdupq_n_f32(c[0][1]);
++	const float32x4_t b0 = vdupq_n_f32(c[1][0]);
++	const float32x4_t b1 = vdupq_n_f32(c[1][1]);
++
++	for (unsigned j = 0; j < n; j += 8) {
++		const float *a = src[0] + j / 2;
++		const float *b = src[1] + j / 2;
++
++		float32x4_t x = vaddq_f32(vfmaq_f32(zero, a0, vld1q_f32(a)), vfmaq_f32(zero, a1, vld1q_f32(a + 1)));
++		float32x4_t y = vaddq_f32(vfmaq_f32(zero, b0, vld1q_f32(b)), vfmaq_f32(zero, b1, vld1q_f32(b + 1)));
++		float32x4x2_t xy = vzipq_f32(x, y);
++
++		vst1q_f32(dst + j + 0, xy.val[0]);
++		vst1q_f32(dst + j + 4, xy.val[1]);
++	}
++}
++
++// Half as many columns, three taps: all columns have the same coefficients,
++// two input columns on.
++void resize_line_h_halve_f32_neon(const float *src, const float *c, float * RESTRICT dst, unsigned n)
++{
++	const float32x4_t zero = vdupq_n_f32(0.0f);
++	const float32x4_t c0 = vdupq_n_f32(c[0]);
++	const float32x4_t c1 = vdupq_n_f32(c[1]);
++	const float32x4_t c2 = vdupq_n_f32(c[2]);
++
++	for (unsigned j = 0; j < n; j += 4) {
++		float32x4x2_t a = vuzpq_f32(vld1q_f32(src + 2 * j + 0), vld1q_f32(src + 2 * j + 4));
++		float32x4_t b = vuzpq_f32(vld1q_f32(src + 2 * j + 2), vld1q_f32(src + 2 * j + 6)).val[0];
++
++		float32x4_t x = vfmaq_f32(vfmaq_f32(zero, c0, a.val[0]), c2, b);
++		vst1q_f32(dst + j, vaddq_f32(x, vfmaq_f32(zero, c1, a.val[1])));
++	}
++}
++
++
+ class ResizeImplH_U16_Neon final : public ResizeImplH {
+ 	decltype(&resize_line8_h_u16_neon<false, 0>) m_func;
+ 	uint16_t m_pixel_max;
+@@ -764,15 +807,53 @@ public:
+ 
+ class ResizeImplH_F32_Neon final : public ResizeImplH {
+ 	decltype(&resize_line4_h_f32_neon<0, 0>) m_func;
++	unsigned m_regular[2];  // The columns that the kernels for doubling or halving can do.
++
++	// Whether column j + step has the coefficients of column j, for input columns further on.
++	bool repeats(unsigned j, unsigned step) const
++	{
++		const float *c = m_filter.data.data() + static_cast<size_t>(j) * m_filter.stride;
++
++		return m_filter.left[j + step] - m_filter.left[j] == 3 - step &&
++		       !std::memcmp(c, c + static_cast<size_t>(step) * m_filter.stride, m_filter.filter_width * sizeof(float));
++	}
++
++	// Doubling with two taps or halving with three, as 4:2:0 chroma is with the
++	// bilinear filter: all but the columns at the edges.
++	void find_regular()
++	{
++		const unsigned rows = m_filter.filter_rows;
++		const unsigned step = m_filter.filter_width == 3 ? 1 : 2;
++
++		if (!m_is_sorted || rows < 16 || (m_filter.filter_width != 2 && m_filter.filter_width != 3))
++			return;
++
++		unsigned first = rows / 2;
++		unsigned last = first;
++		while (first > 0 && repeats(first - 1, step)) {
++			--first;
++		}
++		while (last + step < rows && repeats(last, step)) {
++			++last;
++		}
++		// The kernel for halving reads one input column more than it needs.
++		while (step == 1 && last > first && m_filter.left[last - 1] + 4 > m_filter.input_width) {
++			--last;
++		}
++		m_regular[0] = ceil_n(first, 8);
++		m_regular[1] = std::max(floor_n(last, 8), m_regular[0]);
++	}
+ public:
+ 	ResizeImplH_F32_Neon(const FilterContext &filter, unsigned height) :
+ 		ResizeImplH(filter, image_attributes{ filter.filter_rows, height, PixelType::FLOAT }),
+-		m_func{}
++		m_func{},
++		m_regular{}
+ 	{
+ 		if (filter.filter_width <= 8)
+ 			m_func = resize_line4_h_f32_neon_jt_small[filter.filter_width - 1];
+ 		else
+ 			m_func = resize_line4_h_f32_neon_jt_large[filter.filter_width % 4];
++		find_regular();
+ 	}
+ 
+ 	unsigned get_simultaneous_lines() const override { return 4; }
+@@ -790,6 +871,38 @@ public:
+ 	}
+ 
+ 	void process(void *, const graph::ImageBuffer<const void> *src, const graph::ImageBuffer<void> *dst, void *tmp, unsigned i, unsigned left, unsigned right) const override
++	{
++		const unsigned first = std::max(ceil_n(left, 8), m_regular[0]);
++		const unsigned last = std::min(floor_n(right, 8), m_regular[1]);
++
++		if (first >= last) {
++			process_transposed(src, dst, tmp, i, left, right);
++			return;
++		}
++
++		const float *coeffs = m_filter.data.data() + static_cast<size_t>(first) * m_filter.stride;
++		const unsigned bottom = std::min(i + 4, get_image_attributes().height);
++
++		if (left < first)
++			process_transposed(src, dst, tmp, i, left, first);
++		for (unsigned n = i; n < bottom; ++n) {
++			const float *src_p = graph::static_buffer_cast<const float>(*src)[n];
++			float *dst_p = graph::static_buffer_cast<float>(*dst)[n] + first;
++
++			if (m_filter.filter_width == 3) {
++				resize_line_h_halve_f32_neon(src_p + m_filter.left[first], coeffs, dst_p, last - first);
++			} else {
++				const float *src_pair[2] = { src_p + m_filter.left[first], src_p + m_filter.left[first + 1] };
++				const float *coeffs_pair[2] = { coeffs, coeffs + m_filter.stride };
++				resize_line_h_double_f32_neon(src_pair, coeffs_pair, dst_p, last - first);
++			}
++		}
++		if (last < right)
++			process_transposed(src, dst, tmp, i, last, right);
++	}
++
++private:
++	void process_transposed(const graph::ImageBuffer<const void> *src, const graph::ImageBuffer<void> *dst, void *tmp, unsigned i, unsigned left, unsigned right) const
+ 	{
+ 		const auto &src_buf = graph::static_buffer_cast<const float>(*src);
+ 		const auto &dst_buf = graph::static_buffer_cast<float>(*dst);

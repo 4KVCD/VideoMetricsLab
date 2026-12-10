@@ -28,6 +28,11 @@
   "macos_vmaf_vulkan_about": "The commit vmaf_vulkan.dylib is built from: Windows' (libvmaf-fast.json's). Moved with it once the engine has been checked on a Mac",
   "macos_vmaf_vulkan_commit": "57cf46fdf078bf4fd3c1444555d40b745cc53c35",
 
+  "macos_zimg_about": "Linked into libvmaf.dylib, with scripts/patches/zimg. Windows' libvmaf.dll has the same commit: libvmaf-fast's build_libvmaf_cuda.ps1",
+  "macos_zimg_version": "3.0.6",
+  "macos_zimg_url": "https://github.com/sekrit-twc/zimg.git",
+  "macos_zimg_commit": "f819b14e8f39d1282400b0d9543e8ef73c1b2bbd",
+
   "vvdec_vulkan_version": "v1.2.7",
   "vvdec_vulkan_commit": "818369fe155488990acbcb8bdcda999d0209bfb5",
 

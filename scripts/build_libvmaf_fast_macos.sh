@@ -4,17 +4,21 @@
 # its release tag, or during development a commit of the fork's fast branch)
 # and installs it into resources/tools/libvmaf. libvmaf-fast publishes Windows
 # builds only; this is the build its CI makes on macOS. zimg (HDR VMAF's
-# picture conversion) is linked in statically, as on Windows, so the dylib
-# needs only the system's libraries.
+# picture conversion) is built here from Windows' commit with
+# scripts/patches/zimg (the same pictures in less CPU time), and linked in
+# statically, as on Windows, so the dylib needs only the system's libraries.
 #
 #     scripts/build_libvmaf_fast_macos.sh
 #
-# Needs git, meson, ninja and zimg (brew install meson zimg). The dylib is not
+# Needs git, meson and ninja (brew install meson). The dylib is not
 # committed (.gitignore): the release script runs this.
 set -euo pipefail
 . "$(dirname "$0")/tools.sh"
 
 url="$(pin libvmaf_fast_url)"
+zimg_version="$(pin macos_zimg_version)"
+zimg_url="$(pin macos_zimg_url)"
+zimg_commit="$(pin macos_zimg_commit)"
 target="$project/resources/tools/libvmaf"
 work="$(mktemp -d "${TMPDIR:-/tmp}/libvmaf-fast-XXXXXX")"
 trap 'rm -rf "$work"' EXIT
@@ -42,21 +46,30 @@ if [[ "$commit" != "$commit_expected" ]]; then
     exit 1
 fi
 
-# zimg's static library: Homebrew's zimg.pc names -lstdc++ for a static link,
-# which macOS does not have (its C++ library is libc++).
-zimg="$(brew --prefix zimg)"
-zimg_version="$(pkg-config --modversion "$zimg/lib/pkgconfig/zimg.pc")"
-mkdir -p "$work/pkgconfig"
+export MACOSX_DEPLOYMENT_TARGET="$deployment_target"
+# zimg as a static library: its sources but x86's, with the options its own
+# build gives them (which needs autotools).
+checkout "$zimg_url" "$zimg_commit" "$work/zimg"
+git -C "$work/zimg" apply "$project/scripts/patches/zimg/neon-conversion.patch" || {
+    echo "scripts/patches/zimg does not fit zimg $zimg_commit: carry the patch over, or drop it (same pictures, slower)" >&2
+    exit 1
+}
+mkdir -p "$work/pkgconfig" "$work/zimg-objects"
+(cd "$work/zimg/src/zimg" && find . -name '*.cpp' ! -path '*/x86/*' -print0 |
+    xargs -0 -P "$(sysctl -n hw.ncpu)" -n 1 bash -c '
+        object="${1#./}"
+        clang++ -std=c++14 -O2 -DNDEBUG -DZIMG_ARM -arch arm64 -fvisibility=hidden -I. -c "$1" -o "$0/${object//\//_}.o" || exit 255
+    ' "$work/zimg-objects") > "$work/zimg.log" 2>&1 || { tail -40 "$work/zimg.log" >&2; exit 1; }
+libtool -static -o "$work/libzimg.a" "$work/zimg-objects"/*.o
 cat > "$work/pkgconfig/zimg.pc" <<EOF
 Name: zimg
 Description: zimg, linked statically
 Version: $zimg_version
-Cflags: -I$zimg/include
-Libs: $zimg/lib/libzimg.a -lc++
+Cflags: -I$work/zimg/src/zimg/api
+Libs: $work/libzimg.a -lc++
 EOF
 export PKG_CONFIG_PATH="$work/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 
-export MACOSX_DEPLOYMENT_TARGET="$deployment_target"
 # Built with Clang's own floating-point settings, as Homebrew builds FFmpeg's
 # libvmaf: the app's PSNR, SSIM and XPSNR are then the user's FFmpeg's to the
 # last digit, as the app's are Gyan's FFmpeg's on Windows, so that a score
