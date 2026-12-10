@@ -131,7 +131,7 @@ V1Probe probe_v1() {
                 v1_cpu_reference(path, v1_probe_width, v1_probe_height, bits, frames.reference, frames.distorted);
             V1Features got;
             {
-                V1Scorer scorer(v1_probe_width, v1_probe_height, bits, path, 1, vulkan.device, 2);
+                V1Scorer scorer(v1_probe_width, v1_probe_height, bits, path, {.device = vulkan.device, .threads = 2});
                 for (std::size_t i = 0; i < frames.reference.size(); ++i) {
                     scorer.add(frames.reference[i], frames.distorted[i]);
                 }

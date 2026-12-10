@@ -409,9 +409,8 @@ std::array<double, 10> adm_motion_values(const Options& adm, const Options& moti
     return values;
 }
 
-V1Scorer::V1Scorer(int width, int height, int bit_depth, const std::filesystem::path& model, int n_subsample,
-                   std::optional<int> device, std::optional<int> threads, std::string name, GpuFrameStream* shared,
-                   bool gpu_cambi, bool gpu_speed, bool pictures, GpuFrameStream* shared_reference, bool converts)
+V1Scorer::V1Scorer(int width, int height, int bit_depth, const std::filesystem::path& model,
+                   const V1ScorerOptions& how)
     : state_(std::make_unique<State>()) {
     State& s = *state_;
     const VulkanEngine& engine = s.engine;
@@ -419,14 +418,15 @@ V1Scorer::V1Scorer(int width, int height, int bit_depth, const std::filesystem::
         throw VmafV1Error("the bundled Vulkan engine has no VMAF v1");
     }
     s.model = model;
-    s.name = std::move(name);
-    s.step = static_cast<unsigned>(std::max(1, n_subsample));
+    s.name = how.name;
+    s.step = static_cast<unsigned>(std::max(1, how.n_subsample));
     const ModelOptions options = model_options(model);
     if (speed_too_small(options.at(v1_speed), width, height)) {
         throw VmafV1Error(std::to_string(width) + "x" + std::to_string(height) +
                           " is too small for this VMAF v1 model's SpEED feature");
     }
     s.names = &feature_names(model);
+    std::optional<int> device = how.device;
     if (!device) {
         const std::optional<VulkanDevice> chosen = chosen_vulkan_device(vulkan_devices());
         if (!chosen) {
@@ -439,10 +439,11 @@ V1Scorer::V1Scorer(int width, int height, int bit_depth, const std::filesystem::
     if (skip_scale0 && engine.create_v1_ex == nullptr) {
         throw VmafV1Error("the bundled Vulkan engine has no ADM adm_skip_scale0 (HDR VMAF)");
     }
-    int flags = vulkan_context_flags(shared != nullptr, shared != nullptr && shared_reference != nullptr);
-    if (converts && shared != nullptr) {
+    const bool shared = how.shared != nullptr;
+    int flags = vulkan_context_flags(shared, shared && how.shared_reference != nullptr);
+    if (how.converts && shared) {
         flags |= vulkan_convert_flag;
-    } else if (pictures && shared != nullptr && engine.pictures != nullptr && engine.pictures_mode != nullptr) {
+    } else if (how.pictures && shared && engine.pictures != nullptr && engine.pictures_mode != nullptr) {
         flags |= pictures_flag;
     }
     s.check(engine.create_v1_ex != nullptr
@@ -450,28 +451,26 @@ V1Scorer::V1Scorer(int width, int height, int bit_depth, const std::filesystem::
                                       static_cast<int>(values.size()))
                 : engine.create_v1(&s.gpu, *device, width, height, bit_depth, flags, values.data()),
             "Starting Vulkan");
-    if (shared != nullptr) {
+    if (shared) {
         if (is_odd_size(width, height)) {
             throw VmafV1Error("an odd size is not handed over on the GPU");
         }
-        s.shared.emplace(engine, s.gpu, *shared, shared_reference);
+        s.shared.emplace(engine, s.gpu, *how.shared, how.shared_reference);
     }
-    if (gpu_cambi) {
-        s.start_cambi_on_gpu(options);
-    }
-    if (gpu_speed) {
+    s.start_cambi_on_gpu(options);
+    if (how.gpu_speed) {
         s.start_speed_on_gpu(options);
     }
     if (s.shared) {
-        s.connect_handover(*shared, shared_reference);
+        s.connect_handover(*how.shared, how.shared_reference);
     }
     s.pictures = (flags & pictures_flag) != 0 && engine.pictures_mode(s.gpu) == 1;
     if (!s.on_gpu.contains(v1_cambi) || !s.on_gpu.contains(v1_speed)) {
-        s.start_cpu_features(options, width, height, bit_depth, threads);
+        s.start_cpu_features(options, width, height, bit_depth, how.threads);
     }
     // With two decoders that share no memory (vvdec-vulkan's among them), nothing is downloaded from them:
     // vvdec-vulkan downloads no planes into libvmaf's pictures, which here are page-locked for one decoder only.
-    if (shared_reference != nullptr && s.downloads()) {
+    if (how.shared_reference != nullptr && s.downloads()) {
         throw VmafV1Error("the GPU does not calculate every VMAF v1 feature of two decoders' pictures it shares");
     }
     s.frame_width = width;

@@ -45,12 +45,12 @@ const app_log::Logger logger("vml.vmaf_v1_gpu");
 
 }  // namespace
 
-MultiScorer::MultiScorer(int width, int height, int bit_depth, const GpuModels& models, int n_subsample,
-                         PlanRoute backend, std::optional<int> device, GpuFrameStream* shared, bool pictures,
+MultiScorer::MultiScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream* shared, bool pictures,
                          GpuFrameStream* shared_reference) {
+    const int width = plan.width, height = plan.height, bit_depth = plan.bit_depth;
     GpuModels vmaf_models;
     std::optional<std::string> v1_model;
-    for (const auto& [key, model] : models) {
+    for (const auto& [key, model] : plan.models) {
         if (key == "vmaf_v1") {
             v1_model = model;
         } else {
@@ -59,7 +59,8 @@ MultiScorer::MultiScorer(int width, int height, int bit_depth, const GpuModels& 
     }
     luma_row_bytes_ = static_cast<std::size_t>(width) * bytes_per_sample(bit_depth);
     luma_rows_ = static_cast<std::size_t>(height);
-    const bool vulkan = backend == PlanRoute::vulkan;
+    const bool vulkan = plan.backend == PlanRoute::vulkan;
+    const std::optional<int> device = plan.device >= 0 ? std::optional(plan.device) : std::nullopt;
     if (shared_reference != nullptr && !vulkan) {
         throw std::invalid_argument("libvmaf's CUDA code shares memory with one decoder only");
     }
@@ -73,9 +74,13 @@ MultiScorer::MultiScorer(int width, int height, int bit_depth, const GpuModels& 
     }
     if (v1_model) {
         const std::string_view file = model_file_of(*v1_model).value_or(*v1_model);
-        v1_ = std::make_unique<V1Scorer>(width, height, bit_depth, platform::path_from_text(file), n_subsample,
-                                         vulkan ? device : std::nullopt, std::nullopt, "vmaf_v1", shared, true, true,
-                                         pictures, shared_reference);
+        v1_ = std::make_unique<V1Scorer>(width, height, bit_depth, platform::path_from_text(file),
+                                         V1ScorerOptions{.n_subsample = n_subsample,
+                                                         .device = vulkan ? device : std::nullopt,
+                                                         .shared = shared,
+                                                         .shared_reference = shared_reference,
+                                                         .gpu_speed = true,
+                                                         .pictures = pictures});
     }
     if (!vulkan_ && !cuda_ && !v1_) {
         throw std::invalid_argument("no model to score");
@@ -206,7 +211,6 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
         }
     }
     std::vector<DecodePlan> plans = pair_plans(request, false);
-    const std::optional<int> device = plan.device >= 0 ? std::optional(plan.device) : std::nullopt;
     // How the pictures reach the scorers (choose_streams, choose_transport: pair_transport.h)
     const StreamFacts asked{.engine = plan.backend == PlanRoute::vulkan ? PairEngine::v1_vulkan : PairEngine::v1_cuda,
                             .beside = !plan.beside.empty(),
@@ -241,15 +245,13 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
     const auto make = [&](Transport transport) {
         switch (transport) {
         case Transport::both_copy:  // each imports the scorers' memory
-            scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.backend, device,
-                           &test, false, &reference);
+            scorer.emplace(plan, n_subsample, &test, false, &reference);
             return;
         case Transport::mixed_reference_on_cpu:
         case Transport::mixed_test_on_cpu: {
             // Fails (VmafV1Error and VmafVulkanError too) where the decoder did not hand over after all
             GpuFrameStream& handing_over = transport == Transport::mixed_reference_on_cpu ? test : reference;
-            scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.backend, device,
-                           &handing_over);
+            scorer.emplace(plan, n_subsample, &handing_over);
             if (std::string why; !scorer->start_mixed(why)) {
                 scorer.reset();
                 throw VmafV1Error(why);
@@ -257,13 +259,12 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
             return;
         }
         case Transport::shared:  // the scorers' memory imported by the test video's decoder
-            scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.backend, device,
-                           &test, choice.pictures);
+            scorer.emplace(plan, n_subsample, &test, choice.pictures);
             return;
         case Transport::host_pairs:
         case Transport::beside_writes:
         case Transport::download:
-            scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.backend, device);
+            scorer.emplace(plan, n_subsample);
             return;
         }
     };

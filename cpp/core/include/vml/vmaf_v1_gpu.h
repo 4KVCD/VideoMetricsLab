@@ -41,37 +41,39 @@ namespace vml {
 // provenance): "libvmaf-fast v1 (Vulkan: ADM3, motion3, CAMBI, SpEED)".
 std::string v1_library_build();
 
+// How a V1Scorer scores, and from which decoders.
+struct V1ScorerOptions {
+    int n_subsample = 1;             // every which frame is scored
+    std::optional<int> device{};     // Vulkan's number for the GPU (nothing: the best)
+    std::optional<int> threads{};    // libvmaf's for CAMBI and SpEED on the CPU (nothing: as many as the cores allow)
+    std::string name = "vmaf_v1";    // what the scores are given as
+    // The decoder the frames come from on the GPU (add_decoded): the lumas, and the chroma SpEED reads, are copied on
+    // the GPU into memory the decoder and Vulkan share, and the planes libvmaf's extractors read are downloaded
+    // straight into their pictures. Null for frames in system memory.
+    GpuFrameStream* shared = nullptr;
+    // With `shared` (the test video's then), the source's decoder where it does not share that one's GPU memory
+    // (SharedSlots): the engine must then calculate every feature itself from the planes copied on the GPU, as nothing
+    // is downloaded from the decoders (VmafV1Error otherwise).
+    GpuFrameStream* shared_reference = nullptr;
+    bool gpu_speed = true;  // false: libvmaf's CPU code calculates SpEED even where the engine could
+    // The decoders give their pictures as textures (GpuFrameStream::gives_textures): the engine then reads them where
+    // they are, without copying them, if it can, and pictures() says whether it does; each pair's slots are then given
+    // back through release_later.
+    bool pictures = false;
+    // With `shared`: the pictures are to be converted (convert_on_gpu, which must then be asked for before the first
+    // pair).
+    bool converts = false;
+};
+
 // Calculates VMAF v1 of frame pairs given in order: 4:2:0 frames packed as
 // FFmpeg's rawvideo writes them (add) or as planes wherever they are
 // (add_planes), at `bit_depth` bits (16-bit little-endian samples above 8
 // bits), with their chroma, which SpEED reads.
 class V1Scorer : public PairScorer {
 public:
-    // `model` is the model's file. Every `n_subsample`th frame is scored.
-    // `device` is Vulkan's number for the GPU (nothing: the best);
-    // `threads`, libvmaf's for CAMBI and SpEED on the CPU (nothing: as many
-    // as the cores allow). With `shared`, the frames come from that decoder
-    // on the GPU (add_decoded): the lumas, and the chroma SpEED reads, are
-    // copied on the GPU into memory the decoder and Vulkan share, and the
-    // planes libvmaf's extractors read are downloaded straight into their
-    // pictures. `gpu_cambi` and `gpu_speed` false calculate those two with
-    // libvmaf's CPU code even where the engine could. `pictures` means the
-    // decoders give their pictures as textures (GpuFrameStream::
-    // gives_textures): the engine then reads them where they are, without
-    // copying them, if it can, and pictures() says whether it does; each
-    // pair's slots are then given back through release_later.
-    // `shared_reference` is the source's decoder where it does not share the
-    // test decoder's GPU memory (SharedSlots): the engine must then calculate
-    // every feature itself from the planes copied on the GPU, as nothing is
-    // downloaded from the decoders (VmafV1Error otherwise). `converts`, with
-    // `shared`: the pictures are to be converted (convert_on_gpu, which must
-    // then be asked for before the first pair). Throws VmafV1Error (or
-    // VmafVulkanError, LibvmafError).
-    V1Scorer(int width, int height, int bit_depth, const std::filesystem::path& model, int n_subsample = 1,
-             std::optional<int> device = std::nullopt, std::optional<int> threads = std::nullopt,
-             std::string name = "vmaf_v1", GpuFrameStream* shared = nullptr, bool gpu_cambi = true,
-             bool gpu_speed = true, bool pictures = false, GpuFrameStream* shared_reference = nullptr,
-             bool converts = false);
+    // `model` is the model's file. Throws VmafV1Error (or VmafVulkanError,
+    // LibvmafError).
+    V1Scorer(int width, int height, int bit_depth, const std::filesystem::path& model, const V1ScorerOptions& how);
     ~V1Scorer() override;
     V1Scorer(const V1Scorer&) = delete;
     V1Scorer& operator=(const V1Scorer&) = delete;

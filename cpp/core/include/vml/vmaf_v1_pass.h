@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <span>
 #include <string>
 
@@ -25,14 +24,12 @@ struct PairRequest;  // pair_pass.h
 // (the Python app's MultiScorer).
 class MultiScorer : public PairScorer {
 public:
-    // `models` as gpu_models gives them, VMAF v1's entry ("vmaf_v1") with
-    // its model's "path=<file>". VMAF v0.6.1 and NEG are scored by
-    // `backend`: the Vulkan engine on Vulkan's GPU `device` (nothing: the
-    // best), or libvmaf's CUDA code, with VMAF v1 on the best GPU. `shared`,
-    // `pictures` and `shared_reference` as V1Scorer's (`shared_reference`
+    // Scores `plan`'s models (not its metrics beside): VMAF v0.6.1 and NEG
+    // by its backend, the Vulkan engine on the plan's GPU or libvmaf's CUDA
+    // code, with VMAF v1 then on the best GPU. `shared`, `pictures` and
+    // `shared_reference` as V1Scorer's (V1ScorerOptions; `shared_reference`
     // with Vulkan only).
-    MultiScorer(int width, int height, int bit_depth, const GpuModels& models, int n_subsample, PlanRoute backend,
-                std::optional<int> device, GpuFrameStream* shared = nullptr, bool pictures = false,
+    MultiScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream* shared = nullptr, bool pictures = false,
                 GpuFrameStream* shared_reference = nullptr);
     ~MultiScorer() override;
 

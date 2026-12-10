@@ -494,9 +494,14 @@ std::unique_ptr<V1Scorer> HdrScorer::State::make_gpu_scorer(GpuFrameStream* shar
     const VmafPictureConvertTarget& converted = targets[0];
     try {
         auto scorer = std::make_unique<V1Scorer>(
-            static_cast<int>(converted.w), static_cast<int>(converted.h), static_cast<int>(converted.bpc),
-            model_file, n_subsample, *device >= 0 ? device : std::nullopt, threads, "vmaf_hdr", share, true, true,
-            false, nullptr, share != nullptr);
+            static_cast<int>(converted.w), static_cast<int>(converted.h), static_cast<int>(converted.bpc), model_file,
+            V1ScorerOptions{.n_subsample = n_subsample,
+                            .device = *device >= 0 ? device : std::nullopt,
+                            .threads = threads,
+                            .name = "vmaf_hdr",
+                            .shared = share,
+                            .gpu_speed = true,
+                            .converts = share != nullptr});
         logger.info("HDR VMAF's features on the GPU (Vulkan)");
         return scorer;
     } catch (const LibvmafError& error) {

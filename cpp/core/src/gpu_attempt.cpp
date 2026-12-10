@@ -85,9 +85,7 @@ void GpuAttempt::start_scorer(const GpuPlan& plan, int n_subsample) {
         s.scorer = std::make_unique<HdrScorer>(plan.width, plan.height, plan.bit_depth, plan.hdr, n_subsample);
         break;
     case PassKind::v1:
-        s.scorer = std::make_unique<MultiScorer>(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample,
-                                                 plan.backend,
-                                                 plan.device >= 0 ? std::optional(plan.device) : std::nullopt);
+        s.scorer = std::make_unique<MultiScorer>(plan, n_subsample);
         break;
     case PassKind::cuda:
         s.scorer = std::make_unique<CudaScorer>(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample);
