@@ -25,7 +25,7 @@ inline constexpr std::string_view xpsnr = "ffmpeg-xpsnr-v2";
 // video's row is set to a build (VshipBuild) and reads only Vship-fast's, or
 // only stock Vship's, saved scores: they differ slightly. A version 1 score is
 // calculated again for a pair whose
-// colours a later fix reads otherwise (stale_score in metric_cache.cpp).
+// colours a later fix reads otherwise (stale_score in score_validity.cpp).
 
 // CVVDP, which only Vship calculates, on the GPU: Vship-fast's, Vship 5.1's.
 inline constexpr std::string_view cvvdp = "cvvdp-vship-gpu-v2";
@@ -64,7 +64,7 @@ inline bool is_vship_fast_id(std::string_view id) {
 // AFGS1 by FFmpeg's decoders, AV2's by splot (its mark keeps the name of dav2d, which
 // added it before, alike); or the grain left out. AV1's,
 // which every decoder adds alike, is recorded by no score (its mark is
-// metric_cache.cpp's): film_grain_av1 is only what the window compares outside
+// score_validity.h's): film_grain_av1 is only what the window compares outside
 // Windows (film_grain_route_identity).
 // v2: each picture's own grain seed (VVdeC #486). The later decoder fixes
 // (#486 as reviewed, #490's Cr scale) change scores too little to make saved
@@ -88,7 +88,7 @@ inline constexpr std::string_view film_grain_left_out = "without";
 // perceptual_cpu.cpp). Then, GPU "/4" and CPU "/5": the version that reads a
 // video without colour tags with the other's (with_shared_colours). A score
 // of an older mapping is calculated again where it would differ (stale_score
-// in metric_cache.cpp).
+// in score_validity.cpp).
 inline constexpr std::string_view vship_colour_tags = "ffvship-5.1.1/4";
 inline constexpr std::string_view cpu_colour_tags = "vship-5.1.1/5";
 // The mappings before those, whose scores differ only for a pair whose videos
@@ -111,7 +111,7 @@ inline constexpr std::string_view vship_colour_tags_unshared_siting = "ffvship-5
 // records the size its test picture was scaled down to under ("[w,h]"). One
 // without it was made before the CPU's process was told of the test, which
 // scored the source against itself: it is calculated again (stale_score in
-// metric_cache.cpp).
+// score_validity.cpp).
 inline constexpr std::string_view cpu_resample_via = "resample_via";
 
 }  // namespace vml::score_identity

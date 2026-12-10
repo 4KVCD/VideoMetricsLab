@@ -86,7 +86,7 @@ std::vector<std::string> picture_grain_options(const VideoInfo& info);
 // the choice existed scored it so too, so that those still answer: no
 // grain, grain not known, grain left out that no decoder added then either
 // (H.274's deeper than 8 bits or of model 1, AFGS1 in H.264), and AV1's
-// added (a Mac's older scores are told apart by a mark, metric_cache.cpp).
+// added (a Mac's older scores are told apart by a mark, score_validity.h).
 // Any other was scored one way or another by route, maker and FFmpeg version.
 std::optional<std::string> film_grain_identity(const VideoInfo& info);
 

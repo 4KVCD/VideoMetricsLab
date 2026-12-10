@@ -6,6 +6,9 @@
 #include "vml/metric_cache.h"
 
 #include "metric_cache_parts.h"
+#include "saved_context.h"
+#include "saved_score_files.h"
+#include "score_validity.h"
 #include "vml/saved_index.h"
 
 #include <algorithm>

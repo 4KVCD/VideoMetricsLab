@@ -324,7 +324,7 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
         }
         ComparisonResult result;
         for (const nlohmann::json& item : *metric_data) {
-            // A run file records no decoding marks (metric_cache.cpp): its
+            // A run file records no decoding marks (score_validity.h): its
             // scores say nothing of how their pair's AV1 film grain was added.
             std::visit(
                 [&result](auto&& metric) {

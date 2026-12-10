@@ -117,7 +117,7 @@ std::optional<std::string> film_grain_identity(const VideoInfo& info) {
     // it to dav1d (grain_needs_software_decoding). Windows' scores made before
     // the choice existed added it alike. A Mac's then may hold VideoToolbox's:
     // they are kept apart by the scores' av1_grain_dav1d mark
-    // (metric_cache.cpp), not here.
+    // (score_validity.h), not here.
     return std::nullopt;
 }
 

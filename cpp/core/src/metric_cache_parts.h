@@ -1,23 +1,28 @@
 // What the files of metric_cache (metric_cache.h) share: metric_cache.cpp,
-// which keeps the saved scores' files; metric_cache_load.cpp, which loads a
-// request's saved scores back; metric_cache_lookup.cpp, which finds the
-// saved comparisons of files renamed, moved or remuxed; and
-// metric_cache_maintenance.cpp, the saved scores' size, clearing and paths.
+// which saves and clears a comparison's scores and finds the one saved for a
+// metric's request; metric_cache_load.cpp, which loads a request's saved scores
+// back; metric_cache_lookup.cpp, which finds the saved comparisons of files
+// renamed, moved or remuxed; and metric_cache_maintenance.cpp, the saved scores'
+// size, clearing and paths. Apart from them: a score's own file
+// (saved_score_files.h), a comparison's context.json (saved_context.h), and
+// which saved scores still hold (score_validity.h).
 // Private to vml_core: in a namespace of its own, so that no name here meets
 // another file's own helper of the same name.
 #pragma once
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
+#include "saved_score_files.h"
 #include "vml/analysis_request.h"
+#include "vml/device.h"
 #include "vml/results.h"
 
 namespace vml::cache_parts {
@@ -51,11 +56,6 @@ std::string hash_of(const std::string& source_identity, const std::string& disto
 // so the two differ for the default alone, and for a resolution test.
 nlohmann::json older_identity(const ComparisonRecipe& recipe);
 
-using LoadedMetric = std::variant<FrameMetricResult, SequenceMetricResult>;
-
-// A provenance parameter's value: the JSON its text holds.
-std::optional<nlohmann::json> parameter(const MetricProvenance& provenance, const std::string& name);
-
 // The model and model choice of VMAF, VMAF v1 or HDR VMAF (`key`) in a result of saved
 // scores (the Python app's _loaded_model). When it was loaded: the model its
 // score was made with, as its file records it, and the choice of the request
@@ -65,18 +65,6 @@ std::optional<nlohmann::json> parameter(const MetricProvenance& provenance, cons
 // another model chosen.
 void loaded_model(const MetricResultSet& results, const std::vector<MetricRequestSpec>& specs, const std::string& key,
                   std::string& model, std::optional<std::string>& choice);
-
-// The provenance a loaded score was saved with.
-const MetricProvenance& provenance_of(const LoadedMetric& metric);
-
-// Whether a SSIMULACRA2 or Butteraugli score's compatibility id is a Vship
-// build's (the GPU's), which comes before the CPU's.
-bool is_vship_id(std::string_view id);
-
-// Whether a request is a SSIMULACRA2 or Butteraugli one that does not fix
-// where the metric is calculated: on the GPU by its Vship build, or on the
-// CPU (score_identity.h).
-bool is_auto_perceptual(const MetricRequestSpec& spec);
 
 // Writes a comparison folder's identity.json: each file's path identity and
 // sampled_file_hash, the reference's video_fingerprint (where a
@@ -96,14 +84,6 @@ bool record_confirmed(const std::filesystem::path& directory);
 void record_identity(const std::filesystem::path& directory, const std::filesystem::path& source,
                      const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                      bool only_if_missing);
-
-// A JSON file's data, or nothing for a file that is missing or not JSON.
-std::optional<nlohmann::json> read_json(const std::filesystem::path& path);
-// The same, and `unread` set where the file is there but could not be read
-// (held open by another program: a scan, a backup), or whether it is there
-// could not be told: worth reading again later, unlike one missing or not
-// JSON.
-std::optional<nlohmann::json> read_json(const std::filesystem::path& path, bool& unread);
 
 // metric_cache_load.cpp: whether `context`, of the folder of `recipe`'s
 // comparison, is of one scaled with another algorithm. v2.4 to v3.1.1 renamed
@@ -134,9 +114,6 @@ std::optional<OtherRecipeFolder> folder_under_another_scaler(const std::filesyst
 // than `context`, which replaces it: they would answer as this picture's.
 void forget_scores_of_another_picture(const std::filesystem::path& directory, const nlohmann::json& context);
 
-// Whether a score file's metadata is of the format this app writes.
-bool current_format(const nlohmann::json& metadata);
-
 // The whole-video scores saved for `spec`'s metric with other parameters but
 // otherwise the same request, each with those parameters
 // (load_other_parameters): CVVDP's for other displays, by the same Vship
@@ -148,13 +125,6 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
                                                                 const MetricRequestSpec& spec, bool ranged,
                                                                 const ComparisonRecipe& recipe);
 
-// Fills in a context.json's missing video profiles from `recipe`'s, as the
-// videos are read now (in memory only). A comparison saved before 2.3 has
-// none, and its H.264 scores would otherwise count as made from a maybe
-// lossless 4:4:4 video (decoding_marks). Its folder is the same files' (by
-// their identity in recipe_hash), so the profiles read now are theirs.
-void with_profiles_read_now(nlohmann::json& context, const ComparisonRecipe& recipe);
-
 // One saved metric score (load_metric), or nothing. `backend` is where the
 // user set a perceptual metric to be calculated: "cpu" accepts only a CPU
 // score; "gpu" prefers the request's Vship build's score and also accepts a
@@ -164,36 +134,7 @@ void with_profiles_read_now(nlohmann::json& context, const ComparisonRecipe& rec
 std::optional<LoadedMetric> load_metric(const std::filesystem::path& directory, const MetricRequestSpec& spec,
                                         Device backend, const nlohmann::json& context);
 
-// A result's FramesShort as context.json keeps it (null without one), and
-// read back (nothing from null, a missing key or anything malformed): a run
-// that loads the scores then need not count the frames again. A verdict
-// saved under an earlier "counts_rule" (frame_counts_rule_version), or
-// none, loses its counts or refusal unless `source` and `test` (its videos'
-// saved paths) are both MP4s: counted again, or "may be out of sync" until
-// then.
-nlohmann::json frames_short_json(const std::optional<FramesShort>& short_of);
-std::optional<FramesShort> frames_short_from_json(const nlohmann::json& saved, const std::filesystem::path& source,
-                                                  const std::filesystem::path& test);
-
-// The rule a saved verdict's frame counts were made by ("counts_rule" in
-// context.json's "frames_short"; none before 3). 3: an AVI counted by its
-// packets, a packet without a presentation time left out only in Matroska
-// and only where it has no decoding time either, and a count of 0 not
-// taken as one.
-inline constexpr int frame_counts_rule_version = 3;
-
 // ---------------------------------------------- shared by metric_cache's files
-
-// metric_cache.cpp: writes `bytes` to `path` through a temporary file renamed
-// over it, so that a crash never leaves half a file.
-void write_atomically(const std::filesystem::path& path, const std::string& bytes);
-// metric_cache.cpp: the scale direction a comparison's context.json saved:
-// its own "scale_direction", else its recipe's (every save writes both, from
-// one value: a damaged one reads as the other). A context with neither
-// (saved before either was) takes `unsaved` where given. Throws
-// std::invalid_argument where none of these gives one: the comparison is
-// then not read, rather than read with a direction it was not made with.
-ScaleDirection saved_scale_direction(const nlohmann::json& context, std::optional<ScaleDirection> unsaved);
 
 // metric_cache_lookup.cpp: a saved file's member `name` of `object`, or null
 // where `object` is not an object or has none (a file damaged, or edited by

@@ -7,6 +7,8 @@
 #include <variant>
 
 #include "metric_cache_parts.h"
+#include "saved_context.h"
+#include "saved_score_files.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"

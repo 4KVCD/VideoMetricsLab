@@ -59,7 +59,7 @@ TEST(RunFile, LoadsFilesAsThePythonApp) {
         EXPECT_EQ(label, item.at("label").get<std::string>());
         EXPECT_EQ(run_file_text(result, label), with_saved_by(item.at("resaved").get<std::string>()));
         // A run file records no decoding marks: its scores say none
-        // (metric_cache.cpp's av1_grain_dav1d).
+        // (score_validity.h's av1_grain_dav1d).
         for (const std::string& key : result.metric_results.keys()) {
             const FrameMetricResult* frame = result.metric_results.frame(key);
             EXPECT_EQ(frame ? frame->av1_grain_dav1d : result.metric_results.sequence(key)->av1_grain_dav1d,

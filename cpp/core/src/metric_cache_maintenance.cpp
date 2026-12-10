@@ -16,6 +16,7 @@
 #include <tuple>
 
 #include "metric_cache_parts.h"
+#include "saved_context.h"
 #include "vml/bitrate_store.h"
 #include "vml/cancel.h"
 #include "vml/platform/system.h"

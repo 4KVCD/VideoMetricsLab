@@ -33,6 +33,9 @@ add_library(vml_core
     src/task_plan.cpp
     src/task_snapshot.cpp
     src/yuv_scores.cpp
+    src/saved_context.cpp
+    src/saved_score_files.cpp
+    src/score_validity.cpp
     src/cpu_pair_scorer.cpp
     src/crop_boxes.cpp
     src/crop_detect.cpp

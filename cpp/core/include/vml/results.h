@@ -70,7 +70,7 @@ struct FrameMetricResult {
     std::vector<float> values;
     MetricProvenance provenance;
     // Whether its saved file says its pair's AV1 film grain was added as
-    // dav1d adds it (metric_cache.cpp's av1_grain_dav1d), for a score loaded
+    // dav1d adds it (score_validity.h's av1_grain_dav1d), for a score loaded
     // from the saved scores or a run file (which says nothing: false);
     // nothing for one this run made, whose pair says. Saved only there.
     std::optional<bool> av1_grain_dav1d = std::nullopt;

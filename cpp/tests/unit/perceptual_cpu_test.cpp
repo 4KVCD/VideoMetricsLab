@@ -156,7 +156,7 @@ TEST(PerceptualCpu, WritesEachVideosPicturesIntoItsPipe) {
 // A resolution test's test picture is scaled down and back in its own chain,
 // with the test's scaler, and its scores record the size it was scaled down
 // to: a saved one without it is the source scored against itself, calculated
-// again (stale_score in metric_cache.cpp).
+// again (stale_score in score_validity.cpp).
 TEST(PerceptualCpu, AResolutionTestsPictureIsScaledAndItsScoresSaySo) {
     PerceptualRequest request;
     request.source = plain_video("source.mkv");
