@@ -203,7 +203,8 @@ protected:
         pool.audio_deadline_ = now + 15;
     }
     static void set_buffering(NativePool& pool, bool buffering) { pool.buffering_ = buffering; }
-    static void set_ended(NativePool& pool) { pool.ended_ = true; }
+    // The test video at `index` has no more frames than those queued.
+    static void end_video(NativePool& pool, int index) { pool.eos_.insert(pool.distorted_key(index)); }
     static void native_tick(VideoCompareView& view) { view.native_tick(); }
     static QString last_status(const VideoCompareView& view) { return view.last_status_; }
     static std::map<std::string, std::optional<std::array<float, 16>>>& shadings(NativePool& pool) {
@@ -258,12 +259,37 @@ TEST_F(NativePoolTest, AFastSourceNeverAdvancesPastTheTestVideosFrame) {
 TEST_F(NativePoolTest, TheEndIsSaidAsPlaybackEnded) {
     pool_ = make_pool(1, true);
     EXPECT_TRUE(view_->playback_requested());
-    set_ended(*pool_);
+    end_video(*pool_, 0);
     native_tick(*view_);
     EXPECT_FALSE(view_->playback_requested());
     EXPECT_EQ(last_status(*view_).toStdString(), "Playback ended");
     native_tick(*view_);  // a tick while stopped there
     EXPECT_EQ(last_status(*view_).toStdString(), "Playback ended");
+    // At the stated end too, whose last frame no decoder has said is its last: Play starts again there as well.
+    view_->set_position(9960);
+    native_tick(*view_);
+    EXPECT_FALSE(view_->shown_video_ended());
+    EXPECT_EQ(last_status(*view_).toStdString(), "Playback ended");
+}
+
+// A test video that ended short of its stated length was shown: another, with frames still to come, is chosen. It has
+// not ended, and Play goes on from the frame shown. "Playback ended" stayed, and Play started again from 0:00.
+TEST_F(NativePoolTest, AnotherTestVideoChosenAtTheEndOfAShortOneHasNotEnded) {
+    pool_ = make_pool(2, true);
+    source_frames(*pool_) = {{10, frame()}, {11, frame()}, {12, frame()}};
+    frames(*pool_, "d:0") = {{10, frame()}};
+    frames(*pool_, "d:1") = {{10, frame()}, {11, frame()}, {12, frame()}};
+    end_video(*pool_, 0);
+    native_tick(*view_);
+    ASSERT_TRUE(view_->shown_video_ended());
+    ASSERT_FALSE(view_->playback_requested());
+
+    ASSERT_TRUE(view_->load(series_[1], 400, false, {}, series_, source_native_));
+    ASSERT_EQ(pool_of(*view_), pool_);
+    EXPECT_FALSE(view_->shown_video_ended());
+    EXPECT_TRUE(last_status(*view_).startsWith("Paused")) << last_status(*view_).toStdString();
+    view_->set_playing(true);
+    EXPECT_EQ(view_->position(), 400);
 }
 
 // A video that ends 3 frames before its stated length, played natively: Play
@@ -273,7 +299,7 @@ TEST_F(NativePoolTest, TheEndIsSaidAsPlaybackEnded) {
 TEST_F(NativePoolTest, PlayAfterAVideoEndedShortOfItsStatedLengthStartsAgain) {
     pool_ = make_pool(1, true);
     set_frame(*pool_, 247);  // its last frame: 3 before the stated 250
-    set_ended(*pool_);
+    end_video(*pool_, 0);
     native_tick(*view_);
     ASSERT_FALSE(view_->playback_requested());
     EXPECT_TRUE(view_->shown_video_ended());

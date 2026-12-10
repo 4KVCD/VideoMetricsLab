@@ -135,7 +135,10 @@ public:
 
     long long frame() const { return frame_; }
     bool buffering() const { return buffering_; }
-    bool ended() const { return ended_; }
+    // Whether the source or the test video shown has ended at the frame
+    // shown. Asked of the two as they are: kept, the answer outlived the test
+    // video it was about when another was chosen.
+    bool ended() const;
     bool paired_on_selected() const { return pair_ && pair_index_ == selected_; }
     std::size_t decoders() const { return entries_.size(); }
 
@@ -150,7 +153,7 @@ private:
     long long shown_reach() const;
     void take_frames(const std::string& key, NativeVideo& player, long long target, long long reach);
     void keep_up(bool matched, long long target);
-    void check_ended();
+    void stop_sound_at_end();
     bool choose_pair(long long target);
     void present(bool source);
     // Seeks the test videos not shown, held back by seek(), to the frame shown.
@@ -172,7 +175,6 @@ private:
     int position_ = 0;
     long long frame_ = 0;
     bool playing_ = false;
-    bool ended_ = false;
     bool closed_ = false;
     bool buffering_ = true;
     // Whether the pair wanted is the one on screen.

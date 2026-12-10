@@ -495,7 +495,6 @@ void NativePool::seek(int position_ms) {
     log_sound("sought: prerolling");
     const double now = view_.clock();
     audio_deadline_ = now + audio_preroll_seconds;
-    ended_ = false;
     frame_ = target;
     position_ = static_cast<int>(round_even(static_cast<double>(target) * 1000 / fps_));
     anchor_ = now;
@@ -623,7 +622,7 @@ int NativePool::poll() {
         seek_held_back();
     }
     keep_up(matched, target);
-    check_ended();
+    stop_sound_at_end();
     return position_;
 }
 
@@ -742,15 +741,23 @@ void NativePool::log_sound(const std::string& state) {
     }
 }
 
-// Whether a video shown has ended at the frame shown: playback ends there.
-void NativePool::check_ended() {
+bool NativePool::ended() const {
     for (const std::string& key : {source_key_, distorted_key(selected_)}) {
-        const std::map<long long, NativeFramePtr>& queue = frames_[key];
-        if (eos_.contains(key) && (queue.empty() || queue.rbegin()->first <= frame_)) {
-            ended_ = true;
-            audio_->set_playing(false);
-            log_sound("stopped: the video ended");
+        if (!eos_.contains(key)) {
+            continue;
         }
+        const auto queue = frames_.find(key);
+        if (queue == frames_.end() || queue->second.empty() || queue->second.rbegin()->first <= frame_) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void NativePool::stop_sound_at_end() {
+    if (ended()) {
+        audio_->set_playing(false);
+        log_sound("stopped: the video ended");
     }
 }
 

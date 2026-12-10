@@ -926,10 +926,10 @@ void VideoCompareView::native_status() {
 #ifdef VML_NATIVE_PLAYBACK
     const NativePool& pool = *native_pool_;
     const QString separator = QString::fromUtf8(" \xC2\xB7 ");
-    if (pool.ended() && !wanted_playing_) {
+    if ((pool.ended() || at_end()) && !wanted_playing_) {
         // Stopped at the end, said as the FFmpeg path says it (check_end):
-        // rebuilt here at every tick, it read "Paused" instead. A seek, or
-        // Play from the start, ends it (NativePool::seek).
+        // rebuilt here at every tick, it read "Paused" instead. So wherever
+        // Play starts again from the first frame (set_playing), until a seek.
         status(QStringLiteral("Playback ended"));
     } else {
         status((wanted_playing_ ? QStringLiteral("Playing") : QStringLiteral("Paused")) + separator +
