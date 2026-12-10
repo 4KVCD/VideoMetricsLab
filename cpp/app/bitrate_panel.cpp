@@ -438,7 +438,7 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
     graph_save->describe = [] {
         return quick_save_tooltip(app::tr("the graph as PNG"), {});
     };
-    graph_save->save = [this] { save_graph(); };
+    graph_save->save = [this] { exports_.save_picture(png_name(), render_export_image()); };
     graph_save->save_as = [this](QMenu& menu) { fill_graph_menu(menu); };
     view_buttons->addWidget(graph_save);
     choices->add_end(view_buttons);
@@ -486,15 +486,7 @@ void BitratePanel::add_frame_controls(QVBoxLayout* root) {
     range_label = new QLabel;
     row->addWidget(range_label);
     row->addStretch(1);
-    // A right-click on the graph: the save button's Save as... items.
-    chart->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(chart, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
-        if (chart->has_data()) {
-            QMenu menu;
-            fill_graph_menu(menu);
-            menu.exec(chart->mapToGlobal(at));
-        }
-    });
+    graph_save->offer_on(chart);
     root->addWidget(bar);
 }
 
@@ -1531,7 +1523,7 @@ ExportTable BitratePanel::export_table() const {
     return exported;
 }
 
-QPixmap BitratePanel::render_export_image(const QString& title) {
+std::function<QPixmap(const QString& title)> BitratePanel::graph_picture() const {
     // As Metric Graphs' image: the bare chart's lines say nothing once the
     // file leaves the app. The frame types' dots are keyed after the title,
     // as beside their box: the table keys only the lines.
@@ -1542,9 +1534,13 @@ QPixmap BitratePanel::render_export_image(const QString& title) {
                 {QStringLiteral("P"), colors[frame_type_p]},
                 {QStringLiteral("B"), colors[frame_type_b]}};
     }
-    return export_image(*chart, title.isEmpty() ? export_title() : title, export_table(), font(),
-                        exports_.export_colours(), keys);
+    const theme::ChartColours colours = exports_.export_colours();
+    return [graph = chart->render(colours), table = export_table(), font = font(), colours, keys](const QString& title) {
+        return export_image(graph, title, table, font, colours, keys);
+    };
 }
+
+QPixmap BitratePanel::render_export_image() { return graph_picture()(export_title()); }
 
 QPixmap BitratePanel::render_export_image(QSize size) {
     const QSize own = chart->size();
@@ -1696,14 +1692,7 @@ void BitratePanel::on_export_png() {
     if (!chart->has_data()) {
         return;  // its items are offered only with a graph drawn
     }
-    const std::optional<QString> title = ask_graph_title(dialogs, app::tr("Export bitrate plot"), export_title());
-    if (!title) {
-        return;
-    }
-    const QString path = dialogs.save_file(app::tr("Export bitrate plot"), png_name(), app::tr("PNG image (*.png)"));
-    report_to(exports_.reporter(), save_as(path, [this, &title](const QString& out) {
-                  return write_image_file(out, render_export_image(*title).toImage());
-              }));
+    exports_.save_graph_as(dialogs, app::tr("Export bitrate plot"), png_name(), export_title(), graph_picture());
 }
 
 std::vector<QuickFile> BitratePanel::data_files_of(const std::vector<std::string>& formats) const {
@@ -1748,23 +1737,20 @@ std::vector<QuickFile> BitratePanel::data_files_of(const std::vector<std::string
     return files;
 }
 
-void BitratePanel::save_graph() {
-    if (!chart->has_data()) {
-        return;
-    }
-    std::vector<QuickFile> files{image_file(png_name(), [this] { return render_export_image(); })};
-    exports_.quick_saves().save_in_export_folder(std::move(files), exports_.reporter());
-}
-
 void BitratePanel::on_export_data(const std::string& format) {
-    const QString folder =
-        dialogs.choose_folder(app::tr("Export bitrate data to"), exports_.quick_saves().export_folder());
+    // The files drawn at the click, whatever is read while the folder is chosen.
+    std::vector<QuickFile> files = data_files_of({format});
+    const QuickSaves saves = exports_.quick_saves();
+    const QString folder = dialogs.choose_folder(app::tr("Export bitrate data to"), saves.export_folder());
     if (!folder.isEmpty()) {
-        exports_.quick_saves().save(folder, data_files_of({format}), exports_.reporter());
+        saves.save(folder, std::move(files), exports_.reporter());
     }
 }
 
 void BitratePanel::fill_graph_menu(QMenu& menu) {
+    if (!chart->has_data()) {
+        return;
+    }
     connect(menu.addAction(app::tr("Graph as PNG...")), &QAction::triggered, this, [this] { on_export_png(); });
     connect(menu.addAction(app::tr("Bitrate data as JSON...")), &QAction::triggered, this,
             [this] { on_export_data("json"); });

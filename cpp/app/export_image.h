@@ -19,8 +19,6 @@
 
 namespace vml::app {
 
-class ChartWidget;
-
 // The statistics' cells, the readout and the exported table: a monospaced
 // face, so that digits share a width; the system's own (asking Qt for one
 // the system lacks costs 100 ms the first time, finding a substitute).
@@ -42,11 +40,11 @@ struct ExportKey {
     QColor color;
 };
 
-// `chart` as shown, with `title` above it (then `keys`) and `table` under
-// it (none without rows), in `font` for the title; all of it in `colours`
-// (theme::export_chart_colours). At the chart's pixel ratio, so that the
-// text is the size of its labels.
-QPixmap export_image(const ChartWidget& chart, const QString& title, const ExportTable& table, const QFont& font,
+// `chart` (ChartWidget::render), with `title` above it (then `keys`) and
+// `table` under it (none without rows), in `font` for the title; all of it
+// in `colours` (theme::export_chart_colours). At the chart's pixel ratio, so
+// that the text is the size of its labels.
+QPixmap export_image(QPixmap chart, const QString& title, const ExportTable& table, const QFont& font,
                      const theme::ChartColours& colours, std::span<const ExportKey> keys = {});
 
 }  // namespace vml::app

@@ -170,14 +170,12 @@ private:
     bool update_videos_of(Side& side, const std::vector<GraphPanel::Run>& runs, std::vector<LeftOut>& without_rate);
     void on_import(Side& side);
     void on_clear(Side& side);
-    // The table as JSON or CSV, the chart as PNG: where the user says
-    // (Save as...), or in the export folder at one click.
-    void on_export(const std::string& format);
-    void on_export_chart();
-    void save_table();
-    void save_chart();
+    // The table as JSON or CSV, the chart as PNG: each card's Save as...
+    // items, none while it shows nothing, and what they do.
     void fill_table_menu(QMenu& menu);
     void fill_chart_menu(QMenu& menu);
+    void save_table_as(const std::string& format);
+    void save_chart_as();
     // The table's file name, without extension ("slow vs fast - BD-rate"),
     // and the text of its file in `format` ("json" or "csv").
     QString table_stem() const;

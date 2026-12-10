@@ -86,6 +86,7 @@ add_library(vml_app STATIC
     panel_field.cpp
     playback_status.cpp
     playback_worker.cpp
+    panel_exports.cpp
     quick_save.cpp
     rate_curve_chart.cpp
     result_tabs.cpp

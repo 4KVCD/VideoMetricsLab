@@ -1,5 +1,6 @@
 #include "quick_save.h"
 
+#include <QAbstractScrollArea>
 #include <QContextMenuEvent>
 #include <QEvent>
 #include <QIconEngine>
@@ -348,6 +349,19 @@ void SaveButton::open_menu() {
         menu.exec(at);
         setDown(false);
     }
+}
+
+void SaveButton::offer_on(QWidget* view) {
+    view->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(view, &QWidget::customContextMenuRequested, this, [this, view](const QPoint& at) {
+        QMenu menu;
+        menu.setToolTipsVisible(true);
+        save_as(menu);
+        if (!menu.isEmpty()) {
+            const auto* scrolled = qobject_cast<const QAbstractScrollArea*>(view);
+            menu.exec((scrolled != nullptr ? scrolled->viewport() : view)->mapToGlobal(at));
+        }
+    });
 }
 
 void SaveButton::contextMenuEvent(QContextMenuEvent* event) {

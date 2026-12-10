@@ -20,13 +20,12 @@ constexpr int export_row_padding = 6;
 
 }  // namespace
 
-QPixmap export_image(const ChartWidget& chart_widget, const QString& title, const ExportTable& table,
-                     const QFont& font, const theme::ChartColours& colours, std::span<const ExportKey> keys) {
+QPixmap export_image(QPixmap chart, const QString& title, const ExportTable& table, const QFont& font,
+                     const theme::ChartColours& colours, std::span<const ExportKey> keys) {
     // The chart comes in the screen's pixels (twice its size on a Retina
     // display); the title, legend and table are drawn at the same scale, in
     // the same units, or their text would be half the size of its labels.
-    QPixmap chart = chart_widget.render_to_pixmap(colours);
-    const double ratio = std::max(1.0, chart_widget.devicePixelRatioF());
+    const double ratio = std::max(1.0, chart.devicePixelRatio());
     chart.setDevicePixelRatio(ratio);
     const int chart_width = static_cast<int>(std::lround(chart.width() / ratio));
     const int chart_height = static_cast<int>(std::lround(chart.height() / ratio));

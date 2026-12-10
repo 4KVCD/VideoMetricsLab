@@ -155,7 +155,7 @@ TEST_F(ChartTest, ManyShadedStretchesTintAsOne) {
         shaded.emplace_back(50.0 + i * 0.01, 50.0 + (i + 1) * 0.01);
     }
     chart.set_shaded(std::move(shaded));
-    const QImage image = chart.render_to_pixmap().toImage();
+    const QImage image = chart.render().toImage();
     const QRect rect = chart.plot_rect();
     const int row = rect.bottom() - rect.height() / 4;  // under the line, over the shading
     const auto column = [&rect](double seconds) { return rect.left() + static_cast<int>(seconds / 100.0 * rect.width()); };
@@ -179,7 +179,7 @@ TEST_F(ChartTest, TheAxisEndsAreTheFramesRows) {
     ChartWidget vmaf(QStringLiteral("VMAF"), 100.0);
     vmaf.resize(800, 400);
     vmaf.set_series(0, line_of(times, values));
-    const QImage image = vmaf.render_to_pixmap().toImage();
+    const QImage image = vmaf.render().toImage();
     const QRect rect = vmaf.lines_rect();
     const int x = rect.left() + rect.width() * 3 / 4;  // where the line is at 100
     EXPECT_EQ(image.pixelColor(x, rect.top()), QColor("#4C72B0"));
@@ -268,7 +268,7 @@ TEST_F(ChartTest, AMarkedDipKeepsItsDotAmongUnmarkedPoints) {
     series.marks = marks;
     series.mark_colors = colours;
     chart.set_series(0, series);
-    const QImage image = chart.render_to_pixmap().toImage();
+    const QImage image = chart.render().toImage();
     const QRect rect = chart.plot_rect();
     const auto [bottom, top] = chart.y_range();
     const int x = rect.left() + static_cast<int>(43.7 / 100.0 * rect.width());
@@ -301,7 +301,7 @@ TEST_F(ChartTest, ANarrowDipSurvivesAndASettledSizeIsDrawnOnce) {
     ChartWidget chart(QStringLiteral("VMAF"), 100.0);
     chart.resize(800, 400);
     chart.set_series(0, line_of(std::move(times), std::move(values)));
-    const QImage image = chart.render_to_pixmap().toImage();
+    const QImage image = chart.render().toImage();
     const QRect rect = chart.plot_rect();
     ASSERT_EQ(chart.y_range(), std::pair(0.0, 100.0));
     // The dip's pixel column, and its row, between the 95s and the bottom.
@@ -590,9 +590,9 @@ TEST_F(ChartTest, ShadesAHighlightedTimeRangeUnderTheLines) {
     ChartWidget chart(QStringLiteral("VMAF"), 100.0);
     chart.resize(800, 400);
     chart.set_series(0, line_of({0.0, 1.0, 2.0, 3.0, 4.0}, {90.0F, 80.0F, 95.0F, 85.0F, 90.0F}));
-    const QImage plain = chart.render_to_pixmap().toImage();
+    const QImage plain = chart.render().toImage();
     chart.set_highlight(std::pair(1.0, 2.5));
-    const QImage shaded = chart.render_to_pixmap().toImage();
+    const QImage shaded = chart.render().toImage();
     ASSERT_EQ(plain.size(), shaded.size());
     const int left = chart.pixel_for_time(1.0);
     const int right = chart.pixel_for_time(2.5);
@@ -618,11 +618,11 @@ TEST_F(ChartTest, ARangeOfOneFrameIsShadedWideEnoughToSee) {
     ChartWidget chart(QStringLiteral("VMAF"), 100.0);
     chart.resize(800, 400);
     chart.set_series(0, line_of({0.0, 3600.0, 7800.0}, {90.0F, 80.0F, 95.0F}));
-    const QImage plain = chart.render_to_pixmap().toImage();
+    const QImage plain = chart.render().toImage();
     const double frame = 1.0 / 24;
     for (const double start : {0.0, 3600.0}) {
         chart.set_highlight(std::pair(start, start + frame));
-        const QImage shaded = chart.render_to_pixmap().toImage();
+        const QImage shaded = chart.render().toImage();
         std::vector<int> columns;
         for (int x = 0; x < plain.width(); ++x) {
             int changed = 0;

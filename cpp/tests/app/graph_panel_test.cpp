@@ -136,8 +136,7 @@ protected:
             }
         }
         QMenu menu;
-        GraphPanel::StatsMenu items;
-        panel.fill_stats_menu(menu, row, items);
+        panel.fill_stats_menu(menu, row);
         QStringList texts;
         for (const QAction* action : menu.actions()) {
             if (!action->isSeparator()) {
@@ -152,8 +151,7 @@ protected:
     // The graph's right-click menu at `at` on `page`'s chart, filled into
     // `menu`: its items' texts, a submenu's as "submenu > item".
     static QStringList graph_menu(GraphPanel& panel, MetricPage& page, QPoint at, QMenu& menu) {
-        GraphPanel::StatsMenu items;
-        panel.fill_graph_menu(menu, page, at, items);
+        panel.fill_graph_menu(menu, page, at);
         QStringList texts;
         for (const QAction* action : menu.actions()) {
             if (action->menu() != nullptr) {
@@ -576,6 +574,29 @@ TEST_F(GraphPanelTest, TheStatisticsMenuOffersTheVideosExports) {
     EXPECT_EQ(stats_menu(panel, "a", &disabled),
               QStringList{"Export: nothing is ticked in Settings > Storage > Exports include"} + statistics);
     EXPECT_EQ(disabled.size(), 1);
+}
+
+// A video's scores that come while the Save dialog is open are not saved:
+// the file holds the line shown at the click, whose name it has (RB83).
+TEST_F(GraphPanelTest, SaveAsSavesWhatWasShownAtTheClick) {
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
+    panel.add_runs({{shared(vmaf_result("a.mkv", {90.0F, 80.0F})), "a", "row-a"}});
+    page(panel, "vmaf");
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "statistics.csv";
+    panel.dialogs.save_file = [&](const QString&, const QString&, const QString&) {
+        panel.add_run({shared(vmaf_result("b.mkv", {20.0F, 10.0F})), "b", "row-b"});
+        return QString::fromStdString(platform::path_text(file));
+    };
+    export_statistics(panel, false);
+    EXPECT_EQ(panel.runs().size(), 2U);
+    std::ifstream csv(file);
+    std::vector<std::string> rows;
+    for (std::string row; std::getline(csv, row);) {
+        rows.push_back(row.substr(0, 2));
+    }
+    EXPECT_EQ(rows, (std::vector<std::string>{"Se", "a,"}));
 }
 
 // An export that cannot be written says so on the indicator, and not that it

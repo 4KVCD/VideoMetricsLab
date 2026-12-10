@@ -360,15 +360,10 @@ void BdRatePanel::add_results(QVBoxLayout* root) {
     // The table's save button in the card's top-right corner (issue #224): the
     // table as shown, in Settings' Quick saves formats.
     table_save = new SaveButton(app::tr("Save table"), SaveKind::data);
-    table_save->why_not = [this] {
-        return !report_                                        ? nothing_shown_text()
-               : exports_.quick_saves().data_formats().empty() ? no_format_text()
-                                                               : QString();
+    exports_.describe_data_save(*table_save, app::tr("the BD-rate table"), [this] { return report_.has_value(); });
+    table_save->save = [this] {
+        exports_.save_data(table_stem(), [this](const std::string& format) { return table_text(format); });
     };
-    table_save->describe = [this] {
-        return quick_save_tooltip(app::tr("the BD-rate table"), exports_.quick_saves().data_formats());
-    };
-    table_save->save = [this] { save_table(); };
     table_save->save_as = [this](QMenu& menu) { fill_table_menu(menu); };
     auto* head = new QHBoxLayout;
     head->addWidget(heading_label, 1);
@@ -378,15 +373,7 @@ void BdRatePanel::add_results(QVBoxLayout* root) {
     // Tab leaves the table for the next control; the arrows move between its cells.
     results->setTabKeyNavigation(false);
     results->setAccessibleName(app::tr("Results"));
-    // A right-click: the save button's Save as... items.
-    results->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(results, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
-        if (report_) {
-            QMenu menu;
-            fill_table_menu(menu);
-            menu.exec(results->viewport()->mapToGlobal(at));
-        }
-    });
+    table_save->offer_on(results);
     label_metric_columns();
     results->setEditTriggers(QAbstractItemView::NoEditTriggers);
     results->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -424,19 +411,13 @@ void BdRatePanel::add_chart(QVBoxLayout* root) {
     chart_save = new SaveButton(app::tr("Save chart"), SaveKind::picture);
     chart_save->why_not = [this] { return chart->plot() ? QString() : nothing_shown_text(); };
     chart_save->describe = [] { return quick_save_tooltip(app::tr("the chart as PNG"), {}); };
-    chart_save->save = [this] { save_chart(); };
+    // In Settings' Exported graphs colours, as the other tabs' graphs.
+    chart_save->save = [this] { exports_.save_picture(chart_name(), chart->render(exports_.export_colours())); };
     chart_save->save_as = [this](QMenu& menu) { fill_chart_menu(menu); };
     row->addWidget(chart_save);
     layout->addLayout(row);
     chart = new RateCurveChart;
-    chart->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(chart, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
-        if (chart->plot()) {
-            QMenu menu;
-            fill_chart_menu(menu);
-            menu.exec(chart->mapToGlobal(at));
-        }
-    });
+    chart_save->offer_on(chart);
     chart->setMinimumHeight(theme::scaled(300));
     layout->addWidget(chart);
     root->addWidget(card);
@@ -1061,55 +1042,33 @@ QString BdRatePanel::chart_name() const {
     return suggested_file_name(table_stem() + QStringLiteral(" ") + metric_combo->currentText(), ".png");
 }
 
-void BdRatePanel::on_export(const std::string& format) {
-    if (!report_) {
-        return;
-    }
-    const bool json = format == "json";
-    const QString path = dialogs.save_file(app::tr("Export BD-rates"),
-                                           suggested_file_name(table_stem(), json ? ".json" : ".csv"),
-                                           json ? app::tr("JSON file (*.json)") : app::tr("CSV file (*.csv)"));
-    const std::string text = path.isEmpty() ? std::string() : table_text(format);
-    report_to(exports_.reporter(), save_as(path, [&text](const QString& out) { return write_export_file(out, text); }));
-}
-
-void BdRatePanel::on_export_chart() {
-    if (!chart->plot()) {
-        return;
-    }
-    const QString path = dialogs.save_file(app::tr("Export graph"), chart_name(), app::tr("PNG image (*.png)"));
-    report_to(exports_.reporter(),
-              save_as(path, [this](const QString& out) {
-                  return write_image_file(out, chart->render(exports_.export_colours()).toImage());
-              }));
-}
-
-void BdRatePanel::save_table() {
+void BdRatePanel::save_table_as(const std::string& format) {
     if (report_) {
-        exports_.quick_saves().save_in_export_folder(
-            data_files(table_stem(), exports_.quick_saves().data_formats(),
-                       [this](const std::string& format) { return table_text(format); }),
-            exports_.reporter());
+        exports_.save_data_as(dialogs, app::tr("Export BD-rates"), table_stem(), format,
+                              [text = table_text(format)] { return text; });
     }
 }
 
-void BdRatePanel::save_chart() {
+void BdRatePanel::save_chart_as() {
     if (chart->plot()) {
-        // In Settings' Exported graphs colours, as the other tabs' graphs.
-        exports_.quick_saves().save_in_export_folder(
-            {image_file(chart_name(), [this] { return chart->render(exports_.export_colours()); })},
-            exports_.reporter());
+        exports_.save_picture_as(dialogs, app::tr("Export graph"), chart_name(),
+                                 chart->render(exports_.export_colours()));
     }
 }
 
 void BdRatePanel::fill_table_menu(QMenu& menu) {
+    if (!report_) {
+        return;
+    }
     // JSON first, as Settings lists the formats.
-    connect(menu.addAction(app::tr("Table as JSON...")), &QAction::triggered, this, [this] { on_export("json"); });
-    connect(menu.addAction(app::tr("Table as CSV...")), &QAction::triggered, this, [this] { on_export("csv"); });
+    connect(menu.addAction(app::tr("Table as JSON...")), &QAction::triggered, this, [this] { save_table_as("json"); });
+    connect(menu.addAction(app::tr("Table as CSV...")), &QAction::triggered, this, [this] { save_table_as("csv"); });
 }
 
 void BdRatePanel::fill_chart_menu(QMenu& menu) {
-    connect(menu.addAction(app::tr("Chart as PNG...")), &QAction::triggered, this, [this] { on_export_chart(); });
+    if (chart->plot()) {
+        connect(menu.addAction(app::tr("Chart as PNG...")), &QAction::triggered, this, [this] { save_chart_as(); });
+    }
 }
 
 void BdRatePanel::on_copy() {

@@ -146,13 +146,15 @@ TEST_F(BitratePanelTest, AFileReadFillsItsRowAndEachGraph) {
     // (docs/ARCHITECTURE.md, "Exports"); Save as... on a right-click.
     QMenu items;
     panel->graph_save->save_as(items);
+    EXPECT_TRUE(items.isEmpty());
+    EXPECT_TRUE(panel->chart->parentWidget()->isAncestorOf(panel->graph_save));  // in the graph's card
+
+    analyzed(*panel, path, two_seconds(path));
+    panel->graph_save->save_as(items);
     ASSERT_EQ(items.actions().size(), 3);
     EXPECT_EQ(items.actions()[0]->text().toStdString(), "Graph as PNG...");
     EXPECT_EQ(items.actions()[1]->text().toStdString(), "Bitrate data as JSON...");
     EXPECT_EQ(items.actions()[2]->text().toStdString(), "Bitrate data as CSV...");
-    EXPECT_TRUE(panel->chart->parentWidget()->isAncestorOf(panel->graph_save));  // in the graph's card
-
-    analyzed(*panel, path, two_seconds(path));
     EXPECT_EQ(cell(*panel, 0, col_duration).toStdString(), "0:00:02.00");
     EXPECT_EQ(cell(*panel, 0, col_frames).toStdString(), "4");
     EXPECT_EQ(cell(*panel, 0, col_average).toStdString(), "16 kb/s");
@@ -439,12 +441,12 @@ TEST_F(BitratePanelTest, TheExportedImageNamesItsGraphAndLines) {
         EXPECT_EQ(cells[4].toStdString(), "20 kb/s");
     }
     // Around the chart, not instead of it.
-    EXPECT_GT(panel->render_export_image().height(), panel->chart->render_to_pixmap().height());
+    EXPECT_GT(panel->render_export_image().height(), panel->chart->render().height());
     // In the colours Settings asks for: a chosen background around the
     // chart and in it.
     panel.exports.colours = theme::export_chart_colours("light", "#203040", "#e0e0e0");
     EXPECT_EQ(panel->render_export_image().toImage().pixelColor(1, 1), QColor(0x20, 0x30, 0x40));
-    EXPECT_EQ(panel->chart->render_to_pixmap(panel.exports.colours).toImage().pixelColor(1, 1),
+    EXPECT_EQ(panel->chart->render(panel.exports.colours).toImage().pixelColor(1, 1),
               QColor(0x20, 0x30, 0x40));
     panel.exports.colours = theme::chart_colours(false);
 

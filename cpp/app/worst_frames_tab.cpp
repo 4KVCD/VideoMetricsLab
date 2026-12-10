@@ -276,7 +276,13 @@ WorstFramesTab::WorstFramesTab(Dialogs dialogs, PanelExports& exports, QWidget* 
     legend_button_->setIcon(info_icon(palette().color(QPalette::WindowText), devicePixelRatioF()));
     PopupPanel::open_on_press(legend_button_, [this] { open_legend(); });
     graph_head->addWidget(legend_button_);
-    graph_head->addWidget(save_button(Card::graph));
+    auto* graph_save = new SaveButton(app::tr("Save graph"), SaveKind::picture);
+    graph_save->why_not = [this] { return graph_shown() ? QString() : nothing_shown_text(); };
+    graph_save->describe = [] { return quick_save_tooltip(app::tr("this graph as PNG"), {}); };
+    graph_save->save = [this] { exports_.save_picture(graph_name(), graph_picture()(graph_title())); };
+    graph_save->save_as = [this](QMenu& menu) { fill_graph_menu(menu); };
+    saves_.push_back(graph_save);
+    graph_head->addWidget(graph_save);
     chart_layout_->addLayout(graph_head);
     // The graph as tall as the lists: with the conditions on the left, the
     // height they had is the graph's.
@@ -329,45 +335,32 @@ QWidget* WorstFramesTab::build_toolbar() {
     return bar;
 }
 
-void WorstFramesTab::offer_menu(QWidget* view, const std::function<void(QMenu*)>& fill) {
-    // A list's or the graph's right-click: its card's save button's Save as... items.
-    view->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(view, &QWidget::customContextMenuRequested, this, [view, fill](const QPoint& at) {
-        QMenu menu;
-        menu.setToolTipsVisible(true);
-        fill(&menu);
-        const auto* table = qobject_cast<const QAbstractScrollArea*>(view);
-        menu.exec((table != nullptr ? table->viewport() : view)->mapToGlobal(at));
-    });
-}
-
-void WorstFramesTab::fill_worst_menu(QMenu* menu) {
+void WorstFramesTab::fill_worst_menu(QMenu& menu) {
+    if (!worst_shown()) {
+        return;
+    }
     // The dips listed: frame, time and every metric's score at each.
-    const bool any = !worst_.empty();
-    QAction* csv = menu->addAction(app::tr("Worst frames as CSV..."));
-    connect(csv, &QAction::triggered, this, [this] { export_worst(ExportKind::csv); });
-    QAction* json = menu->addAction(app::tr("Worst frames as JSON..."));
-    connect(json, &QAction::triggered, this, [this] { export_worst(ExportKind::json); });
-    csv->setEnabled(any);
-    json->setEnabled(any);
+    connect(menu.addAction(app::tr("Worst frames as CSV...")), &QAction::triggered, this,
+            [this] { save_worst_as("csv"); });
+    connect(menu.addAction(app::tr("Worst frames as JSON...")), &QAction::triggered, this,
+            [this] { save_worst_as("json"); });
 }
 
-void WorstFramesTab::fill_graph_menu(QMenu* menu) {
-    QAction* png = menu->addAction(app::tr("Graph as PNG..."));
-    connect(png, &QAction::triggered, this, [this] { export_graph(); });
-    png->setEnabled(chart_ != nullptr && chosen_video() != nullptr);
+void WorstFramesTab::fill_graph_menu(QMenu& menu) {
+    if (graph_shown()) {
+        connect(menu.addAction(app::tr("Graph as PNG...")), &QAction::triggered, this, [this] { save_graph_as(); });
+    }
 }
 
-void WorstFramesTab::fill_segments_menu(QMenu* menu) {
-    // This video's segments by the conditions shown, or every scored test
-    // video's in one file.
-    const bool video = chosen_video() != nullptr && editor_ != nullptr;
-    QAction* json = menu->addAction(app::tr("Weak segments as JSON..."));
-    connect(json, &QAction::triggered, this, [this] { export_segments(ExportKind::json); });
-    QAction* csv = menu->addAction(app::tr("Weak segments as CSV..."));
-    connect(csv, &QAction::triggered, this, [this] { export_segments(ExportKind::csv); });
-    json->setEnabled(video);
-    csv->setEnabled(video);
+void WorstFramesTab::fill_segments_menu(QMenu& menu) {
+    if (!segments_shown()) {
+        return;
+    }
+    // This video's segments by the conditions shown.
+    connect(menu.addAction(app::tr("Weak segments as JSON...")), &QAction::triggered, this,
+            [this] { save_segments_as("json"); });
+    connect(menu.addAction(app::tr("Weak segments as CSV...")), &QAction::triggered, this,
+            [this] { save_segments_as("csv"); });
 }
 
 QWidget* WorstFramesTab::build_conditions() {
@@ -546,7 +539,14 @@ QWidget* WorstFramesTab::build_lists() {
     });
     worst_head->addWidget(count_combo_);
     worst_head->addWidget(count_spin_);
-    worst_head->addWidget(save_button(Card::worst));
+    auto* worst_save = new SaveButton(app::tr("Save frames"), SaveKind::data);
+    exports_.describe_data_save(*worst_save, app::tr("the worst frames listed"), [this] { return worst_shown(); });
+    worst_save->save = [this] {
+        exports_.save_data(worst_stem(), [this](const std::string& format) { return worst_text(format); });
+    };
+    worst_save->save_as = [this](QMenu& menu) { fill_worst_menu(menu); };
+    saves_.push_back(worst_save);
+    worst_head->addWidget(worst_save);
     worst->addLayout(worst_head);
     worst_table_ = make_table(false);  // sized by fit_list
     sortable_heading(worst_table_);
@@ -556,7 +556,7 @@ QWidget* WorstFramesTab::build_lists() {
         connect(worst_table_->horizontalHeader(), heard, this,
                 [this](int column) { header_clicked(worst_table_, worst_sort_, column); });
     }
-    offer_menu(worst_table_, [this](QMenu* menu) { fill_worst_menu(menu); });
+    worst_save->offer_on(worst_table_);
     connect(worst_table_, &QTableWidget::itemSelectionChanged, this, [this] {
         const QList<QTableWidgetItem*> selected = worst_table_->selectedItems();
         mark_picked(selected.isEmpty() ? std::nullopt : worst_frame_of_row(selected.front()->row()));
@@ -601,7 +601,15 @@ QWidget* WorstFramesTab::build_lists() {
     theme::set_role(segments_title, "title");
     segments_head->addWidget(segments_title);
     segments_head->addStretch(1);
-    segments_head->addWidget(save_button(Card::segments));
+    auto* segments_save = new SaveButton(app::tr("Save segments"), SaveKind::data);
+    exports_.describe_data_save(*segments_save, app::tr("the weak segments listed"),
+                                [this] { return segments_shown(); });
+    segments_save->save = [this] {
+        exports_.save_data(segments_stem(), [this](const std::string& format) { return segments_text(format)(); });
+    };
+    segments_save->save_as = [this](QMenu& menu) { fill_segments_menu(menu); };
+    saves_.push_back(segments_save);
+    segments_head->addWidget(segments_save);
     segments->addLayout(segments_head);
     segments_table_ = make_table(false);  // sized by fit_list
     sortable_heading(segments_table_);
@@ -611,7 +619,7 @@ QWidget* WorstFramesTab::build_lists() {
         connect(segments_table_->horizontalHeader(), heard, this,
                 [this](int column) { header_clicked(segments_table_, segments_sort_, column); });
     }
-    offer_menu(segments_table_, [this](QMenu* menu) { fill_segments_menu(menu); });
+    segments_save->offer_on(segments_table_);
     connect(segments_table_, &QTableWidget::itemSelectionChanged, this, [this] {
         const QList<QTableWidgetItem*> selected = segments_table_->selectedItems();
         if (selected.isEmpty()) {
@@ -1116,7 +1124,7 @@ void WorstFramesTab::refresh_chart() {
         chart_layout_->addWidget(chart_, 1);  // the card's height to the graph, not around its title
         connect(chart_, &ChartWidget::hovered, this, [this](double time, double) { hover_at(time); });
         connect(chart_, &ChartWidget::left, this, [this] { hover_left(); });
-        offer_menu(chart_, [this](QMenu* menu) { fill_graph_menu(menu); });
+        saves_.front()->offer_on(chart_);
         // Tab reaches it where it is read: after its card's Save graph,
         // before the lists under it. Made after them, it came after both.
         QWidget::setTabOrder(saves_.front(), chart_);
@@ -1785,11 +1793,13 @@ QString WorstFramesTab::segments_stem() const {
            qt_text(video_segments_file(*chosen_video()->result, rules(), false, false).suffix);
 }
 
-std::string WorstFramesTab::segments_text(const std::string& format) const {
-    // As the exports and the command line write it (the segments shown).
-    const bool json = format == "json";
-    const VideoSegmentsFile file = video_segments_file(*chosen_video()->result, rules(), json, !json);
-    return json ? file.json : file.csv;
+std::function<std::string()> WorstFramesTab::segments_text(const std::string& format) const {
+    // As the exports and the command line write it. Worked out when called:
+    // 250 ms as JSON for the 14,000 segments of a film weak all through.
+    return [result = chosen_video()->result, shown = rules(), json = format == "json"] {
+        const VideoSegmentsFile file = video_segments_file(*result, shown, json, !json);
+        return json ? file.json : file.csv;
+    };
 }
 
 QString WorstFramesTab::worst_stem() const {
@@ -1826,10 +1836,12 @@ QString WorstFramesTab::graph_title() const {
     return title;
 }
 
-QPixmap WorstFramesTab::graph_image(const QString& title) {
+std::function<QPixmap(const QString& title)> WorstFramesTab::graph_picture() const {
     // The graph as shown: the weak segments shaded, the worst frames dotted.
-    return export_image(*chart_, title.isEmpty() ? graph_title() : title, ExportTable{}, font(),
-                        exports_.export_colours());
+    const theme::ChartColours colours = exports_.export_colours();
+    return [chart = chart_->render(colours), font = font(), colours](const QString& title) {
+        return export_image(chart, title, ExportTable{}, font, colours);
+    };
 }
 
 bool WorstFramesTab::graph_shown() const {
@@ -1840,106 +1852,24 @@ bool WorstFramesTab::worst_shown() const { return chosen_video() != nullptr && m
 
 bool WorstFramesTab::segments_shown() const { return chosen_video() != nullptr && editor_ != nullptr; }
 
-void WorstFramesTab::export_segments(ExportKind kind) {
-    if (!segments_shown()) {
-        return;
+void WorstFramesTab::save_segments_as(const std::string& format) {
+    if (segments_shown()) {
+        exports_.save_data_as(dialogs_, app::tr("Export weak segments"), segments_stem(), format,
+                              segments_text(format));
     }
-    const bool json = kind == ExportKind::json;
-    const QString path = dialogs_.save_file(app::tr("Export weak segments"),
-                                            suggested_file_name(segments_stem(), json ? ".json" : ".csv"),
-                                            json ? app::tr("JSON file (*.json)") : app::tr("CSV file (*.csv)"));
-    write_export(path, path.isEmpty() ? std::string() : segments_text(json ? "json" : "csv"));
 }
 
-void WorstFramesTab::export_worst(ExportKind kind) {
-    if (!worst_shown()) {
-        return;
+void WorstFramesTab::save_worst_as(const std::string& format) {
+    if (worst_shown()) {
+        exports_.save_data_as(dialogs_, app::tr("Export worst frames"), worst_stem(), format,
+                              [text = worst_text(format)] { return text; });
     }
-    const bool json = kind == ExportKind::json;
-    const QString path = dialogs_.save_file(app::tr("Export worst frames"),
-                                            suggested_file_name(worst_stem(), json ? ".json" : ".csv"),
-                                            json ? app::tr("JSON file (*.json)") : app::tr("CSV file (*.csv)"));
-    write_export(path, path.isEmpty() ? std::string() : worst_text(json ? "json" : "csv"));
 }
 
-void WorstFramesTab::export_graph() {
-    if (!graph_shown()) {
-        return;
+void WorstFramesTab::save_graph_as() {
+    if (graph_shown()) {
+        exports_.save_graph_as(dialogs_, app::tr("Export graph"), graph_name(), graph_title(), graph_picture());
     }
-    const std::optional<QString> title = ask_graph_title(dialogs_, app::tr("Export graph"), graph_title());
-    if (!title) {
-        return;
-    }
-    const QString path = dialogs_.save_file(app::tr("Export graph"), graph_name(), app::tr("PNG image (*.png)"));
-    if (path.isEmpty()) {
-        return;
-    }
-    const QPixmap image = graph_image(*title);
-    report_to(exports_.reporter(),
-              save_as(path, [&image](const QString& out) { return write_image_file(out, image.toImage()); }));
-}
-
-std::vector<QuickFile> WorstFramesTab::quick_texts(const QString& stem,
-                                                   std::string (WorstFramesTab::*text)(const std::string&) const) const {
-    // Each made now from what the card shows.
-    return data_files(stem, exports_.quick_saves().data_formats(),
-                      [this, text](const std::string& format) { return (this->*text)(format); });
-}
-
-SaveButton* WorstFramesTab::save_button(Card card) {
-    // A card's save button (issues #224, #261): what it shows, at one
-    // click, in the export folder; its Save as... items on its arrow.
-    auto* button = new SaveButton(card == Card::graph   ? app::tr("Save graph")
-                                  : card == Card::worst ? app::tr("Save frames")
-                                                        : app::tr("Save segments"),
-                                  card == Card::graph ? SaveKind::picture : SaveKind::data);
-    saves_.push_back(button);
-    switch (card) {
-    case Card::graph:
-        button->why_not = [this] { return graph_shown() ? QString() : nothing_shown_text(); };
-        button->describe = [] { return quick_save_tooltip(app::tr("this graph as PNG"), {}); };
-        button->save = [this] {
-            exports_.quick_saves().save_in_export_folder({image_file(graph_name(), [this] { return graph_image(); })},
-                                                         exports_.reporter());
-        };
-        button->save_as = [this](QMenu& menu) { fill_graph_menu(&menu); };
-        break;
-    case Card::worst:
-        button->why_not = [this] {
-            return !worst_shown()                                  ? nothing_shown_text()
-                   : exports_.quick_saves().data_formats().empty() ? no_format_text()
-                                                                   : QString();
-        };
-        button->describe = [this] {
-            return quick_save_tooltip(app::tr("the worst frames listed"), exports_.quick_saves().data_formats());
-        };
-        button->save = [this] {
-            exports_.quick_saves().save_in_export_folder(quick_texts(worst_stem(), &WorstFramesTab::worst_text),
-                                                         exports_.reporter());
-        };
-        button->save_as = [this](QMenu& menu) { fill_worst_menu(&menu); };
-        break;
-    case Card::segments:
-        button->why_not = [this] {
-            return !segments_shown()                               ? nothing_shown_text()
-                   : exports_.quick_saves().data_formats().empty() ? no_format_text()
-                                                                   : QString();
-        };
-        button->describe = [this] {
-            return quick_save_tooltip(app::tr("the weak segments listed"), exports_.quick_saves().data_formats());
-        };
-        button->save = [this] {
-            exports_.quick_saves().save_in_export_folder(quick_texts(segments_stem(), &WorstFramesTab::segments_text),
-                                                         exports_.reporter());
-        };
-        button->save_as = [this](QMenu& menu) { fill_segments_menu(&menu); };
-        break;
-    }
-    return button;
-}
-
-void WorstFramesTab::write_export(const QString& path, const std::string& text) {
-    report_to(exports_.reporter(), save_as(path, [&text](const QString& out) { return write_export_file(out, text); }));
 }
 
 // ------------------------------------------------------------------ layout

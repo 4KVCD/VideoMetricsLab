@@ -182,10 +182,11 @@ public:
     // panning, as a plain drag still does.
     void set_range_selection(bool on) { range_selection_ = on; }
 
-    // The chart for a PNG export, in `colours` whatever the window shows
+    // The chart without the crosshair, at the screen's pixel ratio, for a PNG
+    // export (export_image), in `colours` whatever the window shows
     // (Settings' Exported graphs: theme::export_chart_colours); light unless
     // asked otherwise.
-    QPixmap render_to_pixmap(const theme::ChartColours& colours = theme::chart_colours(false)) const;
+    QPixmap render(const theme::ChartColours& colours = theme::chart_colours(false)) const;
 
 signals:
     // The time and value under the pointer.
@@ -236,7 +237,6 @@ private:
     void recompute_y_range();
     void invalidate(bool refit = false);
     void rebuild_cache();
-    QPixmap render(const theme::ChartColours& colours) const;
     void draw(QPixmap& pixmap, const theme::ChartColours& colours) const;
     bool cache_matches_display() const;
     void draw_axes(QPainter& painter, const theme::ChartColours& colours) const;

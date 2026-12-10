@@ -155,20 +155,12 @@ QWidget* GraphPanel::build_statistics_card() {
     // The card's save button at its top right (issue #224): the statistics
     // shown, in Settings' Quick saves formats.
     stats_save_ = new SaveButton(app::tr("Save statistics"), SaveKind::data);
-    stats_save_->why_not = [this] {
-        return !shown_graph()                                  ? nothing_shown_text()
-               : exports_.quick_saves().data_formats().empty() ? no_format_text()
-                                                               : QString();
+    exports_.describe_data_save(*stats_save_, app::tr("the statistics shown"), [this] { return shown_graph(); });
+    stats_save_->save = [this] {
+        exports_.save_data(statistics_stem(),
+                           [this](const std::string& format) { return statistics_text(format == "json"); });
     };
-    stats_save_->describe = [this] {
-        return quick_save_tooltip(app::tr("the statistics shown"), exports_.quick_saves().data_formats());
-    };
-    stats_save_->save = [this] { save_statistics(); };
-    stats_save_->save_as = [this](QMenu& menu) {
-        StatsMenu items;
-        add_quick_grabs(menu, items, false, true);
-        connect_menu(items);
-    };
+    stats_save_->save_as = [this](QMenu& menu) { add_statistics_items(menu); };
     auto* hint_row = new QHBoxLayout;
     hint_row->addWidget(top_title, 0, Qt::AlignTop);
     hint_row->addSpacing(12);
@@ -249,7 +241,9 @@ QWidget* GraphPanel::build_graph_card() {
     graph_save_->describe = [] {
         return app::tr("Save {what} in the export folder.", {{"what", app::tr("this graph as PNG")}});
     };
-    graph_save_->save = [this] { save_graph(); };
+    // The graph alone (issue #261): the difference the band shows is an item
+    // of the menus (add_difference_item).
+    graph_save_->save = [this] { exports_.save_picture(png_name(), render_export_image()); };
     // The card's title on its hint's line, as Series and statistics' is, and
     // its save button at the right: one row. The hint is how to read the
     // graph, one line, cut with "..." where narrow and whole in its tooltip;
@@ -952,12 +946,14 @@ ExportTable GraphPanel::export_table() { return app::export_table(shown_stats(),
 
 QString GraphPanel::export_title() const { return graph_title(current_metric(), highlighted_frames()); }
 
-QPixmap GraphPanel::render_export_image(const QString& title) {
-    // The chart with its title, and the lines' statistics keyed by colour.
+std::function<QPixmap(const QString& title)> GraphPanel::graph_picture() {
     refresh_view();  // drawn while the tab is hidden too (the tab bar's Export panel)
-    return export_image(current_page()->chart(), title.isEmpty() ? export_title() : title,
-                        export_table(), font(), exports_.export_colours());
+    const theme::ChartColours colours = exports_.export_colours();
+    return [chart = current_page()->chart().render(colours), table = export_table(), font = font(),
+            colours](const QString& title) { return export_image(chart, title, table, font, colours); };
 }
+
+QPixmap GraphPanel::render_export_image() { return graph_picture()(export_title()); }
 
 std::vector<const MetricDefinition*> GraphPanel::scored_metrics() const {
     std::vector<const MetricDefinition*> scored = shown_metrics();
@@ -1082,25 +1078,8 @@ void GraphPanel::export_statistics(bool json) {
     if (!shown_graph()) {
         return;
     }
-    const QString suggested = suggested_file_name(statistics_stem(), json ? ".json" : ".csv");
-    const QString path = dialogs.save_file(app::tr("Export statistics"), suggested,
-                                           json ? app::tr("JSON file (*.json)") : app::tr("CSV file (*.csv)"));
-    if (path.isEmpty()) {
-        return;
-    }
-    const std::string text = statistics_text(json);
-    report_to(exports_.reporter(), save_as(path, [&text](const QString& out) { return write_export_file(out, text); }));
-}
-
-void GraphPanel::save_statistics() {
-    if (!shown_graph()) {
-        return;
-    }
-    const QuickSaves saves = exports_.quick_saves();
-    saves.save_in_export_folder(
-        data_files(statistics_stem(), saves.data_formats(),
-                   [this](const std::string& format) { return statistics_text(format == "json"); }),
-        exports_.reporter());
+    exports_.save_data_as(dialogs, app::tr("Export statistics"), statistics_stem(), json ? "json" : "csv",
+                          [text = statistics_text(json)] { return text; });
 }
 
 bool GraphPanel::shown_graph() const {
@@ -1112,25 +1091,10 @@ QString GraphPanel::png_name() const {
     return suggested_file_name(export_stem() + "_" + QString::fromStdString(std::string(current_metric().key)), ".png");
 }
 
-void GraphPanel::save_graph() {
-    // The graph as PNG alone (issue #261): the difference the band shows is
-    // the Save as... menu's own item (on_export_difference).
-    if (!shown_graph()) {
-        return;
-    }
-    exports_.quick_saves().save_in_export_folder({image_file(png_name(), [this] { return render_export_image(); })},
-                                                 exports_.reporter());
-}
-
 void GraphPanel::on_export_png() {
-    const std::optional<QString> title = ask_graph_title(dialogs, app::tr("Export graph"), export_title());
-    if (!title) {
-        return;
+    if (shown_graph()) {
+        exports_.save_graph_as(dialogs, app::tr("Export graph"), png_name(), export_title(), graph_picture());
     }
-    const QString path = dialogs.save_file(app::tr("Export graph"), png_name(), app::tr("PNG image (*.png)"));
-    report_to(exports_.reporter(), save_as(path, [this, &title](const QString& out) {
-                  return write_image_file(out, render_export_image(*title).toImage());
-              }));
 }
 
 void GraphPanel::on_export_difference() {
@@ -1204,67 +1168,46 @@ std::vector<std::string> GraphPanel::selected_identities() {
     return identities;
 }
 
-void GraphPanel::fill_stats_menu(QMenu& menu, int row, StatsMenu& items) const {
+void GraphPanel::fill_stats_menu(QMenu& menu, int row) {
     // The archive of the clicked line's video first, as the Videos table's
     // menu has it, where the window can export it on its own (not a line of
     // a saved run loaded), of what Settings' Exports include and named
-    // after it; then the quick grabs. Every video's archive is the tab
+    // after it; then the statistics. Every video's archive is the tab
     // bar's Export panel's.
-    if (const std::optional<int> line = stats_table_->line_at(row)) {
-        if (const auto entry = entries_.find(*line); entry != entries_.end()) {
-            items.identity = entry->second.identity;
-        }
+    const std::optional<int> line = stats_table_->line_at(row);
+    if (const auto entry = line ? entries_.find(*line) : entries_.end();
+        entry != entries_.end() && !entry->second.identity.empty() &&
+        host_.video_exportable(entry->second.identity)) {
+        const std::vector<std::string> chosen = host_.export_items();
+        QAction* this_video = menu.addAction(export_action_text(ExportScope::this_video, chosen));
+        this_video->setEnabled(!export_contents(chosen).isEmpty());
+        connect(this_video, &QAction::triggered, this,
+                [this, identity = entry->second.identity] { emit video_export_requested(identity); });
+        menu.addSeparator();
     }
-    const std::vector<std::string> chosen = host_.export_items();
-    const bool anything = !export_contents(chosen).isEmpty();
-    if (!items.identity.empty() && host_.video_exportable(items.identity)) {
-        items.this_video = menu.addAction(export_action_text(ExportScope::this_video, chosen));
-        items.this_video->setEnabled(anything);
-    }
-    add_quick_grabs(menu, items, false, true);
+    add_statistics_items(menu);
 }
 
-void GraphPanel::add_quick_grabs(QMenu& menu, StatsMenu& items, bool graph, bool statistics) const {
-    // What the page shows: offered where it shows something.
+void GraphPanel::add_statistics_items(QMenu& menu) {
     if (!shown_graph()) {
         return;
     }
-    if (!menu.isEmpty()) {
-        menu.addSeparator();
-    }
-    if (graph) {
-        items.graph = menu.addAction(app::tr("Graph as PNG..."));
-    }
-    if (statistics) {
-        items.statistics_csv = menu.addAction(app::tr("Statistics as CSV..."));
-        items.statistics_json = menu.addAction(app::tr("Statistics as JSON..."));
-    }
+    connect(menu.addAction(app::tr("Statistics as CSV...")), &QAction::triggered, this,
+            [this] { export_statistics(false); });
+    connect(menu.addAction(app::tr("Statistics as JSON...")), &QAction::triggered, this,
+            [this] { export_statistics(true); });
+    add_difference_item(menu);
+}
+
+void GraphPanel::add_difference_item(QMenu& menu) {
+    // What the band shows, which no export of Settings' includes.
     if (difference_on_ && shown_difference_pair()) {
-        // What the band shows, which no export of Settings' includes.
-        items.difference = menu.addAction(app::tr("Difference as CSV..."));
+        connect(menu.addAction(app::tr("Difference as CSV...")), &QAction::triggered, this,
+                [this] { on_export_difference(); });
     }
 }
 
-void GraphPanel::connect_menu(const StatsMenu& items) {
-    if (items.this_video != nullptr) {
-        connect(items.this_video, &QAction::triggered, this,
-                [this, identity = items.identity] { emit video_export_requested(identity); });
-    }
-    if (items.graph != nullptr) {
-        connect(items.graph, &QAction::triggered, this, [this] { on_export_png(); });
-    }
-    if (items.statistics_csv != nullptr) {
-        connect(items.statistics_csv, &QAction::triggered, this, [this] { export_statistics(false); });
-    }
-    if (items.statistics_json != nullptr) {
-        connect(items.statistics_json, &QAction::triggered, this, [this] { export_statistics(true); });
-    }
-    if (items.difference != nullptr) {
-        connect(items.difference, &QAction::triggered, this, [this] { on_export_difference(); });
-    }
-}
-
-void GraphPanel::fill_graph_menu(QMenu& menu, MetricPage& page, const QPoint& position, StatsMenu& items) {
+void GraphPanel::fill_graph_menu(QMenu& menu, MetricPage& page, const QPoint& position) {
     // The frame the readout reports there, as the pointer reads the chart
     // (ChartWidget::report_hover), over the band too. A line Video Compare
     // does not have (a saved line, a results file's) is offered as well:
@@ -1298,31 +1241,28 @@ void GraphPanel::fill_graph_menu(QMenu& menu, MetricPage& page, const QPoint& po
     if (!frames.empty()) {
         menu.addSeparator();
     }
-    add_quick_grabs(menu, items, true, false);
+    if (shown_graph()) {
+        connect(menu.addAction(app::tr("Graph as PNG...")), &QAction::triggered, this, [this] { on_export_png(); });
+        add_difference_item(menu);
+    }
 }
 
 void GraphPanel::show_graph_menu(MetricPage& page, const QPoint& position) {
     // The graph's right-click: the frame there in Video Compare, the graph,
     // and the difference it shows.
     QMenu menu(this);
-    StatsMenu items;
-    fill_graph_menu(menu, page, position, items);
-    if (menu.isEmpty()) {
-        return;
+    fill_graph_menu(menu, page, position);
+    if (!menu.isEmpty()) {
+        menu.exec(page.chart().mapToGlobal(position));
     }
-    connect_menu(items);
-    menu.exec(page.chart().mapToGlobal(position));
 }
 
 void GraphPanel::show_stats_menu(const QPoint& position) {
     QMenu menu(this);
-    StatsMenu items;
-    fill_stats_menu(menu, stats_table_->rowAt(position.y()), items);
-    if (menu.isEmpty()) {
-        return;
+    fill_stats_menu(menu, stats_table_->rowAt(position.y()));
+    if (!menu.isEmpty()) {
+        menu.exec(stats_table_->viewport()->mapToGlobal(position));
     }
-    connect_menu(items);
-    menu.exec(stats_table_->viewport()->mapToGlobal(position));
 }
 
 std::vector<GraphPanel::Run> GraphPanel::runs() const {

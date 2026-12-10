@@ -150,7 +150,7 @@ QPixmap ExportedGraphs::draw(const MetricDefinition& metric, std::span<const std
     chart->resize(size_);
     chart->set_line_width(line_width_);
     chart->set_series(std::move(drawn));
-    return export_image(*chart, graph_title(metric), export_table(statistics, metric), chart->font(), colours_);
+    return export_image(chart->render(colours_), graph_title(metric), export_table(statistics, metric), chart->font(), colours_);
 }
 
 }  // namespace vml::app

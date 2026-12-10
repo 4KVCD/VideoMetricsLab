@@ -1071,10 +1071,4 @@ void ChartWidget::keyPressEvent(QKeyEvent* event) {
     event->accept();
 }
 
-QPixmap ChartWidget::render_to_pixmap(const theme::ChartColours& colours) const {
-    QPixmap exported = render(colours);
-    exported.setDevicePixelRatio(1.0);  // what export compositors lay out by
-    return exported;
-}
-
 }  // namespace vml::app

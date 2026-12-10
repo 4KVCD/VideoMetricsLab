@@ -601,8 +601,10 @@ control before the click. The after-run export says only where it fails.
   going through `QuickSaves::save`: what it reads of the card is taken at
   the click, and its files are made and written on the file writer, so the
   window answers meanwhile;
-- its Save as... items on its arrow and a right-click, "{What} as
-  {FORMAT}...", JSON before CSV.
+- its Save as... items on its arrow and a right-click on what it saves
+  (`SaveButton::offer_on`), "{What} as {FORMAT}...", JSON before CSV, saving
+  through `PanelExports::save_data_as` and `save_picture_as`: what is saved is
+  taken at the click, before a dialog, behind which the tab goes on changing.
 
 A table, list or chart that is not data to save (a list of files to read,
 one to pick from) is marked `not_exported`, with why. The appearance tests

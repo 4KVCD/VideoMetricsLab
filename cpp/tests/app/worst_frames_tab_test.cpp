@@ -249,7 +249,7 @@ TEST(WorstFramesTab, TheLineIsTheVideosLookAndThePickedDotTheAccent) {
     ASSERT_NE(tab.chart(), nullptr);
     tab.chart()->resize(600, 300);
     const auto count = [&tab](const QColor& wanted) {
-        const QImage image = tab.chart()->render_to_pixmap().toImage();
+        const QImage image = tab.chart()->render().toImage();
         int found = 0;
         for (int y = 0; y < image.height(); ++y) {
             for (int x = 0; x < image.width(); ++x) {

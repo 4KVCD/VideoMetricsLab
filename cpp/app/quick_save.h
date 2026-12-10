@@ -146,6 +146,9 @@ public:
     std::function<QString()> describe;
     std::function<void()> save;
     std::function<void(QMenu&)> save_as;
+    // A right-click on `view` opens the Save as... items there, where there
+    // are any: with no format ticked too, which greys the button alone.
+    void offer_on(QWidget* view);
 
     SaveKind kind() const { return kind_; }
     // Greyed or not, and its tooltip, as things are now.

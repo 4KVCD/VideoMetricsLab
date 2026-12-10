@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -145,8 +146,7 @@ public:
     // What Export graph as PNG saves: the graph with its title (the graph chosen, the
     // frame range, the frame types' colours while marked) and a table of
     // the lines drawn, keyed by their colours, with the table's figures.
-    // Titled `title`, or export_title() where it is empty.
-    QPixmap render_export_image(const QString& title = {});
+    QPixmap render_export_image();
     // render_export_image with the chart drawn at `size`; its own size is put back.
     QPixmap render_export_image(QSize size);
 
@@ -254,6 +254,8 @@ private:
     // The exported image's title and table (render_export_image).
     QString export_title() const;
     ExportTable export_table() const;
+    // The graph as shown now, under a title.
+    std::function<QPixmap(const QString& title)> graph_picture() const;
     void on_table_item_changed(QTableWidgetItem* item);
     void choose_video_color(int row);
     // Every file's look asked for again (VideoColors::looks_changed).
@@ -301,8 +303,6 @@ private:
     // video; "csv": the command line's three, frames, seconds and groups of
     // pictures), into a folder the user picks (Save as...).
     void on_export_data(const std::string& format);
-    // The graph's PNG and the data, at one click, in the export folder.
-    void save_graph();
     void fill_graph_menu(QMenu& menu);
     QString png_name() const;
     // The data files of the files drawn, in `formats`.

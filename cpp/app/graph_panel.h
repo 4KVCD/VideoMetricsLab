@@ -14,6 +14,7 @@
 #include <QWidget>
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -140,9 +141,8 @@ public:
     void refresh_theme();
 
     // The chart of the metric shown, with a title, a legend keyed by the
-    // lines' colours and the statistics: what an exported PNG holds. Titled
-    // `title`, or export_title() where it is empty.
-    QPixmap render_export_image(const QString& title = {});
+    // lines' colours and the statistics: what an exported PNG holds.
+    QPixmap render_export_image();
 
     // The dialogs that wait for the user, which the tests answer.
     Dialogs dialogs;
@@ -255,36 +255,25 @@ private:
     // The page in view's difference pair (MetricPage::difference_pair).
     std::optional<std::pair<int, int>> shown_difference_pair() const;
     void show_stats_menu(const QPoint& position);
-    // The export items of the tab's menus (docs/ARCHITECTURE.md, "Exports"),
-    // those a menu has. The statistics' right-click menu: the archive of the
-    // table's `row`'s video (a line's, or none), then the statistics and the
-    // difference; their Save button's, those two; the graph's right-click
-    // menu, the graph and the difference.
-    struct StatsMenu {
-        std::string identity;  // the row's line's, if any
-        QAction* this_video = nullptr;
-        QAction* graph = nullptr;
-        QAction* statistics_csv = nullptr;
-        QAction* statistics_json = nullptr;
-        QAction* difference = nullptr;  // while the band shows a difference
-    };
-    void fill_stats_menu(QMenu& menu, int row, StatsMenu& items) const;
-    // The quick grabs alone: the graph (`graph`), the statistics
-    // (`statistics`), and the difference while the band shows one.
-    void add_quick_grabs(QMenu& menu, StatsMenu& items, bool graph, bool statistics) const;
-    // Each of `items` doing what it says.
-    void connect_menu(const StatsMenu& items);
+    // The statistics' right-click menu: the archive of the table's `row`'s
+    // video (a line's, or none), then add_statistics_items.
+    void fill_stats_menu(QMenu& menu, int row);
+    // The export items (docs/ARCHITECTURE.md, "Exports"), none while the page
+    // shows nothing: the statistics (their save button's), and the difference
+    // while the band shows one.
+    void add_statistics_items(QMenu& menu);
+    void add_difference_item(QMenu& menu);
     // The graph's right-click at `position` on `page`'s chart: the frame
-    // there in Video Compare, inside the plotting area, then the quick grabs.
-    void fill_graph_menu(QMenu& menu, MetricPage& page, const QPoint& position, StatsMenu& items);
+    // there in Video Compare, inside the plotting area, then the graph and
+    // the difference.
+    void fill_graph_menu(QMenu& menu, MetricPage& page, const QPoint& position);
     void show_graph_menu(MetricPage& page, const QPoint& position);
     // The statistics' file name without extension, and their text as JSON
     // or CSV (export_statistics' and the save button's).
     QString statistics_stem() const;
     std::string statistics_text(bool json);
-    // The save buttons' one-click saves, into the export folder.
-    void save_statistics();
-    void save_graph();
+    // The graph as shown now with its statistics, under a title.
+    std::function<QPixmap(const QString& title)> graph_picture();
     // Whether the page shown draws a line (its graph and statistics have
     // something to save), and its PNG's name.
     bool shown_graph() const;

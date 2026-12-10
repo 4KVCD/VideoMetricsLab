@@ -12,6 +12,7 @@
 
 #include <filesystem>
 #include <QColor>
+#include <QPixmap>
 #include <QString>
 #include <QWidget>
 
@@ -159,18 +160,13 @@ protected:
 
 private:
     QWidget* build_toolbar();
-    // The quick grabs (what the tab shows: the video, the metric, the
-    // conditions, the dips and the range), each list's and the graph's: the
-    // same items on a right-click on its card's save button and on the card.
-    void fill_worst_menu(QMenu* menu);
-    void fill_graph_menu(QMenu* menu);
-    void fill_segments_menu(QMenu* menu);
-    // A card's save button (quick_save.h), and its menu on a right-click on
-    // `view`, filled by `fill` each time.
-    enum class Card { graph, worst, segments };
-    SaveButton* save_button(Card card);
+    // Each card's Save as... items, of what the tab shows (the video, the
+    // metric, the conditions, the dips and the range); none while the card
+    // shows nothing.
+    void fill_worst_menu(QMenu& menu);
+    void fill_graph_menu(QMenu& menu);
+    void fill_segments_menu(QMenu& menu);
     std::vector<SaveButton*> saves_;  // every card's, refreshed with the tab
-    void offer_menu(QWidget* view, const std::function<void(QMenu*)>& fill);
     QWidget* build_conditions();
     QWidget* build_lists();
     // Details, under the conditions: the frame under the pointer, else the
@@ -208,29 +204,24 @@ private:
     std::string profile_name() const;
     void load_preset(const SegmentPreset& preset);
     // What each card shows: whether it shows something to save, its file's
-    // name (without extension for a list's), and a list's text in a format.
+    // name (without extension for a list's), and a list's text in a format
+    // ("json" or "csv").
     bool graph_shown() const;
     bool worst_shown() const;
     bool segments_shown() const;
     QString graph_name() const;
-    // The exported graph's own title, and the graph titled `title` (empty: that one).
+    // The exported graph's own title, and the graph as shown now under one.
     QString graph_title() const;
-    QPixmap graph_image(const QString& title = {});
+    std::function<QPixmap(const QString& title)> graph_picture() const;
     QString worst_stem() const;
     std::string worst_text(const std::string& format) const;
     QString segments_stem() const;
-    std::string segments_text(const std::string& format) const;
-    // A list's quick save: a file of `text` in each of Settings' Quick saves
-    // formats, named `stem` and the format.
-    std::vector<QuickFile> quick_texts(const QString& stem,
-                                       std::string (WorstFramesTab::*text)(const std::string&) const) const;
-    enum class ExportKind { json, csv };
-    void export_segments(ExportKind kind);
-    void export_worst(ExportKind kind);
-    void export_graph();
-    // Writes `text` at `path`, the Save dialog's answer (nothing for Cancel),
-    // and says how it went (export_report).
-    void write_export(const QString& path, const std::string& text);
+    // The rules' segments now, made into text when called.
+    std::function<std::string()> segments_text(const std::string& format) const;
+    // What the menus' items do.
+    void save_graph_as();
+    void save_worst_as(const std::string& format);
+    void save_segments_as(const std::string& format);
     // The lists side by side where both fit at their natural widths, else
     // one above the other. Only compares the widths kept by fit_list with
     // the room: called on every resize of the work area.
