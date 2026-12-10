@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <charconv>
 #include <chrono>
 #include <climits>
 #include <cmath>
@@ -17,7 +16,6 @@
 #include <deque>
 #include <exception>
 #include <filesystem>
-#include <limits>
 #include <mutex>
 #include <numeric>
 #include <optional>
@@ -25,11 +23,11 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "framecrc_listing.h"
 #include "gpu_frames_parts.h"
 #include "vml/av2_stream.h"
 #include "vml/cancel.h"
@@ -59,26 +57,9 @@ namespace vml::frames_parts {
 // Packet flags (AV_PKT_FLAG_*), and the reader's own: a packet the decoder
 // is given but makes no picture of (LeadingPictures' hide).
 constexpr int key_flag = 0x1, discard_flag = 0x4, no_picture_flag = 0x10000;
-// The timestamp FFmpeg writes for none (AV_NOPTS_VALUE).
-constexpr long long no_pts = std::numeric_limits<long long>::min();
 // How much the pipes of FFmpeg's packets and of its listing hold.
 constexpr std::size_t packet_pipe_bytes = 8 * 1024 * 1024;
 constexpr std::size_t listing_pipe_bytes = 1024 * 1024;
-
-// A whole number in base 16 as Python's int(text, 16) reads FFmpeg's flags
-// ("0x4"): its "0x" is optional.
-inline std::optional<long long> hex_int(std::string_view text) {
-    text = python_strip(text);
-    if (text.starts_with("0x") || text.starts_with("0X")) {
-        text.remove_prefix(2);
-    }
-    long long value = 0;
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, 16);
-    if (text.empty() || error != std::errc() || end != text.data() + text.size()) {
-        return std::nullopt;
-    }
-    return value;
-}
 
 inline long long listing_int(std::string_view text) {
     if (const std::optional<long long> value = python_int(text)) {
@@ -195,7 +176,7 @@ public:
                     throw GpuDecodeFailedError("a packet of the raw stream has no duration");
                 }
                 untimed_time_ += item->duration;
-            } else if (item->pts == no_pts) {
+            } else if (item->pts == framecrc::no_time) {
                 throw GpuDecodeFailedError("a packet has no timestamp");
             }
             if (first_ && !(item->flags & key_flag)) {
@@ -397,10 +378,7 @@ private:
                 }
                 unread.erase(0, start);
                 if (count == 0) {
-                    if (!unread.empty()) {
-                        take_listing_line(unread, last_dts);  // a last line without its line ending
-                    }
-                    break;
+                    break;  // a line left unread is cut short: FFmpeg ends each with a line feed
                 }
             }
         } catch (...) {  // passed on to next(), which throws it
@@ -413,35 +391,19 @@ private:
         listed_.notify_all();
     }
 
-    // One line of the listing: "stream, dts, pts, duration, size, crc", then
-    // the packet's flags ("F=0x4") when they are not just "keyframe".
+    // One line of the listing: a packet's, or its header's.
     void take_listing_line(std::string_view line, std::optional<long long>& last_dts) {
-        line = python_strip(line);
-        if (line.starts_with('#')) {
-            take_header_line(line);
-            return;
-        }
-        std::vector<std::string_view> fields;
-        for (std::size_t start = 0;;) {
-            const std::size_t comma = line.find(',', start);
-            fields.push_back(python_strip(line.substr(start, comma == std::string_view::npos ? comma : comma - start)));
-            if (comma == std::string_view::npos) {
-                break;
-            }
-            start = comma + 1;
-        }
-        if (fields.size() < 6 || fields[0].empty() ||
-            !std::all_of(fields[0].begin(), fields[0].end(), [](char c) { return c >= '0' && c <= '9'; })) {
+        const std::optional<framecrc::Packet> packet = framecrc::packet_of(line);
+        if (!packet) {
+            take_header_line(python_strip(line));
             return;
         }
         int flags = key_flag;
-        const auto printed = std::find_if(fields.begin() + 6, fields.end(),
-                                          [](std::string_view field) { return field.starts_with("F="); });
-        if (printed != fields.end()) {
-            const std::optional<long long> value = hex_int(printed->substr(2));
+        if (packet->flags) {
+            const std::optional<long long> value = framecrc::hex_int(*packet->flags);
             if (!value) {
-                throw std::invalid_argument("invalid literal for int() with base 16: '" +
-                                            std::string(printed->substr(2)) + "'");
+                throw std::invalid_argument("invalid literal for int() with base 16: '" + std::string(*packet->flags) +
+                                            "'");
             }
             flags = static_cast<int>(*value);
         }
@@ -451,14 +413,14 @@ private:
         // only after a run that stopped early has already used the packet.
         // Codecs copied with made-up decode times (setts: H.264, HEVC, VVC) never
         // have one.
-        const long long dts = listing_int(fields[1]);
-        if (dts != no_pts) {
+        const long long dts = listing_int(packet->dts);
+        if (dts != framecrc::no_time) {
             if (last_dts && dts <= *last_dts) {
                 throw GpuDecodeFailedError("the video's decode timestamps do not go up");
             }
             last_dts = dts;
         }
-        const Listed listed{listing_int(fields[2]), listing_int(fields[3]), listing_int(fields[4]), flags};
+        const Listed listed{listing_int(packet->pts), listing_int(packet->duration), listing_int(packet->size), flags};
         const std::lock_guard lock(mutex_);
         listing_.push_back(listed);
         listed_.notify_all();
@@ -469,12 +431,11 @@ private:
     // Adler-32 of their configuration (ListedConfiguration).
     void take_header_line(std::string_view line) {
         static const std::regex configuration_line(R"(#extradata 0: *(\d+), *0x([0-9a-f]+))");
-        static const std::regex time_base_line(R"(#tb 0: (\d+)/(\d+))");
         std::match_results<std::string_view::const_iterator> match;
         if (std::regex_search(line.begin(), line.end(), match, configuration_line,
                               std::regex_constants::match_continuous)) {
             const std::optional<long long> size = python_int(match.str(1));
-            const std::optional<long long> adler = hex_int(match.str(2));
+            const std::optional<long long> adler = framecrc::hex_int(match.str(2));
             if (size && adler && *size > 0 && *adler >= 0 && *adler <= 0xFFFFFFFFLL) {
                 const std::lock_guard lock(mutex_);
                 listed_configuration_ =
@@ -482,14 +443,15 @@ private:
             }
             return;
         }
-        if (!std::regex_search(line.begin(), line.end(), match, time_base_line,
-                               std::regex_constants::match_continuous)) {
+        const auto time_base = framecrc::time_base_of(line);
+        if (!time_base) {
             return;
         }
-        const std::optional<long long> numerator = python_int(match.str(1));
-        const std::optional<long long> denominator = python_int(match.str(2));
+        const std::optional<long long> numerator = python_int(time_base->first);
+        const std::optional<long long> denominator = python_int(time_base->second);
         if (!numerator || !denominator || *denominator == 0) {
-            throw GpuDecodeFailedError("FFmpeg reported a time base of " + match.str(1) + "/" + match.str(2));
+            throw GpuDecodeFailedError("FFmpeg reported a time base of " + std::string(time_base->first) + "/" +
+                                       std::string(time_base->second));
         }
         const long long divisor = std::gcd(*numerator, *denominator);
         const std::lock_guard lock(mutex_);

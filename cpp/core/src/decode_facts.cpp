@@ -8,13 +8,12 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstring>
-#include <limits>
 #include <map>
 #include <sstream>
 #include <mutex>
 #include <system_error>
 
+#include "framecrc_listing.h"
 #include "vml/analysis_request.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/packet_listing.h"
@@ -62,6 +61,79 @@ std::optional<bool> repeats_now(const std::filesystem::path& file, const std::st
     return found->second.repeats;
 }
 
+// Whether the program `tool` (a path, or a name on the PATH) has `name` in its file name.
+bool is_program(const std::string& tool, std::string_view name) {
+    return ascii_lower(platform::path_text(platform::path_from_text(tool).stem())).find(name) != std::string::npos;
+}
+
+// The program that lists a file's packets: the ffprobe given, or, given FFmpeg (Video Compare and stills have only
+// it), the ffprobe beside it; FFmpeg itself with none there.
+std::string packets_tool(const std::string& tool) {
+    if (is_program(tool, "ffprobe") || !is_program(tool, "ffmpeg")) {
+        return tool;
+    }
+    const std::filesystem::path given = platform::path_from_text(tool);
+    std::string stem = platform::path_text(given.stem());
+    stem.replace(ascii_lower(stem).find("ffmpeg"), 6, "ffprobe");
+    const std::filesystem::path beside =
+        given.parent_path() / platform::path_from_text(stem + platform::path_text(given.extension()));
+    std::error_code missing;
+    const bool there = given.has_parent_path() ? std::filesystem::exists(beside, missing)
+                                               : platform::find_on_path(platform::path_text(beside)).has_value();
+    return there ? platform::path_text(beside) : tool;
+}
+
+// The presentation times of `file`'s first 240 packets that have one, of the video stream the app reads (V: not cover
+// art): ffprobe's, of the times as stored, or FFmpeg's framecrc of a stream copy, whose muxing may have mended some of
+// them. Nothing where the program did not answer, or `stop` ended it.
+std::optional<std::vector<long long>> first_packet_times(const std::string& tool, const std::filesystem::path& file,
+                                                         const std::function<bool()>& stop) {
+    const bool probe = is_program(tool, "ffprobe");
+    // ffprobe's listing in this process where FFmpeg here reads the file as it does (list_packets_here)
+    std::optional<std::string> listed;
+    if (probe) {
+        PacketListing listing;
+        listing.film_grain_option = false;
+        listing.read_intervals = "%+#240";
+        listing.entries = {"pts"};
+        listed = packets_listed_here(file, {}, listing, [&stop] { return stop && stop(); });
+        if (!listed && stop && stop()) {
+            return std::nullopt;
+        }
+    }
+    if (!listed) {
+        const std::vector<std::string> command =
+            probe ? std::vector<std::string>{tool, "-v", "error", "-select_streams", std::string(video_stream),
+                                             "-read_intervals", "%+#240", "-show_entries", "packet=pts", "-of",
+                                             "csv=p=0", input_path(file)}
+                  : std::vector<std::string>{tool, "-v", "error", "-nostdin", "-i", input_path(file), "-map",
+                                             "0:" + std::string(video_stream), "-c", "copy", "-frames:v", "240", "-f",
+                                             "framecrc", "-"};
+        try {
+            platform::ProcessOutput output = platform::run_program(command, std::chrono::seconds(20), {}, stop);
+            if (output.timed_out || output.stopped || output.exit_code != 0) {
+                return std::nullopt;
+            }
+            listed = std::move(output.standard_output);
+        } catch (const platform::ProcessError&) {
+            return std::nullopt;  // not started
+        }
+    }
+    std::vector<long long> times;
+    std::istringstream lines(*listed);
+    for (std::string line; framecrc::next_line(lines, line);) {
+        const std::optional<framecrc::Packet> packet = probe ? std::nullopt : framecrc::packet_of(line);
+        if (!probe && !packet) {
+            continue;
+        }
+        // (ffprobe's N/A, a raw stream's or a packet's without one, is no number)
+        if (const std::optional<long long> time = framecrc::time_in(probe ? std::string_view(line) : packet->pts)) {
+            times.push_back(*time);
+        }
+    }
+    return times;
+}
+
 }  // namespace
 
 std::optional<bool> timestamps_repeat_known(const std::filesystem::path& file) {
@@ -97,110 +169,31 @@ bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::
     if (std::error_code missing; !std::filesystem::exists(file, missing)) {
         return false;
     }
-    // ffprobe's packet listing, of the times as stored. Given FFmpeg (Video Compare and stills have only it),
-    // the ffprobe beside it; with none there, FFmpeg's framecrc of a stream copy ("stream, dts, pts, duration,
-    // size, crc" a packet), whose muxing may have mended some of them. The video stream the app reads (V: not
-    // cover art).
-    std::string tool = ffprobe;
-    const std::filesystem::path given = platform::path_from_text(ffprobe);
-    const std::string program = ascii_lower(platform::path_text(given.stem()));
-    if (program.find("ffprobe") == std::string::npos && program.find("ffmpeg") != std::string::npos) {
-        std::string stem = platform::path_text(given.stem());
-        stem.replace(ascii_lower(stem).find("ffmpeg"), 6, "ffprobe");
-        const std::filesystem::path beside =
-            given.parent_path() / platform::path_from_text(stem + platform::path_text(given.extension()));
-        std::error_code missing;
-        if (given.has_parent_path() ? std::filesystem::exists(beside, missing)
-                                    : platform::find_on_path(platform::path_text(beside)).has_value()) {
-            tool = platform::path_text(beside);
-        }
+    const std::optional<std::vector<long long>> times = first_packet_times(packets_tool(ffprobe), file, stop);
+    if (!times) {
+        return false;  // no answer: asked again next time, not remembered as one
     }
-    const bool probe = ascii_lower(platform::path_text(platform::path_from_text(tool).stem())).find("ffprobe") !=
-                       std::string::npos;
-    const std::vector<std::string> command =
-        probe ? std::vector<std::string>{tool, "-v", "error", "-select_streams", std::string(video_stream),
-                                         "-read_intervals", "%+#240", "-show_entries", "packet=pts", "-of", "csv=p=0",
-                                         input_path(file)}
-              : std::vector<std::string>{tool, "-v", "error", "-nostdin", "-i", input_path(file), "-map",
-                                         "0:" + std::string(video_stream), "-c", "copy", "-frames:v", "240", "-f",
-                                         "framecrc", "-"};
-    // ffprobe's listing in this process where FFmpeg here reads the file as it does (list_packets_here)
-    std::optional<std::string> listed;
-    if (probe) {
-        PacketListing listing;
-        listing.film_grain_option = false;
-        listing.read_intervals = "%+#240";
-        listing.entries = {"pts"};
-        listed = packets_listed_here(file, {}, listing, [&stop] { return stop && stop(); });
-        if (!listed && stop && stop()) {
-            return false;  // stopped: no answer
-        }
-    }
-    if (!listed) {
-        std::optional<platform::ProcessOutput> output;
-        try {
-            platform::ProcessOutput read = platform::run_program(command, std::chrono::seconds(20), {}, stop);
-            if (!read.timed_out && !read.stopped) {
-                output = std::move(read);
-            }
-        } catch (const platform::ProcessError&) {
-            // not started: no answer
-        }
-        if (!output || output->exit_code != 0) {
-            return false;  // no answer: asked again next time, not remembered as one
-        }
-        listed = std::move(output->standard_output);
-    }
-    std::vector<long long> times;
-    std::istringstream lines(*listed);
-    for (std::string line; std::getline(lines, line);) {
-        if (!probe) {
-            if (line.starts_with("#")) {
-                continue;
-            }
-            // The third field: the packet's presentation time.
-            std::size_t at = 0;
-            for (int field = 0; field < 2 && at != std::string::npos; ++field) {
-                at = line.find(',', at);
-                at = at == std::string::npos ? at : at + 1;
-            }
-            if (at == std::string::npos) {
-                continue;
-            }
-            const std::size_t end = line.find(',', at);
-            line = line.substr(at, end == std::string::npos ? std::string::npos : end - at);
-        }
-        const std::string_view value = python_strip(line);
-        if (value.empty() || !std::all_of(value.begin(), value.end(), [](char c) {
-                return (c >= '0' && c <= '9') || c == '-';
-            })) {
-            continue;  // N/A: a raw stream's, or a packet without one
-        }
-        const long long time = std::stoll(std::string(value));
-        if (time != std::numeric_limits<long long>::min()) {  // framecrc's way of saying none
-            times.push_back(time);
-        }
-    }
-    // A time repeated where a frame's time is missing beside it: two pictures put on one time and the next
-    // time left empty, as a broken stream copy leaves them. Not two fields of a picture coded apart, which
-    // share a time with none missing, nor a variable frame rate, which repeats none.
-    std::ranges::sort(times);
-    bool repeats = false;
-    const auto distinct_end = std::unique(times.begin(), times.end());
-    const auto repeated = static_cast<long long>(times.size()) - (distinct_end - times.begin());
-    if (repeated > 0 && distinct_end - times.begin() >= 3) {
-        std::vector<long long> gaps;
-        for (auto it = times.begin(); it + 1 != distinct_end; ++it) {
-            gaps.push_back(*(it + 1) - *it);
-        }
-        std::vector<long long> sorted_gaps = gaps;
-        std::ranges::nth_element(sorted_gaps, sorted_gaps.begin() + static_cast<std::ptrdiff_t>(sorted_gaps.size() / 2));
-        const long long usual = sorted_gaps[sorted_gaps.size() / 2];
-        repeats = usual > 0 && std::ranges::any_of(gaps, [usual](long long gap) { return 2 * gap >= 3 * usual; });
-    }
+    const bool repeats = times_repeat_beside_a_gap(*times);
     const std::lock_guard lock(repeats_mutex);
     repeats_known()[file] = {.repeats = repeats, .identity = std::move(identity)};
     return repeats;
+}
+
+bool times_repeat_beside_a_gap(std::vector<long long> times) {
+    std::ranges::sort(times);
+    const auto packets = times.size();
+    times.erase(std::unique(times.begin(), times.end()), times.end());
+    if (times.size() == packets || times.size() < 3) {
+        return false;
+    }
+    std::vector<long long> gaps;
+    for (std::size_t i = 1; i < times.size(); ++i) {
+        gaps.push_back(times[i] - times[i - 1]);
+    }
+    const auto middle = gaps.begin() + static_cast<std::ptrdiff_t>(gaps.size() / 2);
+    std::ranges::nth_element(gaps, middle);
+    const long long usual = *middle;
+    return usual > 0 && std::ranges::any_of(gaps, [usual](long long gap) { return 2 * gap >= 3 * usual; });
 }
 
 bool packets_repeat_timestamps(const std::string& ffprobe, const std::filesystem::path& source,

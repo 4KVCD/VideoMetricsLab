@@ -14,6 +14,7 @@
 #include <fstream>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -21,6 +22,7 @@
 #include <vector>
 
 #include "bitstream.h"
+#include "framecrc_listing.h"
 #include "packet_reader.h"
 #include "reference.h"
 #include "test_scopes.h"
@@ -115,6 +117,50 @@ TEST(GpuFrames, KeyframesAreToldByTheirCodecsNalTypes) {
     EXPECT_EQ(keyframe_kind("vvc", vvc(10)), "gdr");
     EXPECT_EQ(keyframe_kind("vvc", vvc(11)), "other");  // reserved IRAP type
     EXPECT_EQ(keyframe_kind("av1", {0x12, 0x00}), "keyframe");  // only its container flags it
+}
+
+// A line of FFmpeg's framecrc listing, as its readers get it: a packet's fields, its flags wherever they stand before
+// its side data, and the time base. A last line cut short says nothing, wherever it was cut.
+TEST(FramecrcListing, APacketsLineIsReadWholeOrNotAtAll) {
+    const auto packet = framecrc::packet_of("0,        -83,          0,       42,    11823, 0x9d3cfe1a\r");
+    ASSERT_TRUE(packet);
+    EXPECT_EQ(packet->dts, "-83");
+    EXPECT_EQ(packet->pts, "0");
+    EXPECT_EQ(packet->duration, "42");
+    EXPECT_EQ(packet->size, "11823");
+    EXPECT_FALSE(packet->flags);
+    const auto flagged = framecrc::packet_of("0, 1, 2, 3, 4, 0x1, F=0x5, S=1,       12, 0x2");
+    ASSERT_TRUE(flagged && flagged->flags);
+    EXPECT_EQ(framecrc::hex_int(*flagged->flags), 5);
+    for (const char* refused : {"", "0", "0, 1, 2, 3, 4", "1, 1, 2, 3, 4, 0x1", "#tb 0: 1/1000", "#codec_id 0: hevc"}) {
+        EXPECT_FALSE(framecrc::packet_of(refused)) << refused;
+    }
+    const std::string whole = "#tb 0: 1/1000\n0, 0, 0, 42, 900, 0x1\n";
+    const std::string last = "0, 42, 42, 42, 80, 0x2, F=0x0\n";
+    for (std::size_t size = 0; size <= last.size(); ++size) {
+        std::istringstream lines(whole + last.substr(0, size));
+        int packets = 0;
+        for (std::string line; framecrc::next_line(lines, line);) {
+            packets += framecrc::packet_of(line) ? 1 : 0;
+        }
+        EXPECT_EQ(packets, size == last.size() ? 2 : 1) << "its last line cut after " << size;
+    }
+    const auto time_base = framecrc::time_base_of("#tb 0: 1/90000");
+    ASSERT_TRUE(time_base);
+    EXPECT_EQ(time_base->first, "1");
+    EXPECT_EQ(time_base->second, "90000");
+    EXPECT_FALSE(framecrc::time_base_of("#tb 1: 1/90000"));
+    EXPECT_FALSE(framecrc::time_base_of("#sar 0: 1/1"));
+}
+
+// Which files' pictures cannot be matched to their packets' times: a stream copy that left them broken.
+TEST(GpuFrames, OnlyATimeRepeatedBesideAMissingOneIsABrokenFiles) {
+    EXPECT_TRUE(times_repeat_beside_a_gap({626, 627, 627, 627, 669, 711, 753, 1960}));
+    EXPECT_TRUE(times_repeat_beside_a_gap({0, 80, 40, 80, 160, 200}));       // in decoding order
+    EXPECT_FALSE(times_repeat_beside_a_gap({0, 0, 40, 40, 80, 80, 120}));    // two fields of each picture
+    EXPECT_FALSE(times_repeat_beside_a_gap({0, 40, 200, 240, 280, 1000}));   // a variable frame rate
+    EXPECT_FALSE(times_repeat_beside_a_gap({0, 0, 40}));                     // too few to say
+    EXPECT_FALSE(times_repeat_beside_a_gap({}));
 }
 
 // FFmpeg's keyframes, split from its output by the framecrc listing's sizes and timed by its time base.

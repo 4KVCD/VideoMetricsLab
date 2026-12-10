@@ -6,12 +6,12 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
-#include <limits>
 #include <new>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
 
+#include "framecrc_listing.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/gpu_frames.h"
 #include "vml/platform/process.h"
@@ -32,57 +32,30 @@ std::string_view annex_b_filter(std::string_view codec) {
                              : "";
 }
 
-// A whole number of framecrc's, or nothing (framecrc writes none as the
-// smallest 64-bit number).
-std::optional<long long> stamp(std::string_view text) {
-    const std::optional<long long> value = python_int(python_strip(text));
-    if (!value || *value == std::numeric_limits<long long>::min()) {
-        return std::nullopt;
-    }
-    return value;
-}
-
 }  // namespace
 
 std::optional<std::vector<ListedKeyframe>> keyframes_from_listing(std::string_view listing, std::string_view packets,
                                                                   std::string_view codec) {
     // Without NAL units to read, only the listing: each packet a keyframe, and no bytes.
     const bool read_bytes = !annex_b_filter(codec).empty();
-    // "#tb 0: 1/1000", then a line a packet: "0, dts, pts, duration, size, 0xcrc[, side data]".
     long long tb_num = 0;
     long long tb_den = 0;
     std::vector<ListedKeyframe> keyframes;
     std::size_t at = 0;
     std::istringstream lines{std::string(listing)};
-    for (std::string line; std::getline(lines, line);) {
-        const std::string_view text = python_strip(line);
-        if (text.starts_with("#tb 0:")) {
-            const std::string_view rate = python_strip(text.substr(6));
-            const std::size_t slash = rate.find('/');
-            if (slash != std::string_view::npos) {
-                tb_num = stamp(rate.substr(0, slash)).value_or(0);
-                tb_den = stamp(rate.substr(slash + 1)).value_or(0);
-            }
+    for (std::string line; framecrc::next_line(lines, line);) {
+        if (const auto time_base = framecrc::time_base_of(line)) {
+            tb_num = python_int(time_base->first).value_or(0);
+            tb_den = python_int(time_base->second).value_or(0);
             continue;
         }
-        if (text.empty() || text.starts_with('#')) {
+        const std::optional<framecrc::Packet> listed = framecrc::packet_of(line);
+        if (!listed) {
             continue;
-        }
-        std::vector<std::string_view> fields;
-        for (std::size_t start = 0; start <= text.size();) {
-            const std::size_t comma = text.find(',', start);
-            fields.push_back(text.substr(start, comma == std::string_view::npos ? std::string_view::npos : comma - start));
-            if (comma == std::string_view::npos) {
-                break;
-            }
-            start = comma + 1;
-        }
-        if (fields.size() < 6 || stamp(fields[0]) != 0) {
-            continue;  // only the video's packets are copied
         }
         ListedKeyframe keyframe;
         if (read_bytes) {
-            const std::optional<long long> size = stamp(fields[4]);
+            const std::optional<long long> size = python_int(listed->size);
             if (!size || *size < 0 || static_cast<std::size_t>(*size) > packets.size() - at) {
                 return std::nullopt;
             }
@@ -95,7 +68,8 @@ std::optional<std::vector<ListedKeyframe>> keyframes_from_listing(std::string_vi
         }
         // Its presentation time, or where it has none its decoding time (an MPEG-2 or MPEG-4 Part 2 stream's
         // pictures, some of which only the latter has).
-        const std::optional<long long> time = stamp(fields[2]) ? stamp(fields[2]) : stamp(fields[1]);
+        const std::optional<long long> pts = framecrc::time_in(listed->pts);
+        const std::optional<long long> time = pts ? pts : framecrc::time_in(listed->dts);
         if (time && tb_num > 0 && tb_den > 0) {
             keyframe.time = static_cast<double>(*time) * static_cast<double>(tb_num) / static_cast<double>(tb_den);
         }

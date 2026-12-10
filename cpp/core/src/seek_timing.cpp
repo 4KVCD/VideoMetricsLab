@@ -15,12 +15,14 @@
 #include <utility>
 #include <vector>
 
+#include "framecrc_listing.h"
 #include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/decode_facts.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/frame_extract.h"
 #include "vml/number_format.h"
+#include "vml/packet_listing.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -39,50 +41,32 @@ double seek_seconds(const VideoInfo& info, long long frame, double fps, std::opt
 
 namespace {
 
-// What framecrc writes for a time a packet or picture has not got.
-constexpr long long no_time = std::numeric_limits<long long>::min();
-
-// A framecrc listing's lines for the first stream ("0, dts, pts, ..."), each as
-// its dts and pts (either nothing where the text is no number), and its "#tb 0:
-// N/D" time base in seconds (0 where it has none).
+// A framecrc listing's packets, and its time base in seconds (0 where it has
+// none). A packet without a time (a VC-1 stream's in Matroska: every pts) has
+// nothing there.
 struct ListedTimes {
+    struct Packet {
+        std::optional<long long> dts, pts;
+        bool keyframe = false;
+    };
     double time_base = 0.0;
-    std::vector<std::pair<std::optional<long long>, std::optional<long long>>> packets;
-    // Each packet's: whether it is a keyframe (framecrc writes "F=0x.." only
-    // for flags other than the keyframe's alone).
-    std::vector<bool> keyframes;
+    std::vector<Packet> packets;
 };
 
 ListedTimes listed_times(std::string_view listing) {
     ListedTimes listed;
     std::istringstream lines{std::string(listing)};
-    for (std::string line; std::getline(lines, line);) {
-        const std::string_view text(line);
-        if (text.starts_with("#tb 0:")) {
-            const std::string_view rate = text.substr(6);
-            const std::size_t slash = rate.find('/');
-            const std::optional<long long> numerator = python_int(rate.substr(0, slash));
-            const std::optional<long long> denominator =
-                slash == std::string_view::npos ? std::nullopt : python_int(rate.substr(slash + 1));
+    for (std::string line; framecrc::next_line(lines, line);) {
+        if (const auto time_base = framecrc::time_base_of(line)) {
+            const std::optional<long long> numerator = python_int(time_base->first);
+            const std::optional<long long> denominator = python_int(time_base->second);
             if (numerator && denominator && *numerator > 0 && *denominator > 0) {
                 listed.time_base = static_cast<double>(*numerator) / static_cast<double>(*denominator);
             }
-        } else if (text.starts_with("0,")) {
-            const std::size_t dts_end = text.find(',', 2);
-            const std::size_t pts_end = dts_end == std::string_view::npos ? dts_end : text.find(',', dts_end + 1);
-            if (pts_end == std::string_view::npos) {
-                continue;
-            }
-            listed.packets.emplace_back(python_int(text.substr(2, dts_end - 2)),
-                                        python_int(text.substr(dts_end + 1, pts_end - dts_end - 1)));
-            const std::size_t flags = text.find(", F=0x");
-            bool keyframe = flags == std::string_view::npos;
-            if (!keyframe) {
-                const std::string_view digits = text.substr(flags + 6, text.find(',', flags + 6) - flags - 6);
-                keyframe = !digits.empty() &&
-                           std::string_view("13579BDFbdf").find(digits.back()) != std::string_view::npos;
-            }
-            listed.keyframes.push_back(keyframe);
+        } else if (const std::optional<framecrc::Packet> packet = framecrc::packet_of(line)) {
+            const long long flags = packet->flags ? framecrc::hex_int(*packet->flags).value_or(0) : packet_flag_key;
+            listed.packets.push_back({framecrc::time_in(packet->dts), framecrc::time_in(packet->pts),
+                                      (flags & packet_flag_key) != 0});
         }
     }
     return listed;
@@ -101,13 +85,10 @@ double keyframe_lead_from_listing(std::string_view listing) {
     constexpr double most = 10.0;
     const ListedTimes listed = listed_times(listing);
     double lead = 0.0;
-    for (const auto& [dts, pts] : listed.packets) {
-        // framecrc writes a time a packet has not got as the smallest
-        // 64-bit number (a VC-1 stream in Matroska: every pts), which
-        // subtracted as a number overflowed into a lead of millions of
-        // years. Such a packet says nothing; nor does one shown before it
+    for (const auto& [dts, pts, keyframe] : listed.packets) {
+        // One without both times says nothing; nor does one shown before it
         // is decoded. Subtracted as doubles: no pair overflows.
-        if (!dts || !pts || *dts == no_time || *pts == no_time || *pts <= *dts) {
+        if (!dts || !pts || *pts <= *dts) {
             continue;
         }
         lead = std::max(lead, (static_cast<double>(*pts) - static_cast<double>(*dts)) * listed.time_base);
@@ -117,10 +98,7 @@ double keyframe_lead_from_listing(std::string_view listing) {
 
 bool packets_lack_pts(std::string_view listing) {
     const ListedTimes listed = listed_times(listing);
-    return std::ranges::any_of(listed.packets, [](const auto& packet) {
-        const auto& [dts, pts] = packet;
-        return dts && *dts != no_time && pts && *pts == no_time;
-    });
+    return std::ranges::any_of(listed.packets, [](const auto& packet) { return packet.dts && !packet.pts; });
 }
 
 std::optional<double> first_picture_from_listing(std::string_view listing) {
@@ -128,36 +106,25 @@ std::optional<double> first_picture_from_listing(std::string_view listing) {
     if (listed.time_base <= 0 || listed.packets.empty()) {
         return std::nullopt;
     }
-    const std::optional<long long> pts = listed.packets.front().second;
-    if (!pts || *pts == no_time) {
-        return std::nullopt;
-    }
-    return static_cast<double>(*pts) * listed.time_base;
+    const std::optional<long long> pts = listed.packets.front().pts;
+    return pts ? std::optional(static_cast<double>(*pts) * listed.time_base) : std::nullopt;
 }
 
 std::optional<double> keyframe_interval_from_listing(std::string_view listing) {
     const ListedTimes listed = listed_times(listing);
-    // A packet's decoding time, the one an MPEG-TS or MPEG-PS seek finds it
-    // by; its presentation time where it has none.
-    const auto time_of = [](const auto& packet) -> std::optional<long long> {
-        for (const std::optional<long long>& time : {packet.first, packet.second}) {
-            if (time && *time != no_time) {
-                return time;
-            }
-        }
-        return std::nullopt;
-    };
     std::optional<long long> previous;
     std::optional<long long> last;
     long long longest = 0;
     int keyframes = 0;
-    for (std::size_t index = 0; index < listed.packets.size(); ++index) {
-        const std::optional<long long> time = time_of(listed.packets[index]);
+    for (const auto& [dts, pts, keyframe] : listed.packets) {
+        // Its decoding time, the one an MPEG-TS or MPEG-PS seek finds it by;
+        // its presentation time where it has none.
+        const std::optional<long long> time = dts ? dts : pts;
         if (!time) {
             continue;
         }
         last = last ? std::max(*last, *time) : *time;
-        if (!listed.keyframes[index]) {
+        if (!keyframe) {
             continue;
         }
         if (previous) {
