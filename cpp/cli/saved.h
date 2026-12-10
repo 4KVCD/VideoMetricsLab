@@ -15,6 +15,7 @@
 #include <nlohmann/json.hpp>
 
 #include "arguments.h"
+#include "vml/saved_relocation.h"
 #include "vml/saved_results.h"
 #include "vml/settings.h"
 
@@ -41,6 +42,14 @@ std::vector<const SavedComparison*> saved_named(const std::vector<SavedCompariso
 // when it was saved, its size and its metrics, newest first.
 std::string saved_list_text(const std::vector<const SavedComparison*>& saved);
 nlohmann::ordered_json saved_list_json(const std::vector<const SavedComparison*>& saved);
+
+// saved relocate's JSON (docs/schemas/saved-relocate.schema.json): each
+// comparison of `plan`, made for the folders `from` and `to`, with what was
+// found at its files' new paths and, from `results` (in `plan`'s order),
+// whether it was rewritten.
+nlohmann::ordered_json saved_relocate_json(const std::filesystem::path& from, const std::filesystem::path& to,
+                                           bool dry_run, const std::vector<PlannedRelocation>& plan,
+                                           const std::vector<RelocationResult>& results);
 
 // --segments saved (profile:NAME, preset:KEY) for saved show and report:
 // the conditions taken from `settings` into `output` as compare takes them

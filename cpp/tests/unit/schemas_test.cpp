@@ -37,6 +37,7 @@
 #include "vml/run_file.h"
 #include "vml/run_record.h"
 #include "vml/saved_audit.h"
+#include "vml/saved_relocation.h"
 #include "vml/score_summary.h"
 #include "vml/weak_frames.h"
 
@@ -680,6 +681,39 @@ TEST(Schemas, AlignmentsHoldToTheirSchemas) {
     const nlohmann::ordered_json results = results_document(VideoInfo{}, videos, summarize(videos), false);
     EXPECT_EQ(results["videos"][0]["alignment"]["outcome"], "aligned");
     EXPECT_EQ(schema_errors("results", results), std::vector<std::string>{});
+}
+
+// saved relocate --json: whatever a file at its new path was found to be is
+// one of the answers its schema lists ("written since" was not, from v3.1
+// on), and a side that stays where it is is null.
+TEST(Schemas, RelocationsHoldToTheirSchema) {
+    std::vector<PlannedRelocation> plan;
+    for (int value = 0;; ++value) {  // every answer there is: past the last, it has no text
+        const auto check = static_cast<RelocationCheck>(value);
+        if (std::string(relocation_check_text(check)).empty()) {
+            break;
+        }
+        PlannedRelocation planned;
+        planned.folder = std::filesystem::path("cache/v2") / std::string(64, 'a');
+        planned.label = "t.mkv";
+        planned.test = RelocationSide{true, "Y:/old/t.mkv", "Y:/new/t.mkv", check, ""};
+        if (check != RelocationCheck::follows_reference) {  // a test video's alone
+            planned.reference = RelocationSide{true, "Y:/old/r.mkv", "Y:/new/r.mkv", check, ""};
+        }
+        plan.push_back(std::move(planned));
+    }
+    std::vector<RelocationResult> results(plan.size(), RelocationResult::not_verified);
+    results.front() = RelocationResult::rewritten;
+    const nlohmann::ordered_json document = saved_relocate_json("Y:/old", "Y:/new", false, plan, results);
+    EXPECT_EQ(schema_errors("saved-relocate", document), std::vector<std::string>{});
+    const nlohmann::ordered_json& listed = document["comparisons"];
+    EXPECT_EQ(listed[0]["rewritten"], true);
+    EXPECT_EQ(listed[1]["rewritten"], false);
+    const auto follows = std::find_if(listed.begin(), listed.end(), [](const nlohmann::ordered_json& item) {
+        return item["test"]["check"] == "follows the reference";
+    });
+    ASSERT_NE(follows, listed.end());
+    EXPECT_TRUE((*follows)["reference"].is_null());
 }
 
 // saved audit: its options read (--report and --metrics with audit only),

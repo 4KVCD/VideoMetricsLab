@@ -7,7 +7,6 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
-#include <tuple>
 #include <utility>
 
 #include "common.h"
@@ -329,7 +328,6 @@ int relocate(const SavedArguments& arguments, const std::vector<SavedComparison>
     }
     bool failed = false;
     std::string text;
-    Json list = Json::array();
     int count = 0;
     int verified = 0;
     for (std::size_t i = 0; i < plan.size(); ++i) {
@@ -346,20 +344,13 @@ int relocate(const SavedArguments& arguments, const std::vector<SavedComparison>
                  : arguments.dry_run       ? "  (would be rewritten)"
                                            : "  (rewritten)") +
                 "\n";
-        Json item{{"id", id}, {"label", planned.label}, {"verified", planned.verified()}, {"rewritten", rewritten}};
-        for (const auto& [side, name, key] : {std::tuple(&planned.reference, "reference", "reference"),
-                                              std::tuple(&planned.test, "test video", "test")}) {
-            if (!side->moves) {
-                item[key] = nullptr;
-                continue;
+        for (const auto& [side, name] :
+             {std::pair(&planned.reference, "reference"), std::pair(&planned.test, "test video")}) {
+            if (side->moves) {
+                text += std::string("    ") + name + ": " + platform::path_text(side->from) + " -> " +
+                        platform::path_text(side->to) + " (" + relocation_check_text(side->check) + ")\n";
             }
-            text += std::string("    ") + name + ": " + platform::path_text(side->from) + " -> " +
-                    platform::path_text(side->to) + " (" + relocation_check_text(side->check) + ")\n";
-            item[key] = Json{{"from", platform::path_text(side->from)},
-                             {"to", platform::path_text(side->to)},
-                             {"check", relocation_check_text(side->check)}};
         }
-        list.push_back(std::move(item));
     }
     const long long planned_count = static_cast<long long>(plan.size());
     const std::string comparisons = planned_count == 1 ? " saved comparison" : " saved comparisons";
@@ -385,11 +376,7 @@ int relocate(const SavedArguments& arguments, const std::vector<SavedComparison>
     }
     // Nothing that could be rewritten is a relocation that failed at its job.
     failed = failed || (arguments.dry_run ? verified == 0 : count == 0);
-    Json json = document_head(saved_relocate_format);
-    json["from"] = platform::path_text(from);
-    json["to"] = platform::path_text(to);
-    json["dry_run"] = arguments.dry_run;
-    json["comparisons"] = std::move(list);
+    const Json json = saved_relocate_json(from, to, arguments.dry_run, plan, results);
     const std::optional<std::string>& json_path = arguments.output.json_path;
     if (json_path && *json_path == "-") {
         return print_results(python_json_dumps(json) + "\n") && !failed ? exit_ok : exit_failed;
@@ -455,6 +442,34 @@ std::string saved_list_text(const std::vector<const SavedComparison*>& saved) {
     }
     return text + with_thousands(static_cast<long long>(saved.size())) +
            (saved.size() == 1 ? " saved comparison\n" : " saved comparisons\n");
+}
+
+Json saved_relocate_json(const std::filesystem::path& from, const std::filesystem::path& to, bool dry_run,
+                         const std::vector<PlannedRelocation>& plan, const std::vector<RelocationResult>& results) {
+    Json list = Json::array();
+    for (std::size_t i = 0; i < plan.size(); ++i) {
+        const PlannedRelocation& planned = plan[i];
+        Json item{{"id", planned.folder.filename().string()},
+                  {"label", planned.label},
+                  {"verified", planned.verified()},
+                  {"rewritten", results[i] == RelocationResult::rewritten}};
+        for (const auto& [side, key] : {std::pair(&planned.reference, "reference"), std::pair(&planned.test, "test")}) {
+            if (!side->moves) {
+                item[key] = nullptr;
+                continue;
+            }
+            item[key] = Json{{"from", platform::path_text(side->from)},
+                             {"to", platform::path_text(side->to)},
+                             {"check", relocation_check_text(side->check)}};
+        }
+        list.push_back(std::move(item));
+    }
+    Json json = document_head(saved_relocate_format);
+    json["from"] = platform::path_text(from);
+    json["to"] = platform::path_text(to);
+    json["dry_run"] = dry_run;
+    json["comparisons"] = std::move(list);
+    return json;
 }
 
 Json saved_list_json(const std::vector<const SavedComparison*>& saved) {
