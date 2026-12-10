@@ -731,20 +731,24 @@ void CompareCommand::gather_jobs() {
     // A video answered by its saved scores alone had no job to count its
     // frames in (frame_pairing.h): the run counts them after its jobs, and
     // saves them with its scores (RunRequest::saved).
+    const auto complete_if_saved = [this](TestVideo& video) {
+        // Its frames to count, or the bitrate of the part its scores are of to read (KI-31).
+        const bool to_count = video.result && video.result->frames_short && video.result->frames_short->to_count();
+        const bool rate_to_read =
+            video.result && !video.result->scored_bit_rate && scored_test_frames(*video.result).has_value();
+        if (video.from_cache && (to_count || rate_to_read)) {
+            saved_runs_.push_back(
+                {std::make_shared<const ComparisonResult>(*video.result), resave_target(video, saved_in())});
+            saved_targets_.push_back(&video);
+        }
+    };
     for (const std::unique_ptr<Comparison>& comparison : comparisons_) {
         if (!comparison->planner) {
             continue;
         }
         for (TestVideo& video : comparison->planner->videos) {
-            // Its frames to count, or the bitrate of the part its scores are of to read (KI-31).
-            const bool to_count = video.result && video.result->frames_short && video.result->frames_short->to_count();
-            const bool rate_to_read =
-                video.result && !video.result->scored_bit_rate && scored_test_frames(*video.result).has_value();
-            if (video.from_cache && (to_count || rate_to_read)) {
-                saved_runs_.push_back(
-                    {std::make_shared<const ComparisonResult>(*video.result), resave_target(video, saved_in())});
-                saved_targets_.push_back(&video);
-            }
+            complete_if_saved(video);
+            std::ranges::for_each(video.other_displays, complete_if_saved);
         }
     }
     if (progress_->jsonl()) {
