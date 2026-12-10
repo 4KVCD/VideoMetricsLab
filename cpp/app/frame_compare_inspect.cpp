@@ -775,14 +775,10 @@ void FrameComparePanel::restart_loop_at_end() {
 
 // ------------------------------------------------------------ the stills
 
-void FrameComparePanel::save_still(const QString& folder, StillSize size) {
+std::optional<StillSaveJob> FrameComparePanel::shown_still(StillSize size) const {
     const FrameComparisonEntry* entry = current_entry();
-    if (entry == nullptr || still_save_) {
-        return;
-    }
-    if (folder.isEmpty()) {
-        emit still_failed(app::tr("No export folder: choose one in Settings."));
-        return;
+    if (entry == nullptr) {
+        return std::nullopt;
     }
     // The list's metric and score where this frame is one of its stops.
     QString metric_score;
@@ -793,8 +789,25 @@ void FrameComparePanel::save_still(const QString& folder, StillSize size) {
             }
         }
     }
-    run_still_save(StillSaveJob{host_.ffmpeg(), entry->comparison, {still_pair_of(entry->comparison, frame_)},
-                                path_of(folder), size, color_mode_, metric_score.toStdString()});
+    return StillSaveJob{.ffmpeg = host_.ffmpeg(),
+                        .comparison = entry->comparison,
+                        .pairs = {still_pair_of(entry->comparison, frame_)},
+                        .folder = {},
+                        .size = size,
+                        .mode = color_mode_,
+                        .metric_score = metric_score.toStdString()};
+}
+
+void FrameComparePanel::save_still(std::optional<StillSaveJob> still, const QString& folder) {
+    if (!still || still_save_) {
+        return;
+    }
+    if (folder.isEmpty()) {
+        emit still_failed(app::tr("No export folder: choose one in Settings."));
+        return;
+    }
+    still->folder = path_of(folder);
+    run_still_save(std::move(*still));
 }
 
 bool FrameComparePanel::save_stills_at(const std::filesystem::path& folder, std::vector<StillPair> pairs,

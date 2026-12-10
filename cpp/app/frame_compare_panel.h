@@ -472,8 +472,10 @@ private:
     void loop_jump_to(long long frame);
     void follow_loop(long long frame);
     void restart_loop_at_end();
-    // This frame of the reference and of the test video, as PNG, in `folder`.
-    void save_still(const QString& folder, StillSize size = StillSize::compared);
+    // The frame pair shown now at `size`, to save: no folder yet. None without a pair.
+    std::optional<StillSaveJob> shown_still(StillSize size) const;
+    // `still`, as PNG, in `folder`.
+    void save_still(std::optional<StillSaveJob> still, const QString& folder);
     void release_held();
     void on_video_selected(int index);
     void on_zoom_chosen(int index);

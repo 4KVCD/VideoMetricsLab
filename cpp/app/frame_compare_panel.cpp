@@ -578,25 +578,23 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
                app::tr("Cropped and scaled as they are compared, HDR mapped to SDR, decoded as Video Compare's still "
                        "frames are.");
     };
-    save_still_button->save = [this] { save_still(host_.export_folder()); };
+    save_still_button->save = [this] { save_still(shown_still(StillSize::compared), host_.export_folder()); };
     save_still_button->save_as = [this](QMenu& menu) {
-        connect(menu.addAction(app::tr("Frame pair as PNG...")), &QAction::triggered, this, [this] {
-            const QString folder = host_.choose_folder();
-            if (!folder.isEmpty()) {
-                save_still(folder);
+        const auto save_in_a_folder = [this](StillSize size) {
+            // The pair first: playback goes on while the folder is chosen.
+            std::optional<StillSaveJob> still = shown_still(size);
+            if (const QString folder = host_.choose_folder(); !folder.isEmpty()) {
+                save_still(std::move(still), folder);
             }
-        });
+        };
+        connect(menu.addAction(app::tr("Frame pair as PNG...")), &QAction::triggered, this,
+                [save_in_a_folder] { save_in_a_folder(StillSize::compared); });
         // Each video's frame at its own size: two releases of different
         // resolutions as each one is, black bars cropped.
         QAction* native = menu.addAction(app::tr("Frame pair at native resolution..."));
         native->setToolTip(app::tr("Each frame at its video's own size, its black bars cropped as compared, not "
                                    "scaled to the other's."));
-        connect(native, &QAction::triggered, this, [this] {
-            const QString folder = host_.choose_folder();
-            if (!folder.isEmpty()) {
-                save_still(folder, StillSize::native);
-            }
-        });
+        connect(native, &QAction::triggered, this, [save_in_a_folder] { save_in_a_folder(StillSize::native); });
         connect(menu.addAction(app::tr("Frame pairs at times...")), &QAction::triggered, this, [this] {
             StillsAtTimesDialog dialog(*this, host_);
             dialog.exec();
