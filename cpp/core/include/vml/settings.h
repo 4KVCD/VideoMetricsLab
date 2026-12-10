@@ -457,6 +457,11 @@ struct Settings {
     std::string damaged;
 };
 
+// Into `options`, each of the defaults (take_default_routes,
+// take_default_metrics) that changed from `was` to `now`: the rest of
+// `options` stays, what the user chose since among it.
+void take_changed_defaults(VmafOptions& options, const VmafOptions& was, const VmafOptions& now);
+
 // A folder setting's text as the folder it names: the spaces around it off
 // and, on Windows, a pair of quotes around it (Explorer's "Copy as path"; no
 // Windows name holds a quote). Empty: no folder named.

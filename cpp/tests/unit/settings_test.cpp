@@ -19,6 +19,7 @@
 #include "test_scopes.h"
 #include "vml/app_log.h"
 #include "vml/metrics.h"
+#include "vml/options.h"
 #include "vml/platform/system.h"
 
 #ifdef _WIN32
@@ -502,6 +503,38 @@ TEST(Settings, AFolderIsNoSettingsFile) {
             << error.what();
     }
     EXPECT_FALSE(Settings::load_from(folder.path(), std::chrono::milliseconds(0)).unopened.empty());
+}
+
+// Each default changed in Settings reaches the options new videos start with,
+// and alone: the rest, what the user chose in Options, stays.
+TEST(Settings, EachChangedDefaultReachesTheOptions) {
+    const auto options_of = [](const Settings& settings) {
+        VmafOptions options;
+        settings.take_default_routes(options);
+        settings.take_default_metrics(options);
+        return options;
+    };
+    const Settings before;
+    const auto defaults = nlohmann::ordered_json::parse(before.text());
+    int changes = 0;
+    for (const auto& [key, value] : defaults.items()) {
+        if (!key.starts_with("default_")) {
+            continue;
+        }
+        auto file = defaults;
+        file[key] = value.is_boolean() ? nlohmann::ordered_json(!value.get<bool>())
+                                       : nlohmann::ordered_json("another build");
+        const VmafOptions was = options_of(before);
+        const VmafOptions now = options_of(Settings::from_object_text(file.dump()));
+        VmafOptions options = was;
+        options.n_subsample = 5;
+        VmafOptions expected = now;
+        expected.n_subsample = 5;
+        take_changed_defaults(options, was, now);
+        EXPECT_TRUE(options == expected) << key;
+        changes += was == now ? 0 : 1;
+    }
+    EXPECT_GE(changes, 20);
 }
 
 // Two programs with the same settings.json: each saves what was changed in it,

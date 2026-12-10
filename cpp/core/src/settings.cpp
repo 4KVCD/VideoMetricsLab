@@ -985,12 +985,27 @@ std::vector<std::string> default_metric_keys(const Settings& settings) {
     return keys;
 }
 
+namespace {
+
+// The GPU/CPU choices new videos start with: the default and its option.
+struct DefaultRoute {
+    bool Settings::*setting;
+    bool VmafOptions::*option;
+};
+constexpr DefaultRoute default_routes[] = {
+    {&Settings::default_gpu_decode, &VmafOptions::gpu_decode},
+    {&Settings::default_vmaf_on_gpu, &VmafOptions::vmaf_on_gpu},
+    {&Settings::default_cambi_on_gpu, &VmafOptions::cambi_on_gpu},
+    {&Settings::default_ciede2000_on_gpu, &VmafOptions::ciede2000_on_gpu},
+    {&Settings::default_ms_ssim_on_gpu, &VmafOptions::ms_ssim_on_gpu},
+};
+
+}  // namespace
+
 void Settings::take_default_routes(VmafOptions& options) const {
-    options.gpu_decode = default_gpu_decode;
-    options.vmaf_on_gpu = default_vmaf_on_gpu;
-    options.cambi_on_gpu = default_cambi_on_gpu;
-    options.ciede2000_on_gpu = default_ciede2000_on_gpu;
-    options.ms_ssim_on_gpu = default_ms_ssim_on_gpu;
+    for (const auto& [setting, option] : default_routes) {
+        options.*option = this->*setting;
+    }
     options.vship_build = vml::default_vship_build(default_vship_build);
 }
 
@@ -999,6 +1014,24 @@ void Settings::take_default_metrics(VmafOptions& options) const {
     for (const std::string_view key : switched_metrics()) {
         if (const bool* ticked = default_compute(key)) {
             options.set_metric_enabled(key, *ticked);
+        }
+    }
+}
+
+void take_changed_defaults(VmafOptions& options, const VmafOptions& was, const VmafOptions& now) {
+    const auto take = [&](auto member) {
+        if (was.*member != now.*member) {
+            options.*member = now.*member;
+        }
+    };
+    for (const DefaultRoute& route : default_routes) {
+        take(route.option);
+    }
+    take(&VmafOptions::vship_build);
+    take(&VmafOptions::extra_features);
+    for (const std::string_view key : switched_metrics()) {
+        if (was.metric_enabled(key) != now.metric_enabled(key)) {
+            options.set_metric_enabled(key, now.metric_enabled(key));
         }
     }
 }
