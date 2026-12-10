@@ -45,6 +45,9 @@
 
 namespace {
 
+// The failure of a copy not waited for (a lost device), as handover::Slots words it for the others.
+constexpr char kCopyFailed[] = "copying a picture on the GPU failed";
+
 std::mutex g_mf_lock;
 bool g_mf_started = false;
 
@@ -132,6 +135,7 @@ struct Decoder : FrameQueue {
     };
     Shown shown;
     bool delivered = false;
+    long long answers = 0;  // the pictures and stream changes ProcessOutput gave (the decoding thread's)
 
     std::vector<IMFSample *> slots;  // slot -> the decoder's picture it holds, or null
     std::deque<int> free_slots;
@@ -157,9 +161,18 @@ void sweep_thread(Decoder *d) {
             if (d->sweeper_stops) return;
             first = d->deferred.first();
         }
-        handover::timeline_wait(first, 50000000ull);  // (50 ms at most: to see sweeper_stops)
+        // 50 ms at most: to see sweeper_stops.
+        if (handover::timeline_wait(first, 50000000ull) == handover::TimelineWait::failed) break;
         sweep(d);
     }
+    // No copy reads them any more: all of them back, for the decoding thread not to wait for one for ever.
+    d->fail(kCopyFailed);
+    std::vector<IMFSample *> back;
+    {
+        std::lock_guard<std::mutex> guard(d->mutex);
+        back = d->deferred.take_all();
+    }
+    for (IMFSample *sample : back) sample->Release();
 }
 
 int take_slot(Decoder *d) {
@@ -174,10 +187,13 @@ int take_slot(Decoder *d) {
 // Waits for the hand-over's timeline to reach `value`; false when decoding
 // stops first.
 bool wait_timeline(Decoder *d, uint64_t value) {
-    while (!handover::timeline_wait(value, 100000000ull)) {  // 100 ms at a time
-        if (d->stopped()) return false;
+    StuckWatch watch(*d);
+    while (true) {
+        const handover::TimelineWait answer = handover::timeline_wait(value, 100000000ull);  // 100 ms at a time
+        if (answer == handover::TimelineWait::reached) return true;
+        if (answer == handover::TimelineWait::failed) d->fail(kCopyFailed);
+        if (d->stopped() || watch.gave_up()) return false;
     }
-    return true;
 }
 
 // A decoded picture that is a layer of a texture array: its crop copied into
@@ -371,6 +387,7 @@ bool pull(Decoder *d) {
         HRESULT hr = d->mft->ProcessOutput(0, 1, &out, &status);
         if (out.pEvents) out.pEvents->Release();
         if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) return true;
+        if (SUCCEEDED(hr) || hr == MF_E_TRANSFORM_STREAM_CHANGE) d->answers++;
         if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
             if (out.pSample) out.pSample->Release();
             if (!set_output_type(d)) return false;
@@ -644,7 +661,9 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
     while (!d->stopped()) {
         hr = d->mft->ProcessInput(0, sample, 0);
         if (hr == MF_E_NOTACCEPTING) {  // its pictures first
+            const long long before_pull = d->answers;
             if (!pull(d) || watch.gave_up()) break;
+            if (d->answers == before_pull) Sleep(1);  // it takes nothing and gives nothing: not asked without a pause
             continue;
         }
         if (FAILED(hr)) d->fail(hr_text("the GPU's decoder refused a packet", hr));

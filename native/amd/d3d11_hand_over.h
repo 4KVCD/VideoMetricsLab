@@ -141,11 +141,13 @@ public:
         return fence_value_;
     }
 
-    // Waits until the fence reaches `value`; false when decoding stops first.
+    // Waits until the fence reaches `value`; false when decoding stops first, or is stopped here because the GPU never
+    // gets there.
     bool wait_fence(UINT64 value) {
         if (FAILED(fence_->SetEventOnCompletion(value, reached_.get()))) return false;
+        StuckWatch watch(queue_);
         while (WaitForSingleObject(reached_.get(), 100) == WAIT_TIMEOUT) {
-            if (queue_.stopped()) return false;
+            if (queue_.stopped() || watch.gave_up()) return false;
         }
         return true;
     }

@@ -188,22 +188,28 @@ inline bool timeline_reached(uint64_t value) {
     return g_device.vkGetSemaphoreCounterValue(g_device.device, g_device.timeline, &now) == VK_SUCCESS && now >= value;
 }
 
-// Whether the timeline semaphore reaches `value` within `ns` nanoseconds
-// (blocked, not spinning).
-inline bool timeline_wait(uint64_t value, uint64_t ns) {
+// `failed`: the semaphore cannot be waited for any more (a lost device), which is answered at once and every time.
+enum class TimelineWait { reached, timed_out, failed };
+
+// Waits until the timeline semaphore reaches `value`, `ns` nanoseconds at most (blocked, not spinning).
+inline TimelineWait timeline_wait(uint64_t value, uint64_t ns) {
     Device &g = g_device;
     static PFN_vkWaitSemaphores wait =
         reinterpret_cast<PFN_vkWaitSemaphores>(g.vkGetDeviceProcAddr(g.device, "vkWaitSemaphores"));
-    if (!value || timeline_reached(value)) return true;
+    if (!value || timeline_reached(value)) return TimelineWait::reached;
     if (!wait) {
         Sleep(1);
-        return timeline_reached(value);
+        return timeline_reached(value) ? TimelineWait::reached : TimelineWait::timed_out;
     }
     VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
     info.semaphoreCount = 1;
     info.pSemaphores = &g.timeline;
     info.pValues = &value;
-    return wait(g.device, &info, ns) == VK_SUCCESS;
+    switch (wait(g.device, &info, ns)) {
+    case VK_SUCCESS: return TimelineWait::reached;
+    case VK_TIMEOUT: return TimelineWait::timed_out;
+    default: return TimelineWait::failed;
+    }
 }
 
 // The timeline semaphore as a new opaque Win32 handle the caller imports and
