@@ -74,7 +74,7 @@ previous build's output undeletable. The package therefore goes to
   GPU decoding is off -- so that their frames reach the GPU
   metrics and the app's PSNR, SSIM and XPSNR without FFmpeg's pipes, which
   carry 4K frames at 60-80 a second. Built from `native/software_frames.cpp`
-  by `scripts/build_gpu_frames.ps1` with the GPU decoders below, against
+  and its parts in `native/software` by `scripts/build_gpu_frames.ps1` with the GPU decoders below, against
   FFmpeg's headers in `native/ffmpeg`. It decodes H.264, HEVC, VVC, VP9,
   MPEG-2 and FFV1 with FFmpeg 9.0.2's decoders, AV1 with dav1d and AV2 with
   splot --

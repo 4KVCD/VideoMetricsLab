@@ -1,0 +1,264 @@
+// The decoder the scores are made from, whatever library decodes its video: its
+// slots, the pictures in them and the scaling of those. The libraries' own parts
+// are libavcodec_decoding.h, dav1d_decoding.h and splot_decoding.h.
+//
+// Included by software_frames.cpp only: the libraries and the error counts are
+// variables of an unnamed namespace (libraries.h), so a second file including it
+// (native/ is on the app's include path) would silently get its own, never set.
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "av2/display_order.h"
+#include "av2/splot_api.h"
+#include "dav1d/dav1d_api.h"
+#include "frame_queue.h"
+#include "gpu_frames.h"
+#include "software/ffmpeg_headers.h"
+#include "software/libraries.h"
+#include "software/planar_pictures.h"
+#ifdef __APPLE__
+#include "videotoolbox_frames.h"
+#endif
+
+namespace {
+
+// A decoded picture held for the caller: libavcodec's frame, dav1d's or splot's picture.
+struct Slot {
+    AVFrame *frame = nullptr;
+    Dav1dPicture picture{};
+    SplotPicture splot_picture{};
+    bool held = false;
+    // A scaled video's picture, scaled when it was decoded (scale_ahead); the
+    // decoder's own picture was let go then.
+    std::vector<uint8_t> scaled;
+    bool picture_released = false;
+};
+
+// Which library decodes a decoder's video: libavcodec in software or, on a
+// Mac, with VideoToolbox (videotoolbox_frames.h); dav1d; splot.
+enum class Engine { libavcodec, dav1d, splot, videotoolbox };
+
+struct Decoder : FrameQueue {
+    Params params{};
+    Info info{};
+    Engine engine = Engine::libavcodec;
+    std::vector<unsigned char> extradata;  // AV1: the sequence header, before the first packet
+    PlaneScaler scaler;                    // when the pictures are scaled (in two steps: the first step's)
+    // A resolution test's two steps (two_steps): the first's Params (first_step), the second's filters, and the
+    // picture between them (scale_via)
+    Params step_one{};
+    PlaneScaler via_scaler;
+    std::vector<uint8_t> via;
+    AVCodecContext *codec_context = nullptr;
+#ifdef __APPLE__
+    AVBufferRef *hw_device = nullptr;      // VideoToolbox's, for Engine::videotoolbox
+#endif
+    AVPacket *packet = nullptr;
+    AVFrame *frame = nullptr;              // received into, then moved into a slot
+    void *dav = nullptr;                   // dav1d's or splot's decoder
+    Av2DisplayOrder display_order;         // AV2: the stamps of the units fed, to time its pictures by
+    unsigned errors_seen = 0;              // g_ffmpeg_errors when this decoder last looked
+    StreamErrors own_errors;               // its own (count_errors): its codec context's opaque
+    unsigned own_seen = 0;                 // own_errors.all when this decoder last looked
+
+    std::vector<Slot> slots;
+    std::deque<int> free_slots;
+};
+
+// A free slot, once there is one; -1 when decoding has stopped.
+int take_slot(Decoder *d) {
+    std::unique_lock<std::mutex> guard(d->mutex);
+    d->changed.wait(guard, [d] { return !d->free_slots.empty() || d->aborted || d->failed; });
+    if (d->aborted || d->failed) return -1;
+    int slot = d->free_slots.front();
+    d->free_slots.pop_front();
+    return slot;
+}
+
+bool scale_ahead(Decoder *d, Slot &slot);
+
+// The decoded picture in `slot` given to nvf_pop; a scaled video's scaled
+// first. False when decoding has stopped.
+bool queue_picture(Decoder *d, int slot, long long pts) {
+    if (is_scaled(d->params) && !scale_ahead(d, d->slots[slot])) return false;
+    std::lock_guard<std::mutex> guard(d->mutex);
+    d->slots[slot].held = true;
+    d->ready.push_back({slot, pts});
+    d->info.decoded++;
+    d->info.displayed++;
+    d->changed.notify_all();
+    return true;
+}
+
+// The decoder's picture in `slot` goes back to its pool (thread-safe in each library).
+void release_picture(Decoder *d, Slot &slot) {
+    if (slot.picture_released) return;
+    switch (d->engine) {
+    case Engine::dav1d: g_dav1d.picture_unref(&slot.picture); break;
+    case Engine::splot: g_splot.picture_unref(&slot.splot_picture); break;
+    case Engine::libavcodec:
+    case Engine::videotoolbox: g_av.av_frame_unref(slot.frame); break;
+    }
+    slot.picture_released = true;
+}
+
+void unhold(Decoder *d, Slot &slot) {
+    release_picture(d, slot);
+    slot.picture_released = false;
+    slot.held = false;
+}
+
+// The decoder's picture in `slot`, in software: each plane's first sample and
+// the bytes from one row to the next.
+void picture_planes(Decoder *d, Slot &slot, uint8_t *planes[3], ptrdiff_t pitches[3]) {
+    if (d->engine == Engine::dav1d) {
+        for (int c = 0; c < 3; c++) planes[c] = static_cast<uint8_t *>(slot.picture.data[c]);
+        pitches[0] = slot.picture.stride[0];
+        pitches[1] = pitches[2] = slot.picture.stride[1];
+    } else if (d->engine == Engine::splot) {
+        // splot's planes start at their first visible sample.
+        for (int c = 0; c < 3; c++) {
+            planes[c] = static_cast<uint8_t *>(const_cast<void *>(slot.splot_picture.planes[c].data));
+            pitches[c] = slot.splot_picture.planes[c].stride;
+        }
+    } else {
+        for (int c = 0; c < 3; c++) {
+            planes[c] = slot.frame->data[c];
+            pitches[c] = slot.frame->linesize[c];
+        }
+    }
+}
+
+// The slot the caller holds, or null for one it does not.
+Slot *held_slot(Decoder *d, int slot) {
+    if (slot < 0 || slot >= static_cast<int>(d->slots.size())) return nullptr;
+    Slot &held = d->slots[slot];
+    std::lock_guard<std::mutex> guard(d->mutex);
+    return held.held ? &held : nullptr;
+}
+
+// A scaled video's picture, scaled into the slot as soon as it is decoded, on
+// the decoding thread: the caller, scoring the pictures before it meanwhile,
+// then only copies it (nvf_download), and the decoder's picture goes back to
+// its pool at once. Scaled in the download instead, on the caller's thread,
+// the scaling held up the scoring: 8 ms a picture for a 4K 10-bit HEVC
+// reference scaled to 1080p, which made the run slower than FFmpeg's pipe.
+// In two steps (two_steps), the first scales into d->via, which the second
+// scales into the slot once the decoder's picture is back in its pool.
+// False when the picture cannot be read (decoding has stopped).
+bool scale_ahead(Decoder *d, Slot &slot) {
+    slot.scaled.resize(static_cast<size_t>(d->info.frame_bytes));
+    const bool two = two_steps(d->params);
+    const Params &p = two ? d->step_one : d->params;
+    uint8_t *out = two ? d->via.data() : slot.scaled.data();
+    bool read = true;
+    if (d->engine == Engine::videotoolbox) {
+#ifdef __APPLE__
+        // VideoToolbox's NV12 or P010 planes, read where they are (videotoolbox_frames.h).
+        const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(slot.frame->data[3]));
+        read = planes.ok();
+        if (read) scale_frame(p, d->scaler, planes.y, planes.uv, planes.pitch, true, out);
+#endif
+    } else {
+        uint8_t *planes[3];
+        ptrdiff_t pitches[3];
+        picture_planes(d, slot, planes, pitches);
+        scale_planar(p, d->scaler, planes, pitches, out);
+    }
+    release_picture(d, slot);
+    if (!read) d->fail("a picture of VideoToolbox's could not be read");
+    if (read && two) scale_via(d->params, d->via_scaler, d->via.data(), slot.scaled.data());
+    return read;
+}
+
+// The caller's picture in `slot`, as the decoder made it (picture_planes).
+// False for a slot that is not held, a scaled video's (scale_ahead) or
+// VideoToolbox's.
+bool held_planes(Decoder *d, int slot, uint8_t *planes[3], ptrdiff_t pitches[3]) {
+    Slot *held = held_slot(d, slot);
+    if (!held || is_scaled(d->params) || d->engine == Engine::videotoolbox) return false;
+    picture_planes(d, *held, planes, pitches);
+    return true;
+}
+
+// What is wrong with a picture of `width` x `height`, `layout` and `depth`
+// for this decoder's video; nullptr when nothing. `text` holds the words.
+const char *picture_wrong(const Decoder *d, int width, int height, int layout, int depth, char (&text)[200]) {
+    if (width != d->params.width || height != d->params.height) {
+        snprintf(text, sizeof text, "a picture is %dx%d, not %dx%d", width, height, d->params.width,
+                 d->params.height);
+        return text;
+    }
+    if (layout != kDav1dI420 || depth != d->params.bit_depth) return "a picture is not 4:2:0 at the video's depth";
+    return nullptr;
+}
+
+// A decoder of `params` by `engine`, not yet started: its info as the
+// parameters give it (the video's own size and depth, 4:2:0, progressive),
+// AV1's sequence header kept for dav1d, all its slots free.
+Decoder *allocate_decoder(const Params &params, Engine engine) {
+    Decoder *d = new Decoder();
+    d->params = params;
+    d->engine = engine;
+    if (engine == Engine::dav1d && params.extradata && params.extradata_size > 0)
+        d->extradata.assign(params.extradata, params.extradata + params.extradata_size);
+    d->params.extradata = nullptr;
+    d->info.frame_bytes = static_cast<long long>(frame_bytes(d->params));
+    d->info.coded_width = d->info.display_right = params.width;
+    d->info.coded_height = d->info.display_bottom = params.height;
+    d->info.bit_depth = params.bit_depth;
+    d->info.chroma_format = 1;
+    d->info.progressive = 1;
+    d->info.decode_surfaces = params.pool;
+    d->slots.resize(params.pool);
+    for (int slot = 0; slot < params.pool; slot++) d->free_slots.push_back(slot);
+    return d;
+}
+
+// A scaled video's filters, made once: in two steps, each step's, and the
+// picture between them. False (why) where the downscale is too large for
+// one step's filters.
+bool prepare_scaling(Decoder *d, std::string &why) {
+    if (!is_scaled(d->params)) return true;
+    const bool two = two_steps(d->params);
+    if (two) {
+        d->step_one = first_step(d->params);
+        d->via.resize(frame_bytes(d->step_one));
+    }
+    if (prepare_scaler(two ? d->step_one : d->params, d->scaler) &&
+        (!two || prepare_scaler(second_step(d->params), d->via_scaler)))
+        return true;
+    why = "so large a downscale is left to FFmpeg, which makes it in two steps";
+    return false;
+}
+
+void destroy(Decoder *d) {
+    for (Slot &slot : d->slots) {
+        if (slot.held) unhold(d, slot);
+        if (slot.frame) g_av.av_frame_free(&slot.frame);
+    }
+    if (d->codec_context) g_av.avcodec_free_context(&d->codec_context);
+#ifdef __APPLE__
+    if (d->hw_device) g_av.av_buffer_unref(&d->hw_device);
+#endif
+    {
+        // After the context and its threads are gone: none reports for it now.
+        std::lock_guard<std::mutex> guard(g_last_error_lock);
+        g_streams.erase(&d->own_errors);
+    }
+    if (d->packet) g_av.av_packet_free(&d->packet);
+    if (d->frame) g_av.av_frame_free(&d->frame);
+    if (d->dav && d->engine == Engine::dav1d) g_dav1d.close(&d->dav);
+    if (d->dav && d->engine == Engine::splot) g_splot.close(&d->dav);
+    delete d;
+}
+
+}  // namespace

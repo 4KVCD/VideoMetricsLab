@@ -1,5 +1,5 @@
 // VideoToolbox's part of the software decoder library on macOS
-// (software_frames.cpp's Engine::videotoolbox): which codecs the Mac's
+// (software/decoder.h's Engine::videotoolbox): which codecs the Mac's
 // hardware decodes, and the checks and locking of the pictures it makes.
 //
 // The pictures are decoded by FFmpeg's libavcodec with its videotoolbox
