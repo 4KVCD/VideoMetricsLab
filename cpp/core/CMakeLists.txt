@@ -215,6 +215,20 @@ if(VML_CLANG_CL)
         cmake_policy(SET CMP0147 NEW)
     endif()
     cmake_path(SET vml_hwy_dir NORMALIZE "${PROJECT_SOURCE_DIR}/third_party/highway")
+    # What the files are compiled again for: the app's headers, as clang-cl
+    # lists them (-MMD), and by name what -MMD leaves out, Highway's headers
+    # and the compiler with its own and the system's (engine_compiler.cmake).
+    # Not -MD, which lists those too: where LLVM is installed for one user,
+    # clang's are in AppData, and Visual Studio's build runs a step with a
+    # dependency there every time (seen with CMake 3.31 and 4.4).
+    file(GLOB_RECURSE vml_hwy_headers CONFIGURE_DEPENDS "${vml_hwy_dir}/hwy/*.h")
+    set(vml_engine_compiler_file ${CMAKE_CURRENT_BINARY_DIR}/generated/engine_compiler.txt)
+    add_custom_target(vml_engine_compiler
+        COMMAND ${CMAKE_COMMAND} -DCLANG_CL=${VML_CLANG_CL} -DOUTPUT=${vml_engine_compiler_file}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/engine_compiler.cmake
+        BYPRODUCTS ${vml_engine_compiler_file}
+        VERBATIM)
+    add_dependencies(vml_core vml_engine_compiler)
     foreach(source IN LISTS vml_engine_sources)
         cmake_path(GET source STEM name)
         set(object ${CMAKE_CURRENT_BINARY_DIR}/clang/$<CONFIG>/${name}.obj)
@@ -226,8 +240,9 @@ if(VML_CLANG_CL)
                 "/DHWY_DISABLED_TARGETS=(HWY_AVX3|(HWY_AVX3-1)|HWY_SSE4|HWY_SSSE3)"
                 /I ${CMAKE_CURRENT_SOURCE_DIR}/include /I ${CMAKE_CURRENT_SOURCE_DIR}/src /imsvc ${vml_hwy_dir}
                 "$<IF:$<CONFIG:Debug>,/MDd;/Od;/Z7,/MD;/O2;/DNDEBUG>"
-                /clang:-MD /clang:-MF${depfile} /Fo${object} ${CMAKE_CURRENT_SOURCE_DIR}/${source}
+                /clang:-MMD /clang:-MF${depfile} /Fo${object} ${CMAKE_CURRENT_SOURCE_DIR}/${source}
             MAIN_DEPENDENCY ${CMAKE_CURRENT_SOURCE_DIR}/${source}
+            DEPENDS ${vml_hwy_headers} ${vml_engine_compiler_file}
             DEPFILE ${depfile}
             COMMENT "clang-cl ${source}"
             COMMAND_EXPAND_LISTS VERBATIM)
