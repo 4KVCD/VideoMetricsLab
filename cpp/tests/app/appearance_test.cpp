@@ -1087,6 +1087,10 @@ TEST(ModernLooks, TheLightLooks) {
     EXPECT_EQ(QApplication::palette().color(QPalette::Accent), QColor("#903909"));
     EXPECT_EQ(theme::accent_shown(), QColor("#903909"));  // Settings' accent box shows it
     EXPECT_EQ(theme::color("link"), QColor("#1c5e75"));
+    // A styled widget has the look's colours too (Desert's banner and muted text were Light's).
+    QLabel banner;
+    theme::style(&banner, "color: {banner_text}; background: {banner_background}; border-color: {muted};");
+    EXPECT_EQ(banner.styleSheet(), "color: #202020; background: #fff0c8; border-color: #676767;");
     theme::apply_appearance(accent);
     EXPECT_EQ(QApplication::palette().color(QPalette::Accent), accent);  // the one chosen
     theme::apply_appearance(std::nullopt);

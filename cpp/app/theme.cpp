@@ -913,18 +913,10 @@ QHash<QWidget*, QString>& styled() {
     return widgets;
 }
 
-// `template_text` with each {name} the theme's colour of that name, as
-// str.format(**colours) fills it: a doubled brace is a brace.
+// `template_text` with each {name} the window's colour of that name (color:
+// the look's, or the contrast theme's), as str.format(**colours) fills it: a
+// doubled brace is a brace.
 QString filled(const QString& template_text) {
-    const bool dark = is_dark();
-    std::vector<std::pair<QString, QString>> values;
-    const std::optional<SystemColours>& system = appearance().contrast;
-    for (const auto& [name, pair] : colours) {
-        // In a contrast theme, the theme's (as color() gives it).
-        values.emplace_back(name, system ? contrast_colour(name.toUtf8().constData(), *system).name()
-                                  : dark ? pair.second
-                                         : pair.first);
-    }
     QString result;
     qsizetype at = 0;
     while (at < template_text.size()) {
@@ -937,10 +929,8 @@ QString filled(const QString& template_text) {
         if (c == '{') {
             const qsizetype close = template_text.indexOf('}', at + 1);
             const QString name = close < 0 ? QString() : template_text.mid(at + 1, close - at - 1);
-            const auto found = std::find_if(values.begin(), values.end(),
-                                            [&name](const auto& value) { return value.first == name; });
-            if (found != values.end()) {
-                result += found->second;
+            if (colours.contains(name)) {
+                result += color(name.toUtf8().constData()).name();
                 at = close + 1;
                 continue;
             }
