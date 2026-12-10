@@ -193,12 +193,21 @@ int decoder_device(std::string_view backend, int device) {
 }
 
 bool nvidia_decodes_10bit_h264() {
-    DecodePlan plan;
-    plan.codec = "h264";
-    plan.bit_depth = 10;
-    plan.width = 1920;
-    plan.height = 1080;
-    return decoder_supports(0, plan, nvidia_decoder).first;
+    const std::optional<int> device = chosen_cuda_device();
+    if (!device) {
+        throw GpuDecodeUnavailableError("the GPU chosen is not one CUDA lists");
+    }
+    const DecoderLibrary& library = load_decoder(nvidia_decoder);
+    // An older build's no may be a failure to ask.
+    const bool tells = library.supports_or_unknown != nullptr;
+    const auto supports = tells ? library.supports_or_unknown : library.supports;
+    std::array<char, 512> error{};
+    const int answer = supports(*device, find_codec("h264")->number, 10, 1920, 1080, error.data(),
+                                static_cast<int>(error.size()));
+    if (answer < 0 || (answer == 0 && !tells)) {
+        throw GpuDecodeUnavailableError(buffer_text(error.data(), error.size()));
+    }
+    return answer == 1;
 }
 
 std::optional<std::string> decoder_here(const std::optional<std::string>& hwaccel) {

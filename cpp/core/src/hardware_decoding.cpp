@@ -202,8 +202,8 @@ std::optional<bool> ask_nvidia_decodes_10bit_h264() {
         return answer;
     }
     try {
-        // A yes is saved with the GPU checks (gpu_check_passed), as it holds
-        // until the GPU or driver changes; a no is asked again each run.
+        // Its answer is saved with the GPU checks (gpu_check_lasts), as it
+        // holds until the GPU or driver changes; a failure to ask is not.
         answer = run_gpu_check("nvdec-probe", "NVIDIA's decoder probe", nlohmann::json::object(), gpu_probes_token())
                      .at("h264_10bit")
                      .get<bool>();

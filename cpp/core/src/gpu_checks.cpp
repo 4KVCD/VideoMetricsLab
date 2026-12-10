@@ -168,7 +168,7 @@ nlohmann::json vulkan_manifest_stamps(const std::vector<std::filesystem::path>& 
     return stamps;
 }
 
-bool gpu_check_passed(std::string_view task, const nlohmann::json& answer) {
+bool gpu_check_lasts(std::string_view task, const nlohmann::json& answer) {
     if (!answer.is_object()) {
         return false;
     }
@@ -176,9 +176,7 @@ bool gpu_check_passed(std::string_view task, const nlohmann::json& answer) {
         return answer.contains("device") && answer["device"].is_object();
     }
     if (task == "nvdec-probe") {
-        // Its decoder takes 10-bit H.264; a no may be a failure to ask
-        const nlohmann::json& h264_10bit = answer.value("h264_10bit", nlohmann::json());
-        return h264_10bit.is_boolean() && h264_10bit.get<bool>();
+        return answer.value("h264_10bit", nlohmann::json()).is_boolean();
     }
     return answer.value("available", false) && !answer.value("failed", false);
 }
@@ -238,7 +236,7 @@ nlohmann::json run_gpu_check(std::string_view task, std::string_view what, const
         }
     }
     nlohmann::json answer = run_isolated(task, what, request, on_message, cancel);
-    if (key && gpu_check_passed(task, answer)) {
+    if (key && gpu_check_lasts(task, answer)) {
         save_gpu_check(gpu_checks_file(), *key, answer);
     }
     return answer;

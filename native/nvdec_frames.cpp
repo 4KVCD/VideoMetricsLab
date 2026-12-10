@@ -1218,12 +1218,14 @@ NVF_API void nvf_info(void *handle, Info *out) {
     *out = d->info;
 }
 
-// Whether device `device`'s decoder can decode `codec` 4:2:0 at `bit_depth`
-// and this size: 1, or 0 with the reason in `error`.
-NVF_API int nvf_supports(int device, int codec, int bit_depth, int width, int height, char *error, int error_size) {
+// nvf_supports, with a no of the GPU's decoder told from a failure to ask it
+// (no driver, CUDA not starting), which a later try may answer: 1, 0 or -1,
+// with the reason in `error` for the last two. NVIDIA's library alone has it.
+NVF_API int nvf_supports_or_unknown(int device, int codec, int bit_depth, int width, int height, char *error,
+                                    int error_size) {
     if (!load_driver()) {
         copy_text(error, error_size, g_driver_error);
-        return 0;
+        return -1;
     }
     const Driver &cu = g_driver;
     CUdevice dev;
@@ -1232,7 +1234,7 @@ NVF_API int nvf_supports(int device, int codec, int bit_depth, int width, int he
     if (result == CUDA_SUCCESS) result = cu.cuDevicePrimaryCtxRetain(&context, dev);
     if (result != CUDA_SUCCESS) {
         copy_text(error, error_size, "CUDA could not start on the GPU: " + cuda_error(result));
-        return 0;
+        return -1;
     }
     CUVIDDECODECAPS caps{};
     caps.eCodecType = static_cast<cudaVideoCodec>(codec);
@@ -1247,7 +1249,7 @@ NVF_API int nvf_supports(int device, int codec, int bit_depth, int width, int he
     cu.cuDevicePrimaryCtxRelease(dev);
     if (result != CUDA_SUCCESS) {
         copy_text(error, error_size, "Asking the GPU's decoder what it supports failed: " + cuda_error(result));
-        return 0;
+        return -1;
     }
     cudaVideoSurfaceFormat surface = bit_depth > 8 ? cudaVideoSurfaceFormat_P016 : cudaVideoSurfaceFormat_NV12;
     if (!caps.bIsSupported || !(caps.nOutputFormatMask & (1 << surface))) {
@@ -1261,4 +1263,10 @@ NVF_API int nvf_supports(int device, int codec, int bit_depth, int width, int he
     }
     keep_context(dev);  // a decoder opens on it next
     return 1;
+}
+
+// Whether device `device`'s decoder can decode `codec` 4:2:0 at `bit_depth`
+// and this size: 1, or 0 with the reason in `error`.
+NVF_API int nvf_supports(int device, int codec, int bit_depth, int width, int height, char *error, int error_size) {
+    return nvf_supports_or_unknown(device, codec, bit_depth, width, height, error, error_size) == 1;
 }

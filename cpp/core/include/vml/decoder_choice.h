@@ -119,8 +119,10 @@ int decoder_device(std::string_view backend, int device);
 
 // Whether NVIDIA's decoder (CUDA device 0, the one FFmpeg's cuda and the
 // app's own NVIDIA decoder use) decodes H.264 at 10 bits: the RTX 50 series'
-// H.264 decoder does, earlier ones decode 8 bits only. The isolated task
-// "nvdec-probe" (hardware_decoding.h's DecodingCapabilities).
+// H.264 decoder does, earlier ones decode 8 bits only. Throws
+// GpuDecodeUnavailableError where it could not be asked: no is the decoder's
+// own answer. The isolated task "nvdec-probe" (hardware_decoding.h's
+// DecodingCapabilities).
 bool nvidia_decodes_10bit_h264();
 
 // The decoders the app would decode the source and the test video with

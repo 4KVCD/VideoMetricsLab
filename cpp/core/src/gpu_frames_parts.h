@@ -120,6 +120,7 @@ struct DecoderLibrary {
         copy_luma_async = optional_function<decltype(copy_luma_async)>(library, "nvf_copy_luma_async");
         copy_planes_async = optional_function<decltype(copy_planes_async)>(library, "nvf_copy_planes_async");
         slot_texture = optional_function<decltype(slot_texture)>(library, "nvf_slot_texture");
+        supports_or_unknown = optional_function<decltype(supports_or_unknown)>(library, "nvf_supports_or_unknown");
         if (backend == software_decoder || backend == apple_decoder) {
             set_libraries = library.function<decltype(set_libraries)>("nvf_set_libraries");
             libraries_error = library.function<decltype(libraries_error)>("nvf_libraries_error");
@@ -172,6 +173,10 @@ struct DecoderLibrary {
                              unsigned long long* value) = nullptr;
     int (*slot_texture)(void* decoder, int slot, void** texture, unsigned* width, unsigned* height, int* x,
                         int* y) = nullptr;
+    // NVIDIA's: supports, with a no of the decoder's told from a failure to
+    // ask it (-1). Not in older builds.
+    int (*supports_or_unknown)(int device, int codec, int bit_depth, int width, int height, char* error,
+                               int error_size) = nullptr;
     // The software decoder's: the libraries it decodes with (their handles),
     // and why it cannot use one of them; a slot's picture in place, in
     // system memory.

@@ -19,17 +19,18 @@ void write_text(const std::filesystem::path& file, const std::string& text) {
 // A check's pass is used at a later start only on the PC as it was (its
 // key); a GPU that failed is checked again, so a failure is never saved; a
 // damaged file holds nothing; the oldest answers make room for new ones.
-TEST(GpuChecks, OnlyPassesAreSavedAndEachIsFoundOnlyUnderItsKey) {
+TEST(GpuChecks, OnlyAnswersThatLastAreSavedAndEachIsFoundOnlyUnderItsKey) {
     const test::Folder folder;
     const std::filesystem::path file = folder / "gpu_checks.json";
     const nlohmann::json pass = {{"available", true}, {"device", 0}, {"text", "RTX"}, {"failed", false}};
-    EXPECT_TRUE(gpu_check_passed("vulkan-probe", pass));
-    EXPECT_FALSE(gpu_check_passed("vulkan-probe", {{"available", true}, {"failed", true}}));  // wrong sums
-    EXPECT_FALSE(gpu_check_passed("cuda-probe", {{"available", false}, {"text", "no CUDA"}}));
-    EXPECT_TRUE(gpu_check_passed("vship-probe", {{"device", {{"name", "RTX"}}}, {"reason", ""}}));
-    EXPECT_FALSE(gpu_check_passed("vship-probe", {{"device", nullptr}, {"reason", "no GPU"}}));
-    EXPECT_TRUE(gpu_check_passed("nvdec-probe", {{"h264_10bit", true}}));
-    EXPECT_FALSE(gpu_check_passed("nvdec-probe", {{"h264_10bit", false}}));  // may be a failure to ask: asked again
+    EXPECT_TRUE(gpu_check_lasts("vulkan-probe", pass));
+    EXPECT_FALSE(gpu_check_lasts("vulkan-probe", {{"available", true}, {"failed", true}}));  // wrong sums
+    EXPECT_FALSE(gpu_check_lasts("cuda-probe", {{"available", false}, {"text", "no CUDA"}}));
+    EXPECT_TRUE(gpu_check_lasts("vship-probe", {{"device", {{"name", "RTX"}}}, {"reason", ""}}));
+    EXPECT_FALSE(gpu_check_lasts("vship-probe", {{"device", nullptr}, {"reason", "no GPU"}}));
+    EXPECT_TRUE(gpu_check_lasts("nvdec-probe", {{"h264_10bit", true}}));
+    EXPECT_TRUE(gpu_check_lasts("nvdec-probe", {{"h264_10bit", false}}));  // the decoder's own no
+    EXPECT_FALSE(gpu_check_lasts("nvdec-probe", {{"h264_10bit", nullptr}}));
 
     const nlohmann::json key = {{"gpus", {"RTX 10DE:2B85 driver 32.0.15.9692"}}, {"check", "vulkan-probe"}};
     EXPECT_FALSE(saved_gpu_check(file, key));  // no file yet
