@@ -1,4 +1,3 @@
-#include "vml/bd_rate_report.h"
 #include "vml/job_runner.h"
 
 #include <algorithm>
@@ -36,6 +35,7 @@
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 #include "vml/result_json.h"
+#include "vml/scored_part.h"
 #include "vml/size_changes.h"
 #include "vml/time_format.h"
 #include "vml/vmaf_v1_gpu.h"

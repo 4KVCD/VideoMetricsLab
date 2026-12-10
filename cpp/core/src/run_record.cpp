@@ -4,7 +4,7 @@
 #include <optional>
 #include <stdexcept>
 
-#include "vml/bd_rate_report.h"
+#include "vml/scored_part.h"
 #include "vml/analysis_request.h"
 #include "vml/compared_range.h"
 #include "vml/crop_detect.h"

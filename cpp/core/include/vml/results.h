@@ -235,7 +235,7 @@ struct ComparisonResult {
     // they were not counted, or counted and found to differ (frame_pairing.h).
     std::optional<FramesShort> frames_short;
     // Scores of a part of the test video (a range, or a lead: scored_test_frames
-    // in bd_rate_report.h): the bits per second of that part's video packets,
+    // in scored_part.h): the bits per second of that part's video packets,
     // which BD-rate rates them by (rate_of_scores). Nothing where the scores are
     // of the whole video, or the part's packets were not read.
     std::optional<long long> scored_bit_rate;

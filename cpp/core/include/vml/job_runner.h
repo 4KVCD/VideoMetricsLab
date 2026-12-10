@@ -337,7 +337,7 @@ struct RunEvents {
     // (FramesShort, uncounted).
     FrameCounter count_frames;
     // Not an event: the bits per second of the test video's frames [first,
-    // end) (its own numbers), from its packets (bd_rate_report.h's
+    // end) (its own numbers), from its packets (scored_part.h's
     // part_bit_rate), asked as a video ends whose scores are of a part of it
     // (scored_test_frames), so that BD-rate can rate them (KI-31). Nothing
     // where they cannot be read; left empty, such scores have no rate.

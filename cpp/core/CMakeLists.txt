@@ -25,6 +25,8 @@ add_library(vml_core
     src/notification_sending.cpp
     src/notification_services.cpp
     src/stored_secrets.cpp
+    src/rate_table.cpp
+    src/scored_part.cpp
     src/cpu_pair_scorer.cpp
     src/crop_boxes.cpp
     src/crop_detect.cpp
