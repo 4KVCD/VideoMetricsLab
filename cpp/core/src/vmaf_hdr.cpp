@@ -512,6 +512,11 @@ void HdrScorer::State::start_cpu_features() {
     handles.start(threads, n_subsample);
     handles.load_model(model_file);
     check_libvmaf(library.use_features_from_model(handles.context, handles.model), "Readying HDR VMAF's features");
+    // libvmaf is given the converters' own pictures. Without a pool it would make one of the video's size at the first
+    // pair, two pictures a thread and two more, none of them ever used.
+    check_libvmaf(library.preallocate_pictures(handles.context,
+                                               VmafPictureConfiguration{{64, 64, 8, VMAF_PIX_FMT_YUV400P}, 2}),
+                  "Readying HDR VMAF's pictures");
 }
 
 void HdrScorer::State::start_converters() {
