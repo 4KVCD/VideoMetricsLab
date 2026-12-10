@@ -2,6 +2,7 @@
 
 #include <array>
 #include <stdexcept>
+#include <utility>
 
 #include "vml/platform/system.h"
 #include "vml/translatable.h"
@@ -74,18 +75,40 @@ bool is_uhd(int width, int height) { return width >= uhd_width_threshold || heig
 // What a model= value that names a file starts with.
 constexpr std::string_view model_file_prefix = "path=";
 
+// Where a packaged build has its resources, whether they are there or not.
+const std::filesystem::path& packaged_place() {
+#ifdef __APPLE__
+    static const std::filesystem::path place =
+        platform::executable_path().parent_path().parent_path() / "Resources" / "resources";
+#else
+    static const std::filesystem::path place = platform::executable_path().parent_path() / "resources";
+#endif
+    return place;
+}
+
 }  // namespace
 
 std::optional<std::filesystem::path> packaged_resource_folder() {
-#ifdef __APPLE__
-    static const std::filesystem::path packaged =
-        platform::executable_path().parent_path().parent_path() / "Resources" / "resources";
-#else
-    static const std::filesystem::path packaged = platform::executable_path().parent_path() / "resources";
-#endif
     std::error_code error;
-    if (std::filesystem::is_directory(packaged / "models", error)) {
-        return packaged;
+    if (std::filesystem::is_directory(packaged_place() / "models", error)) {
+        return packaged_place();
+    }
+    return std::nullopt;
+}
+
+std::optional<std::filesystem::path> repository_resource_folder(std::filesystem::path folder) {
+    while (folder.is_absolute()) {  // else it would be looked for where the program was started from
+        std::error_code error;
+        // Both: a damaged installation must not take some other "resources" folder above it.
+        if (std::filesystem::is_regular_file(folder / "cpp" / "CMakeLists.txt", error) &&
+            std::filesystem::is_directory(folder / "resources" / "models", error)) {
+            return folder / "resources";
+        }
+        std::filesystem::path parent = folder.parent_path();
+        if (parent == folder) {  // a drive's or a share's root is its own parent
+            break;
+        }
+        folder = std::move(parent);
     }
     return std::nullopt;
 }
@@ -97,12 +120,12 @@ std::filesystem::path resource_folder() {
         named && !named->empty()) {
         return platform::path_from_text(*named).make_preferred();
     }
-    // A packaged build's; else the repository's, for a build run from its
-    // folder.
     if (const std::optional<std::filesystem::path> packaged = packaged_resource_folder()) {
         return *packaged;
     }
-    return platform::path_from_text(VML_DEFAULT_RESOURCES).make_preferred();
+    static const std::optional<std::filesystem::path> repository =
+        repository_resource_folder(platform::executable_path().parent_path());
+    return repository.value_or(packaged_place());  // neither: what is missing is said to be missing there
 }
 
 bool is_builtin_model_choice(std::string_view choice) {

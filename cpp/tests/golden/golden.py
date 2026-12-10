@@ -178,6 +178,15 @@ def make_synthetic() -> int:
 
 # ---------------------------------------------------------------------- run
 
+def has_resources(program: Path) -> bool:
+    """Whether `program` finds the app's own files as resource_folder()
+    (model_select.cpp) looks for them: named, packaged, or the repository's."""
+    folder = program.resolve().parent
+    return bool(os.environ.get("VML_RESOURCES")) or any(
+        (place / "models").is_dir() for place in (folder / "resources", folder.parent / "Resources/resources")) or any(
+        (above / "cpp/CMakeLists.txt").is_file() and (above / "resources/models").is_dir() for above in folder.parents)
+
+
 def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = None, jobs: int = 1,
               synthetic: bool = False) -> int:
     """Runs the cases with `app`, a vml-cli, and keeps what each gives in
@@ -196,6 +205,10 @@ def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = No
         print(f"no case called {', '.join(sorted(missing))}")
         return 2
     seeder = str(seed_app or app)
+    for program in (app, Path(seeder)):
+        if not has_resources(program):
+            print(f"{program} was copied out of its package or repository: name a resources folder in VML_RESOURCES")
+            return 2
     # Whole: the app runs from the repository's root, and would write a relative folder's files there.
     out = out.resolve()
     clips = clips_folder()

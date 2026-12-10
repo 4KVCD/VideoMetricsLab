@@ -25,10 +25,14 @@ std::optional<std::filesystem::path> packaged_resource_folder();
 
 // The folder the app's own files are in (the VMAF models, the bundled tools):
 // the folder the VML_RESOURCES environment variable names, unless it is
-// empty; else a packaged build's (packaged_resource_folder); else the one
-// this build was made to use (the repository's resources folder, in a
-// development build).
+// empty; else a packaged build's (packaged_resource_folder); else, for a
+// development build, that of the repository the program is in
+// (repository_resource_folder). A program copied out of both needs VML_RESOURCES.
 std::filesystem::path resource_folder();
+
+// The resources folder of the repository `folder` is in: of the first folder,
+// from `folder` upwards, that has both cpp/CMakeLists.txt and resources/models.
+std::optional<std::filesystem::path> repository_resource_folder(std::filesystem::path folder);
 
 // Whether a model choice names a bundled model ("__builtin:<id>").
 bool is_builtin_model_choice(std::string_view choice);

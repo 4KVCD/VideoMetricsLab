@@ -14,6 +14,7 @@
 
 #include "reference.h"
 #include "test_data.h"
+#include "test_scopes.h"
 #include "vml/crop_detect.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_detect.h"
@@ -967,6 +968,30 @@ TEST(Decisions, AnEmptyResourcesVariableIsTakenAsUnset) {
     ASSERT_EQ(value, std::optional<std::string>(""));
     EXPECT_FALSE(unset.empty());
     EXPECT_EQ(empty, unset);
+}
+
+// A development build finds the resources of the repository it is in, from any
+// folder below; another "resources" folder on the way, or above a damaged
+// installation, is passed over. The way up ends at the root, a share's too.
+TEST(Decisions, AProgramFindsTheRepositorysResourcesFromItsOwnFolder) {
+    const test::Folder folder;
+    folder.write("repository/cpp/CMakeLists.txt");
+    folder.write("repository/resources/models/model.json");
+    folder.write("repository/cpp/build/resources/models/model.json");  // no cpp/CMakeLists.txt beside it
+    folder.write("repository/cpp/build/tests/Release/program");
+    const std::filesystem::path repository = folder.path() / "repository";
+    const std::optional<std::filesystem::path> found = repository / "resources";
+    EXPECT_EQ(repository_resource_folder(repository / "cpp" / "build" / "tests" / "Release"), found);
+    EXPECT_EQ(repository_resource_folder(repository), found);
+
+    folder.write("installed/resources/models/model.json");
+    EXPECT_EQ(repository_resource_folder(folder.path() / "installed" / "app"), std::nullopt);
+    EXPECT_EQ(repository_resource_folder(folder.path().root_path()), std::nullopt);
+    EXPECT_EQ(repository_resource_folder("a/folder/named/from/here"), std::nullopt);
+    EXPECT_EQ(repository_resource_folder({}), std::nullopt);
+#ifdef _WIN32
+    EXPECT_EQ(repository_resource_folder(R"(\\no-such-server.invalid\share\folder)"), std::nullopt);
+#endif
 }
 
 // D3D11VA decodes on the adapter the app names as it starts (the AMD GPU's):

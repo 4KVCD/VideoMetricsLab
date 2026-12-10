@@ -273,7 +273,3 @@ if(APPLE)
     # its first decoder (hardware_decoding.cpp).
     target_link_libraries(vml_core PUBLIC "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreFoundation")
 endif()
-# The app's own files (VMAF models, bundled tools) in a development build:
-# the repository's resources folder. An installed app sets VML_RESOURCES.
-cmake_path(SET resources NORMALIZE "${PROJECT_SOURCE_DIR}/../resources")
-target_compile_definitions(vml_core PRIVATE VML_DEFAULT_RESOURCES="${resources}")
