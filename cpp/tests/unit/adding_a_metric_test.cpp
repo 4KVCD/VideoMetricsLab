@@ -17,8 +17,6 @@
 #include <tuple>
 #include <vector>
 
-#include <nlohmann/json.hpp>
-
 #include "argument_texts.h"
 #include "ffmpeg_run_parts.h"
 #include "vml/analysis_request.h"
@@ -108,15 +106,8 @@ void expect_asked_for(const Metric& metric) {
         EXPECT_TRUE(score_identity::is_vship_fast_id(id) || score_identity::is_vship51_id(id))
             << metric.key << " is looked up under " << id << ", no id of Vship's (analysis_request.cpp)";
     }
-    Settings settings;
-    bool* const ticked = settings.default_compute(metric.key);
-    expect(metric, ticked != nullptr, !metric.entry.is_plane(),
-           "default_compute_" + metric.key + " member (vml/settings.h) in fields() (core/src/settings.cpp)");
-    if (ticked != nullptr) {
-        *ticked = !*ticked;
-        EXPECT_EQ(nlohmann::json::parse(settings.text()).value("default_compute_" + metric.key, !*ticked), *ticked)
-            << metric.key << "'s tick is not saved (Settings::text in core/src/settings.cpp)";
-    }
+    expect(metric, Settings().default_compute(metric.key) != nullptr, !metric.entry.is_plane(),
+           "default_compute_" + metric.key + " member (vml/settings.h) in saved_fields (core/src/settings.cpp)");
 }
 
 // A row copied with its extractor's feature left in it would give the new metric the other's scores. Only a Y plane

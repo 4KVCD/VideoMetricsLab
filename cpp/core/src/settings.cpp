@@ -13,7 +13,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
-#include <unordered_map>
 #include <utility>
 #include <variant>
 
@@ -30,159 +29,202 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
+// A setting kept as the JSON text it has in the file, for what it is of to read: a list of objects, or an object, which
+// is saved only once it has something (so files stay as they were until the user changes a key or gesture).
+struct JsonList {
+    std::string Settings::*text;
+    bool operator==(const JsonList&) const = default;
+};
+struct JsonObject {
+    std::string Settings::*text;
+    bool operator==(const JsonObject&) const = default;
+};
 // Where a setting is kept in Settings, by its type.
 using Field = std::variant<bool Settings::*, int Settings::*, std::string Settings::*,
-                           std::vector<std::string> Settings::*, std::vector<int> Settings::*>;
+                           std::vector<std::string> Settings::*, std::vector<int> Settings::*, JsonList, JsonObject>;
 
-// Every setting by its key in settings.json (the Python dataclass's field
-// names), except the CVVDP presets, which are read apart.
-const std::unordered_map<std::string, Field>& fields() {
-    static const std::unordered_map<std::string, Field> by_key{
-        {"ffmpeg_dir", &Settings::ffmpeg_dir},
-        {"cache_dir", &Settings::cache_dir},
-        {"export_dir", &Settings::export_dir},
-        {"auto_export", &Settings::auto_export},
-        {"auto_export_segments", &Settings::auto_export_segments},
-        {"export_items", &Settings::export_items},
-        {"export_formats", &Settings::export_formats},
-        {"export_zip", &Settings::export_zip},
-        {"quick_save_formats", &Settings::quick_save_formats},
-        {"after_run_export", &Settings::after_run_export},
-        {"after_run_place", &Settings::after_run_place},
-        {"default_gpu_decode", &Settings::default_gpu_decode},
-        {"default_compute_psnr", &Settings::default_compute_psnr},
-        {"default_compute_ssim", &Settings::default_compute_ssim},
-        {"default_compute_xpsnr", &Settings::default_compute_xpsnr},
-        {"default_compute_psnr_yuv", &Settings::default_compute_psnr_yuv},
-        {"default_compute_psnr_yuv_mse", &Settings::default_compute_psnr_yuv_mse},
-        {"default_compute_vmaf_yuv", &Settings::default_compute_vmaf_yuv},
-        {"default_compute_ssim_yuv", &Settings::default_compute_ssim_yuv},
-        {"default_compute_ms_ssim", &Settings::default_compute_ms_ssim},
-        {"default_compute_ms_ssim_yuv", &Settings::default_compute_ms_ssim_yuv},
-        {"default_compute_psnr_hvs", &Settings::default_compute_psnr_hvs},
-        {"default_compute_cambi", &Settings::default_compute_cambi},
-        {"default_compute_ciede2000", &Settings::default_compute_ciede2000},
-        {"default_compute_vmaf", &Settings::default_compute_vmaf},
-        {"default_compute_vmaf_neg", &Settings::default_compute_vmaf_neg},
-        {"default_compute_vmaf_v1", &Settings::default_compute_vmaf_v1},
-        {"default_compute_vmaf_hdr", &Settings::default_compute_vmaf_hdr},
-        {"default_compute_ssimulacra2", &Settings::default_compute_ssimulacra2},
-        {"default_compute_butteraugli", &Settings::default_compute_butteraugli},
-        {"default_compute_cvvdp", &Settings::default_compute_cvvdp},
-        {"default_vmaf_on_gpu", &Settings::default_vmaf_on_gpu},
-        {"default_cambi_on_gpu", &Settings::default_cambi_on_gpu},
-        {"default_ciede2000_on_gpu", &Settings::default_ciede2000_on_gpu},
-        {"default_ms_ssim_on_gpu", &Settings::default_ms_ssim_on_gpu},
-        {"default_vship_build", &Settings::default_vship_build},
-        {"film_grain_default", &Settings::film_grain_default},
-        {"graph_metric", &Settings::graph_metric},
-        {"graph_worst_frames", &Settings::graph_worst_frames},
-        {"sync_metric_across_tabs", &Settings::sync_metric_across_tabs},
-        {"graph_readout", &Settings::graph_readout},
-        {"graph_readout_corner", &Settings::graph_readout_corner},
-        {"graph_readout_flip", &Settings::graph_readout_flip},
-        {"readout_text", &Settings::readout_text},
-        {"readout_text_custom", &Settings::readout_text_custom},
-        {"graph_palette", &Settings::graph_palette},
-        {"graph_line_width", &Settings::graph_line_width},
-        {"graph_video_looks", &Settings::graph_video_looks},
-        {"weak_segment_conditions", &Settings::weak_segment_conditions},
-        {"weak_segments_all", &Settings::weak_segments_all},
-        {"weak_segment_min_frames", &Settings::weak_segment_min_frames},
-        {"weak_segment_merge_frames", &Settings::weak_segment_merge_frames},
-        {"weak_segment_profile", &Settings::weak_segment_profile},
-        {"more_gpu_metrics_at_once", &Settings::more_gpu_metrics_at_once},
-        {"gpu", &Settings::gpu},
-        {"vvc_decode_on_gpu", &Settings::vvc_decode_on_gpu},
-        {"recognise_test_remuxes", &Settings::recognise_test_remuxes},
-        {"use_cache", &Settings::use_cache},
-        {"check_frame_counts", &Settings::check_frame_counts},
-        {"align_by_content", &Settings::align_by_content},
-        {"align_whole_video", &Settings::align_whole_video},
-        {"check_for_updates", &Settings::check_for_updates},
-        {"confirm_close_during_run", &Settings::confirm_close_during_run},
-        {"keyboard_shortcuts", &Settings::keyboard_shortcuts},
-        {"skipped_update_version", &Settings::skipped_update_version},
-        {"language", &Settings::language},
-        {"theme", &Settings::theme},
-        {"accent_colour", &Settings::accent_colour},
-        {"light_look", &Settings::light_look},
-        {"dark_look", &Settings::dark_look},
-        {"video_names", &Settings::video_names},
-        {"video_name_start", &Settings::video_name_start},
-        {"video_name_end", &Settings::video_name_end},
-        {"remember_window_position", &Settings::remember_window_position},
-        {"remember_window_size", &Settings::remember_window_size},
-        {"window_width", &Settings::window_width},
-        {"window_height", &Settings::window_height},
-        {"window_geometry", &Settings::window_geometry},
-        {"window_place", &Settings::window_place},
-        {"last_reference_dir", &Settings::last_reference_dir},
-        {"last_test_dir", &Settings::last_test_dir},
-        {"remember_videos", &Settings::remember_videos},
-        {"remembered_reference", &Settings::remembered_reference},
-        {"remembered_tests", &Settings::remembered_tests},
-        {"highlight_best_worst", &Settings::highlight_best_worst},
-        {"compare_loop", &Settings::compare_loop},
-        {"frame_preview_color_mode", &Settings::frame_preview_color_mode},
-        {"compare_decoded_videos", &Settings::compare_decoded_videos},
-        {"compare_loop_before_ms", &Settings::compare_loop_before_ms},
-        {"compare_loop_after_ms", &Settings::compare_loop_after_ms},
-        {"export_graph_theme", &Settings::export_graph_theme},
-        {"export_graph_background", &Settings::export_graph_background},
-        {"export_graph_text", &Settings::export_graph_text},
-        {"hidden_metrics", &Settings::hidden_metrics},
-        {"listed_metrics", &Settings::listed_metrics},
-        {"metric_order", &Settings::metric_order},
-        {"show_yuv_planes", &Settings::show_yuv_planes},
-        {"cvvdp_default_preset", &Settings::cvvdp_default_preset},
-        {"notify_finished", &Settings::notify_finished},
-        {"notify_with_failures", &Settings::notify_with_failures},
-        {"notify_cancelled", &Settings::notify_cancelled},
-        {"notify_min_minutes", &Settings::notify_min_minutes},
-        {"notify_title", &Settings::notify_title},
-        {"notify_message", &Settings::notify_message},
-        {"notify_video_line", &Settings::notify_video_line},
-        {"notify_secrets_encrypted", &Settings::notify_secrets_encrypted},
-        {"pushover_enabled", &Settings::pushover_enabled},
-        {"pushover_user", &Settings::pushover_user},
-        {"pushover_token", &Settings::pushover_token},
-        {"pushover_priority", &Settings::pushover_priority},
-        {"discord_enabled", &Settings::discord_enabled},
-        {"discord_webhook", &Settings::discord_webhook},
-        {"discord_mention", &Settings::discord_mention},
-        {"discord_mention_when", &Settings::discord_mention_when},
-        {"discord_silent", &Settings::discord_silent},
-        {"gotify_enabled", &Settings::gotify_enabled},
-        {"gotify_url", &Settings::gotify_url},
-        {"gotify_token", &Settings::gotify_token},
-        {"gotify_priority", &Settings::gotify_priority},
-        {"ntfy_enabled", &Settings::ntfy_enabled},
-        {"ntfy_url", &Settings::ntfy_url},
-        {"ntfy_topic", &Settings::ntfy_topic},
-        {"ntfy_token", &Settings::ntfy_token},
-        {"ntfy_priority", &Settings::ntfy_priority},
-        {"pushbullet_enabled", &Settings::pushbullet_enabled},
-        {"pushbullet_token", &Settings::pushbullet_token},
-        {"pushbullet_device", &Settings::pushbullet_device},
-        {"slack_enabled", &Settings::slack_enabled},
-        {"slack_webhook", &Settings::slack_webhook},
-        {"telegram_enabled", &Settings::telegram_enabled},
-        {"telegram_token", &Settings::telegram_token},
-        {"telegram_chat", &Settings::telegram_chat},
-        {"telegram_silent", &Settings::telegram_silent},
-        {"webhook_enabled", &Settings::webhook_enabled},
-        {"webhook_url", &Settings::webhook_url},
-        {"webhook_header", &Settings::webhook_header},
-        {"saved_results_column_widths", &Settings::saved_results_column_widths},
-        {"saved_results_hidden_columns", &Settings::saved_results_hidden_columns},
-        {"saved_score_versions", &Settings::saved_score_versions},
-        {"saved_score_pick", &Settings::saved_score_pick},
-        {"saved_score_device", &Settings::saved_score_device},
-        {"saved_score_engine", &Settings::saved_score_engine},
-        {"saved_details_columns", &Settings::saved_details_columns},
-    };
-    return by_key;
+// Every setting by its key in settings.json, in the file's order: the Python dataclass's field names and order, which
+// json.dumps(asdict(...)) kept.
+struct KeyedField {
+    std::string_view key;
+    Field field;
+};
+constexpr KeyedField saved_fields[] = {
+    {"ffmpeg_dir", &Settings::ffmpeg_dir},
+    {"cache_dir", &Settings::cache_dir},
+    {"export_dir", &Settings::export_dir},
+    {"export_items", &Settings::export_items},
+    {"export_formats", &Settings::export_formats},
+    {"export_zip", &Settings::export_zip},
+    {"quick_save_formats", &Settings::quick_save_formats},
+    {"after_run_export", &Settings::after_run_export},
+    {"after_run_place", &Settings::after_run_place},
+    {"default_gpu_decode", &Settings::default_gpu_decode},
+    {"default_compute_psnr", &Settings::default_compute_psnr},
+    {"default_compute_ssim", &Settings::default_compute_ssim},
+    {"default_compute_xpsnr", &Settings::default_compute_xpsnr},
+    {"default_compute_psnr_yuv", &Settings::default_compute_psnr_yuv},
+    {"default_compute_psnr_yuv_mse", &Settings::default_compute_psnr_yuv_mse},
+    {"default_compute_vmaf_yuv", &Settings::default_compute_vmaf_yuv},
+    {"default_compute_ssim_yuv", &Settings::default_compute_ssim_yuv},
+    {"default_compute_ms_ssim", &Settings::default_compute_ms_ssim},
+    {"default_compute_ms_ssim_yuv", &Settings::default_compute_ms_ssim_yuv},
+    {"default_compute_psnr_hvs", &Settings::default_compute_psnr_hvs},
+    {"default_compute_cambi", &Settings::default_compute_cambi},
+    {"default_compute_ciede2000", &Settings::default_compute_ciede2000},
+    {"default_compute_vmaf", &Settings::default_compute_vmaf},
+    {"default_compute_vmaf_neg", &Settings::default_compute_vmaf_neg},
+    {"default_compute_vmaf_v1", &Settings::default_compute_vmaf_v1},
+    {"default_compute_vmaf_hdr", &Settings::default_compute_vmaf_hdr},
+    {"default_compute_ssimulacra2", &Settings::default_compute_ssimulacra2},
+    {"default_compute_butteraugli", &Settings::default_compute_butteraugli},
+    {"default_compute_cvvdp", &Settings::default_compute_cvvdp},
+    {"default_vmaf_on_gpu", &Settings::default_vmaf_on_gpu},
+    {"default_cambi_on_gpu", &Settings::default_cambi_on_gpu},
+    {"default_ciede2000_on_gpu", &Settings::default_ciede2000_on_gpu},
+    {"default_ms_ssim_on_gpu", &Settings::default_ms_ssim_on_gpu},
+    {"default_vship_build", &Settings::default_vship_build},
+    {"film_grain_default", &Settings::film_grain_default},
+    {"graph_metric", &Settings::graph_metric},
+    {"graph_worst_frames", &Settings::graph_worst_frames},
+    {"sync_metric_across_tabs", &Settings::sync_metric_across_tabs},
+    {"graph_readout", &Settings::graph_readout},
+    {"graph_readout_corner", &Settings::graph_readout_corner},
+    {"graph_readout_flip", &Settings::graph_readout_flip},
+    {"readout_text", &Settings::readout_text},
+    {"readout_text_custom", &Settings::readout_text_custom},
+    {"graph_palette", &Settings::graph_palette},
+    {"graph_line_width", &Settings::graph_line_width},
+    {"graph_video_looks", &Settings::graph_video_looks},
+    {"weak_segment_conditions", &Settings::weak_segment_conditions},
+    {"weak_segments_all", &Settings::weak_segments_all},
+    {"weak_segment_min_frames", &Settings::weak_segment_min_frames},
+    {"weak_segment_merge_frames", &Settings::weak_segment_merge_frames},
+    {"weak_segment_profiles", JsonList{&Settings::weak_segment_profiles_json}},
+    {"weak_segment_profile", &Settings::weak_segment_profile},
+    {"more_gpu_metrics_at_once", &Settings::more_gpu_metrics_at_once},
+    {"gpu", &Settings::gpu},
+    {"vvc_decode_on_gpu", &Settings::vvc_decode_on_gpu},
+    {"recognise_test_remuxes", &Settings::recognise_test_remuxes},
+    {"use_cache", &Settings::use_cache},
+    {"check_frame_counts", &Settings::check_frame_counts},
+    {"align_by_content", &Settings::align_by_content},
+    {"align_whole_video", &Settings::align_whole_video},
+    {"check_for_updates", &Settings::check_for_updates},
+    {"confirm_close_during_run", &Settings::confirm_close_during_run},
+    {"keyboard_shortcuts", &Settings::keyboard_shortcuts},
+    {"key_bindings", JsonObject{&Settings::key_bindings_json}},
+    {"mouse_bindings", JsonObject{&Settings::mouse_bindings_json}},
+    {"skipped_update_version", &Settings::skipped_update_version},
+    {"language", &Settings::language},
+    {"theme", &Settings::theme},
+    {"accent_colour", &Settings::accent_colour},
+    {"light_look", &Settings::light_look},
+    {"dark_look", &Settings::dark_look},
+    {"video_names", &Settings::video_names},
+    {"video_name_start", &Settings::video_name_start},
+    {"video_name_end", &Settings::video_name_end},
+    {"remember_window_position", &Settings::remember_window_position},
+    {"remember_window_size", &Settings::remember_window_size},
+    {"window_width", &Settings::window_width},
+    {"window_height", &Settings::window_height},
+    {"window_geometry", &Settings::window_geometry},
+    {"window_place", &Settings::window_place},
+    {"last_reference_dir", &Settings::last_reference_dir},
+    {"last_test_dir", &Settings::last_test_dir},
+    {"remember_videos", &Settings::remember_videos},
+    {"remembered_reference", &Settings::remembered_reference},
+    {"remembered_tests", &Settings::remembered_tests},
+    {"highlight_best_worst", &Settings::highlight_best_worst},
+    {"frame_preview_color_mode", &Settings::frame_preview_color_mode},
+    {"compare_decoded_videos", &Settings::compare_decoded_videos},
+    {"compare_loop", &Settings::compare_loop},
+    {"compare_loop_before_ms", &Settings::compare_loop_before_ms},
+    {"compare_loop_after_ms", &Settings::compare_loop_after_ms},
+    {"export_graph_theme", &Settings::export_graph_theme},
+    {"export_graph_background", &Settings::export_graph_background},
+    {"export_graph_text", &Settings::export_graph_text},
+    {"hidden_metrics", &Settings::hidden_metrics},
+    {"show_yuv_planes", &Settings::show_yuv_planes},
+    {"listed_metrics", &Settings::listed_metrics},
+    {"metric_order", &Settings::metric_order},
+    {"cvvdp_presets", JsonList{&Settings::cvvdp_presets_json}},
+    {"cvvdp_default_preset", &Settings::cvvdp_default_preset},
+    {"notify_finished", &Settings::notify_finished},
+    {"notify_with_failures", &Settings::notify_with_failures},
+    {"notify_cancelled", &Settings::notify_cancelled},
+    {"notify_min_minutes", &Settings::notify_min_minutes},
+    {"notify_title", &Settings::notify_title},
+    {"notify_message", &Settings::notify_message},
+    {"notify_video_line", &Settings::notify_video_line},
+    {"notify_secrets_encrypted", &Settings::notify_secrets_encrypted},
+    {"pushover_enabled", &Settings::pushover_enabled},
+    {"pushover_user", &Settings::pushover_user},
+    {"pushover_token", &Settings::pushover_token},
+    {"pushover_priority", &Settings::pushover_priority},
+    {"discord_enabled", &Settings::discord_enabled},
+    {"discord_webhook", &Settings::discord_webhook},
+    {"discord_mention", &Settings::discord_mention},
+    {"discord_mention_when", &Settings::discord_mention_when},
+    {"discord_silent", &Settings::discord_silent},
+    {"gotify_enabled", &Settings::gotify_enabled},
+    {"gotify_url", &Settings::gotify_url},
+    {"gotify_token", &Settings::gotify_token},
+    {"gotify_priority", &Settings::gotify_priority},
+    {"ntfy_enabled", &Settings::ntfy_enabled},
+    {"ntfy_url", &Settings::ntfy_url},
+    {"ntfy_topic", &Settings::ntfy_topic},
+    {"ntfy_token", &Settings::ntfy_token},
+    {"ntfy_priority", &Settings::ntfy_priority},
+    {"pushbullet_enabled", &Settings::pushbullet_enabled},
+    {"pushbullet_token", &Settings::pushbullet_token},
+    {"pushbullet_device", &Settings::pushbullet_device},
+    {"slack_enabled", &Settings::slack_enabled},
+    {"slack_webhook", &Settings::slack_webhook},
+    {"telegram_enabled", &Settings::telegram_enabled},
+    {"telegram_token", &Settings::telegram_token},
+    {"telegram_chat", &Settings::telegram_chat},
+    {"telegram_silent", &Settings::telegram_silent},
+    {"webhook_enabled", &Settings::webhook_enabled},
+    {"webhook_url", &Settings::webhook_url},
+    {"webhook_header", &Settings::webhook_header},
+    {"saved_results_column_widths", &Settings::saved_results_column_widths},
+    {"saved_results_hidden_columns", &Settings::saved_results_hidden_columns},
+    {"saved_score_versions", &Settings::saved_score_versions},
+    {"saved_score_pick", &Settings::saved_score_pick},
+    {"saved_score_device", &Settings::saved_score_device},
+    {"saved_score_engine", &Settings::saved_score_engine},
+    {"saved_details_columns", &Settings::saved_details_columns},
+};
+// Read from the files of before export_items, to carry their choice over, and never saved.
+constexpr KeyedField old_fields[] = {
+    {"auto_export", &Settings::auto_export},
+    {"auto_export_segments", &Settings::auto_export_segments},
+};
+
+// A line copied with its old key or member left in it would save two settings as one.
+constexpr bool each_once(std::span<const KeyedField> fields) {
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        for (std::size_t j = 0; j < i; ++j) {
+            if (fields[i].key == fields[j].key || fields[i].field == fields[j].field) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+static_assert(each_once(saved_fields), "a key or a member stands twice in saved_fields");
+
+// Where the setting `key` is kept, or nullptr where there is none.
+const Field* field_of(std::string_view key) {
+    for (const std::span<const KeyedField> fields : {std::span<const KeyedField>(saved_fields),
+                                                     std::span<const KeyedField>(old_fields)}) {
+        const auto found = std::ranges::find(fields, key, &KeyedField::key);
+        if (found != fields.end()) {
+            return &found->field;
+        }
+    }
+    return nullptr;
 }
 
 // Whether `value` is a list whose every item `fits`.
@@ -194,18 +236,18 @@ bool is_list_of(const Json& value, bool (*fits)(const Json&)) {
 // file, for the log: its type, as Python names it (as Python's _fits checks
 // it: a bool is not an int). None where it is, or where `key` is no setting.
 std::optional<std::string> misfit(const std::string& key, const Json& value) {
-    if (key == "weak_segment_profiles" || key == "cvvdp_presets") {
+    const Field* const found = field_of(key);
+    if (found == nullptr) {
+        return std::nullopt;
+    }
+    const Field& field = *found;
+    if (std::holds_alternative<JsonList>(field)) {
         const bool fits = is_list_of(value, [](const Json& item) { return item.is_object(); });
         return fits ? std::nullopt : std::optional<std::string>("list[dict]");
     }
-    if (key == "key_bindings" || key == "mouse_bindings") {
+    if (std::holds_alternative<JsonObject>(field)) {
         return value.is_object() ? std::nullopt : std::optional<std::string>("dict");
     }
-    const auto found = fields().find(key);
-    if (found == fields().end()) {
-        return std::nullopt;
-    }
-    const Field& field = found->second;
     if (std::holds_alternative<bool Settings::*>(field)) {
         return value.is_boolean() ? std::nullopt : std::optional<std::string>("<class 'bool'>");
     }
@@ -225,9 +267,36 @@ std::optional<std::string> misfit(const std::string& key, const Json& value) {
     return is_list_of(value, fits_int) ? std::nullopt : std::optional<std::string>("list[int]");
 }
 
+// A function for each type of field, for std::visit.
+template <typename... Cases>
+struct Overloaded : Cases... {
+    using Cases::operator()...;
+};
+
 // Sets a setting from its value in the file, which fits it (misfit).
 void set_field(Settings& settings, const Field& field, const Json& value) {
-    std::visit([&](auto member) { value.get_to(settings.*member); }, field);
+    const auto set = Overloaded{
+        [&](JsonList list) { settings.*list.text = value.dump(); },
+        [&](JsonObject object) { settings.*object.text = value.dump(); },
+        [&](auto member) { value.get_to(settings.*member); },
+    };
+    std::visit(set, field);
+}
+
+// A setting's value as the file has it, or none where it is left out.
+std::optional<Json> saved_value(const Settings& settings, const Field& field) {
+    const auto value = Overloaded{
+        [&](JsonList list) -> std::optional<Json> {
+            Json items = Json::parse(settings.*list.text, nullptr, false);
+            return items.is_array() ? items : Json::array();
+        },
+        [&](JsonObject object) -> std::optional<Json> {
+            Json changed = Json::parse(settings.*object.text, nullptr, false);
+            return changed.is_object() && !changed.empty() ? std::optional(changed) : std::nullopt;
+        },
+        [&](auto member) -> std::optional<Json> { return Json(settings.*member); },
+    };
+    return std::visit(value, field);
 }
 
 // A setting of secret_settings: never written to the log.
@@ -532,17 +601,11 @@ Settings Settings::from_object_text(const std::string& text) {
     for (auto item = data.begin(); item != data.end(); ++item) {
         if (const std::optional<std::string> kind = misfit(item.key(), item.value())) {
             log_unfit(item.key(), item.value(), *kind);
-        } else if (item.key() == "weak_segment_profiles") {
-            settings.weak_segment_profiles_json = item.value().dump();  // kept as JSON, as the CVVDP presets are
-        } else if (item.key() == "cvvdp_presets") {
-            settings.cvvdp_presets_json = item.value().dump();  // for the CVVDP presets to read
-        } else if (item.key() == "key_bindings") {
-            settings.key_bindings_json = item.value().dump();  // for the window to read (key_bindings.h)
-        } else if (item.key() == "mouse_bindings") {
-            drop_click_play_pause(item.value());
-            settings.mouse_bindings_json = item.value().dump();
-        } else if (const auto found = fields().find(item.key()); found != fields().end()) {
-            set_field(settings, found->second, item.value());
+        } else if (const Field* field = field_of(item.key())) {
+            if (item.key() == "mouse_bindings") {
+                drop_click_play_pause(item.value());
+            }
+            set_field(settings, *field, item.value());
         }
     }
     if (!data.contains("remember_window_position")) {
@@ -602,11 +665,7 @@ namespace {
 // Where a metric's default_compute_<key> setting is kept, or nullptr for a
 // key with none.
 bool Settings::* default_compute_field(std::string_view key) {
-    const auto found = fields().find("default_compute_" + std::string(key));
-    if (found == fields().end()) {
-        return nullptr;
-    }
-    const auto* flag = std::get_if<bool Settings::*>(&found->second);
+    const auto* flag = std::get_if<bool Settings::*>(field_of("default_compute_" + std::string(key)));
     return flag != nullptr ? *flag : nullptr;
 }
 
@@ -625,170 +684,21 @@ const bool* Settings::default_compute(std::string_view key) const {
 std::optional<std::filesystem::path> Settings::cache_dir_path() const { return folder_of_setting(cache_dir); }
 
 std::string Settings::text() const {
-    // In the Python dataclass's order, which json.dumps(asdict(...)) keeps.
-    Json data = Json::object();
-    data["ffmpeg_dir"] = ffmpeg_dir;
-    data["cache_dir"] = cache_dir;
-    data["export_dir"] = export_dir;
-    data["export_items"] = export_items;
-    data["export_formats"] = export_formats;
-    data["export_zip"] = export_zip;
-    data["quick_save_formats"] = quick_save_formats;
-    data["after_run_export"] = after_run_export;
-    data["after_run_place"] = after_run_place;
-    data["default_gpu_decode"] = default_gpu_decode;
-    data["default_compute_psnr"] = default_compute_psnr;
-    data["default_compute_ssim"] = default_compute_ssim;
-    data["default_compute_xpsnr"] = default_compute_xpsnr;
-    data["default_compute_psnr_yuv"] = default_compute_psnr_yuv;
-    data["default_compute_psnr_yuv_mse"] = default_compute_psnr_yuv_mse;
-    data["default_compute_vmaf_yuv"] = default_compute_vmaf_yuv;
-    data["default_compute_ssim_yuv"] = default_compute_ssim_yuv;
-    data["default_compute_ms_ssim"] = default_compute_ms_ssim;
-    data["default_compute_ms_ssim_yuv"] = default_compute_ms_ssim_yuv;
-    data["default_compute_psnr_hvs"] = default_compute_psnr_hvs;
-    data["default_compute_cambi"] = default_compute_cambi;
-    data["default_compute_ciede2000"] = default_compute_ciede2000;
-    data["default_compute_vmaf"] = default_compute_vmaf;
-    data["default_compute_vmaf_neg"] = default_compute_vmaf_neg;
-    data["default_compute_vmaf_v1"] = default_compute_vmaf_v1;
-    data["default_compute_vmaf_hdr"] = default_compute_vmaf_hdr;
-    data["default_compute_ssimulacra2"] = default_compute_ssimulacra2;
-    data["default_compute_butteraugli"] = default_compute_butteraugli;
-    data["default_compute_cvvdp"] = default_compute_cvvdp;
-    data["default_vmaf_on_gpu"] = default_vmaf_on_gpu;
-    data["default_cambi_on_gpu"] = default_cambi_on_gpu;
-    data["default_ciede2000_on_gpu"] = default_ciede2000_on_gpu;
-    data["default_ms_ssim_on_gpu"] = default_ms_ssim_on_gpu;
-    data["default_vship_build"] = default_vship_build;
-    data["film_grain_default"] = film_grain_default;
-    data["graph_metric"] = graph_metric;
-    data["graph_worst_frames"] = graph_worst_frames;
-    data["sync_metric_across_tabs"] = sync_metric_across_tabs;
-    data["graph_readout"] = graph_readout;
-    data["graph_readout_corner"] = graph_readout_corner;
-    data["graph_readout_flip"] = graph_readout_flip;
-    data["readout_text"] = readout_text;
-    data["readout_text_custom"] = readout_text_custom;
-    data["graph_palette"] = graph_palette;
-    data["graph_line_width"] = graph_line_width;
-    data["graph_video_looks"] = graph_video_looks;
-    data["weak_segment_conditions"] = weak_segment_conditions;
-    data["weak_segments_all"] = weak_segments_all;
-    data["weak_segment_min_frames"] = weak_segment_min_frames;
-    data["weak_segment_merge_frames"] = weak_segment_merge_frames;
-    Json profiles = Json::parse(weak_segment_profiles_json, nullptr, false);
-    data["weak_segment_profiles"] = profiles.is_array() ? profiles : Json::array();
-    data["weak_segment_profile"] = weak_segment_profile;
-    data["more_gpu_metrics_at_once"] = more_gpu_metrics_at_once;
-    data["gpu"] = gpu;
-    data["vvc_decode_on_gpu"] = vvc_decode_on_gpu;
-    data["recognise_test_remuxes"] = recognise_test_remuxes;
-    data["use_cache"] = use_cache;
-    data["check_frame_counts"] = check_frame_counts;
-    data["align_by_content"] = align_by_content;
-    data["align_whole_video"] = align_whole_video;
-    data["check_for_updates"] = check_for_updates;
-    data["confirm_close_during_run"] = confirm_close_during_run;
-    data["keyboard_shortcuts"] = keyboard_shortcuts;
-    // Only when the user changed a key or gesture: files stay as they were.
-    for (const auto& [name, text] : {std::pair{"key_bindings", &key_bindings_json},
-                                     std::pair{"mouse_bindings", &mouse_bindings_json}}) {
-        const Json changed = Json::parse(*text, nullptr, false);
-        if (changed.is_object() && !changed.empty()) {
-            data[name] = changed;
-        }
-    }
-    data["skipped_update_version"] = skipped_update_version;
-    data["language"] = language;
-    data["theme"] = theme;
-    data["accent_colour"] = accent_colour;
-    data["light_look"] = light_look;
-    data["dark_look"] = dark_look;
-    data["video_names"] = video_names;
-    data["video_name_start"] = video_name_start;
-    data["video_name_end"] = video_name_end;
-    data["remember_window_position"] = remember_window_position;
-    data["remember_window_size"] = remember_window_size;
-    data["window_width"] = window_width;
-    data["window_height"] = window_height;
-    data["window_geometry"] = window_geometry;
-    data["window_place"] = window_place;
-    data["last_reference_dir"] = last_reference_dir;
-    data["last_test_dir"] = last_test_dir;
-    data["remember_videos"] = remember_videos;
-    data["remembered_reference"] = remembered_reference;
-    data["remembered_tests"] = remembered_tests;
-    data["highlight_best_worst"] = highlight_best_worst;
-    data["frame_preview_color_mode"] = frame_preview_color_mode;
-    data["compare_decoded_videos"] = compare_decoded_videos;
-    data["compare_loop"] = compare_loop;
-    data["compare_loop_before_ms"] = compare_loop_before_ms;
-    data["compare_loop_after_ms"] = compare_loop_after_ms;
-    data["export_graph_theme"] = export_graph_theme;
-    data["export_graph_background"] = export_graph_background;
-    data["export_graph_text"] = export_graph_text;
-    data["hidden_metrics"] = hidden_metrics;
-    data["show_yuv_planes"] = show_yuv_planes;
     // The metrics this window has, and those an earlier or later version's
     // file listed: a metric added later is then hidden at first there too.
-    std::vector<std::string> listed = listed_metrics;
+    Settings saved = *this;
     for (const MetricDefinition& metric : metrics()) {
         // A plane is listed with its metric's switch, not as a metric.
-        if (!metric.is_plane() && std::find(listed.begin(), listed.end(), metric.key) == listed.end()) {
-            listed.emplace_back(metric.key);
+        if (!metric.is_plane() && std::ranges::find(saved.listed_metrics, metric.key) == saved.listed_metrics.end()) {
+            saved.listed_metrics.emplace_back(metric.key);
         }
     }
-    data["listed_metrics"] = listed;
-    data["metric_order"] = metric_order;
-    Json presets = Json::parse(cvvdp_presets_json, nullptr, false);
-    data["cvvdp_presets"] = presets.is_array() ? presets : Json::array();
-    data["cvvdp_default_preset"] = cvvdp_default_preset;
-    data["notify_finished"] = notify_finished;
-    data["notify_with_failures"] = notify_with_failures;
-    data["notify_cancelled"] = notify_cancelled;
-    data["notify_min_minutes"] = notify_min_minutes;
-    data["notify_title"] = notify_title;
-    data["notify_message"] = notify_message;
-    data["notify_video_line"] = notify_video_line;
-    data["notify_secrets_encrypted"] = notify_secrets_encrypted;
-    data["pushover_enabled"] = pushover_enabled;
-    data["pushover_user"] = pushover_user;
-    data["pushover_token"] = pushover_token;
-    data["pushover_priority"] = pushover_priority;
-    data["discord_enabled"] = discord_enabled;
-    data["discord_webhook"] = discord_webhook;
-    data["discord_mention"] = discord_mention;
-    data["discord_mention_when"] = discord_mention_when;
-    data["discord_silent"] = discord_silent;
-    data["gotify_enabled"] = gotify_enabled;
-    data["gotify_url"] = gotify_url;
-    data["gotify_token"] = gotify_token;
-    data["gotify_priority"] = gotify_priority;
-    data["ntfy_enabled"] = ntfy_enabled;
-    data["ntfy_url"] = ntfy_url;
-    data["ntfy_topic"] = ntfy_topic;
-    data["ntfy_token"] = ntfy_token;
-    data["ntfy_priority"] = ntfy_priority;
-    data["pushbullet_enabled"] = pushbullet_enabled;
-    data["pushbullet_token"] = pushbullet_token;
-    data["pushbullet_device"] = pushbullet_device;
-    data["slack_enabled"] = slack_enabled;
-    data["slack_webhook"] = slack_webhook;
-    data["telegram_enabled"] = telegram_enabled;
-    data["telegram_token"] = telegram_token;
-    data["telegram_chat"] = telegram_chat;
-    data["telegram_silent"] = telegram_silent;
-    data["webhook_enabled"] = webhook_enabled;
-    data["webhook_url"] = webhook_url;
-    data["webhook_header"] = webhook_header;
-    data["saved_results_column_widths"] = saved_results_column_widths;
-    data["saved_results_hidden_columns"] = saved_results_hidden_columns;
-    data["saved_score_versions"] = saved_score_versions;
-    data["saved_score_pick"] = saved_score_pick;
-    data["saved_score_device"] = saved_score_device;
-    data["saved_score_engine"] = saved_score_engine;
-    data["saved_details_columns"] = saved_details_columns;
+    Json data = Json::object();
+    for (const auto& [key, field] : saved_fields) {
+        if (std::optional<Json> value = saved_value(saved, field)) {
+            data[std::string(key)] = std::move(*value);
+        }
+    }
     return python_json_dumps(data, 2);
 }
 
