@@ -53,7 +53,7 @@ bool keyframe_codec(AVCodecID id) {
 
 // Whether a codec's own-frame previews (nvf_frames_luma) are decoded here:
 // FFmpeg's own decoders, which ffmpeg.exe uses too. AV1 (ffmpeg.exe's
-// libdav1d) and VVC (VVdeC, fed by the app: crop_detect.cpp's
+// libdav1d) and VVC (VVdeC, fed by the app: crop_sampling.cpp's
 // app_decoder_previews) are not.
 bool frames_codec(AVCodecID id) {
     return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VP9 || id == AV_CODEC_ID_MPEG2VIDEO;
@@ -166,7 +166,7 @@ struct KeyframeDecode {
 
 // How open_at probes a file's streams: with the decoder options of a
 // keyframe preview's command (probe_options), or with none, as an own-frame
-// preview's command (crop_detect.cpp's preview_command) leaves them. The
+// preview's command (crop_previews.cpp's preview_command) leaves them. The
 // probe sets the stream's video_delay, which the seek and the decoder use.
 enum class Probe { keyframes, frames };
 

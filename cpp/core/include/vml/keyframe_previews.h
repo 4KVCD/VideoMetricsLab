@@ -16,7 +16,7 @@ namespace vml {
 enum class KeyframeLuma { picture, none, refused, stopped };
 
 // The luma of the picture a black-bar keyframe preview's ffmpeg.exe gives
-// (crop_detect.cpp's keyframe_preview_command with `-vf extractplanes=y`:
+// (crop_keyframes.h's keyframe_preview_command with `-vf extractplanes=y`:
 // the keyframe a seek to `start_us` microseconds lands on), at 8 bits,
 // decoded in this process by the software decoder's FFmpeg instead: no
 // program started, no filter, no pipe. `stop` is asked between steps and
@@ -32,7 +32,7 @@ KeyframeLuma software_keyframe_luma(const std::filesystem::path& path, long long
                                     std::string& why);
 
 // The same for a black-bar preview's own frames: the lumas of the `count`
-// pictures its ffmpeg.exe gives (crop_detect.cpp's preview_command in
+// pictures its ffmpeg.exe gives (crop_previews.cpp's preview_command in
 // software: the pictures from `start_us` on, decoded from the keyframe
 // before), `target` asked for each in turn, decoded here on `threads`
 // threads. picture: all `count` written; none: the file ended after fewer

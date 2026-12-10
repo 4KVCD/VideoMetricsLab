@@ -138,7 +138,7 @@ private:
 // What ffmpeg.exe's filters are built for (ffmpeg_filter.c's
 // ifilter_send_frame): a picture that differs from the first in any of it
 // has them built again, which a detection takes as the video changing size
-// (crop_detect.cpp's run_detection).
+// (crop_previews.cpp's run_detection).
 std::array<long long, 9> filters_built_for(const AVFrame *picture) {
     return {picture->width,
             picture->height,

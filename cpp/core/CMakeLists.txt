@@ -19,6 +19,10 @@ add_library(vml_core
     src/cpu_pair_scorer.cpp
     src/crop_boxes.cpp
     src/crop_detect.cpp
+    src/crop_placement.cpp
+    src/crop_previews.cpp
+    src/crop_raw_previews.cpp
+    src/crop_sampling.cpp
     src/csv_rows.cpp
     src/cvvdp.cpp
     src/decoder_library.cpp

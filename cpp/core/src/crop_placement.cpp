@@ -1,0 +1,338 @@
+// The crops of a pair (crop_detect.h): where the test video's picture sits in the
+// source's, by their boxes or their pictures, and what is cut from each.
+
+#include "vml/crop_detect.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <exception>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "crop_detect_parts.h"
+#include "vml/app_log.h"
+#include "vml/picture_placement.h"
+
+namespace vml {
+
+using namespace crop_parts;
+
+namespace {
+
+// Where a pair's detected boxes leave the test video's picture
+// (`test_picture`: its box, or for Source only its frame but an odd line)
+// more than one place in the source's frame, or one the boxes alone do not
+// find (picture_placement.h); `test_crop` what the run cuts from the test.
+struct Placing {
+    CropBox test_picture;
+    std::optional<CropBox> test_crop;
+    std::vector<CropBox> places;  // empty: the boxes decide alone
+};
+
+Placing placing_of(CropMode mode, const VideoInfo& source, const VideoInfo& test, const CropBox& source_box,
+                   const std::optional<CropBox>& test_box) {
+    const auto [source_width, source_height] = source.frame_size();
+    const auto [test_width, test_height] = test.frame_size();
+    Placing placing;
+    if (std::min({source_width, source_height, test_width, test_height}) <= 0) {
+        return placing;
+    }
+    if (mode == CropMode::source_only) {
+        placing.test_picture = CropBox{test_width & ~1, test_height & ~1, 0, 0};
+        if (!placing.test_picture.is_noop(test_width, test_height)) {
+            placing.test_crop = placing.test_picture;
+        }
+    } else if (mode == CropMode::automatic && test_box) {
+        placing.test_picture = *test_box;
+        placing.test_crop = *test_box;
+    } else {
+        return placing;
+    }
+    placing.places = unscaled_places(source_width, source_height, test_width, test_height, source_box,
+                                     placing.test_picture);
+    // A scaled encode's whole frame is its picture: Source only's test picture
+    // always, Auto's when no bars were found in the test.
+    if (placing.places.empty() &&
+        (mode == CropMode::source_only || test_box->is_noop(test_width, test_height))) {
+        placing.places = scaled_places(source_width, source_height, test_width, test_height, source_box);
+    }
+    return placing;
+}
+
+// The part of the source's frame the test's frame shows where its picture
+// is `place`: unscaled, the test's frame around it; scaled, the place itself
+// (the test's whole frame its picture).
+CropBox shown_by_the_test(const CropBox& place, const CropBox& test_picture, int test_width, int test_height) {
+    if (place.w == test_picture.w && place.h == test_picture.h) {
+        return CropBox{test_width, test_height, place.x - test_picture.x, place.y - test_picture.y};
+    }
+    return place;
+}
+
+// The decisions place_by_content made in this process, by the two files and
+// the places weighed: each pair's pictures are decoded once.
+class PlacementsMade {
+public:
+    // Nothing where the pair was not decided yet; else the decision, which
+    // may be that the pictures could not say.
+    std::optional<std::optional<std::size_t>> find(const std::string& key) {
+        const std::lock_guard lock(mutex_);
+        const auto found = made_.find(key);
+        if (found == made_.end()) {
+            return std::nullopt;
+        }
+        return std::optional<std::optional<std::size_t>>(std::in_place, found->second);
+    }
+    void keep(const std::string& key, std::optional<std::size_t> chosen) {
+        const std::lock_guard lock(mutex_);
+        made_[key] = chosen;
+    }
+
+private:
+    std::mutex mutex_;
+    std::map<std::string, std::optional<std::size_t>> made_;
+};
+
+PlacementsMade& placements_made() {
+    static PlacementsMade made;
+    return made;
+}
+
+std::string placement_key(const VideoInfo& source, const VideoInfo& test, const Placing& placing) {
+    const std::optional<AnswerKey> source_key = answer_key(source, source.duration);
+    const std::optional<AnswerKey> test_key = answer_key(test, test.duration);
+    if (!source_key || !test_key) {
+        return {};
+    }
+    const auto file = [](const AnswerKey& key) {
+        return key.path + "|" + std::to_string(key.size) + "|" + std::to_string(key.modified_ns);
+    };
+    std::string key = file(*source_key) + "|" + file(*test_key) + "|" + box_text(placing.test_picture);
+    for (const CropBox& place : placing.places) {
+        key += "|" + box_text(place);
+    }
+    return key;
+}
+
+// Which of the places the test's picture shows, from pictures of both videos
+// at a quarter, half and three quarters of the shorter one (the same frames
+// of each, as -ss counts from each file's start): place_shown. Nothing where
+// the pictures do not say, or none can be had (a raw stream without times,
+// a video of unknown duration).
+std::optional<std::size_t> place_by_content(const std::string& ffmpeg, const VideoInfo& source,
+                                            const VideoInfo& test, const Placing& placing,
+                                            const CancelToken& cancel,
+                                            const std::optional<std::string>& source_hwaccel,
+                                            const std::optional<std::string>& test_hwaccel,
+                                            const std::string& scale_algorithm) {
+    const auto seekable = [](const VideoInfo& info) {
+        return info.duration > 0 && !(info.timed_raw && info.format_name != "rawvideo" && !samples_through_the_app(info));
+    };
+    if (!seekable(source) || !seekable(test)) {
+        return std::nullopt;
+    }
+    const std::string key = placement_key(source, test, placing);
+    if (!key.empty()) {
+        if (const std::optional<std::optional<std::size_t>> made = placements_made().find(key)) {
+            return *made;
+        }
+    }
+    const double duration = std::min(source.duration, test.duration);
+    const std::vector<double> times{duration / 4, duration / 2, duration * 3 / 4};
+    // Both videos' pictures at once, as detect_pair's previews: two decoders,
+    // in about half the time. Both are waited for before a cancel is thrown.
+    std::vector<LumaPicture> pictures[2];
+    std::exception_ptr errors[2];
+    const auto decode = [&](int index, const VideoInfo& info, const std::optional<std::string>& hwaccel) {
+        try {
+            pictures[index] = content_pictures(ffmpeg, info, times, cancel, hwaccel, scale_algorithm);
+        } catch (...) {
+            errors[index] = std::current_exception();
+        }
+    };
+    std::thread reference([&] {
+        app_log::set_thread_name("crop-reference");
+        decode(0, source, source_hwaccel);
+    });
+    decode(1, test, test_hwaccel);
+    reference.join();
+    cancel.throw_if_cancelled();
+    for (const std::exception_ptr& error : errors) {
+        if (!error) {
+            continue;
+        }
+        try {
+            std::rethrow_exception(error);
+        } catch (const Cancelled&) {
+            throw;
+        } catch (const std::exception& failure) {
+            logger.info(std::string("Black bars: the pictures to place the test video by could not be decoded: ") +
+                        failure.what());
+        } catch (...) {
+            logger.info("Black bars: the pictures to place the test video by could not be decoded");
+        }
+        return std::nullopt;  // not kept: another try may decode them
+    }
+    if (pictures[0].empty() || pictures[1].empty()) {
+        logger.info("Black bars: the pictures to place the test video by could not be decoded");
+        return std::nullopt;  // not kept either: a preview that came back empty may decode on another try
+    }
+    const std::optional<std::size_t> chosen =
+        place_shown(pictures[0], pictures[1], placing.test_picture, placing.places);
+    if (!key.empty()) {
+        placements_made().keep(key, chosen);
+    }
+    return chosen;
+}
+
+}  // namespace
+
+std::optional<CropBox> source_own_crop(const CropChoice& choice, const std::string& ffmpeg, const VideoInfo& source,
+                                       const CancelToken& cancel, const std::optional<std::string>& hwaccel,
+                                       const std::string& scale_algorithm) {
+    if (choice.mode == CropMode::manual) {
+        return box_from_edges(choice.source, source, "the source");
+    }
+    if (!detects_black_bars(choice.mode)) {
+        return std::nullopt;
+    }
+    return detect_crop(ffmpeg, source, cancel, hwaccel, scale_algorithm);
+}
+
+std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_for(const CropChoice& choice, const std::string& ffmpeg,
+                                                                    const VideoInfo& source,
+                                                                    const VideoInfo& distorted,
+                                                                    const CancelToken& cancel,
+                                                                    const std::optional<std::string>& source_hwaccel,
+                                                                    const std::optional<std::string>& distorted_hwaccel,
+                                                                    const std::string& scale_algorithm) {
+    switch (choice.mode) {
+    case CropMode::none:
+        return {};
+    case CropMode::manual:
+        return {box_from_edges(choice.source, source, "the source"),
+                box_from_edges(choice.test, distorted, "the test video")};
+    case CropMode::source_only: {  // (the run's settings line says so: "black bars source")
+        const CropBox source_box = detect_crop(ffmpeg, source, cancel, source_hwaccel, scale_algorithm);
+        return crops_placed(choice.mode, ffmpeg, source, distorted, source_box, std::nullopt, cancel, source_hwaccel,
+                            distorted_hwaccel, scale_algorithm);
+    }
+    case CropMode::automatic:
+        break;
+    }
+    const auto [source_box, distorted_box] =
+        detect_pair(ffmpeg, source, distorted, cancel, source_hwaccel, distorted_hwaccel, scale_algorithm);
+    const auto crops = crops_placed(choice.mode, ffmpeg, source, distorted, source_box, distorted_box, cancel,
+                                    source_hwaccel, distorted_hwaccel, scale_algorithm);
+    if (crops.first != source_box || crops.second != distorted_box) {
+        logger.info("Black bars: the picture both videos show is " + box_text(*crops.first) + " of the source and " +
+                    box_text(*crops.second) + " of the test video (detected: " + box_text(source_box) + " and " +
+                    box_text(distorted_box) + ")");
+    }
+    return crops;
+}
+
+std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_from_detected(CropMode mode, bool resolution_test,
+                                                                              const VideoInfo& source,
+                                                                              const VideoInfo& test,
+                                                                              const CropBox& source_box,
+                                                                              const std::optional<CropBox>& test_box) {
+    if (resolution_test) {
+        return {source_box, source_box};
+    }
+    if (mode == CropMode::source_only) {
+        return {source_box, test_crop_beside_source_box(source_box, test)};
+    }
+    return common_picture(source, test, source_box, test_box);
+}
+
+bool placed_by_content(CropMode mode, const VideoInfo& source, const VideoInfo& test, const CropBox& source_box,
+                       const std::optional<CropBox>& test_box) {
+    return placing_of(mode, source, test, source_box, test_box).places.size() > 1;
+}
+
+std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_placed(
+    CropMode mode, const std::string& ffmpeg, const VideoInfo& source, const VideoInfo& test,
+    const CropBox& source_box, const std::optional<CropBox>& test_box, const CancelToken& cancel,
+    const std::optional<std::string>& source_hwaccel, const std::optional<std::string>& test_hwaccel,
+    const std::string& scale_algorithm) {
+    const auto by_the_boxes = crops_from_detected(mode, false, source, test, source_box, test_box);
+    const Placing placing = placing_of(mode, source, test, source_box, test_box);
+    if (placing.places.empty()) {
+        return by_the_boxes;
+    }
+    const std::optional<std::size_t> chosen =
+        placing.places.size() == 1 ? std::optional<std::size_t>(0)
+                                   : place_by_content(ffmpeg, source, test, placing, cancel, source_hwaccel,
+                                                      test_hwaccel, scale_algorithm);
+    const auto [source_width, source_height] = source.frame_size();
+    const auto [test_width, test_height] = test.frame_size();
+    if (!chosen) {
+        logger.warning("Black bars: where the test video's picture (" + box_text(placing.test_picture) +
+                       ") sits in the source's frame could not be told from the two videos' pictures (" +
+                       std::to_string(placing.places.size()) + " places fit its black bars); comparing " +
+                       (by_the_boxes.first ? box_text(*by_the_boxes.first) : std::string("the whole frame")) +
+                       " of the source. If that is wrong, set the crops with " +
+                       "--source-crop and --test-crop, or Black bars > Manual.");
+        return by_the_boxes;
+    }
+    const CropBox& place = placing.places[*chosen];
+    if (place.is_noop(source_width, source_height)) {
+        return by_the_boxes;  // the whole frame, scaled: what the boxes alone give
+    }
+    const CropBox shown = shown_by_the_test(place, placing.test_picture, test_width, test_height);
+    const std::optional<std::pair<CropBox, CropBox>> shared =
+        shared_within(source_box, placing.test_picture, test_width, test_height, shown);
+    if (!shared) {
+        return by_the_boxes;
+    }
+    const std::pair<std::optional<CropBox>, std::optional<CropBox>> placed{
+        shared->first, shared->second.is_noop(test_width, test_height) && !placing.test_crop
+                           ? std::nullopt
+                           : std::optional(shared->second)};
+    if (placing.places.size() > 1) {
+        logger.info("Black bars: the test video's picture sits at " + box_text(place) + " of the source's frame, " +
+                    "as its pictures show (" + std::to_string(placing.places.size()) + " places fit its black bars)");
+    }
+    return placed;
+}
+
+bool crops_need_pictures(CropMode mode, const VideoInfo& source, const VideoInfo& test,
+                         const std::optional<CropBox>& source_box, const std::optional<CropBox>& test_box) {
+    const bool source_only = mode == CropMode::source_only;
+    if (test.path == source.path || !source_box || (!source_only && !test_box)) {
+        return false;
+    }
+    return placed_by_content(mode, source, test, *source_box, source_only ? std::nullopt : test_box);
+}
+
+std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_of_files(
+    CropMode mode, const VideoInfo& source, const VideoInfo& test, const std::optional<CropBox>& source_box,
+    const std::optional<CropBox>& test_box, const std::string* ffmpeg, const CancelToken* cancel) {
+    if (test.path == source.path) {
+        return {source_box, test_box};
+    }
+    const bool source_only = mode == CropMode::source_only;
+    if (!source_box) {
+        return source_only ? std::pair<std::optional<CropBox>, std::optional<CropBox>>{}
+                           : common_picture(source, test, source_box, test_box);
+    }
+    if (!source_only && !test_box) {
+        return common_picture(source, test, source_box, test_box);
+    }
+    // (Source only places the test's full frame: its own box plays no part.)
+    const std::optional<CropBox> placed_test_box = source_only ? std::nullopt : test_box;
+    if (ffmpeg == nullptr && placed_by_content(mode, source, test, *source_box, placed_test_box)) {
+        return crops_from_detected(mode, false, source, test, *source_box, placed_test_box);
+    }
+    const CancelToken none;
+    return crops_placed(mode, ffmpeg != nullptr ? *ffmpeg : "", source, test, *source_box, placed_test_box,
+                        cancel != nullptr ? *cancel : none, std::nullopt, std::nullopt, "");
+}
+
+}  // namespace vml

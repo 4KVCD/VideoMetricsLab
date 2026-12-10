@@ -3,8 +3,8 @@
 // where it is dark and even, so a bar that holds a faint picture (a packed
 // alpha matte, subtitles) is kept and a bar lifted above black (a poor
 // transfer's) is still found. Each sampled picture gives its edges; the
-// median edge over the pictures is the answer. Pure: crop_detect.cpp
-// decodes the pictures.
+// median edge over the pictures is the answer. Pure: crop_sampling.cpp
+// takes the pictures.
 #pragma once
 
 #include <cstddef>

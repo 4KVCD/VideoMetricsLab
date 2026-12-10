@@ -207,7 +207,7 @@ NVF_API int nvf_set_demuxer(void *avutil, void *avcodec, void *avformat, char *e
 
 // The luma of the picture ffmpeg.exe's `-thread_type slice -skip_frame nokey
 // -noaccurate_seek -ss <start> -noautorotate -i <path> -map 0:V:0 -frames:v 1
-// -vf extractplanes=y` gives (crop_detect.cpp's keyframe_preview_command),
+// -vf extractplanes=y` gives (crop_keyframes.h's keyframe_preview_command),
 // at 8 bits, decoded here instead of by a program of its own: the keyframe
 // the seek lands on. `path` in UTF-8, `start_us` -ss's time in
 // microseconds. `stop` is asked between steps and as libavformat waits
@@ -237,7 +237,7 @@ NVF_API int nvf_keyframe_luma(const char *path, long long start_us, StopCall sto
 
 // The lumas of the `count` pictures ffmpeg.exe's `-ss <start> -noautorotate
 // -i <path> -map 0:V:0 -frames:v <count> -vf extractplanes=y -fps_mode
-// passthrough` gives (crop_detect.cpp's preview_command in software: a
+// passthrough` gives (crop_previews.cpp's preview_command in software: a
 // black-bar preview's own frames, from the keyframe the seek lands on, those
 // before the time trimmed), each at 8 bits where `target` says, in order,
 // decoded here on `threads` threads instead (FFmpeg's own decoders: H.264,
