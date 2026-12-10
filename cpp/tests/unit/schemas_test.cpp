@@ -32,6 +32,7 @@
 #include "vml/comparison_list.h"
 #include "vml/comparison_list_file.h"
 #include "vml/export_csv.h"
+#include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/results_summary.h"
 #include "vml/run_file.h"
@@ -357,12 +358,13 @@ TEST(Schemas, ScoreSummaryHoldsTheColumnsAskedFor) {
     EXPECT_EQ(std::count(csv.begin(), csv.end(), '\n'), 4);  // the heading, a row a score
     EXPECT_EQ(std::count(csv.begin(), csv.end(), '\r'), 4);
     // A metric with no score: its Score cell empty, as its statistics', not
-    // the window's dash.
+    // the window's dash. A video with no label keeps its cell too.
     ScoreSummaryRow vmaf;  // (set by name: GCC's -Wextra stops at a designated initializer that leaves some out)
     vmaf.key = "vmaf";
-    const std::vector<ScoreSummaryEntry> unscored{{"a", "a.mkv", "r.mkv", {vmaf}}};
+    const std::vector<ScoreSummaryEntry> unscored{{"", "a.mkv", "r.mkv", {vmaf}}};
     const std::string empty = score_summary_csv(unscored, {"min"});
-    EXPECT_TRUE(empty.ends_with(",,,,,,,\r\n")) << empty;  // Score, Min and the five bitrate cells
+    // The label, then after the metric the Score, Min and the five bitrate cells
+    EXPECT_TRUE(empty.ends_with("\r\n," + std::string(find_metric("vmaf")->short_label) + ",,,,,,,\r\n")) << empty;
     EXPECT_EQ(empty.find("\xE2\x80\x94"), std::string::npos) << empty;
 }
 

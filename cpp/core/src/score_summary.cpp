@@ -6,7 +6,9 @@
 #include <iomanip>
 #include <sstream>
 
+#include "vml/append.h"
 #include "vml/build_info.h"
+#include "vml/csv_rows.h"
 #include "vml/cvvdp.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
@@ -85,18 +87,6 @@ std::string iso_time(std::chrono::system_clock::time_point when) {
 std::string short_label(const std::string& key) {
     const MetricDefinition* metric = find_metric(key);
     return metric != nullptr ? std::string(metric->short_label) : key;
-}
-
-// A cell of the CSV: quoted where it has a comma, a quote or a line break.
-std::string csv_quoted(const std::string& text) {
-    if (text.find_first_of(",\"\n\r") == std::string::npos) {
-        return text;
-    }
-    std::string quoted = "\"";
-    for (const char c : text) {
-        quoted += c == '"' ? std::string("\"\"") : std::string(1, c);
-    }
-    return quoted + "\"";
 }
 
 }  // namespace
@@ -234,18 +224,12 @@ const std::vector<std::string>& score_summary_bitrate_headings() {
 
 std::string score_summary_csv(const std::vector<ScoreSummaryEntry>& entries, const std::vector<std::string>& columns) {
     const std::vector<std::string> shown = known_columns(columns);
-    // With a BOM and CR LF line ends, as the results CSV (results_csv): a
-    // name with accents or CJK reads right in Excel, which takes a CSV
-    // without a BOM in the ANSI code page.
-    std::string csv = "\xEF\xBB\xBF"
-                      "Comparison,Metric,Score";
+    std::vector<std::string> headings{"Comparison", "Metric", "Score"};
     for (const std::string& key : shown) {
-        csv += "," + csv_quoted(score_summary_heading(key));
+        headings.push_back(score_summary_heading(key));
     }
-    for (const std::string& heading : score_summary_bitrate_headings()) {
-        csv += "," + csv_quoted(heading);
-    }
-    csv += "\r\n";
+    append(headings, score_summary_bitrate_headings());
+    std::string csv = utf8_bom + csv_line(headings);
     for (const ScoreSummaryEntry& entry : entries) {
         for (const ScoreSummaryRow& detail : entry.scores) {
             const MetricDefinition* metric = find_metric(detail.key);
@@ -294,11 +278,7 @@ std::string score_summary_csv(const std::vector<ScoreSummaryEntry>& entries, con
                                     ? std::to_string(value.get<long long>())
                                     : format_fixed(value.get<double>(), key == "duration_s" ? 3 : 1));
             }
-            std::string line;
-            for (const std::string& cell : cells) {
-                line += (line.empty() ? "" : ",") + csv_quoted(cell);
-            }
-            csv += line + "\r\n";
+            csv += csv_line(cells);
         }
     }
     return csv;

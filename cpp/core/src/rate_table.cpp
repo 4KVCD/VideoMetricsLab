@@ -216,7 +216,7 @@ RateTable table_of_encodes(std::vector<RateTable::Encode> encodes) {
 
 RateTable read_rate_file(std::string_view text, const std::string& name, const std::string& stat) {
     std::string_view rest = text;
-    if (rest.starts_with("\xEF\xBB\xBF")) {
+    if (rest.starts_with(utf8_bom)) {
         rest.remove_prefix(3);
     }
     const std::size_t first = rest.find_first_not_of(" \t\r\n");
@@ -282,30 +282,28 @@ RateTable read_rate_file(std::string_view text, const std::string& name, const s
 }
 
 std::string rate_table_csv(const RateTable& table) {
-    const auto row = [&table](const auto& cell_of) {
-        std::string line;
-        for (std::size_t index = 0; index < table.columns.size(); ++index) {
-            line += (index == 0 ? "" : ",") + cell_of(table.columns[index]);
+    const auto cell_of = [](const RateTable::Encode& encode, const std::string& column) {
+        if (column == "sequence") {
+            return encode.sequence;
         }
-        return line + "\r\n";
+        if (column == "kbps") {
+            return python_repr(encode.kbps);
+        }
+        if (const auto score = encode.scores.find(column); score != encode.scores.end()) {
+            return score->second ? python_repr(*score->second) : std::string();
+        }
+        const auto cell = encode.text.find(column);
+        return cell != encode.text.end() ? cell->second : std::string();
     };
     // No byte order mark: a file for programs (bdrate, a script), which a
     // mark's first column name trips; its text is ASCII but for file names.
-    std::string text = row([](const std::string& column) { return csv_cell(column); });
+    std::string text = csv_line(table.columns);
     for (const RateTable::Encode& encode : table.encodes) {
-        text += row([&encode](const std::string& column) {
-            if (column == "sequence") {
-                return csv_cell(encode.sequence);
-            }
-            if (column == "kbps") {
-                return python_repr(encode.kbps);
-            }
-            if (const auto score = encode.scores.find(column); score != encode.scores.end()) {
-                return score->second ? python_repr(*score->second) : std::string();
-            }
-            const auto cell = encode.text.find(column);
-            return cell != encode.text.end() ? csv_cell(cell->second) : std::string();
-        });
+        std::vector<std::string> cells;
+        for (const std::string& column : table.columns) {
+            cells.push_back(cell_of(encode, column));
+        }
+        text += csv_line(cells);
     }
     return text;
 }

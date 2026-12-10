@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "vml/csv_rows.h"
 #include "vml/metrics.h"
 #include "vml/results_document.h"
 
@@ -45,6 +46,17 @@ TEST(ResultsSummary, HasTheBandsAndSecondsAndCsvColumnsOfEveryVideo) {
               "cvvdp_displays.1.score\r\n"
               "\"a,b.mkv\",82.0,,,,,\r\n"
               "c.mkv,,\"say \"\"hi\"\"\",,\"[\"\"x\"\"]\",9.0,8.0\r\n");
+}
+
+// A line reads back as the cells it was made of: an empty first cell keeps
+// its comma, and a comma, a quote or a line break in a cell is no end of it.
+TEST(CsvRows, ALineReadsBackAsItsCells) {
+    EXPECT_EQ(csv_line({"", "vmaf", "95.0"}), ",vmaf,95.0\r\n");
+    EXPECT_EQ(csv_line({"two\nlines", "b"}), "\"two\nlines\",b\r\n");
+    const std::vector<std::string> cells{"", "a,b", "say \"hi\"", "two\r\nlines", "\r", "plain"};
+    const std::vector<CsvRow> read = csv_rows(utf8_bom + csv_line(cells));
+    ASSERT_EQ(read.size(), 1U);
+    EXPECT_EQ(read[0].fields, cells);
 }
 
 // The results document's builder, which both programs' entries go through:

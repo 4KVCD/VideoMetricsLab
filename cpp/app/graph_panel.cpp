@@ -49,6 +49,8 @@
 #include "series_colors.h"
 #include "theme.h"
 #include "window_helpers.h"
+#include "vml/append.h"
+#include "vml/csv_rows.h"
 #include "vml/difference.h"
 #include "vml/export_csv.h"
 #include "vml/film_grain_scoring.h"
@@ -2471,28 +2473,19 @@ std::string GraphPanel::statistics_text(bool json) {
                "\n";
     } else {
         const auto [headers, rows] = export_table();
-        // A cell with a comma or a quote in quotes, its quotes doubled.
-        const auto cell = [](const QString& value) {
-            if (!value.contains(QLatin1Char(',')) && !value.contains(QLatin1Char('"'))) {
-                return value.toStdString();
+        const auto line = [](const std::vector<QString>& shown) {
+            std::vector<std::string> cells;
+            for (const QString& cell : shown) {
+                cells.push_back(cell.toStdString());
             }
-            QString quoted = value;
-            quoted.replace(QStringLiteral("\""), QStringLiteral("\"\""));
-            return ("\"" + quoted + "\"").toStdString();
+            return csv_line(cells);
         };
-        std::string lines;
-        for (std::size_t i = 0; i < headers.size(); ++i) {
-            lines += (i > 0 ? "," : "") + cell(headers[i]);
-        }
-        lines += "\r\n";  // as every CSV of the app's
+        text = line(headers);
         for (const auto& [label, colour, cells] : rows) {
-            lines += cell(label);
-            for (const QString& value : cells) {
-                lines += "," + cell(value);
-            }
-            lines += "\r\n";
+            std::vector<QString> shown{label};
+            append(shown, cells);
+            text += line(shown);
         }
-        text = lines;
     }
     return text;
 }

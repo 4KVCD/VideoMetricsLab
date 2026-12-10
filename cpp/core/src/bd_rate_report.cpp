@@ -11,8 +11,10 @@
 #include <utility>
 #include <vector>
 
+#include "vml/append.h"
 #include "vml/bd_rate.h"
 #include "vml/build_info.h"
+#include "vml/csv_rows.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
 #include "vml/python_text.h"
@@ -168,17 +170,17 @@ std::string table_row(const std::string& name, const BdRateRow& row, const BdRat
 // gives them), then the BD-rates.
 std::string csv_row(const std::string& name, const BdRateRow& row, const BdRateSequence* sequence,
                     const BdRateReport& report) {
-    std::string line = csv_cell(name);
+    std::vector<std::string> cells{name};
     if (report.group_by) {
-        line += "," + (sequence != nullptr ? csv_cell(sequence->group) : std::string());
+        cells.push_back(sequence != nullptr ? sequence->group : std::string());
     }
-    line += "," + (sequence != nullptr ? std::to_string(sequence->anchor_encodes) : std::string());
-    line += "," + (sequence != nullptr ? std::to_string(sequence->test_encodes) : std::string());
-    const auto number = [](const std::optional<double>& value) { return value ? python_repr(*value) : std::string(); };
+    cells.push_back(sequence != nullptr ? std::to_string(sequence->anchor_encodes) : std::string());
+    cells.push_back(sequence != nullptr ? std::to_string(sequence->test_encodes) : std::string());
     for (const std::string& metric : report.metrics) {
-        line += "," + number(row.percent.at(metric));
+        const std::optional<double>& percent = row.percent.at(metric);
+        cells.push_back(percent ? python_repr(*percent) : std::string());
     }
-    return line + "\r\n";
+    return csv_line(cells);
 }
 
 }  // namespace
@@ -304,15 +306,13 @@ std::string bd_rate_table(const BdRateReport& report, const std::string& anchor_
 }
 
 std::string bd_rate_csv(const BdRateReport& report) {
-    std::string text = "\xEF\xBB\xBFrow";
+    std::vector<std::string> headings{"row"};
     if (report.group_by) {
-        text += "," + csv_cell(*report.group_by);
+        headings.push_back(*report.group_by);
     }
-    text += ",anchor_encodes,test_encodes";
-    for (const std::string& metric : report.metrics) {
-        text += "," + metric;
-    }
-    text += "\r\n";
+    append(headings, std::vector<std::string>{"anchor_encodes", "test_encodes"});
+    append(headings, report.metrics);
+    std::string text = utf8_bom + csv_line(headings);
     text += csv_row("mean", report.all.mean, nullptr, report);
     text += csv_row("median", report.all.median, nullptr, report);
     for (const BdRateSummary& group : report.groups) {

@@ -8,6 +8,7 @@
 
 #include "metric_cache_parts.h"
 #include "saved_context.h"
+#include "vml/csv_rows.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
@@ -595,11 +596,7 @@ namespace {
 std::string csv_table(const std::vector<std::vector<std::string>>& rows) {
     std::string text;
     for (const std::vector<std::string>& row : rows) {
-        std::string line;
-        for (std::size_t i = 0; i < row.size(); ++i) {
-            line += (i == 0 ? "" : ",") + csv_cell(row[i]);
-        }
-        text += line + "\r\n";
+        text += csv_line(row);
     }
     return text;
 }
@@ -607,7 +604,7 @@ std::string csv_table(const std::vector<std::vector<std::string>>& rows) {
 }  // namespace
 
 std::string saved_audit_csv(const SavedAudit& audit, AuditReport report) {
-    std::string csv = "\xEF\xBB\xBF";
+    const std::string csv = utf8_bom;
     if (report == AuditReport::health) {
         return csv + csv_table(health_table(audit));
     }

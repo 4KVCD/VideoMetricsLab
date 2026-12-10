@@ -12,6 +12,7 @@
 
 #include "vml/bitrate_stats.h"
 #include "vml/build_info.h"
+#include "vml/csv_rows.h"
 #include "vml/film_grain_detect.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/hardware_decoding.h"
@@ -22,17 +23,6 @@
 #include "vml/weak_frames.h"
 
 namespace vml {
-
-std::string csv_cell(const std::string& text) {
-    if (text.find_first_of(",\"\r\n") == std::string::npos) {
-        return text;
-    }
-    std::string quoted = "\"";
-    for (const char c : text) {
-        quoted += c == '"' ? std::string("\"\"") : std::string(1, c);
-    }
-    return quoted + "\"";
-}
 
 namespace {
 
@@ -313,20 +303,13 @@ std::string results_csv(const Json& document) {
             row[found->second] = std::move(text);
         }
     }
-    const auto line = [](const auto& texts) {
-        std::string text;
-        for (std::size_t i = 0; i < texts.size(); ++i) {
-            text += (i == 0 ? "" : ",") + csv_cell(texts[i]);
-        }
-        return text + "\r\n";
-    };
-    std::string csv = "\xEF\xBB\xBF" + line(columns);
+    std::string csv = utf8_bom + csv_line(columns);
     for (const auto& row : rows) {
         std::vector<std::string> texts(columns.size());
         for (const auto& [column, text] : row) {
             texts[column] = text;
         }
-        csv += line(texts);
+        csv += csv_line(texts);
     }
     return csv;
 }
