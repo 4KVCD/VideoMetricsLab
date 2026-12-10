@@ -12,7 +12,7 @@ keys, so a reader should skip the keys it does not know. A key that applies is
 always written, defaults included: a missing value is `null`, never a key left
 out. Times are UTC in ISO 8601 (`2026-11-14T21:42:25Z`), durations are in
 seconds, sizes are in bytes and bitrates are in bits per second. JSON has no
-infinity: an endless number (identical frames' PSNR) is the string `"inf"`
+infinity: an endless number (identical frames' XPSNR) is the string `"inf"`
 (`"-inf"`), in this file and every other the app writes.
 
 ## The format of each file
@@ -120,8 +120,8 @@ saved bitrate's.
 Text describing the statistics: `median`, `stdev` (population),
 `worst_percent` (the `worst_*_percent` values are percentiles, numpy's
 linear method, not means of the worst frames), `percent_of_frames`,
-`frames_with_no_score` (frames without a score are left out; a frame
-identical to the reference scores infinity and counts). Under `metrics`, for
+`frames_with_no_score` (frames without a score are left out; a frame XPSNR or
+PSNR-HVS-M finds no difference in scores infinity and counts). Under `metrics`, for
 each metric: how its `score` comes from its frames (the mean; XPSNR's
 average in decibels; CVVDP's whole-video score), whether its worst scores are
 the `low` or `high` ones, and its `bands`.
@@ -173,12 +173,12 @@ Each metric's key (`vmaf`, `vmaf_neg`, `vmaf_v1`, `vmaf_hdr`, `psnr`, `ssim`, `x
 
 | Key | Meaning |
 | --- | --- |
-| `score` | The video's score (`summary_rules` says how). `"inf"` for identical videos' PSNR. |
+| `score` | The video's score (`summary_rules` says how). `"inf"` for identical videos' XPSNR and PSNR-HVS-M. |
 | `frames` | Frames with a score (CVVDP: frames compared). |
 | `median`, `stdev`, `min`, `max` | Of the frames' scores. |
 | `worst_is` | `low` or `high`. |
 | `worst_10_percent` ... `worst_0.1_percent` | The score that share of the frames is worse than. |
-| `identical_frames` | Frames identical to the reference (where any). |
+| `identical_frames` | Frames scoring infinity: XPSNR or PSNR-HVS-M found no difference from the reference in them (where any). |
 | `percent_of_frames` | The share of frames in each band, in %. |
 | `worst_frames` | The worst frame of each of the 10 worst dips, worst first: `frame` (numbered from the video's first frame, as the encoder numbers them), `time` (seconds) and `score`, three lists in step. Frames within 1 s of a worse one are the same dip. CVVDP's are under `per_second`, a frame per second. |
 | `per_second` | CVVDP only: the same statistics of its per-second scores. |

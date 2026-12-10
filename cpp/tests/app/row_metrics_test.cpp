@@ -3,7 +3,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <limits>
 
+#include "row_cells.h"
 #include "row_metrics.h"
 
 namespace vml::app {
@@ -58,6 +60,19 @@ TEST(RowMetrics, HdrVmafIsUnavailableInAResolutionTest) {
     EXPECT_EQ(metrics.metric_unavailable_reason(row, "vmaf_hdr"),
               QStringLiteral("HDR VMAF is not calculated in resolution tests."));
     EXPECT_FALSE(has(metrics.requested_metrics(row), "vmaf_hdr"));
+}
+
+// A cell's note of frames that scored infinity names its metric: PSNR-HVS-M's
+// were said to be in XPSNR's average.
+TEST(RowMetrics, TheNoteOfInfiniteFramesNamesItsMetric) {
+    constexpr float infinity = std::numeric_limits<float>::infinity();
+    CompletedRun run;
+    run.result.metric_results.add(FrameMetricResult{"psnr_hvs_u", {0, 1}, {0.0, 0.04}, {infinity, 50.0F}, {}});
+    run.result.metric_results.add(FrameMetricResult{"xpsnr", {0, 1}, {0.0, 0.04}, {45.0F, 50.0F}, {}});
+    EXPECT_EQ(identical_frames_note(run, col_psnr_hvs_u).toStdString(),
+              "\n\n1 of 2 frames scored infinity: PSNR-HVS-M U found no difference from the reference in them. The mean "
+              "counts them as frames without error.");
+    EXPECT_TRUE(identical_frames_note(run, col_xpsnr).isEmpty());
 }
 
 }  // namespace

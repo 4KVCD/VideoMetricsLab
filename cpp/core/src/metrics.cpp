@@ -63,8 +63,8 @@ const std::array<MetricDefinition, metric_count> registry{{
      std::nullopt, psnr_thresholds, libvmaf_feature("name=psnr"), {}, 0},
     {"ssim", "SSIM", "SSIM", "SSIM", "SSIM", 4, "", frame, higher_is_better, arithmetic, std::nullopt,
      ssim_thresholds, libvmaf_feature("name=float_ssim"), {}, 11},
-    // XPSNR is the one metric that reports infinity (an identical frame),
-    // and is averaged its own way (stats.h).
+    // Infinity for a frame whose luma, all it reads, is the reference's, so
+    // averaged its own way (stats.h), as PSNR-HVS-M is below.
     {"xpsnr", "XPSNR", "XPSNR", "XPSNR", "XPSNR (dB)", 2, " dB", frame, higher_is_better,
      square_mean_root_db, std::nullopt, xpsnr_thresholds, bool_option("compute_xpsnr"), {}, 0},
     {"ssimulacra2", "SSIMULACRA2", "SSIMULACRA2", "SSIMULACRA2", "SSIMULACRA2", 2, "", frame, higher_is_better,

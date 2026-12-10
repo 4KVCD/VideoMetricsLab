@@ -25,7 +25,7 @@ struct ThresholdCount {
 
 struct ScoreStats {
     std::size_t count = 0;      // frames with a score (NaN frames are left out)
-    std::size_t identical = 0;  // frames scoring +inf: identical to the source
+    std::size_t identical = 0;  // frames scoring +inf: no difference from the source found
     double mean = 0.0;          // by the metric's own way of averaging
     double median = 0.0;
     double stdev = 0.0;         // population; over the finite frames only
@@ -100,7 +100,7 @@ double numpy_median(std::span<const double> ordered);
 
 // One number for a whole run, by the metric's way of averaging, or nothing
 // when no frame has a score. NaN frames (not calculated) are left out;
-// infinities are not, because for XPSNR they mean an identical frame.
+// infinities are not: XPSNR and PSNR-HVS-M give them to a frame without error.
 std::optional<double> aggregate_scores(std::span<const double> values, MetricAggregation aggregation);
 
 // The statistics of a metric's per-frame scores, with its score bands

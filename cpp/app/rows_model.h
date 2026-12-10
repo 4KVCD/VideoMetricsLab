@@ -48,9 +48,10 @@ struct CompletedRun {
     // Its name in saved runs and the graphs: the test video's, or the one a
     // saved run or saved scores were given.
     QString label;
-    // Each metric column's score, and the frames of its scores that were
-    // identical to the reference with how many it has: worked out once, as
-    // a long video's take a while and its row is drawn again and again.
+    // Each metric column's score, and how many of its frames scored infinity
+    // (no difference from the reference found) of how many it has: worked out
+    // once, as a long video's take a while and its row is drawn again and
+    // again.
     std::map<int, std::optional<double>> scores;
     std::map<int, std::pair<long long, long long>> identical;
     // How it was made, for Export results (run_record.h): its run's facts

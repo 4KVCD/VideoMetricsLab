@@ -607,10 +607,11 @@
    }
   },
   {
-   "text": "\n\n{identical} of {count} frames were identical to the reference and scored infinity; they contribute zero distortion and are included in the frame count for the XPSNR sequence average.",
+   "text": "{infinite} of {count} frames scored infinity: {metric} found no difference from the reference in them. The mean counts them as frames without error.",
    "values": {
-    "identical": "<identical>",
-    "count": "<count>"
+    "infinite": "<infinite>",
+    "count": "<count>",
+    "metric": "<metric>"
    }
   },
   {
@@ -1518,12 +1519,6 @@
    }
   },
   {
-   "text": "{identical} frames identical to the reference are included in the XPSNR sequence average: zero distortion, with their frames included in the count.",
-   "values": {
-    "identical": "<identical>"
-   }
-  },
-  {
    "text": "{kind} ({step})",
    "values": {
     "kind": "<kind>",
@@ -2322,7 +2317,7 @@
   "de": {
    "fielded": [
     "\n\nFFmpeg wurde gesucht unter:\n  <path>",
-    "\n\n<identical> von <count> Bildern waren mit der Referenz identisch und erhielten den Wert unendlich; sie tragen null Verzerrung bei und zählen zur Bildanzahl für den XPSNR-Sequenzmittelwert.",
+    "<infinite> von <count> Bildern erhielten den Wert unendlich: <metric> fand in ihnen keinen Unterschied zur Referenz. Der Mittelwert zählt sie als Bilder ohne Fehler.",
     "\nffprobe unter:\n  <path>",
     " (<count> bereits bewertet, nicht neu berechnet)",
     " — ∞ dargestellt bei 1234.57 dB (nur Anzeige)",
@@ -2465,7 +2460,6 @@
     "<ffprobe_exe> (<ffprobe_exe>);;Alle Dateien (*)",
     "<ffprobe_exe> wurde neben <ffmpeg_exe> nicht gefunden.\n\nVideoMetricsLab benötigt beide. Wählen Sie auch <ffprobe_exe> aus (es liegt normalerweise im selben Ordner).",
     "1234.6 fps",
-    "<identical> mit der Referenz identische Bilder sind im XPSNR-Sequenzmittelwert enthalten: null Verzerrung, und ihre Bilder zählen zur Anzahl.",
     "<kind> (<step>)",
     "<kind> fertig",
     "<kind> fehlgeschlagen",
@@ -3037,7 +3031,7 @@
   "ru": {
    "fielded": [
     "\n\nFFmpeg искали здесь:\n  <path>",
-    "\n\n<identical> из <count> кадров совпали с эталоном и получили оценку «бесконечность»; они вносят нулевое искажение и учитываются в числе кадров для среднего по последовательности XPSNR.",
+    "<infinite> из <count> кадров получили оценку «бесконечность»: <metric> не нашёл в них отличий от эталона. Среднее учитывает их как кадры без ошибки.",
     "\nffprobe здесь:\n  <path>",
     " (<count> уже оценено, не пересчитывается)",
     " — ∞ показано как 1234.57 дБ (только отображение)",
@@ -3180,7 +3174,6 @@
     "<ffprobe_exe> (<ffprobe_exe>);;Все файлы (*)",
     "Рядом с <ffmpeg_exe> не найден <ffprobe_exe>.\n\nVideoMetricsLab нужны оба. Выберите также <ffprobe_exe> (обычно он в той же папке).",
     "1234.6 к/с",
-    "<identical> кадров, совпадающих с эталоном, включены в среднее по последовательности XPSNR: нулевое искажение, и их кадры учитываются в числе.",
     "<kind> (<step>)",
     "<kind> — готово",
     "<kind> — ошибка",
@@ -3752,7 +3745,7 @@
   "ar": {
    "fielded": [
     "\n\nجرى البحث عن FFmpeg في:\n  <path>",
-    "\n\n<identical> من <count> إطارًا كانت مطابقة للمرجع وحصلت على درجة لا نهائية؛ تساهم بتشويه صفري وتُحتسب في عدد الإطارات لمتوسط تسلسل XPSNR.",
+    "حصل <infinite> من <count> إطارًا على درجة لا نهائية: لم يجد <metric> فيها أي فرق عن المرجع. يحتسبها المتوسط إطاراتٍ بلا خطأ.",
     "\nffprobe في:\n  <path>",
     " (<count> مقيَّم مسبقًا، لن يُعاد حسابه)",
     " — ∞ مرسوم عند 1234.57 ديسيبل (للعرض فقط)",
@@ -3895,7 +3888,6 @@
     "<ffprobe_exe> (<ffprobe_exe>);;كل الملفات (*)",
     "لم يُعثر على <ffprobe_exe> بجوار <ffmpeg_exe>.\n\nيحتاج VideoMetricsLab إلى الاثنين. اختر <ffprobe_exe> أيضًا (عادة ما يكون في المجلد نفسه).",
     "1234.6 إطار/ث",
-    "‏<identical> إطارًا مطابقًا للمرجع مضمّنة في متوسط تسلسل XPSNR: تشويه صفري، وتُحتسب إطاراتها في العدد.",
     "<kind> (<step>)",
     "<kind> — اكتمل",
     "<kind> — فشل",
@@ -4467,7 +4459,7 @@
   "ja": {
    "fielded": [
     "\n\nFFmpeg を探した場所：\n  <path>",
-    "\n\n<count> フレーム中 <identical> フレームが参照動画と同一で、スコアは無限大でした。これらは歪み 0 として扱われ、XPSNR のシーケンス平均のフレーム数に含まれます。",
+    "<count> フレーム中 <infinite> フレームのスコアは無限大でした。<metric> はこれらのフレームに参照動画との違いを検出しませんでした。平均では誤差のないフレームとして数えられます。",
     "\nffprobe の場所：\n  <path>",
     "（<count> 本は採点済みのため再計算しません）",
     " — ∞ は 1234.57 dB でプロット（表示のみ）",
@@ -4610,7 +4602,6 @@
     "<ffprobe_exe> (<ffprobe_exe>);;すべてのファイル (*)",
     "<ffmpeg_exe> の隣に <ffprobe_exe> が見つかりませんでした。\n\nVideoMetricsLab には両方が必要です。<ffprobe_exe> も選択してください（通常は同じフォルダーにあります）。",
     "1234.6 fps",
-    "参照動画と同一の <identical> フレームは XPSNR のシーケンス平均に含まれます：歪み 0 として扱われ、フレーム数にも数えられます。",
     "<kind>（<step>）",
     "<kind> 完了",
     "<kind> 失敗",
@@ -5182,7 +5173,7 @@
   "zh_CN": {
    "fielded": [
     "\n\n查找 FFmpeg 的位置：\n  <path>",
-    "\n\n<count> 帧中有 <identical> 帧与参考视频完全相同，得分为无穷大；它们贡献零失真，并计入 XPSNR 序列平均值的帧数。",
+    "<count> 帧中有 <infinite> 帧的得分为无穷大：<metric> 未在其中发现与参考视频的差异。平均值将它们计为无误差的帧。",
     "\nffprobe 的位置：\n  <path>",
     "（<count> 个已评分，不重新计算）",
     " — ∞ 按 1234.57 dB 绘制（仅用于显示）",
@@ -5325,7 +5316,6 @@
     "<ffprobe_exe> (<ffprobe_exe>);;所有文件 (*)",
     "在 <ffmpeg_exe> 旁边未找到 <ffprobe_exe>。\n\nVideoMetricsLab 需要两者。还需选择 <ffprobe_exe>（它通常在同一文件夹中）。",
     "1234.6 fps",
-    "与参考视频相同的 <identical> 帧计入 XPSNR 序列平均值：零失真，并计入帧数。",
     "<kind>（<step>）",
     "<kind> 已完成",
     "<kind> 失败",
@@ -5897,7 +5887,7 @@
   "th": {
    "fielded": [
     "\n\nค้นหา FFmpeg ที่:\n  <path>",
-    "\n\n<identical> จาก <count> เฟรมเหมือนวิดีโออ้างอิงทุกประการ และได้คะแนนอนันต์ เฟรมเหล่านี้มีความผิดเพี้ยนเป็นศูนย์ และนับรวมในจำนวนเฟรมสำหรับค่าเฉลี่ยลำดับของ XPSNR",
+    "<infinite> จาก <count> เฟรมได้คะแนนอนันต์: <metric> ไม่พบความแตกต่างจากวิดีโออ้างอิงในเฟรมเหล่านี้ ค่าเฉลี่ยนับเป็นเฟรมที่ไม่มีข้อผิดพลาด",
     "\nffprobe ที่:\n  <path>",
     " (<count> ให้คะแนนแล้ว ไม่คำนวณใหม่)",
     " — ∞ แสดงที่ 1234.57 dB (เพื่อการแสดงผลเท่านั้น)",
@@ -6040,7 +6030,6 @@
     "<ffprobe_exe> (<ffprobe_exe>);;ทุกไฟล์ (*)",
     "ไม่พบ <ffprobe_exe> ข้าง <ffmpeg_exe>\n\nVideoMetricsLab ต้องใช้ทั้งสองไฟล์ เลือก <ffprobe_exe> ด้วย (มักอยู่ในโฟลเดอร์เดียวกัน)",
     "1234.6 fps",
-    "รวม <identical> เฟรมที่เหมือนวิดีโออ้างอิงทุกประการไว้ในค่าเฉลี่ยลำดับของ XPSNR: ความผิดเพี้ยนเป็นศูนย์ และนับเฟรมเหล่านั้น",
     "<kind> (<step>)",
     "<kind> — เสร็จ",
     "<kind> — ล้มเหลว",

@@ -61,7 +61,7 @@ class FileWrites;
 class FrameControls;
 class VideoColors;
 
-// Where a frame scored +infinity (XPSNR's or PSNR-HVS-M's identical frame:
+// Where a frame scored +infinity (XPSNR or PSNR-HVS-M found no difference:
 // MetricDefinition::can_be_infinite) is drawn: above every real score, or a
 // perfect frame would dip below merely good ones. For drawing only: the
 // scores, statistics, readout and exports keep infinity.

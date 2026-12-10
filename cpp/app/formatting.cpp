@@ -6,6 +6,7 @@
 #include <QStringList>
 
 #include "i18n.h"
+#include "window_helpers.h"
 #include "vml/film_grain_detect.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/number_format.h"
@@ -109,6 +110,14 @@ QString display_description(const CvvdpDisplay& display) {
                {"lux", display.ambient_lux},
                {"distance", display.viewing_distance_m},
                {"heights", display.distance_in_heights()}});
+}
+
+QString infinite_frames_text(const MetricDefinition& metric, long long infinite, long long count) {
+    return tr("{infinite} of {count} frames scored infinity: {metric} found no difference from the reference in "
+              "them. The mean counts them as frames without error.",
+              {{"infinite", infinite},
+               {"count", count},
+               {"metric", qt_text(metric.short_label)}});
 }
 
 }  // namespace vml::app

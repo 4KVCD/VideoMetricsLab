@@ -1195,7 +1195,8 @@ TEST_F(GraphPanelTest, TheReadoutsDeltaHasTheNamesAsShown) {
 TEST_F(GraphPanelTest, AnIdenticalXpsnrFrameIsDrawnAboveTheOthersAndKeptInTheScores) {
     // XPSNR scores a frame identical to its reference as infinity: drawn at
     // a stand-in above every real score (not as a gap, nor below good
-    // frames); its statistics, readout and exports keep infinity.
+    // frames); its statistics, readout and exports keep infinity. Its mean's
+    // tooltip says how many there are, of the run or of a range.
     VideoColors colors;
     FakeExports exports;
     FakeGraphHost host;
@@ -1217,6 +1218,13 @@ TEST_F(GraphPanelTest, AnIdenticalXpsnrFrameIsDrawnAboveTheOthersAndKeptInTheSco
     ASSERT_NE(curve, nullptr);
     EXPECT_TRUE(std::isinf(curve->values[1]));
     EXPECT_TRUE(std::isinf(curve->stats.maximum));
+    const auto mean_tip = [&panel] { return table(panel).item(0, 2)->toolTip().toStdString(); };
+    EXPECT_TRUE(mean_tip().starts_with("2 of 4 frames scored infinity: XPSNR found no difference")) << mean_tip();
+    range_start_spin(panel).setValue(0);
+    range_end_spin(panel).setValue(1);
+    EXPECT_TRUE(mean_tip().starts_with("1 of 2 frames scored infinity: XPSNR")) << mean_tip();
+    range_end_spin(panel).setValue(0);
+    EXPECT_EQ(mean_tip().find("infinity"), std::string::npos) << mean_tip();
 }
 
 TEST_F(GraphPanelTest, CvvdpsSecondsAreDrawnAtTheirMiddles) {

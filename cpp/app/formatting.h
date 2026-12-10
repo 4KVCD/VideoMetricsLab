@@ -6,6 +6,7 @@
 #include <QString>
 
 #include "vml/cvvdp.h"
+#include "vml/metrics.h"
 #include "vml/video.h"
 
 namespace vml::app {
@@ -53,5 +54,12 @@ QString automatic_cvvdp_label();
 // (2.0 x screen height)'. CvvdpDisplay::describe() gives it in English, for
 // the log.
 QString display_description(const CvvdpDisplay& display);
+
+// A mean's tooltip where `infinite` of its `count` frames scored infinity
+// (XPSNR, PSNR-HVS-M and its planes): what that says of them, and how the
+// mean takes them. Not that they are identical to the reference: XPSNR reads
+// the luma alone, a plane's score that plane alone, and PSNR-HVS-M leaves out
+// what it takes for masked.
+QString infinite_frames_text(const MetricDefinition& metric, long long infinite, long long count);
 
 }  // namespace vml::app

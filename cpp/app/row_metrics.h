@@ -83,7 +83,7 @@ std::optional<VshipBuild> other_vship_build(const RowData& row_data, const Metri
 QString other_scale_note();
 // A metric column's score, worked out once a run.
 std::optional<double> score_of(CompletedRun& run, int column);
-// Says when frames were identical to the reference and scored infinity.
+// Says when frames scored infinity, after a blank line (infinite_frames_text); empty where none did.
 QString identical_frames_note(CompletedRun& run, int column);
 
 }  // namespace vml::app

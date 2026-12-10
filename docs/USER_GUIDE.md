@@ -757,8 +757,9 @@ The graph's non-VMAF threshold bands are heuristic defaults from synthetic
 calibration, not universal equivalents of VMAF thresholds. SSIM is displayed
 with more decimal places than the dB metrics. XPSNR's sequence aggregate uses
 its distortion-based convention, not an arithmetic average of dB values.
-Identical XPSNR frames score infinity and contribute zero distortion while
-remaining in the aggregate's frame count. An em dash indicates unavailable data.
+A frame in which XPSNR, PSNR-HVS-M or one of its planes finds no difference
+from the reference scores infinity; the mean counts it as a frame without
+error. An em dash indicates unavailable data.
 
 **Add/remove metrics**, above the Videos table (or a right-click on the
 metric columns' headings), lists the 17 metrics in two sections, each with a

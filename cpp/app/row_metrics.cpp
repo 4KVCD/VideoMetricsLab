@@ -244,9 +244,7 @@ QString identical_frames_note(CompletedRun& run, int column) {
     if (identical == 0) {
         return {};
     }
-    return app::tr("\n\n{identical} of {count} frames were identical to the reference and scored infinity; they "
-                   "contribute zero distortion and are included in the frame count for the XPSNR sequence average.",
-                   {{"identical", identical}, {"count", count}});
+    return "\n\n" + infinite_frames_text(metric_definition(metric_column_of(column)->key), identical, count);
 }
 
 QString RowMetrics::cvvdp_note(const RowData& row_data) const {

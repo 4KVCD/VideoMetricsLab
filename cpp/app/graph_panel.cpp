@@ -37,6 +37,7 @@
 #include "chart.h"
 #include "export_image.h"
 #include "file_writes.h"
+#include "formatting.h"
 #include "keyboard.h"
 #include "frame_controls.h"
 #include "i18n.h"
@@ -191,7 +192,7 @@ std::filesystem::path color_path(const ComparisonResult& result) {
 
 namespace {
 
-// How many frames score +inf (identical to the reference), by metric, where
+// How many frames score +inf (no difference from the reference found), by metric, where
 // a metric has any.
 std::map<std::string, long long> identical_frame_counts(const ComparisonResult& result) {
     std::map<std::string, long long> counts;
@@ -355,16 +356,29 @@ std::optional<double> range_mean(const ComparisonResult& result, const MetricDef
     return aggregate_scores(scores, metric.aggregation);
 }
 
-// How many of frames `range` of a run score +inf for a metric (identical
-// to the reference), as identical_frame_counts counts the whole run's.
-long long identical_in_range(const ComparisonResult& result, const std::string& key, std::pair<int, int> range) {
+// How many of frames `range` of a run score +inf for a metric, as
+// identical_frame_counts counts the whole run's, and how many the metric
+// scored.
+std::pair<long long, long long> identical_in_range(const ComparisonResult& result, const std::string& key,
+                                                   std::pair<int, int> range) {
     const FrameMetricResult* frame = result.metric_results.frame(key);
     if (frame == nullptr) {
-        return 0;
+        return {0, 0};
     }
     const auto [begin, end] = points_in_range(frame->frame, range, false);
     const std::span<const float> values = std::span(frame->values).subspan(begin, end - begin);
-    return std::count_if(values.begin(), values.end(), [](float value) { return std::isinf(value) && value > 0; });
+    return {std::count_if(values.begin(), values.end(), [](float value) { return std::isinf(value) && value > 0; }),
+            static_cast<long long>(values.size())};
+}
+
+// The same of the whole run, its infinite frames counted already (`identical`, identical_frame_counts).
+std::pair<long long, long long> identical_in_run(const ComparisonResult& result, const std::string& key,
+                                                 const std::map<std::string, long long>& identical) {
+    const auto found = identical.find(key);
+    if (found == identical.end()) {
+        return {0, 0};
+    }
+    return {found->second, static_cast<long long>(result.metric_results.frame(key)->values.size())};
 }
 
 // The median of `values`, as numpy's: the middle one, or the mean of the two.
@@ -2704,13 +2718,10 @@ void GraphPanel::refresh_stats_table() {
             const std::optional<double> value = range ? range_mean(*entry.result, spec, *range)
                                                 : (mean == entry.means.end() ? std::nullopt : mean->second);
             QTableWidgetItem* item = number_item(qt_text(spec.format_value(value)));
-            const auto whole_identical = entry.identical.find(key);
-            const long long identical = range ? identical_in_range(*entry.result, key, *range)
-                                              : (whole_identical == entry.identical.end() ? 0 : whole_identical->second);
+            const auto [identical, count] = range ? identical_in_range(*entry.result, key, *range)
+                                                  : identical_in_run(*entry.result, key, entry.identical);
             if (identical > 0) {
-                item->setToolTip(app::tr("{identical} frames identical to the reference are included in the XPSNR "
-                                         "sequence average: zero distortion, with their frames included in the count.",
-                                         {{"identical", identical}}));
+                item->setToolTip(infinite_frames_text(spec, identical, count));
             }
             if (range && spec.kind == MetricKind::sequence && entry.result->has_metric(key)) {
                 item->setToolTip(app::tr("{label} scores whole videos only: it has no score for part of one.",
