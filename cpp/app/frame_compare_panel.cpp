@@ -1593,7 +1593,7 @@ void FrameComparePanel::on_video_status_changed(const QString& message) {
     // Playback's status: in full in Advanced info, short in the frame line.
     video_status_ = message;
     advanced_info_lines_.clear();
-    for (const QString& part : QString(message).replace("distorted", "test").split(QString::fromUtf8(" \xC2\xB7 "))) {
+    for (const QString& part : message.split(QString::fromUtf8(" \xC2\xB7 "))) {
         advanced_info_lines_.append(tr_message(part));
     }
     if (advanced_info_panel_ != nullptr) {
@@ -1623,7 +1623,7 @@ void FrameComparePanel::open_advanced_info() {
 QString FrameComparePanel::concise_playback_status() const {
     // Playback's status, short and translated, the details left to Advanced
     // info. The view's messages are in English, read here for their words.
-    const QString message = QString(video_status_).replace("distorted", "test");
+    const QString& message = video_status_;
     const QString separator = QString::fromUtf8(" \xC2\xB7 ");
     // No soundtrack: "audio unavailable", then why (NativePool::
     // description). Not an error of the pictures', so left out of the check

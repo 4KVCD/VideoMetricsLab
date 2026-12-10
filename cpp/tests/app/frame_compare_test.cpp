@@ -937,6 +937,16 @@ TEST_F(FramePanelTest, NoSoundIsSaidWithWhyWhileAudioIsTicked) {
               "Playing");
 }
 
+// What FFmpeg says of a file is shown as it said it, the word "distorted" in its path too: the status's own
+// "distorted" was replaced by "test" in all of it, and the path shown was no file's.
+TEST_F(FramePanelTest, AFailedVideosPathIsShownAsItIs) {
+    const auto panel = make_panel();
+    panel->set_runs({scored("encode")});
+    const QString failed = "Selected video failed: Error opening input file C:/clips/distorted/encode.mkv.";
+    EXPECT_EQ(playback_status(*panel, failed).toStdString(), failed.toStdString());
+    EXPECT_EQ(panel->advanced_info_text().toStdString(), failed.toStdString());
+}
+
 // Play and Pause keep the status's details in the frame line: with FFmpeg
 // playback it read a bare "Playing" once Play was pressed, the "No sound"
 // shown before it gone until the status changed.

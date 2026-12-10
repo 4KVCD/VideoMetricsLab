@@ -1170,7 +1170,7 @@ public:
         : video_(video),
           path_(frame_input_path(video.comparison_, video.side_)),
           interrupt_{&FfmpegNativeVideo::interrupted, &video},
-          side_name_(video.side_ == FrameSide::source ? QStringLiteral("source") : QStringLiteral("distorted")),
+          side_name_(video.side_ == FrameSide::source ? QStringLiteral("source") : QStringLiteral("test")),
           hdr10_(video.shaded_ == NativeShading::none &&
                  hdr_kind(frame_video_info(video.comparison_, video.side_)) == "HDR10 / PQ"),
           info_(frame_video_info(video.comparison_, video.side_)),
