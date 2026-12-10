@@ -130,6 +130,53 @@ TEST(TempFiles, AFileBeingReadIsReplacedOnceItIsClosed) {
     EXPECT_EQ(leftovers(), 0);
 }
 
+// A folder moves once the file read in it is closed, as a file is replaced:
+// Windows refuses to rename a folder while a file in it is open for reading.
+TEST(TempFiles, AFolderBeingReadIsRenamedOnceItsFileIsClosed) {
+    const test::Folder folder;
+    const std::filesystem::path from = folder / "from";
+    const std::filesystem::path to = folder / "to";
+    std::filesystem::create_directory(from);
+    std::ofstream(from / "context.json") << "read";
+    auto reading = std::make_unique<std::ifstream>(from / "context.json");
+    std::vector<int> waits;
+    const auto still_reading = [&waits](int attempt) { waits.push_back(attempt); };
+#ifdef _WIN32
+    EXPECT_TRUE(rename_when_closed(from, to, still_reading));
+    EXPECT_EQ(waits.size(), 11U);
+    EXPECT_TRUE(std::filesystem::exists(from / "context.json"));
+#endif
+    EXPECT_FALSE(rename_when_closed(from, to, [&reading](int) { reading.reset(); }));
+    EXPECT_TRUE(std::filesystem::exists(to / "context.json"));
+    EXPECT_FALSE(std::filesystem::exists(from));
+    // Not there: refused for good, not waited for.
+    waits.clear();
+    EXPECT_TRUE(rename_when_closed(from, to, still_reading));
+    EXPECT_TRUE(waits.empty());
+}
+
+// A file another program holds is waited for as long as a rename is, and no
+// longer than it is held; one free, or not there, not at all.
+TEST(TempFiles, AFileHeldElsewhereIsWaitedFor) {
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "context.json";
+    int waits = 0;
+    EXPECT_TRUE(wait_until_closed(file, [&waits](int) { ++waits; }));
+    std::ofstream(file) << "read";
+    EXPECT_TRUE(wait_until_closed(file, [&waits](int) { ++waits; }));
+    EXPECT_EQ(waits, 0);
+#ifdef _WIN32
+    auto reading = std::make_unique<std::ifstream>(file);
+    EXPECT_FALSE(wait_until_closed(file, [&waits](int) { ++waits; }));
+    EXPECT_EQ(waits, 11);
+    EXPECT_TRUE(wait_until_closed(file, [&](int) {
+        ++waits;
+        reading.reset();
+    }));
+    EXPECT_EQ(waits, 12);
+#endif
+}
+
 // Every file the app and the command line write goes through write_file_whole
 // (step 8b): the command line's --json into a folder not made yet, and NUL, a
 // link or a pipe, which a rename over them would break or replace.

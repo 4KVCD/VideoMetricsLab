@@ -6,6 +6,7 @@
 #include <functional>
 #include <utility>
 #include <map>
+#include <random>
 #include <regex>
 #include <set>
 #include <stdexcept>
@@ -1194,6 +1195,9 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
     const std::vector<std::filesystem::path> paths = score_files(directory, spec.key);
     nlohmann::json context =
         paths.empty() ? nlohmann::json() : read_json(directory / "context.json").value_or(nlohmann::json());
+    if (made_with_another_scaler(context, recipe)) {
+        return {};
+    }
     with_profiles_read_now(context, recipe);
     const std::vector<ColourTags> infos = context_colour_tags(context);
     const bool resolution_test = context_resolution_test(context);
@@ -1412,11 +1416,148 @@ MetricResultSet reusable(const ComparisonResult& result, const std::vector<Metri
     return kept;
 }
 
+namespace {
+
+// Moves `folder`, a comparison's, out of the saved comparisons, whole: into
+// v2's replaced_folder, under a name of its own. Nothing there is listed or
+// found by a lookup (two folders down, as what a delete moved aside);
+// Settings' Delete all deletes it with the rest. Why it could not be moved, or
+// none.
+std::error_code set_aside(const std::filesystem::path& base, const std::filesystem::path& folder) {
+    const std::filesystem::path aside = base / format_folder / replaced_folder;
+    std::error_code error;
+    const std::filesystem::file_type type = std::filesystem::symlink_status(aside, error).type();
+    if (type != std::filesystem::file_type::directory && type != std::filesystem::file_type::not_found) {
+        return std::make_error_code(std::errc::not_a_directory);  // a link someone made, say
+    }
+    std::filesystem::create_directories(aside, error);
+    if (error) {
+        return error;
+    }
+    std::random_device random;
+    const std::filesystem::path moved =
+        aside / platform::path_from_text(platform::path_text(folder.filename()) + "." + std::to_string(random()));
+    error = rename_when_closed(folder, moved);
+    if (!error) {
+        app_log::write(app_log::Level::info, "vml.metric_cache",
+                       "Saved scores that may be of two scaling algorithms were set aside, not deleted: " +
+                           platform::path_text(moved));
+    }
+    return error;
+}
+
+// Where the folder named for `recipe`'s comparison holds scores made with
+// another scaling algorithm (made_with_another_scaler), gives them back: the
+// folder, whole, takes the name its own recipe gives. Nothing has the folder's
+// old name then. Why it could not be done (a file held open), or why it is not
+// known whose it is (its context.json cannot be read now), or none.
+//
+// A folder that has the name already is set aside first, unless it goes back
+// to yet another algorithm itself. Its scores may be of two algorithms: v2.4
+// to v3.1.1 renamed a third one's folder to the name, left free, and then
+// saved in it. Nothing tells which are whose, so none of them is moved in; nor
+// does anything tell it from a right one, which v2.4 to v2.6 could make there.
+// `further`: how many more folders may be looked at so.
+std::error_code give_back_another_scalers_scores(const std::filesystem::path& base,
+                                                 const std::filesystem::path& source,
+                                                 const std::filesystem::path& distorted,
+                                                 const ComparisonRecipe& recipe,
+                                                 std::size_t further = scalers.size()) {
+    const std::filesystem::path root = base / format_folder;
+    const std::filesystem::path directory = root / recipe_hash(source, distorted, recipe);
+    const std::filesystem::path context_file = directory / "context.json";
+    bool unread = false;
+    std::optional<nlohmann::json> context = read_json(context_file, unread);
+    if (unread && wait_until_closed(context_file)) {
+        unread = false;
+        context = read_json(context_file, unread);  // a scan or a backup held it for a moment
+    }
+    if (unread) {
+        return std::make_error_code(std::errc::device_or_resource_busy);
+    }
+    if (!context || further == 0 || !made_with_another_scaler(*context, recipe)) {
+        return {};
+    }
+    const nlohmann::json& saved_recipe = field_of(*context, "recipe");
+    const std::filesystem::path own =
+        root / hash_of(file_identity(source), file_identity(distorted), saved_recipe);
+    ComparisonRecipe own_recipe = recipe;
+    own_recipe.scale_algorithm = field_of(saved_recipe, "scale_algorithm").get<std::string>();
+    if (const std::error_code error =
+            give_back_another_scalers_scores(base, source, distorted, own_recipe, further - 1)) {
+        return error;
+    }
+    const saved_index::Change change(std::vector{directory, own});
+    std::error_code error;
+    if (std::filesystem::exists(own, error)) {
+        error = set_aside(base, own);
+    }
+    if (!error) {
+        error = rename_when_closed(directory, own);
+    }
+    recorded_changed(directory);
+    recorded_changed(own);
+    if (!error) {
+        app_log::write(app_log::Level::info, "vml.metric_cache",
+                       "The scores of " + platform::path_text(distorted.filename()) + " made with " +
+                           own_recipe.scale_algorithm + ", which an earlier version kept as " +
+                           recipe.scale_algorithm + "'s, have a folder of their own again");
+    }
+    return error;
+}
+
+// What own_directory's `error` is told as.
+std::runtime_error not_given_back(const std::error_code& error, const std::filesystem::path& directory) {
+    if (error == std::errc::device_or_resource_busy) {
+        return std::runtime_error("the saved scores there cannot be read now: " +
+                                  platform::path_text(directory / "context.json"));
+    }
+    return std::runtime_error("the saved scores there are another scaling algorithm's and could not be moved: " +
+                              python_os_error(error, directory));
+}
+
+// recipe_directory's folder for a save or a clear, the scores of each scaling
+// algorithm given back to their own first: those kept under this algorithm's
+// name, and this one's kept under another's. `error` says why the first could
+// not be, none where nothing else is in this comparison's folder. The second,
+// where they cannot be moved now, are used where they are, as the lookups do;
+// where it cannot be read now whether a folder holds them, `error` says so and
+// that folder is returned. (None holds the default algorithm's.)
+std::filesystem::path own_directory(const std::filesystem::path& base, const std::filesystem::path& source,
+                                    const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
+                                    std::error_code& error) {
+    error = give_back_another_scalers_scores(base, source, distorted, recipe);
+    if (!recipe.resample_test) {
+        for (const std::string_view scaler : scalers) {
+            ComparisonRecipe other = recipe;
+            other.scale_algorithm = scaler;
+            if (scaler == recipe.scale_algorithm) {
+                continue;
+            }
+            const std::error_code kept = give_back_another_scalers_scores(base, source, distorted, other);
+            if (!error && kept == std::errc::device_or_resource_busy && recipe.scale_algorithm != default_scaler) {
+                error = kept;
+                return base / format_folder / recipe_hash(source, distorted, other);
+            }
+        }
+    }
+    if (const std::optional<OtherRecipeFolder> kept = folder_under_another_scaler(base, source, distorted, recipe)) {
+        return kept->directory;
+    }
+    return recipe_directory(base, source, distorted, recipe);
+}
+
+}  // namespace
+
 std::filesystem::path store_result(const std::filesystem::path& base, const std::filesystem::path& source,
                                    const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                                    const ComparisonResult& result, const std::string& label,
                                    const std::vector<MetricRequestSpec>& specs) {
-    const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe);
+    std::error_code error;
+    const std::filesystem::path directory = own_directory(base, source, distorted, recipe, error);
+    if (error) {
+        throw not_given_back(error, directory);  // nothing written: two algorithms' scores could be one comparison's
+    }
     // Should this end half-way, the index reads the folder as it is: at once
     // where a file cannot be written (the exception ends `change`), at its
     // next listing after a crash.
@@ -1505,7 +1646,14 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
 int clear_metrics(const std::filesystem::path& base, const std::filesystem::path& source,
                   const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                   const std::vector<MetricRequestSpec>& specs) {
-    const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe);
+    std::error_code error;
+    const std::filesystem::path directory = own_directory(base, source, distorted, recipe, error);
+    if (error == std::errc::device_or_resource_busy) {
+        throw not_given_back(error, directory);  // it may hold nothing to clear: not known
+    }
+    if (error) {
+        return 0;  // not moved now: another algorithm's scores, none of this comparison's to clear
+    }
     const saved_index::Change change(directory);
     int removed = 0;
     const auto remove = [&removed](const std::filesystem::path& path) {
@@ -1539,7 +1687,6 @@ int clear_metrics(const std::filesystem::path& base, const std::filesystem::path
         }
     }
     // The folder goes with its last score.
-    std::error_code error;
     bool scores_left = false;
     for (std::filesystem::directory_iterator entry(directory, error);
          !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {

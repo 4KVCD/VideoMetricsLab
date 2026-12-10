@@ -24,6 +24,10 @@ namespace vml::cache_parts {
 
 // The folder of this format's comparisons under the cache's base.
 inline constexpr const char* format_folder = "v2";
+// The folder in it of what was set aside (metric_cache.cpp's set_aside). Its
+// name starts with a dot, as a delete's .deleted: no listing takes it for a
+// comparison.
+inline constexpr const char* replaced_folder = ".replaced";
 
 // The metric key of a comparison folder's score file, named
 // "<key>_<hash>.npz"; none for any other file. As the listings read a
@@ -100,6 +104,31 @@ std::optional<nlohmann::json> read_json(const std::filesystem::path& path);
 // could not be told: worth reading again later, unlike one missing or not
 // JSON.
 std::optional<nlohmann::json> read_json(const std::filesystem::path& path, bool& unread);
+
+// metric_cache_load.cpp: whether `context`, of the folder of `recipe`'s
+// comparison, is of one scaled with another algorithm. v2.4 to v3.1.1 renamed
+// such a folder to the comparison's name when it had none of its own: the
+// context's recipe still names the algorithm its scores were made with. False
+// where nothing was scaled (the scores are the same), for a resolution test,
+// and for what a version before those saved (no "saved_by"): until v2.3 all
+// algorithms were one comparison by decision, and what was saved so stays so.
+bool made_with_another_scaler(const nlohmann::json& context, const ComparisonRecipe& recipe);
+
+// A recipe's folder found for another recipe's lookup, with its context.json.
+struct OtherRecipeFolder {
+    std::filesystem::path directory;
+    nlohmann::json context;
+};
+// metric_cache_load.cpp: the folder of `recipe`'s scores where it has another
+// scaling algorithm's name (made_with_another_scaler), until a save or a clear
+// gives it back. It comes before a folder of `recipe`'s own name, whose scores
+// may be of two algorithms then (give_back_another_scalers_scores,
+// metric_cache.cpp). Nothing is looked for with the default algorithm: no
+// version renamed its folder to another's.
+std::optional<OtherRecipeFolder> folder_under_another_scaler(const std::filesystem::path& base,
+                                                             const std::filesystem::path& source,
+                                                             const std::filesystem::path& distorted,
+                                                             const ComparisonRecipe& recipe);
 
 // Removes the scores saved in `directory` if its context cut other black bars
 // than `context`, which replaces it: they would answer as this picture's.

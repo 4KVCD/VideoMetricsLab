@@ -278,11 +278,56 @@ std::optional<nlohmann::json> current_context(const std::filesystem::path& direc
     return context;
 }
 
-// A recipe's folder found for another recipe's lookup, with its context.json.
-struct OtherRecipeFolder {
-    std::filesystem::path directory;
-    nlohmann::json context;
-};
+}  // namespace
+
+std::optional<cache_parts::OtherRecipeFolder> cache_parts::folder_under_another_scaler(
+    const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
+    const ComparisonRecipe& recipe) {
+    if (recipe.resample_test || recipe.scale_algorithm == default_scaler) {
+        return std::nullopt;
+    }
+    const std::string source_identity = file_identity(source);
+    const std::string distorted_identity = file_identity(distorted);
+    for (const std::string_view scaler : scalers) {
+        if (scaler == recipe.scale_algorithm) {
+            continue;
+        }
+        ComparisonRecipe other = recipe;
+        other.scale_algorithm = scaler;
+        std::filesystem::path directory =
+            base / format_folder / hash_of(source_identity, distorted_identity, other.identity());
+        std::error_code ignored;
+        if (!std::filesystem::is_directory(directory, ignored)) {
+            continue;  // as nearly always: told in less time than a file not there is looked for
+        }
+        std::optional<nlohmann::json> context = current_context(directory, other);
+        if (context && made_with_another_scaler(*context, other) &&
+            field_of(*context, "recipe") == recipe.identity()) {
+            return OtherRecipeFolder{std::move(directory), std::move(*context)};
+        }
+    }
+    return std::nullopt;
+}
+
+namespace {
+
+// The folder that holds `recipe`'s scores, with its context.json: `directory`,
+// the one of its name or found by its files, or one under another scaling
+// algorithm's name. Nothing where `directory` holds another algorithm's.
+std::optional<OtherRecipeFolder> folder_of_recipe(const std::filesystem::path& base,
+                                                  const std::filesystem::path& source,
+                                                  const std::filesystem::path& distorted,
+                                                  const ComparisonRecipe& recipe,
+                                                  const std::filesystem::path& directory) {
+    if (std::optional<OtherRecipeFolder> found = folder_under_another_scaler(base, source, distorted, recipe)) {
+        return found;
+    }
+    std::optional<nlohmann::json> context = current_context(directory, recipe);
+    if (!context || made_with_another_scaler(*context, recipe)) {
+        return std::nullopt;
+    }
+    return OtherRecipeFolder{directory, std::move(*context)};
+}
 
 // Black bars "Source only": Auto's saved scores of the same comparison,
 // where they are Source only's. They are when Auto
@@ -303,19 +348,20 @@ std::optional<OtherRecipeFolder> auto_folder_for_source_only(const std::filesyst
     }
     ComparisonRecipe automatic = recipe;
     automatic.crop_mode = CropMode::automatic;
-    std::filesystem::path directory = base / format_folder / recipe_hash(source, distorted, automatic);
-    std::optional<nlohmann::json> context = current_context(directory, automatic);
-    if (!context) {
+    std::optional<OtherRecipeFolder> found = folder_of_recipe(
+        base, source, distorted, automatic, base / format_folder / recipe_hash(source, distorted, automatic));
+    if (!found) {
         return std::nullopt;
     }
+    const nlohmann::json& context = found->context;
     try {
-        const std::optional<CropBox> source_crop = crop_from_dict(context->value("source_crop", nlohmann::json()));
+        const std::optional<CropBox> source_crop = crop_from_dict(context.value("source_crop", nlohmann::json()));
         if (own_context && crop_from_dict(own_context->value("source_crop", nlohmann::json())) != source_crop) {
             return std::nullopt;
         }
         if (!recipe.resample_test) {
-            const std::optional<CropBox> test_crop = crop_from_dict(context->value("distorted_crop", nlohmann::json()));
-            const auto [width, height] = video_info_from_dict(context->at("distorted_info")).frame_size();
+            const std::optional<CropBox> test_crop = crop_from_dict(context.value("distorted_crop", nlohmann::json()));
+            const auto [width, height] = video_info_from_dict(context.at("distorted_info")).frame_size();
             if (test_crop && !test_crop->is_noop(width, height)) {
                 return std::nullopt;
             }
@@ -325,7 +371,7 @@ std::optional<OtherRecipeFolder> auto_folder_for_source_only(const std::filesyst
     } catch (const std::invalid_argument&) {
         return std::nullopt;
     }
-    return OtherRecipeFolder{std::move(directory), std::move(*context)};
+    return found;
 }
 
 // Whether two contexts are of one comparison: the same black bars cut and
@@ -362,12 +408,12 @@ std::optional<OtherRecipeFolder> whole_video_folder(const std::filesystem::path&
         return std::nullopt;
     }
     const ComparisonRecipe whole = whole_video_recipe(recipe);
-    std::filesystem::path directory = base / format_folder / recipe_hash(source, distorted, whole);
-    std::optional<nlohmann::json> context = current_context(directory, whole);
-    if (!context || (own_context && !same_crops(*own_context, *context))) {
+    std::optional<OtherRecipeFolder> found = folder_of_recipe(
+        base, source, distorted, whole, base / format_folder / recipe_hash(source, distorted, whole));
+    if (found && own_context && !same_crops(*own_context, found->context)) {
         return std::nullopt;
     }
-    return OtherRecipeFolder{std::move(directory), std::move(*context)};
+    return found;
 }
 
 // Whether a comparison's context scaled neither video: no resolution test,
@@ -390,6 +436,18 @@ bool scaled_nothing(const nlohmann::json& context) {
         return false;
     }
 }
+
+}  // namespace
+
+bool cache_parts::made_with_another_scaler(const nlohmann::json& context, const ComparisonRecipe& recipe) {
+    if (recipe.resample_test || !context.is_object() || !context.contains("saved_by")) {
+        return false;
+    }
+    const nlohmann::json& scaler = field_of(field_of(context, "recipe"), "scale_algorithm");
+    return scaler.is_string() && scaler != recipe.scale_algorithm && !scaled_nothing(context);
+}
+
+namespace {
 
 // The same comparison's folders under the other scaling algorithms and
 // directions, where it scaled nothing (scaled_nothing): their scores are
@@ -590,10 +648,11 @@ namespace {
 std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
     const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const PerceptualBackends& backends,
-    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes,
-    const std::filesystem::path& directory) {
+    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes) {
     // None: its scores are not read
-    const std::optional<nlohmann::json> context = current_context(directory, recipe);
+    const std::optional<OtherRecipeFolder> own =
+        folder_of_recipe(base, source, distorted, recipe, recipe_directory(base, source, distorted, recipe));
+    const std::optional<nlohmann::json> context = own ? std::optional(own->context) : std::nullopt;
     const std::optional<OtherRecipeFolder> automatic =
         auto_folder_for_source_only(base, source, distorted, recipe, context);
     // A range: the whole videos' scores cut to it, where it has none of its
@@ -625,7 +684,7 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
         const Device backend = chosen == backends.end() ? Device::gpu : chosen->second;
         std::optional<LoadedMetric> metric;
         if (context) {
-            metric = load_in_range(directory, spec, backend, *context, recipe);
+            metric = load_in_range(own->directory, spec, backend, *context, recipe);
         }
         if (not_from_other_recipes.contains(spec.key)) {
             // A Recalculate: not answered by the scores it means to replace.
@@ -714,9 +773,8 @@ std::optional<std::pair<ComparisonResult, std::string>> load_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
     const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const PerceptualBackends& backends,
     const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes) {
-    const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe);
     auto found = load_saved_result(base, source, distorted, recipe, specs, backends, supplemental,
-                                   not_from_other_recipes, directory);
+                                   not_from_other_recipes);
     if (found) {
         // The files as they are now: the folder may be one saved for them
         // under other paths (recipe_directory), its context.json naming those.
@@ -769,14 +827,16 @@ std::optional<OtherCvvdpScores> other_cvvdp_scores(const std::filesystem::path& 
         return std::nullopt;
     }
     const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe);
+    const std::optional<OtherRecipeFolder> own = folder_of_recipe(base, source, distorted, recipe, directory);
     const bool ranged = recipe.range_end > 0;
-    std::vector<std::pair<nlohmann::json, double>> saved = other_parameters(directory, *spec, ranged, recipe);
+    std::vector<std::pair<nlohmann::json, double>> saved =
+        other_parameters(own ? own->directory : directory, *spec, ranged, recipe);
     // Auto's other displays too, and another scaling algorithm's or
     // direction's where nothing was scaled, where this recipe has none of its
     // own: load_result would take them (not after a Recalculate of CVVDP).
     std::vector<std::filesystem::path> others;
     if (!not_from_other_recipes.contains("cvvdp")) {
-        const std::optional<nlohmann::json> context = current_context(directory, recipe);
+        const std::optional<nlohmann::json> context = own ? std::optional(own->context) : std::nullopt;
         if (const auto automatic = auto_folder_for_source_only(base, source, distorted, recipe, context)) {
             others.push_back(automatic->directory);
         }

@@ -574,7 +574,7 @@ std::optional<std::set<std::string>> list_folder_names(const std::filesystem::pa
             continue;
         }
         std::string name = platform::path_text(entry->path().filename());
-        if (!name.starts_with('.')) {  // .deleted: what delete_saved_comparison moved aside
+        if (!name.starts_with('.')) {  // .deleted, .replaced: what a delete or a save moved aside
             folders.insert(std::move(name));
         }
     }

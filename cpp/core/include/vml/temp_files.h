@@ -19,6 +19,7 @@
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace vml {
 
@@ -52,6 +53,16 @@ inline constexpr std::array<std::string_view, 10> temp_prefixes{
 // scores, stills) go through here; settings.json has its own (Settings::save_to,
 // made private before anything is in it), the log is written as it goes.
 void write_file_whole(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write);
+
+// Renames the file or folder `from` to `to`, where nothing is. One open for
+// reading elsewhere (a folder: a file in it) is renamed once it is closed:
+// tried again for about 3 seconds, as write_file_whole does. Why it could not
+// be renamed, or none once it is.
+std::error_code rename_when_closed(const std::filesystem::path& from, const std::filesystem::path& to);
+
+// Waits, as rename_when_closed does, while the file `path` is open elsewhere
+// (platform::open_elsewhere). Whether it is not any more.
+bool wait_until_closed(const std::filesystem::path& path);
 
 // write_file_whole of `bytes` as they are.
 void write_file_whole(const std::filesystem::path& path, std::string_view bytes);

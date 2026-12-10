@@ -32,8 +32,22 @@ constexpr int name_attempts = 100;
 // again, waiting a little longer each time, about 3 seconds in all.
 constexpr int replace_attempts = 12;
 
-// Whether replacing `path` was refused because the file is open elsewhere
-// (and so may be replaced once it is closed), not for good.
+// Whether a file directly in the folder `path` is open elsewhere, without
+// leave to delete it. False where `path` is no folder.
+[[maybe_unused]] bool holds_an_open_file(const std::filesystem::path& path) {
+    std::error_code error;
+    std::filesystem::directory_iterator entry(path, error);
+    for (; !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+        if (platform::open_elsewhere(entry->path())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether renaming or replacing `path` was refused because it is open
+// elsewhere, or a file in it where it is a folder (and so may be renamed once
+// that is closed), not for good.
 bool refused_while_open([[maybe_unused]] const std::error_code& error,
                         [[maybe_unused]] const std::filesystem::path& path) {
 #ifdef _WIN32
@@ -48,7 +62,7 @@ bool refused_while_open([[maybe_unused]] const std::error_code& error,
     // file read-only or not the user's to change, which waiting would not
     // help: told apart by the file (#221's review).
     return error.value() == sharing_violation || error.value() == lock_violation ||
-           (error.value() == access_denied && platform::open_elsewhere(path));
+           (error.value() == access_denied && (platform::open_elsewhere(path) || holds_an_open_file(path)));
 #else
     return false;
 #endif
@@ -56,6 +70,22 @@ bool refused_while_open([[maybe_unused]] const std::error_code& error,
 
 void sleep_to_replace(int attempt) {
     std::this_thread::sleep_for(std::chrono::milliseconds(std::min(10 << attempt, 500)));
+}
+
+// Renames `from` to `to`, again (after `wait`) while it is refused because
+// `held`, the one of the two that others may be reading, is open elsewhere.
+std::error_code rename_again_while_open(const std::filesystem::path& from, const std::filesystem::path& to,
+                                        const std::filesystem::path& held,
+                                        const std::function<void(int attempt)>& wait) {
+    std::error_code error;
+    for (int attempt = 0;; ++attempt) {
+        error.clear();
+        std::filesystem::rename(from, to, error);
+        if (!error || !refused_while_open(error, held) || attempt + 1 == replace_attempts) {
+            return error;
+        }
+        wait(attempt);
+    }
 }
 
 // What a temporary file or folder's name says of its owner.
@@ -209,19 +239,31 @@ void write_file_whole(const std::filesystem::path& path, const std::function<voi
     if (const std::error_code unwritten = write_to(temp, write)) {
         throw failed(unwritten);
     }
-    std::error_code renamed;
-    for (int attempt = 0;; ++attempt) {
-        renamed.clear();
-        std::filesystem::rename(temp, path, renamed);
-        if (!renamed || !refused_while_open(renamed, path) || attempt + 1 == replace_attempts) {
-            break;
+    if (const std::error_code refused = rename_again_while_open(temp, path, path, wait)) {
+        throw failed(refused);
+    }
+}
+
+std::error_code rename_when_closed(const std::filesystem::path& from, const std::filesystem::path& to,
+                                   const std::function<void(int attempt)>& wait) {
+    return rename_again_while_open(from, to, from, wait);
+}
+
+std::error_code rename_when_closed(const std::filesystem::path& from, const std::filesystem::path& to) {
+    return rename_when_closed(from, to, sleep_to_replace);
+}
+
+bool wait_until_closed(const std::filesystem::path& path, const std::function<void(int attempt)>& wait) {
+    for (int attempt = 0; platform::open_elsewhere(path); ++attempt) {
+        if (attempt + 1 == replace_attempts) {
+            return false;
         }
         wait(attempt);
     }
-    if (renamed) {
-        throw failed(renamed);
-    }
+    return true;
 }
+
+bool wait_until_closed(const std::filesystem::path& path) { return wait_until_closed(path, sleep_to_replace); }
 
 std::optional<std::filesystem::path> make_temp_folder(std::string_view prefix) {
     std::random_device random;

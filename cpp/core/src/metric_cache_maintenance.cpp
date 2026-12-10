@@ -73,6 +73,9 @@ CacheSummary cache_summary(const std::filesystem::path& base, const std::functio
             return CacheSummary{};
         }
         std::error_code ignored;
+        if (walk.depth() == 0 && platform::path_text(walk->path().filename()).starts_with('.')) {
+            walk.disable_recursion_pending();  // .deleted, .replaced: no comparisons, as the index has none there
+        }
         if (!walk->is_regular_file(ignored)) {
             continue;
         }

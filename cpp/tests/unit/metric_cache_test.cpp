@@ -1070,6 +1070,203 @@ TEST_F(SourceOnlyReuse, AnOlderFolderNamedByItsScalerAnswersForItsOwn) {
     EXPECT_EQ(found(load("same", automatic)), request.metrics.size());
 }
 
+// v2.4 to v3.1.1 renamed another scaling algorithm's folder to the one asked
+// for: its context.json's recipe still names its own. Its scores answer for
+// that one alone, and go back to a folder of its own at the next save or
+// clear for the other.
+class ScoresUnderAnotherScaler : public SourceOnlyReuse {
+protected:
+    ScoresUnderAnotherScaler() {
+        lanczos.scale_algorithm = "lanczos";
+        bilinear.scale_algorithm = "bilinear";
+    }
+
+    std::filesystem::path named(const std::string& cache, const ComparisonRecipe& recipe) const {
+        return folder / cache / "v2" / recipe_hash(folder / "s.mp4", folder / "t.mp4", recipe);
+    }
+    // Lays `result`, saved as `recipe`'s, under the name of `under`'s comparison in `cache`, as those versions
+    // left it: saved elsewhere first, as a save of this version puts such folders right.
+    void lay(const std::string& cache, const ComparisonRecipe& recipe, const ComparisonResult& result,
+             const ComparisonRecipe& under) const {
+        const std::filesystem::path saved = save("elsewhere", recipe, result);
+        std::filesystem::create_directories(folder / cache / "v2");
+        std::filesystem::rename(saved, named(cache, under));
+    }
+    // `whole_test` with only PSNR, its first value `first`.
+    ComparisonResult psnr_of(float first) const {
+        FrameMetricResult psnr = *made.metric_results.frame("psnr");
+        psnr.values.front() = first;
+        ComparisonResult result = only(psnr);
+        result.distorted_crop = whole_test.distorted_crop;
+        return result;
+    }
+    static float first_psnr(const std::optional<std::pair<ComparisonResult, std::string>>& loaded) {
+        return loaded ? loaded->first.metric_results.frame("psnr")->values.front() : 0.0F;
+    }
+
+    // Every score file under `cache`, those set aside too.
+    std::size_t scores_on_disk(const std::string& cache) const {
+        std::size_t scores = 0;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(folder / cache)) {
+            scores += entry.path().extension() == ".npz" ? 1U : 0U;
+        }
+        return scores;
+    }
+
+    // A clear for bicubic gives back lanczos's one score; the folder of all of `made`'s scores that had its name is
+    // no comparison any more, and none of them is deleted.
+    void expect_a_clear_gives_back_one_score() const {
+        EXPECT_EQ(clear_metrics(folder / "cache", folder / "s.mp4", folder / "t.mp4", automatic, request.metrics), 0);
+        EXPECT_FALSE(std::filesystem::exists(named("cache", automatic)));
+        EXPECT_EQ(first_psnr(load("cache", lanczos)), 1.0F);
+        EXPECT_EQ(found(load("cache", lanczos)), 1U);
+        EXPECT_EQ(scores_on_disk("cache"), 1U + request.metrics.size());
+        EXPECT_EQ(list_saved_comparisons(folder / "cache").size(), 1U);
+    }
+
+    ComparisonRecipe lanczos = automatic;
+    ComparisonRecipe bilinear = automatic;
+};
+
+TEST_F(ScoresUnderAnotherScaler, AnswerForTheirOwnAloneAndGoBackAtASave) {
+    lay("cache", lanczos, whole_test, automatic);
+    ComparisonRecipe range = automatic;
+    range.range_end = 2;
+    for (const ComparisonRecipe& asked : {automatic, range, source_only}) {
+        EXPECT_FALSE(load("cache", asked));
+    }
+    CvvdpSettings other_display = cvvdp_from(stored);
+    other_display.resize_to_display = !other_display.resize_to_display;
+    const AnalysisRequest other_request =
+        analysis_request(options_from(stored.at("options")), {"cvvdp"}, {}, other_display, VideoInfo{}, VideoInfo{});
+    const auto displays = [&](const ComparisonRecipe& asked) {
+        return other_cvvdp_scores(folder / "cache", folder / "s.mp4", folder / "t.mp4", asked, other_request.metrics)
+            ->scores.size();
+    };
+    EXPECT_EQ(displays(automatic), 0U);
+    EXPECT_EQ(displays(lanczos), 1U);
+    EXPECT_EQ(found(load("cache", lanczos)), request.metrics.size());
+
+    // lanczos scored again, before any save with bicubic: under its own name.
+    EXPECT_EQ(save("cache", lanczos, psnr_of(1.0F)), named("cache", lanczos));
+    EXPECT_FALSE(std::filesystem::exists(named("cache", automatic)));
+    EXPECT_FALSE(load("cache", automatic));
+    EXPECT_EQ(save("cache", automatic, psnr_of(2.0F)), named("cache", automatic));
+    EXPECT_EQ(first_psnr(load("cache", automatic)), 2.0F);
+    EXPECT_EQ(found(load("cache", automatic)), 1U);
+    EXPECT_EQ(first_psnr(load("cache", lanczos)), 1.0F);
+    EXPECT_EQ(found(load("cache", lanczos)), request.metrics.size());
+}
+
+// A clear for the algorithm asked for leaves the other's scores, put back.
+// A folder that has their name already is set aside whole, whatever it holds:
+// scores over other black bars here, a damaged context.json below.
+TEST_F(ScoresUnderAnotherScaler, AreKeptByAClearAndSetAsideScoresOverOtherBars) {
+    lay("cache", lanczos, psnr_of(1.0F), automatic);
+    lay("cache", lanczos, made, lanczos);
+    expect_a_clear_gives_back_one_score();
+}
+
+TEST_F(ScoresUnderAnotherScaler, AreKeptByAClearAndSetAsideADamagedFolder) {
+    lay("cache", lanczos, psnr_of(1.0F), automatic);
+    lay("cache", lanczos, made, lanczos);
+    touch(named("cache", lanczos) / "context.json", "{");
+    expect_a_clear_gives_back_one_score();
+}
+
+// Three algorithms with v3.1.1: PSNR with lanczos, a look at bicubic (which
+// takes lanczos's folder), PSNR with bilinear, back to lanczos (which takes
+// bilinear's). Each finds its own scores again, before and after a save.
+TEST_F(ScoresUnderAnotherScaler, OfThreeAlgorithmsAreEachFoundAndGivenBack) {
+    lay("cache", lanczos, psnr_of(1.0F), automatic);
+    lay("cache", bilinear, psnr_of(3.0F), lanczos);
+    const auto expect_each_its_own = [this] {
+        EXPECT_EQ(first_psnr(load("cache", lanczos)), 1.0F);
+        EXPECT_EQ(first_psnr(load("cache", bilinear)), 3.0F);
+    };
+    EXPECT_FALSE(load("cache", automatic));
+    expect_each_its_own();
+    save("cache", automatic, psnr_of(2.0F));
+    EXPECT_EQ(first_psnr(load("cache", automatic)), 2.0F);
+    expect_each_its_own();
+    EXPECT_EQ(scores_on_disk("cache"), 3U);
+    EXPECT_EQ(list_saved_comparisons(folder / "cache").size(), 3U);
+}
+
+// And another metric calculated with lanczos there: its folder then holds
+// bilinear's PSNR as lanczos's. Lanczos's own answer, and that folder is set
+// aside.
+TEST_F(ScoresUnderAnotherScaler, ComeBeforeAFolderWithTwoAlgorithmsScores) {
+    ComparisonResult two = made;
+    two.distorted_crop = whole_test.distorted_crop;
+    two.metric_results = MetricResultSet();
+    two.metric_results.add(*psnr_of(3.0F).metric_results.frame("psnr"));
+    two.metric_results.add(*made.metric_results.frame("ssimulacra2"));
+    lay("cache", lanczos, psnr_of(1.0F), automatic);
+    lay("cache", lanczos, two, lanczos);
+    const auto expect_lanczos = [this] {
+        EXPECT_EQ(first_psnr(load("cache", lanczos)), 1.0F);
+        EXPECT_EQ(found(load("cache", lanczos)), 1U);
+    };
+    expect_lanczos();
+    save("cache", automatic, psnr_of(2.0F));
+    expect_lanczos();
+    EXPECT_EQ(scores_on_disk("cache"), 4U);
+    EXPECT_EQ(list_saved_comparisons(folder / "cache").size(), 2U);
+}
+
+// Where that folder cannot be set aside (v2's .replaced a file here), lanczos
+// saves to the one its lookups read, and bicubic saves nothing.
+TEST_F(ScoresUnderAnotherScaler, AreUsedWhereTheyAreWhenAFolderInTheirWayStays) {
+    lay("cache", lanczos, psnr_of(1.0F), automatic);
+    lay("cache", lanczos, psnr_of(3.0F), lanczos);
+    touch(folder / "cache" / "v2" / ".replaced", "");
+    ComparisonResult another = only(*made.metric_results.frame("ssimulacra2"));
+    another.distorted_crop = whole_test.distorted_crop;
+    EXPECT_EQ(save("cache", lanczos, another), named("cache", automatic));
+    EXPECT_EQ(first_psnr(load("cache", lanczos)), 1.0F);
+    EXPECT_EQ(found(load("cache", lanczos)), 2U);
+    EXPECT_THROW(save("cache", automatic, psnr_of(2.0F)), std::runtime_error);
+    EXPECT_EQ(scores_on_disk("cache"), 3U);
+}
+
+// Whose scores a folder holds is not known while its context.json cannot be
+// read (a folder in its place here; one another program holds is waited for
+// first): nothing is saved or cleared there, nor for lanczos, whose scores it
+// may hold. Bicubic's are never in lanczos's folder, which stops none of it.
+TEST_F(ScoresUnderAnotherScaler, AreLeftAloneWhileTheirContextCannotBeRead) {
+    lay("cache", lanczos, psnr_of(1.0F), automatic);
+    const std::filesystem::path context = named("cache", automatic) / "context.json";
+    std::filesystem::rename(context, folder / "kept.json");
+    std::filesystem::create_directory(context);
+    for (const ComparisonRecipe& asked : {automatic, lanczos}) {
+        EXPECT_THROW(save("cache", asked, psnr_of(2.0F)), std::runtime_error);
+        EXPECT_THROW(clear_metrics(folder / "cache", folder / "s.mp4", folder / "t.mp4", asked, request.metrics),
+                     std::runtime_error);
+    }
+    std::filesystem::remove(context);
+    std::filesystem::rename(folder / "kept.json", context);
+    EXPECT_EQ(scores_on_disk("cache"), 1U);
+    EXPECT_FALSE(load("cache", automatic));
+    EXPECT_EQ(first_psnr(load("cache", lanczos)), 1.0F);
+
+    std::filesystem::create_directories(named("other", lanczos) / "context.json");
+    EXPECT_EQ(save("other", automatic, psnr_of(2.0F)), named("other", automatic));
+}
+
+// A save leaves them too; and where nothing was scaled they answer for both.
+TEST_F(ScoresUnderAnotherScaler, AreKeptByASaveAndAnswerForBothWhereNothingWasScaled) {
+    lay("cache", lanczos, whole_test, automatic);
+    save("cache", automatic, psnr_of(2.0F));
+    EXPECT_EQ(found(load("cache", automatic)), 1U);
+    EXPECT_EQ(found(load("cache", lanczos)), request.metrics.size());
+
+    ComparisonResult same_size = made;
+    same_size.source_crop.reset();  // both 1920x1080
+    lay("same", lanczos, same_size, automatic);
+    EXPECT_EQ(found(load("same", automatic)), request.metrics.size());
+}
+
 // Vship's SSIMULACRA2 in Auto's folder comes before the CPU's in its own (as
 // within one folder), the CPU's once asked for again; Auto's CVVDP for
 // another display is listed, not once CVVDP is asked for again; and a folder
@@ -1915,9 +2112,9 @@ TEST(MetricCache, AFileHeldOpenIsReadAgainLater) {
     }
 }
 
-// The same where a change tells the index (changed()): PSNR cleared while
-// context.json is held, the row stays as it was (not dropped as unreadable),
-// and is read again once the file is free.
+// The same where a change tells the index (changed()): PSNR's score removed
+// while context.json is held, the row stays as it was (not dropped as
+// unreadable), and is read again once the file is free.
 TEST(MetricCache, AFileHeldOpenDuringAChangeIsReadAgainLater) {
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
     const test::Folder folder;
@@ -1933,7 +2130,10 @@ TEST(MetricCache, AFileHeldOpenDuringAChangeIsReadAgainLater) {
     ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
     int held = -1;
     ASSERT_EQ(_wsopen_s(&held, (saved / "context.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
-    clear_metrics(cache, folder / "s.mp4", folder / "a.mp4", request.recipe, {*request.metric("psnr")});
+    {
+        const saved_index::Change change(saved);
+        std::filesystem::remove(saved / ("psnr_" + metric_identity_hash(*request.metric("psnr")) + ".npz"));
+    }
     const std::size_t listed_while_held = list_saved_comparisons(cache).size();
     _close(held);
     EXPECT_EQ(listed_while_held, 1U);

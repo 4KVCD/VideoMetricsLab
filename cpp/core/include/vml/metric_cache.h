@@ -224,8 +224,11 @@ std::vector<std::string> reusable_keys(const ComparisonResult& result, const std
 
 // Saves a run's result in `base`: the comparison's context.json and the
 // score of each request in `specs` the result has. Returns the comparison's
-// folder. Throws std::filesystem::filesystem_error (or std::runtime_error)
-// when a file cannot be written.
+// folder. Scores made with another scaling algorithm that v2.4 to v3.1.1 left
+// in that folder go to a folder of their own first, as they do before
+// clear_metrics; a folder in their way is set aside in v2/.replaced, never
+// deleted. Throws std::filesystem::filesystem_error (or std::runtime_error)
+// when a file cannot be written, or those not moved.
 std::filesystem::path store_result(const std::filesystem::path& base, const std::filesystem::path& source,
                                    const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                                    const ComparisonResult& result, const std::string& label,
@@ -292,7 +295,9 @@ std::optional<OtherCvvdpScores> other_cvvdp_scores(const std::filesystem::path& 
 // answer the same requests (another VMAF score made with the same model, a
 // VMAF v1 score saved under VMAF's key, either implementation's SSIMULACRA2
 // or Butteraugli), so that none comes back after a Recalculate; the folder
-// goes with its last score. Returns how many files were deleted.
+// goes with its last score. Returns how many files were deleted. Throws
+// std::runtime_error where the folder's context.json cannot be read now: whose
+// scores it holds is then not known.
 int clear_metrics(const std::filesystem::path& base, const std::filesystem::path& source,
                   const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                   const std::vector<MetricRequestSpec>& specs);
