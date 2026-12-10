@@ -18,8 +18,15 @@ $ErrorActionPreference = 'Stop'
 $projectDirectory = Split-Path $PSScriptRoot -Parent
 $native = Join-Path $projectDirectory 'native'
 $outputDirectory = Join-Path $projectDirectory 'resources/native'
-$build = Join-Path $env:LOCALAPPDATA 'VideoMetricsLab-build/vvdec-vulkan'
+$build = Join-Path $buildCache 'vvdec-vulkan'
 Assert-OnPath 'g++', 'cmake', 'mingw32-make'  # MinGW-w64's
+
+# CMake refuses a build folder configured for another checkout: made anew.
+$configuredFor = Select-String -Path (Join-Path $build 'CMakeCache.txt') -Pattern '^CMAKE_HOME_DIRECTORY:INTERNAL=(.+)$' `
+    -ErrorAction SilentlyContinue | ForEach-Object { $_.Matches[0].Groups[1].Value }
+if ($configuredFor -and $configuredFor -ne (Resolve-Path $Source).ProviderPath.Replace('\', '/')) {
+    Remove-Item -Recurse -Force $build
+}
 
 # The decoder's library, with the Vulkan path
 Invoke-Program 'configuring vvdec-vulkan' {
@@ -43,3 +50,10 @@ if (& git -C $Source status --porcelain) { $commit += '-with-changes' }
 $module = (Get-FileHash (Join-Path $native 'vvdecvk_frames.cpp') -Algorithm SHA256).Hash
 Set-Content -Encoding ascii -Path (Join-Path $outputDirectory 'vvdecvk_frames.dll.source') -Value "$commit $module"
 Write-Host "vvdecvk_frames.dll: $(Join-Path $outputDirectory 'vvdecvk_frames.dll')"
+# Others can be built, to try them; build_release.ps1 takes only the pinned commit.
+$slang = & { $ErrorActionPreference = 'Continue'; & $Slangc -v 2>&1 | ForEach-Object { "$_" } }  # (said on stderr)
+$built = "vvdec-vulkan $commit and Slang $slang"
+$pinned = "vvdec-vulkan $(Get-Pin 'vvdec_vulkan_commit') and Slang $(Get-Pin 'slang_version')"
+if ($built -ne $pinned) {
+    Write-Host "NOT THE PINS: built from $built, scripts/pins.json has $pinned" -ForegroundColor Yellow
+}

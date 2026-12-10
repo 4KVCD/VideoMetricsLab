@@ -12,11 +12,12 @@
 # Needs git, g++ on PATH and a Vulkan driver (vulkan-1.dll is linked by name).
 param(
     [string]$VshipCommit = '',  # another than pins.json's, to try one
-    [string]$WorkDirectory = (Join-Path $env:TEMP 'vship-vulkan-build')
+    [string]$WorkDirectory = ''  # for the clones it keeps; by default one of its own in %LOCALAPPDATA%\VideoMetricsLab-build
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'tools.ps1')
 if (-not $VshipCommit) { $VshipCommit = Get-Pin 'vship_fast_commit' }
+if (-not $WorkDirectory) { $WorkDirectory = Join-Path $buildCache 'vship' }
 $projectDirectory = Split-Path $PSScriptRoot -Parent
 $output = Join-Path $projectDirectory 'resources/tools/vship/vulkan/libvship.dll'
 

@@ -18,8 +18,7 @@
 # Python for Meson, which is installed, pinned, in a folder of its own
 # outside the repository.
 param(
-    # The Python that Meson's own folder is made with.
-    [string]$Python = '',
+    [string]$Python = '',  # the Python that Meson's own folder is made with; by default one it finds
     [string]$Archive = ''  # a copy of the source archive on disk, kept in the downloads folder instead of downloading it
 )
 $ErrorActionPreference = 'Stop'
@@ -29,18 +28,16 @@ $mesonVersion = Get-Pin 'meson_version'
 
 $projectDirectory = Split-Path $PSScriptRoot -Parent
 $output = Join-Path $projectDirectory 'resources/tools/ffmpeg'
-# Outside the repository: it normally lives in OneDrive (docs/BUILD.md).
-$work = Join-Path $env:LOCALAPPDATA "VideoMetricsLab-build/dav1d-$version"
+$work = Join-Path $buildCache "dav1d-$version"
 
 Assert-OnPath 'gcc', 'nasm', 'ninja'
-if (-not $Python) { $Python = Join-Path $projectDirectory '.venv/Scripts/python.exe' }
-if (-not (Test-Path $Python)) { throw "no Python at $Python for Meson: name one with -Python" }
+$Python = Find-Python 'venv' $Python
 
 # The verified archive first, before the last build's work folder goes: a failed download leaves that as it was
 $Archive = Get-PinnedArchive -Url (Get-Pin 'dav1d_url') -Sha256 (Get-Pin 'dav1d_sha256') -Given $Archive
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 New-Item -ItemType Directory -Path $work | Out-Null
-Invoke-Program "unpacking dav1d-$version.tar.xz" { tar -xf $Archive -C $work }
+Expand-Tar $Archive $work
 
 # Meson, pinned, in a folder of its own.
 $tools = Join-Path $work 'meson'

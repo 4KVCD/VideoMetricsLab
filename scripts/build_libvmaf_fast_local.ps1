@@ -27,7 +27,7 @@ param(
     [string]$Fork = 'C:\w\lvfast',
     [string]$Branch = 'fast',
     [string]$Commit = '',        # another commit instead of the branch's latest, e.g. to compare two builds
-    [string]$Python = 'python',  # with meson and ninja (pip install meson ninja)
+    [string]$Python = '',        # with meson, ninja and pkgconf; by default one it finds
     [string]$CudaPath = $env:CUDA_PATH
 )
 $ErrorActionPreference = 'Stop'
@@ -35,8 +35,7 @@ $ErrorActionPreference = 'Stop'
 $projectDirectory = Split-Path $PSScriptRoot -Parent
 $tools = Join-Path $projectDirectory 'resources/tools'
 
-& $Python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('mesonbuild') is None)"
-if ($LASTEXITCODE -ne 0) { throw "$Python has no meson: pass -Python with one that has (pip install meson ninja)" }
+$Python = Find-Python 'mesonbuild' $Python
 $revision = if ($Commit) { $Commit } else { "refs/heads/$Branch" }
 $commit = git -C $Fork rev-parse --verify --quiet "$revision^{commit}"
 if ($LASTEXITCODE -ne 0 -or -not $commit) { throw "$Fork has no commit $revision" }
@@ -73,10 +72,17 @@ try {
         }
     }
 
+    # What the fork's scripts download (nv-codec-headers, zimg, Slang, the Vulkan headers) is kept for the next build.
+    # They take a clone there as it is: a damaged one goes first.
+    $libvmafWork, $vulkanWork = (Join-Path $buildCache 'libvmaf-fast'), (Join-Path $buildCache 'vmaf-vulkan')
+    foreach ($clone in "$libvmafWork/nv-codec-headers", "$libvmafWork/zimg", "$vulkanWork/Vulkan-Headers") {
+        if ((Test-Path $clone) -and -not (Test-Clone $clone)) { Remove-Item -Recurse -Force $clone }
+    }
     $scripts = Join-Path $source 'fast/scripts'
     & (Join-Path $scripts 'build_libvmaf_cuda.ps1') -Python $Python -CudaPath $CudaPath `
-        -OutputDirectory (Join-Path $built 'libvmaf')
-    & (Join-Path $scripts 'build_vmaf_vulkan.ps1') -OutputDirectory (Join-Path $built 'vmaf_vulkan')
+        -WorkDirectory $libvmafWork -OutputDirectory (Join-Path $built 'libvmaf')
+    & (Join-Path $scripts 'build_vmaf_vulkan.ps1') -WorkDirectory $vulkanWork `
+        -OutputDirectory (Join-Path $built 'vmaf_vulkan')
 
     # Each reports the commit it was built from, as fast/scripts/package.ps1
     # checks before a release.

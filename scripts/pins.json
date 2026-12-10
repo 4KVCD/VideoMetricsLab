@@ -50,7 +50,7 @@
   "macos_moltenvk_url": "https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar",
   "macos_moltenvk_sha256": "f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e",
 
-  "slang_about": "For vvdecvk_frames.dll's shaders (build_vvdecvk_frames.ps1 checks slangc's version)",
+  "slang_about": "For vvdecvk_frames.dll's shaders (build_vvdecvk_frames.ps1 says so where slangc is another)",
   "slang_version": "2026.10.2",
 
   "macos_slang_about": "Another release than Windows' on purpose: the one the Mac's stock Vship 5.1.2 was built with before Vship-fast (v2.2)",

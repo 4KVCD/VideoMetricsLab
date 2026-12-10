@@ -36,22 +36,75 @@ function Get-VisualStudio {
     return $folder
 }
 
-# $Folder as a clone of $Url with $Commit checked out: cloned where there is
-# none yet, brought to the commit where one was kept. The callers give their
+# $Folder as a clone of $Url with $Commit checked out: a clone kept from an
+# earlier run where that works, else cloned anew. The callers give their
 # clones different options (git clone's), and keep them: line ends and what
 # `git describe` finds reach the files they build.
 function Get-PinnedClone([string]$Url, [string]$Commit, [string]$Folder, [string[]]$Options = @()) {
-    if (-not (Test-Path (Join-Path $Folder '.git'))) {
-        Invoke-Program "cloning $Url" { git clone --quiet @Options $Url $Folder }
+    if (Test-Clone $Folder) {
+        try {
+            Set-CloneCommit $Folder $Commit
+            return
+        } catch {
+            Write-Host "$Folder is cloned again: $_"
+        }
     }
-    # A clone made for an earlier pin may not have this commit yet.
+    if (Test-Path -LiteralPath $Folder) { Remove-Item -LiteralPath $Folder -Recurse -Force }
+    Invoke-Program "cloning $Url" { git clone --quiet @Options $Url $Folder }
+    Set-CloneCommit $Folder $Commit
+}
+
+# Whether $Folder is a clone Git can use. One in a folder for temporary files
+# can have lost its old files to a clean-up, .git itself still there: Git then
+# finds no repository in it, or takes one further up for it.
+function Test-Clone([string]$Folder) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Folder '.git'))) { return $false }
+    $ErrorActionPreference = 'Continue'  # Git's messages are not errors of ours
+    return (git -C $Folder rev-parse --git-dir 2>$null) -eq '.git'
+}
+
+# Checks $Commit out in a clone, fetched first where a clone made for an
+# earlier pin does not have it yet.
+function Set-CloneCommit([string]$Folder, [string]$Commit) {
+    $ErrorActionPreference = 'Continue'  # under 'Stop' Git's message about a missing commit would end the script
     git -C $Folder cat-file -e "$Commit^{commit}" 2>$null
-    if ($LASTEXITCODE -ne 0) { Invoke-Program "fetching $Url" { git -C $Folder fetch --quiet origin } }
+    if ($LASTEXITCODE -ne 0) { Invoke-Program "fetching for $Folder" { git -C $Folder fetch --quiet origin } }
     Invoke-Program "checking out $Commit" {
         git -C $Folder -c advice.detachedHead=false checkout --quiet --force $Commit
     }
-    $head = (& git -C $Folder rev-parse HEAD).Trim()
+    $head = git -C $Folder rev-parse HEAD
     if ($head -ne $Commit) { throw "$Folder is at $head, expected $Commit" }
+}
+
+# Where the scripts keep what can be downloaded or built again: not in the
+# repository, which can be in OneDrive (docs/BUILD.md), nor in the folder for
+# temporary files, whose clean-ups take single files out of a clone.
+$buildCache = Join-Path $env:LOCALAPPDATA 'VideoMetricsLab-build'
+
+# A Python that has $Module: the one given, else the first that has it of a
+# virtual environment kept in meson-venv in the folder above, the
+# repository's .venv (a worktree has none), and the PC's. (`python` can be the
+# Microsoft Store's stand-in, which only says that there is no Python.)
+function Find-Python([string]$Module, [string]$Given = '') {
+    $mesonEnvironment = Join-Path $buildCache 'meson-venv'
+    $candidates = if ($Given) { $Given } else {
+        (Join-Path $mesonEnvironment 'Scripts/python.exe'), (Join-Path $PSScriptRoot '../.venv/Scripts/python.exe'), 'py', 'python'
+    }
+    $ErrorActionPreference = 'Continue'  # one without the module says so on stderr
+    foreach ($python in $candidates) {
+        if (-not (Get-Command $python -ErrorAction SilentlyContinue)) { continue }
+        $found = & $python -c "import $Module, sys; print(sys.executable)" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $found) { return $found }
+    }
+    if ($Given) { throw "$Given is no Python with $Module" }
+    throw ("no Python with $Module was found: name one with -Python, or make one: py -3 -m venv $mesonEnvironment, " +
+           "then $mesonEnvironment\Scripts\pip install meson ninja pkgconf")
+}
+
+# Unpacks a tar archive with Windows' own tar: started from Git Bash, the
+# first on the PATH is Git's, which takes the C: of a path for a computer.
+function Expand-Tar([string]$Archive, [string]$Folder) {
+    Invoke-Program "unpacking $(Split-Path $Archive -Leaf)" { & "$env:SystemRoot/System32/tar.exe" -xf $Archive -C $Folder }
 }
 
 # A file's SHA-256, as the pins and sha256sum write it.
@@ -93,7 +146,7 @@ function Get-PinnedArchive {
         [Parameter(Mandatory)] [string]$Url,
         [Parameter(Mandatory)] [string]$Sha256,
         [string]$Given = '',  # a copy of it on disk, kept in the downloads folder instead of downloading it
-        [string]$CacheDirectory = (Join-Path $env:LOCALAPPDATA 'VideoMetricsLab-build/downloads')
+        [string]$CacheDirectory = (Join-Path $buildCache 'downloads')
     )
     $name = Split-Path $Url -Leaf
     New-Item -ItemType Directory -Force -Path $CacheDirectory | Out-Null

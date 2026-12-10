@@ -33,8 +33,7 @@ if (-not $Commit) { $Commit = Get-Pin 'splot_commit' }
 
 $projectDirectory = Split-Path $PSScriptRoot -Parent
 $output = Join-Path $projectDirectory 'resources/tools/ffmpeg'
-# Outside the repository: it normally lives in OneDrive (docs/BUILD.md).
-$work = Join-Path $env:LOCALAPPDATA "VideoMetricsLab-build/splot-$($Commit.Substring(0, 8))"
+$work = Join-Path $buildCache "splot-$($Commit.Substring(0, 8))"
 
 Assert-OnPath 'git', 'cargo'
 

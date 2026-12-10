@@ -52,8 +52,7 @@ $version = Get-Pin 'ffmpeg_version'
 $projectDirectory = Split-Path $PSScriptRoot -Parent
 $output = Join-Path $projectDirectory 'resources/tools/ffmpeg'
 $headers = Join-Path $projectDirectory 'native/ffmpeg'
-# Outside the repository: it normally lives in OneDrive (docs/BUILD.md).
-$work = Join-Path $env:LOCALAPPDATA "VideoMetricsLab-build/ffmpeg-$version"
+$work = Join-Path $buildCache "ffmpeg-$version"
 $decoders = 'h264,hevc,vvc,libvvdec,vp9,av1,mpeg2video,ffv1,prores,' +
     'aac,aac_latm,ac3,eac3,dca,truehd,mlp,flac,opus,vorbis,mp3float,mp2float,alac,wmav1,wmav2,wmapro,' +
     'pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_bluray,pcm_dvd'
@@ -72,7 +71,7 @@ if (-not (Test-Path $bash)) { throw "Git for Windows' bash is needed for FFmpeg'
 $Archive = Get-PinnedArchive -Url (Get-Pin 'ffmpeg_url') -Sha256 (Get-Pin 'ffmpeg_sha256') -Given $Archive
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 New-Item -ItemType Directory -Path $work | Out-Null
-Invoke-Program "unpacking ffmpeg-$version.tar.xz" { tar -xf $Archive -C $work }
+Expand-Tar $Archive $work
 
 # VVdeC, as a static library installed under the work folder, where FFmpeg's
 # configure finds it through pkg-config: the library only (not its player
