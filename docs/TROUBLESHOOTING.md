@@ -90,8 +90,7 @@ Other variables the app sets only where they are not set already, so a
 value set beforehand holds: `VVDEC_GPU_PARSE` (the app's `2`) and
 `VVDEC_GPU_DEVICE` (the chosen GPU) for vvdec-vulkan's VVC decoding; on a
 Mac, `VK_DRIVER_FILES` (not when `VK_ICD_FILENAMES` is set) and
-`MVK_CONFIG_LOG_LEVEL` for MoltenVK. Video Compare's Vulkan presenter sets
-`VK_LOADER_DRIVERS_SELECT` for itself while it starts, whatever it was.
+`MVK_CONFIG_LOG_LEVEL` for MoltenVK.
 `VMAF_FAST_TEST_CAMBI_POOL_ON_CPU` and `VMAF_FAST_TEST_CAMBI_BRUTE_FORCE`,
 set to anything, are test switches of the Vulkan engine's CAMBI. The GPU
 checks' saved answers are kept apart for each value of the variables that

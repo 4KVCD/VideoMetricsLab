@@ -95,9 +95,7 @@ The native libraries the app loads (Video Compare's presenter, the GPU
 metrics' frame decoders) are built from the repository's
 `native` folder by its scripts, into `resources/native`, beside the rest
 of the app's own files (`resources`: the VMAF models, the translations,
-the bundled tools). `native/vulkan_presenter.cpp`, the Python app's
-presenter for macOS and Linux, is kept for those systems; the C++ app does
-not use it yet.
+the bundled tools).
 
 ## The command line
 

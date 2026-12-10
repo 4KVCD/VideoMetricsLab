@@ -196,8 +196,7 @@ if (-not (Test-Path (Join-Path $tools 'ffmpeg/dav1d.dll'))) {
 }
 
 # The native libraries the C++ app loads, with the notices of the headers
-# compiled into them. (Not the Vulkan presenter, native/vulkan_presenter.cpp,
-# which the app does without on Windows.)
+# compiled into them.
 $native = Join-Path $resources 'native'
 New-Item -ItemType Directory -Path (Join-Path $native 'licenses') -Force | Out-Null
 foreach ($library in @('d3d11_tonemap.dll', 'nvdec_frames.dll', 'vpl_frames.dll', 'amf_frames.dll', 'mf_frames.dll',
