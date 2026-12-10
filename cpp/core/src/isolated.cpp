@@ -498,7 +498,8 @@ void asked_child_done(const std::string& line) {
 // it is gone, which the next GPU pass waits for (gpu_share.h); a child asked to stop is also counted in
 // asked_children_ending until it has ended or been ended. Both counts are raised here, before the run goes on. That
 // thread touches nothing that is destroyed as this process exits (the counts are never destroyed, and it says
-// nothing once wait_for_asked_children has given up), so it may still wait then.
+// nothing once wait_for_asked_children has given up), so it may still wait then. Where no thread can be started, the
+// run waits here instead, as long.
 void end_on_its_own(std::shared_ptr<ChildState> state, std::shared_ptr<const ChildFolder> folder, ChildGpu gpu,
                     std::string what, std::optional<std::chrono::steady_clock::time_point> answered_at,
                     std::optional<std::chrono::steady_clock::time_point> asked_at, ChildEndWaits waits) {
@@ -511,8 +512,8 @@ void end_on_its_own(std::shared_ptr<ChildState> state, std::shared_ptr<const Chi
         const std::lock_guard lock(children.mutex);
         ++children.count;
     }
-    std::thread([state = std::move(state), folder = std::move(folder), counted, what = std::move(what), answered_at,
-                 asked_at, waits]() mutable {
+    auto wait_for_end = [state = std::move(state), folder = std::move(folder), counted, what = std::move(what),
+                         answered_at, asked_at, waits]() mutable {
         std::optional<std::chrono::steady_clock::time_point> answered = answered_at;
         bool asked_open = asked_at.has_value();  // counted in asked_children until it has ended or been ended
         bool forced = false;
@@ -562,7 +563,12 @@ void end_on_its_own(std::shared_ptr<ChildState> state, std::shared_ptr<const Chi
             gpu_work_ending_done();
         }
         folder.reset();  // its files are let go with the process
-    }).detach();
+    };
+    try {
+        std::thread(wait_for_end).detach();
+    } catch (const std::exception&) {
+        wait_for_end();  // no thread to be had: never counted off, every later GPU pass would wait for it
+    }
 }
 
 // The tasks a run's passes are scored in, which take a child started ahead; the probes and the picture feed start
