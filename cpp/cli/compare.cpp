@@ -475,8 +475,8 @@ int CompareCommand::run() {
         return *code;
     }
     take_saved_scores_use();
-    // FFmpeg's and ffprobe's -version, the only way to know they run, are asked while the videos' reads start;
-    // answered before anything else uses them (the GPU checks).
+    // FFmpeg's and ffprobe's -version, the only way to know they run, are asked while the videos' reads and the GPU
+    // checks start; a command whose tools do not run ends there.
     tool_paths_ = find_tools(settings_);
     std::future<ToolsStatus> checked_tools =
         std::async(std::launch::async, [tool_paths = tool_paths_] { return check_found_tools(tool_paths); });
@@ -489,17 +489,19 @@ int CompareCommand::run() {
         return *code;
     }
     ComparisonReads reads(session_.videos(), comparisons_, arguments_, settings_, tool_paths_);  // started now
+    const StartedGpuChecks gpu_checks = start_gpu_checks(arguments_, settings_, asked_, tool_paths_.ffmpeg);
     tools_ = checked_tools.get();
     if (!tools_.ok()) {
+        stop_gpu_probes();  // else waited for as the command ends
         print_error(ffmpeg_problem(tools_));
         return exit_usage;
     }
-    const StartedGpuChecks gpu_checks = start_gpu_checks(arguments_, settings_, asked_, tools_.ffmpeg.path);
     // The first pass's process starts and loads its GPU drivers while the videos are read; ended where saved scores
     // answer every video.
     std::optional<ChildrenAhead> children_ahead;
     children_ahead.emplace(cancel_, gpu_checks.warm_up);
     if (const std::optional<int> code = plan_comparisons(reads)) {
+        stop_gpu_probes();
         return *code;
     }
     list_saved_ = !arguments_.save_list || save_list(python_path(*arguments_.save_list), *comparisons_.front());
