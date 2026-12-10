@@ -111,7 +111,7 @@ add_library(vml_app STATIC
     stream_records.cpp
     theme.cpp
     theme_colours.cpp
-    title_bar.cpp
+    title_buttons.cpp
     update_offer.cpp
     video_compare_view.cpp
     video_names.cpp
@@ -142,7 +142,7 @@ else()
 endif()
 
 if(WIN32)
-    target_sources(vml_app PRIVATE theme_windows.cpp)
+    target_sources(vml_app PRIVATE theme_windows.cpp title_bar_windows.cpp)
     target_link_libraries(vml_app PUBLIC dwmapi)  # DwmFlush (screen_frame_clock.cpp)
 else()
     target_sources(vml_app PRIVATE theme_posix.cpp)

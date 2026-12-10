@@ -301,7 +301,7 @@ for when it is off. A colour name added later needs a row there:
 contrast theme on or off while the app runs restyles the window
 (`MainWindow::apply_theme_colours`, on the `ThemeChange` Windows sends).
 
-VML Modern on Windows draws the window's title bar itself (`app/title_bar.h`,
+VML Modern on Windows draws the window's title bar itself (`app/title_bar_windows.h`,
 `TitleBar`, the window's menu widget). Qt's `Qt::ExpandedClientAreaHint`,
 asked for with no title or buttons of Qt's own, gives the app the window's
 area up to its top edge while the system's frame stays: its shadow, rounded

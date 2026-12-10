@@ -1,4 +1,4 @@
-// The app's title bar's hit test (title_bar.h), where it can be checked
+// The app's title bar's hit test (title_bar_windows.h), where it can be checked
 // without a window: which resize edge a point is on.
 
 #ifdef _WIN32

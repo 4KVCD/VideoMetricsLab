@@ -363,7 +363,7 @@ private:
     // Sets up the saved scores' services as settings_ say now (session_).
     void use_saved_scores_settings();
 
-    // The title buttons (title_bar.h), made with the window: in VML Modern
+    // The title buttons (title_buttons.h), made with the window: in VML Modern
     // in the app's title bar where the window has one, else at the tab bar's
     // right end.
     void make_title_buttons();

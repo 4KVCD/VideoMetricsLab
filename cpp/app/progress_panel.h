@@ -1,5 +1,5 @@
 // The progress button's panel: what the run is doing, under the title
-// bar's progress button (title_bar.h). It replaces a QToolTip, which Qt
+// bar's progress button (title_buttons.h). It replaces a QToolTip, which Qt
 // sized once per text with its last character cut off, hid by itself after
 // about 10 s, and lost as the run ended.
 //
