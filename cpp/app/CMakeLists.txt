@@ -35,6 +35,7 @@ add_library(vml_app STATIC
     exports.cpp
     file_checks.cpp
     file_writes.cpp
+    floating_readout.cpp
     formatting.cpp
     frame_compare_inspect.cpp
     frame_compare_panel.cpp
@@ -98,6 +99,7 @@ add_library(vml_app STATIC
     row_metrics.cpp
     row_state.cpp
     resolved_paths.cpp
+    readout_layout.cpp
     screen_frame_clock.cpp
     saved_audit_dialog.cpp
     saved_deletion.cpp

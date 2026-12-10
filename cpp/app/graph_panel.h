@@ -52,6 +52,7 @@ class WriteQueue;
 namespace vml::app {
 
 class ChartWidget;
+class ElidedLabel;
 class TabPills;
 class FileWrites;
 class FrameControls;

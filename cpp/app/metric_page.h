@@ -3,10 +3,6 @@
 #pragma once
 
 #include <QColor>
-#include <QFont>
-#include <QPoint>
-#include <QRect>
-#include <QSize>
 #include <QString>
 #include <QWidget>
 
@@ -19,14 +15,14 @@
 #include <variant>
 #include <vector>
 
+#include "floating_readout.h"
 #include "graph_lines.h"
-#include "label_widgets.h"
 #include "metric_graph.h"
+#include "readout_layout.h"
 #include "series_colors.h"
 #include "vml/metrics.h"
 #include "vml/results.h"
 
-class QFrame;
 class QLabel;
 
 namespace vml::app {
@@ -65,21 +61,6 @@ struct SeriesEntry {
 
 // The label the window shows for the line (SeriesEntry::shown, else its label).
 inline const QString& shown_label(const SeriesEntry& entry) { return entry.shown.isEmpty() ? entry.label : entry.shown; }
-
-// How the readout over the graph is shown (Settings > Appearance > Readout:
-// Settings' graph_readout, graph_readout_corner and graph_readout_flip).
-struct ReadoutStyle {
-    enum class Corner { upper_left, upper_right, lower_left, lower_right };
-    // Only the metric shown: the time, and each line's frame and score,
-    // without the line's other metrics or each line's own time.
-    bool compact = false;
-    Corner corner = Corner::upper_left;
-    // While the pointer is over it, it moves to the plot's other side.
-    bool flip = false;
-    bool operator==(const ReadoutStyle&) const = default;
-};
-// The style the settings' values name; one not known, its default.
-ReadoutStyle readout_style(const std::string& readout, const std::string& corner, bool flip);
 
 // One metric's page: its chart, a note when no line has its data, and the
 // readout of the frame under the pointer.
@@ -156,8 +137,6 @@ public:
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
-    // The chart's resizes: the readout's panel placed again.
-    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     friend class GraphPanelTest;  // the graph's tests (tests/app)
@@ -168,45 +147,11 @@ private:
     void refresh_difference();
     void refresh_highlight();
     void update_no_data_label();
-    void fit_hover_label();
-    // The readout's panel in the plotting area's corner (style_.corner, or
-    // the other side's while flipped_), sized to its text.
-    void place_readout();
-    // Where the panel goes in `corner`, `size` large: inside the plot by a margin.
-    QRect readout_place(ReadoutStyle::Corner corner, QSize size) const;
-    // Where a panel `size` large goes while flipped: the other side, or above
-    // or below where it is too wide to clear the pointer that way.
-    ReadoutStyle::Corner flipped_corner(QSize size) const;
-    // The pointer at `position` on the chart (none: it left): with style_.flip,
-    // the panel moves to the other side while the pointer is over its own place.
-    void follow_pointer(std::optional<QPoint> position);
-    void fit_readout_margins();
+    void fit_readout();
+    void refresh_readout_lines();
+    // The room the page gives the readout's text, in characters.
+    int readout_room() const;
     std::vector<const MetricCurve*> shown_curves() const;
-    std::vector<QString> visible_labels() const;
-    QString readout_prefix(const QString& label, int frame, double time) const;
-    // Go to frame's first line in the compact readout: the frame and its time.
-    static QString compact_frame_line(int frame, double time);
-    std::vector<const MetricDefinition*> extra_columns() const;
-    void refresh_readout_layout();
-    // Where a line's other metrics go on to rows of their own, and how far
-    // those rows are indented.
-    struct ReadoutRows {
-        std::vector<std::size_t> breaks{0};  // the first of columns_ on each row: {0} while they fit on one
-        int indent = 0;                      // the most, in characters, for every line
-        bool operator==(const ReadoutRows&) const = default;
-    };
-    ReadoutRows readout_rows() const;
-    QString wrapped(const QString& text) const;
-    QString readout_row(const QString& prefix, std::optional<double> value,
-                        const std::map<std::string, std::optional<double>>& others) const;
-    QString readout_missing_frame(const QString& label, int frame) const;
-    // The readout's text: its first line (the time or frame), then a line
-    // for each of `videos` videos, then any others (the Δ line).
-    void set_hover_text(const QString& text, std::size_t videos = 0);
-    // hover_text_ as shown: wrapped to the page's width, and, where it is
-    // taller than the plot, cut after the last whole video that fits, with
-    // a line that says how many more there are.
-    QString fitted_readout() const;
     void hover_readout(double x, double y, bool place_cursor);
     bool frame_readout(int frame, bool place_cursor);
     // A line's row in the readout: the line and its point.
@@ -231,10 +176,7 @@ private:
     bool difference_due_ = false;
     bool highlight_due_ = false;
     std::optional<std::pair<int, int>> selected_frames_;
-    QString hover_text_;
-    std::size_t hover_videos_ = 0;  // the videos' lines in it (set_hover_text)
     ReadoutStyle style_{.compact = false, .corner = ReadoutStyle::Corner::upper_left, .flip = false};
-    bool flipped_ = false;  // on the side opposite style_.corner's (follow_pointer)
     // What the readout shows, for refresh_readout: nothing, the pointer's
     // place, or a frame asked for.
     struct HoverAt {
@@ -245,22 +187,10 @@ private:
         int frame = 0;
     };
     std::variant<std::monostate, HoverAt, FrameAt> readout_of_;
-    // The readout's monospaced font. Its rows are counted, and the label's
-    // most width is measured, in it as it is here, at Qt's 12 points; the
-    // label draws it in the window's size (9 at 100 % text size), so that
-    // the rows take three quarters of the page's width there.
-    QFont readout_font_;
-    // The readout's columns, worked out when the lines change, not at each
-    // move of the pointer.
-    int series_width_ = 0;
-    int main_width_ = 0;
-    std::vector<std::pair<const MetricDefinition*, int>> columns_;
-    // The rows of a line's other metrics now (readout_rows).
-    ReadoutRows rows_;
     ChartWidget* chart_ = nullptr;
     QLabel* no_data_label_ = nullptr;
-    ReadoutLabel* hover_label_ = nullptr;
-    QFrame* readout_panel_ = nullptr;  // hover_label_'s, over the chart, while it reads a frame (place_readout)
+    ReadoutLayout readout_layout_;
+    FloatingReadout* readout_ = nullptr;
 };
 
 }  // namespace vml::app

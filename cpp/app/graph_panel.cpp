@@ -30,6 +30,7 @@
 #include "file_writes.h"
 #include "formatting.h"
 #include "keyboard.h"
+#include "label_widgets.h"
 #include "frame_controls.h"
 #include "i18n.h"
 #include "layout_widgets.h"

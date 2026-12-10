@@ -63,6 +63,7 @@
 
 #include "chart.h"
 #include "frame_controls.h"
+#include "label_widgets.h"
 #include "metric_list.h"
 #include "reference.h"
 #include "series_colors.h"
@@ -216,15 +217,15 @@ protected:
         return *panel.pages_.at(key);
     }
     // The readout's text, before it is wrapped to the page's width, and as shown.
-    static QString readout(const MetricPage& page) { return page.hover_text_; }
-    static QString shown_readout(const MetricPage& page) { return page.hover_label_->text(); }
-    static const QFont& readout_font(const MetricPage& page) { return page.readout_font_; }
+    static QString readout(const MetricPage& page) { return page.readout_->text_; }
+    static QString shown_readout(const MetricPage& page) { return page.readout_->label_->text(); }
+    static const QFont& readout_font(const MetricPage& page) { return page.readout_->font_; }
     // The width the readout has for its text, in the chart's pixels.
-    static int readout_room(const MetricPage& page) { return page.hover_label_->contentsRect().width(); }
-    static int readout_height(const MetricPage& page) { return page.hover_label_->maximumHeight(); }
-    static QFont shown_font(const MetricPage& page) { return page.hover_label_->font(); }
+    static int readout_room(const MetricPage& page) { return page.readout_->label_->contentsRect().width(); }
+    static int readout_height(const MetricPage& page) { return page.readout_->label_->maximumHeight(); }
+    static QFont shown_font(const MetricPage& page) { return page.readout_->label_->font(); }
     // The readout's panel over the chart, and the chart's plotting area, in the chart's pixels.
-    static QFrame& readout_panel(MetricPage& page) { return *page.readout_panel_; }
+    static QFrame& readout_panel(MetricPage& page) { return *page.readout_; }
     static QRect plot(MetricPage& page) { return page.chart_->plot_rect(); }
     // The crosshair's pixel column on a page's chart, if shown.
     static std::optional<int> cursor_x(MetricPage& page) { return page.chart_->cursor_pixel(); }
