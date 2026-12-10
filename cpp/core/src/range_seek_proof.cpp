@@ -173,24 +173,22 @@ std::optional<PictureGrid> prove_picture_grid(const VideoInfo& info, std::string
 }
 
 // A file as its proofs read it (RangeProofFile), ordered for the maps below.
-using FileKey = std::tuple<std::filesystem::path, std::uintmax_t, long long, std::string, long long, long long>;
+using FileKey = std::tuple<std::filesystem::path, platform::FileStamp, std::string, long long, long long>;
 
 FileKey key_of(const RangeProofFile& file) {
-    return {file.path, file.bytes, file.time, file.codec, file.frame_rate.numerator, file.frame_rate.denominator};
+    return {file.path, file.stamp, file.codec, file.frame_rate.numerator, file.frame_rate.denominator};
 }
 
 RangeProofFile file_of(const FileKey& key) {
-    const auto& [path, bytes, time, codec, numerator, denominator] = key;
-    return {path, bytes, time, codec, Rational{numerator, denominator}};
+    const auto& [path, stamp, codec, numerator, denominator] = key;
+    return {path, stamp, codec, Rational{numerator, denominator}};
 }
 
 // `info`'s file as it is now, read by `codec`. A file that cannot be read has no size or time, and fails to prove.
 FileKey file_as_it_is(const VideoInfo& info, std::string_view codec) {
-    std::error_code ignored;
-    const std::uintmax_t bytes = std::filesystem::file_size(info.path, ignored);
-    const long long time = std::filesystem::last_write_time(info.path, ignored).time_since_epoch().count();
     const Rational rate = frame_rate(info);
-    return {info.path, bytes, time, std::string(codec), rate.numerator, rate.denominator};
+    return {info.path, platform::file_stamp(info.path).value_or(platform::FileStamp{}), std::string(codec),
+            rate.numerator, rate.denominator};
 }
 
 // Where a seek lands (landing_of): why it is not used, as the log says it, or the film grain messages (kinds) of
@@ -246,9 +244,9 @@ std::optional<PictureGrid> picture_grid(const VideoInfo& info, std::string_view 
                                         GridReach reach, const std::string& ffmpeg, const std::string& ffprobe,
                                         const CancelToken& cancel, bool& known) {
     const FileKey file = file_as_it_is(info, codec);
-    const long long proof_of = reach == GridReach::whole_file
-                                   ? counting_packets_pays(static_cast<long long>(std::get<1>(file)), decode_start)
-                                   : decode_start;
+    const auto bytes = static_cast<long long>(std::get<platform::FileStamp>(file).size);
+    const long long proof_of =
+        reach == GridReach::whole_file ? counting_packets_pays(bytes, decode_start) : decode_start;
     const Proofs::GridAsked asked{file, reach, proof_of};
     Proofs& kept = proofs();
     {

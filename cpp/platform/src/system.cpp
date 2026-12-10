@@ -28,6 +28,19 @@ std::filesystem::path absolute_path(const std::filesystem::path& path) {
     return error ? path : absolute;
 }
 
+std::optional<FileStamp> file_stamp(const std::filesystem::path& file) {
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(file, error);
+    const std::optional<long long> modified = modified_ns(file);
+    return error || !modified ? std::nullopt : std::optional(FileStamp{size, *modified});
+}
+
+std::string file_key(const std::filesystem::path& file) {
+    const std::optional<FileStamp> stamp = file_stamp(file);
+    return path_text(file) + "|" +
+           (stamp ? std::to_string(stamp->size) + "|" + std::to_string(stamp->modified_ns) : "not read");
+}
+
 bool cpu_runs_x86_64_v3() {
 #if defined(_MSC_VER) && defined(_M_X64)
     // CPUID's feature bits (Intel's SDM, volume 2A, CPUID): register indices

@@ -29,16 +29,17 @@ namespace {
 // "rate": [numerator, denominator]}.
 nlohmann::json proof_file_json(const RangeProofFile& file) {
     return {{"path", platform::path_text(file.path)},
-            {"bytes", file.bytes},
-            {"time", file.time},
+            {"bytes", file.stamp.size},
+            {"time", file.stamp.modified_ns},
             {"codec", file.codec},
             {"rate", {file.frame_rate.numerator, file.frame_rate.denominator}}};
 }
 
 RangeProofFile proof_file_from(const nlohmann::json& text) {
     const nlohmann::json& rate = text.at("rate");
-    return {platform::path_from_text(text.at("path").get<std::string>()), text.at("bytes").get<std::uintmax_t>(),
-            text.at("time").get<long long>(), text.at("codec").get<std::string>(),
+    return {platform::path_from_text(text.at("path").get<std::string>()),
+            platform::FileStamp{text.at("bytes").get<std::uintmax_t>(), text.at("time").get<long long>()},
+            text.at("codec").get<std::string>(),
             Rational{rate.at(0).get<long long>(), rate.at(1).get<long long>()}};
 }
 

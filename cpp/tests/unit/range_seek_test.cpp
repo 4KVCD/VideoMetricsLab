@@ -163,12 +163,7 @@ TEST(RangeSeek, UsesAHandedOverProofUpToThePictureItReached) {
     info.path = file;
     info.codec_name = "HEVC";
     info.fps = 24000.0 / 1001;
-    std::error_code ignored;
-    const RangeProofFile as_read{file, std::filesystem::file_size(file, ignored),
-                                 static_cast<long long>(
-                                     std::filesystem::last_write_time(file, ignored).time_since_epoch().count()),
-                                 "hevc",
-                                 film};
+    const RangeProofFile as_read{file, platform::file_stamp(file).value(), "hevc", film};
     RangeProofs made;
     made.grids.push_back({as_read, false, 20000, std::pair(42LL, milliseconds)});
     made.landings.push_back({as_read, 14400, std::nullopt, 0, 600.5, 14395});
@@ -198,12 +193,7 @@ TEST(RangeSeek, GrainScoredNeedsAGrainMessageWhereTheSeekLands) {
     info.path = file;
     info.codec_name = "VVC";
     info.fps = 24000.0 / 1001;
-    std::error_code ignored;
-    const RangeProofFile as_read{file, std::filesystem::file_size(file, ignored),
-                                 static_cast<long long>(
-                                     std::filesystem::last_write_time(file, ignored).time_since_epoch().count()),
-                                 "vvc",
-                                 film};
+    const RangeProofFile as_read{file, platform::file_stamp(file).value(), "vvc", film};
     RangeProofs made;
     made.grids.push_back({as_read, false, 20000, std::pair(0LL, milliseconds)});
     made.landings.push_back({as_read, 14400, std::nullopt, film_grain_h274});  // a keyframe with its own message

@@ -9,7 +9,6 @@
 #include <optional>
 #include <regex>
 #include <string>
-#include <system_error>
 
 #include "vml/app_log.h"
 #include "vml/ffmpeg_log.h"
@@ -21,7 +20,7 @@ namespace {
 
 const app_log::Logger logger("vml.size_changes");
 
-// The videos found to change size, by their keys (noted_key), each with
+// The videos found to change size, by their keys (platform::file_key), each with
 // whether it was only rebuilt at its own size.
 struct Noted {
     std::mutex mutex;
@@ -33,21 +32,12 @@ Noted& noted() {
     return videos;
 }
 
-// A video as the noted videos know it: its path, its size and when it was
-// written, so that a file written again since (an encode made again under
-// its name) is not taken for the one found to change.
-std::string noted_key(const std::filesystem::path& video) {
-    std::error_code error;
-    const std::uintmax_t bytes = std::filesystem::file_size(video, error);
-    const std::optional<long long> written = platform::modified_ns(video);
-    return platform::path_text(video) + "|" + (error ? "" : std::to_string(bytes)) + "|" +
-           (written ? std::to_string(*written) : "");
-}
-
-// Notes that `video`'s picture size changes, for this process's runs of it.
+// Notes that `video`'s picture size changes, for this process's runs of it
+// as it is now (file_key): an encode made again under its name is not taken
+// for the one found to change.
 // What is noted first stays: a run marked by the note has not looked again.
 void note_size_change(const std::filesystem::path& video, bool keeps_its_size) {
-    std::string key = noted_key(video);
+    std::string key = platform::file_key(video);
     Noted& videos = noted();
     const std::lock_guard lock(videos.mutex);
     videos.keeps_its_size.try_emplace(std::move(key), keeps_its_size);
@@ -56,7 +46,7 @@ void note_size_change(const std::filesystem::path& video, bool keeps_its_size) {
 // Whether `video` was found to change size, and if so whether it was only
 // rebuilt at its own size.
 std::optional<bool> noted_keeps_its_size(const std::filesystem::path& video) {
-    const std::string key = noted_key(video);
+    const std::string key = platform::file_key(video);
     Noted& videos = noted();
     const std::lock_guard lock(videos.mutex);
     const auto found = videos.keeps_its_size.find(key);

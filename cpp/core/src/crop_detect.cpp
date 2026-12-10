@@ -293,16 +293,15 @@ std::optional<AnswerKey> answer_key(const VideoInfo& info, double sampled_durati
     if (error) {
         return std::nullopt;
     }
-    const auto size = std::filesystem::file_size(resolved, error);
-    const std::optional<long long> written = platform::modified_ns(resolved);
-    if (error || !written) {
+    const std::optional<platform::FileStamp> stamp = platform::file_stamp(resolved);
+    if (!stamp) {
         return std::nullopt;
     }
     std::string name = platform::path_text(resolved);
     if (info.format_name == "rawvideo") {  // the same file read at another --size has other pictures
         name += "|" + std::to_string(info.width) + "x" + std::to_string(info.height);
     }
-    return AnswerKey{std::move(name), static_cast<long long>(size), *written,
+    return AnswerKey{std::move(name), static_cast<long long>(stamp->size), stamp->modified_ns,
                      python_round(sampled_duration, 3), python_round(dark_limit, 6)};
 }
 

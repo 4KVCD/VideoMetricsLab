@@ -11,7 +11,6 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -179,10 +178,7 @@ std::map<std::string, SeekTiming> timings;
 // again. And by how its container seeks, read again with the file's details
 // (a saved run's are read after its first stills may be asked for).
 std::string timing_key(const VideoInfo& info) {
-    std::error_code error;
-    return platform::path_text(info.path) + '|' + std::to_string(std::filesystem::file_size(info.path, error)) + '|' +
-           std::to_string(platform::modified_ns(info.path).value_or(0)) + '|' +
-           (seeks_to_any_packet(info) ? "any" : "key");
+    return platform::file_key(info.path) + (seeks_to_any_packet(info) ? "|any" : "|key");
 }
 
 }  // namespace

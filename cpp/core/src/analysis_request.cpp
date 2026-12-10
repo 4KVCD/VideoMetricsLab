@@ -22,19 +22,10 @@ namespace {
 // under it: its resolved path, size and modification time, or the path
 // alone when the file cannot be read.
 std::string custom_model_identity(const std::string& path) {
-    std::error_code error;
-    const std::filesystem::path given = platform::path_from_text(path);
-    const std::filesystem::path absolute = std::filesystem::absolute(given, error);
-    std::filesystem::path resolved = std::filesystem::weakly_canonical(error ? given : absolute, error);
-    if (error) {
-        resolved = absolute;
-    }
-    const auto size = std::filesystem::file_size(resolved, error);
-    const std::optional<long long> modified = platform::modified_ns(resolved);
-    if (error || !modified) {
-        return platform::path_text(resolved);
-    }
-    return platform::path_text(resolved) + ":" + std::to_string(size) + ":" + std::to_string(*modified);
+    const std::filesystem::path resolved = identity_path(platform::path_from_text(path));
+    const std::optional<platform::FileStamp> stamp = platform::file_stamp(resolved);
+    return platform::path_text(resolved) +
+           (stamp ? ":" + std::to_string(stamp->size) + ":" + std::to_string(stamp->modified_ns) : "");
 }
 
 }  // namespace
@@ -303,12 +294,9 @@ bool same_size_and_time(const std::string& a, const std::string& b) {
 
 std::string file_identity(const std::filesystem::path& path) {
     const std::filesystem::path resolved = identity_path(path);
-    std::error_code error;
-    const auto size = std::filesystem::file_size(resolved, error);
-    const std::optional<long long> modified = platform::modified_ns(resolved);
-    const bool read = !error && modified;
-    return platform::path_text(resolved) + ":" + (read ? std::to_string(size) : "-1") + ":" +
-           (read ? std::to_string(*modified) : "-1");
+    const std::optional<platform::FileStamp> stamp = platform::file_stamp(resolved);
+    return platform::path_text(resolved) +
+           (stamp ? ":" + std::to_string(stamp->size) + ":" + std::to_string(stamp->modified_ns) : ":-1:-1");
 }
 
 }  // namespace vml

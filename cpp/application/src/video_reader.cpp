@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -18,14 +17,6 @@
 namespace vml {
 
 namespace {
-
-// A file's size and time written, which change when it is replaced.
-using FileStamp = std::pair<std::uintmax_t, std::optional<long long>>;
-FileStamp file_stamp(const std::filesystem::path& file) {
-    std::error_code error;
-    const std::uintmax_t size = std::filesystem::file_size(file, error);
-    return {error ? 0 : size, platform::modified_ns(file)};
-}
 
 // The video at `path` as `rules` read it: a raw YUV file as pictures of the
 // size, pixel format and rate they give; any other video as ffprobe reads it
@@ -273,7 +264,7 @@ std::shared_ptr<VideoReads> VideoReader::read(std::vector<std::filesystem::path>
     // before the read (a file replaced since gives no sample), and what
     // ffprobe read of it, so that the sample reads only its packets.
     struct Slot {
-        FileStamp stamp;
+        std::optional<platform::FileStamp> stamp;
         ProbeForRateSample for_sample;
         bool wants_sample = false;
     };
@@ -283,7 +274,7 @@ std::shared_ptr<VideoReads> VideoReader::read(std::vector<std::filesystem::path>
     VideoReads::Read read = [slots, shared_rules, shared_paths](std::size_t index, const CancelToken& cancel) {
         Slot& slot = (*slots)[index];
         const std::filesystem::path& path = (*shared_paths)[index];
-        slot.stamp = file_stamp(path);
+        slot.stamp = platform::file_stamp(path);
         VideoInfo info = read_video(path, *shared_rules, cancel, &slot.for_sample);
         // A sample read with the rest (rate_sample_now) still leaves its rate an estimate: none is asked again.
         slot.wants_sample = !shared_rules->rate_sample_now && shared_rules->scan == StreamScan::every_codec &&
@@ -298,7 +289,7 @@ std::shared_ptr<VideoReads> VideoReader::read(std::vector<std::filesystem::path>
         }
         const std::filesystem::path& path = (*shared_paths)[index];
         std::optional<VideoInfo> estimate = sampled_video_rate(path, slot.for_sample, shared_rules->ffprobe, cancel);
-        if (estimate && file_stamp(path) == slot.stamp) {
+        if (estimate && platform::file_stamp(path) == slot.stamp) {
             return estimate;
         }
         return std::nullopt;

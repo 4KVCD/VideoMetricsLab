@@ -3,6 +3,7 @@
 #pragma once
 
 #include <chrono>
+#include <compare>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -52,6 +53,19 @@ bool file_pickers_keep_links();
 // st_mtime_ns), a symbolic link's being the file's it leads to; nothing when
 // it cannot be read.
 std::optional<long long> modified_ns(const std::filesystem::path& file);
+
+// A file as it is now: what tells it from another put in its place under the
+// same name.
+struct FileStamp {
+    std::uintmax_t size = 0;
+    long long modified_ns = 0;
+    auto operator<=>(const FileStamp&) const = default;
+};
+// `file`'s, or nothing when it cannot be read.
+std::optional<FileStamp> file_stamp(const std::filesystem::path& file);
+// The key of what the app keeps of `file` while it runs: its path and stamp
+// (never saved: the saved scores have file_identity).
+std::string file_key(const std::filesystem::path& file);
 
 // Whether `path` is on a network drive (a mapped drive or a share's
 // \\server\share path on Windows; a volume macOS does not call local):

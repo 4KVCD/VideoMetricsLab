@@ -288,10 +288,7 @@ void H264Keyframes::close_keyframe() {
 }
 
 std::shared_ptr<RawKeyframes> raw_keyframes(const std::filesystem::path& path, RawCodec codec) {
-    std::error_code ignored;
-    const std::string key = platform::path_text(path) + '|' + std::to_string(std::filesystem::file_size(path, ignored)) +
-                            '|' + std::to_string(platform::modified_ns(path).value_or(0)) + '|' +
-                            std::to_string(static_cast<int>(codec));
+    const std::string key = platform::file_key(path) + '|' + std::to_string(static_cast<int>(codec));
     static std::mutex mutex;
     static std::map<std::string, std::shared_ptr<RawKeyframes>> maps;
     const std::lock_guard lock(mutex);

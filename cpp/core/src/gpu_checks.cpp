@@ -37,13 +37,8 @@ std::mutex file_mutex;
 
 // A file's path, size and time written, or null when it cannot be read.
 nlohmann::json stamp(const std::filesystem::path& file) {
-    std::error_code error;
-    const std::uintmax_t size = std::filesystem::file_size(file, error);
-    const std::optional<long long> written = platform::modified_ns(file);
-    if (error || !written) {
-        return nullptr;
-    }
-    return {platform::path_text(file), size, *written};
+    const std::optional<platform::FileStamp> read = platform::file_stamp(file);
+    return read ? nlohmann::json{platform::path_text(file), read->size, read->modified_ns} : nlohmann::json(nullptr);
 }
 
 // The values of "library_path" anywhere in a manifest: a driver's ("ICD"),

@@ -637,10 +637,7 @@ private:
 // The keyframes of the video at `path`, shared for the life of the process
 // by the file's path, size and time (a file written again is read again).
 std::shared_ptr<ContainerKeyframes> container_keyframes(const std::filesystem::path& path, CountedCodec codec) {
-    std::error_code ignored;
-    const std::string key = platform::path_text(path) + '|' + std::to_string(std::filesystem::file_size(path, ignored)) +
-                            '|' + std::to_string(platform::modified_ns(path).value_or(0)) + '|' +
-                            std::to_string(static_cast<int>(codec));
+    const std::string key = platform::file_key(path) + '|' + std::to_string(static_cast<int>(codec));
     static std::mutex mutex;
     static std::map<std::string, std::shared_ptr<ContainerKeyframes>> maps;
     const std::lock_guard lock(mutex);

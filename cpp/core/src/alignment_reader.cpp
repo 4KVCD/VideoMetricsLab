@@ -15,7 +15,6 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -191,15 +190,8 @@ std::deque<KeptRead>& kept_reads() {
 constexpr std::size_t cache_limit = 300ULL * 1024 * 1024;
 
 std::string read_key(const VideoInfo& info, const std::optional<CropBox>& crop, int width, int height) {
-    std::error_code error;
-    const auto bytes = std::filesystem::file_size(info.path, error);
-    // long long: libc++'s file-time count is __int128, which std::to_string has no overload for (MSVC's is
-    // already long long, so Windows keys are unchanged).
-    const auto time =
-        static_cast<long long>(std::filesystem::last_write_time(info.path, error).time_since_epoch().count());
-    return platform::path_text(info.path) + "|" + std::to_string(error ? 0 : bytes) + "|" + std::to_string(time) +
-           "|" + (crop ? crop->as_filter() : std::string()) + "|" + std::to_string(width) + "x" +
-           std::to_string(height);
+    return platform::file_key(info.path) + "|" + (crop ? crop->as_filter() : std::string()) + "|" +
+           std::to_string(width) + "x" + std::to_string(height);
 }
 
 // Frames [first, end) of a kept read, or nothing: within it, or from it to the video's end it reached.

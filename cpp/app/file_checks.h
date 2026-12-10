@@ -22,8 +22,8 @@ public:
     // A file as read from the disk.
     struct Facts {
         bool found = false;
-        // Its resolved path, size and time; its path alone where those could
-        // not be read. Black bars are remembered by it, so that a file
+        // Its resolved path, size and time (platform::file_key); for one not
+        // found, its path. Black bars are remembered by it, so that a file
         // replaced under the same name has its own found.
         std::string identity;
         bool operator==(const Facts&) const = default;

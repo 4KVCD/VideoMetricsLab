@@ -13,6 +13,7 @@
 #include "vml/decode_plan.h"
 #include "vml/frame_range.h"
 #include "vml/frame_sync.h"
+#include "vml/platform/paths.h"
 #include "vml/range_seek.h"
 #include "vml/video.h"
 
@@ -50,12 +51,10 @@ void plan_pair_seek(std::vector<DecodePlan>& plans, const VideoInfo& test, const
                     const FrameRange& range, const std::string& ffmpeg, const std::string& ffprobe,
                     const CancelToken& cancel);
 
-// A file as its range-seek proofs read it: as it was (its size and last write time, in the file system's ticks),
-// by the codec and frame rate they number its pictures with.
+// A file as its range-seek proofs read it: as it was, by the codec and frame rate they number its pictures with.
 struct RangeProofFile {
     std::filesystem::path path;
-    std::uintmax_t bytes = 0;
-    long long time = 0;
+    platform::FileStamp stamp;
     std::string codec;
     Rational frame_rate;
 };

@@ -67,12 +67,7 @@ FileChecks::Facts FileChecks::read_from_disk(const std::filesystem::path& path) 
         return {false, platform::path_text(path)};
     }
     const std::filesystem::path resolved = std::filesystem::weakly_canonical(path, error);
-    const std::uintmax_t size = std::filesystem::file_size(resolved, error);
-    const std::optional<long long> modified = platform::modified_ns(resolved);
-    if (error || !modified) {
-        return {true, platform::path_text(path)};
-    }
-    return {true, platform::path_text(resolved) + "|" + std::to_string(size) + "|" + std::to_string(*modified)};
+    return {true, platform::file_key(error ? path : resolved)};
 }
 
 }  // namespace vml::app
