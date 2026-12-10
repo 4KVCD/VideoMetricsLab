@@ -6,7 +6,7 @@
 
 #include <cstddef>
 
-#include "amd/vulkan_device.h"
+#include "amd/vulkan_objects.h"
 
 // Vulkan's structures are made as {sType}, the rest zero.
 #pragma GCC diagnostic push
@@ -20,8 +20,8 @@ namespace handover {
 struct Import {
     unsigned long long base;
     VkDeviceSize size;
-    VkBuffer buffer;
-    VkDeviceMemory memory;
+    OwnedMemory memory;
+    OwnedBuffer buffer;
 };
 
 // System memory the GPU writes into (nvf_pin): pages around what was asked for.
@@ -29,13 +29,16 @@ struct Pin {
     uintptr_t start;
     size_t size;
     const void *asked;
-    VkBuffer buffer;
-    VkDeviceMemory memory;
+    OwnedMemory memory;
+    OwnedBuffer buffer;
 };
 
-inline std::mutex g_registry;  // imports and pins: every decoder of the process uses them
-inline std::vector<Import> g_imports;
-inline std::vector<Pin> g_pins;
+// The imports and pins, which every decoder of the process uses. The lists are never deleted: what is left in them
+// when the process ends goes with it. Don't let static destructors free it: they run while the process unloads its
+// DLLs, and the graphics driver may be gone by then.
+inline std::mutex g_registry;
+inline std::vector<Import> &g_imports = *new std::vector<Import>;
+inline std::vector<Pin> &g_pins = *new std::vector<Pin>;
 inline unsigned long long g_next_import = 1;
 
 // Imports another Vulkan device's export, Vulkan VMAF's (vv_export), as a
@@ -56,11 +59,11 @@ inline int import_memory(void *handle, unsigned long long bytes, uint32_t memory
     info.pNext = &external;
     info.size = bytes;
     info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    if (g.vkCreateBuffer(g.device, &info, nullptr, &imported.buffer) != VK_SUCCESS) return -2;
+    if (g.vkCreateBuffer(g.device, &info, nullptr, imported.buffer.put()) != VK_SUCCESS) return -2;
     VkMemoryRequirements requirements;
-    g.vkGetBufferMemoryRequirements(g.device, imported.buffer, &requirements);
+    g.vkGetBufferMemoryRequirements(g.device, imported.buffer.get(), &requirements);
     VkMemoryDedicatedAllocateInfo exclusive{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
-    exclusive.buffer = imported.buffer;
+    exclusive.buffer = imported.buffer.get();
     VkImportMemoryWin32HandleInfoKHR import{VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR};
     import.pNext = &exclusive;
     import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
@@ -70,18 +73,15 @@ inline int import_memory(void *handle, unsigned long long bytes, uint32_t memory
     allocate.allocationSize = bytes;
     allocate.memoryTypeIndex = memory_type;
     if (memory_type >= g.memory.memoryTypeCount || !(requirements.memoryTypeBits & (1u << memory_type))
-        || g.vkAllocateMemory(g.device, &allocate, nullptr, &imported.memory) != VK_SUCCESS
-        || g.vkBindBufferMemory(g.device, imported.buffer, imported.memory, 0) != VK_SUCCESS) {
-        if (imported.memory) g.vkFreeMemory(g.device, imported.memory, nullptr);
-        g.vkDestroyBuffer(g.device, imported.buffer, nullptr);
+        || g.vkAllocateMemory(g.device, &allocate, nullptr, imported.memory.put()) != VK_SUCCESS
+        || g.vkBindBufferMemory(g.device, imported.buffer.get(), imported.memory.get(), 0) != VK_SUCCESS)
         return -3;
-    }
     imported.size = bytes;
     std::lock_guard<std::mutex> lock(g_registry);
     imported.base = (g_next_import++) << 40;
-    g_imports.push_back(imported);
     *address = imported.base;
     *memory = reinterpret_cast<void *>(static_cast<uintptr_t>(imported.base));
+    g_imports.push_back(std::move(imported));
     return 0;
 }
 
@@ -90,8 +90,6 @@ inline void unimport(void *memory) {
     std::lock_guard<std::mutex> lock(g_registry);
     for (size_t i = 0; i < g_imports.size(); ++i) {
         if (g_imports[i].base != base) continue;
-        g_device.vkDestroyBuffer(g_device.device, g_imports[i].buffer, nullptr);
-        g_device.vkFreeMemory(g_device.device, g_imports[i].memory, nullptr);
         g_imports.erase(g_imports.begin() + static_cast<std::ptrdiff_t>(i));
         return;
     }
@@ -102,7 +100,7 @@ inline bool find_import(unsigned long long address, unsigned long long bytes, Vk
     std::lock_guard<std::mutex> lock(g_registry);
     for (const Import &imported : g_imports) {
         if (address >= imported.base && address + bytes <= imported.base + imported.size) {
-            buffer = imported.buffer;
+            buffer = imported.buffer.get();
             offset = address - imported.base;
             return true;
         }
@@ -126,7 +124,7 @@ inline int pin(const void *host, unsigned long long bytes) {
             return -2;
         at = reinterpret_cast<uintptr_t>(region.BaseAddress) + region.RegionSize;
     }
-    Pin pinned{start, end - start, host, VK_NULL_HANDLE, VK_NULL_HANDLE};
+    Pin pinned{start, end - start, host, {}, {}};
     VkMemoryHostPointerPropertiesEXT properties{VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
     if (g.vkGetMemoryHostPointerPropertiesEXT(g.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
                                               reinterpret_cast<void *>(start), &properties) != VK_SUCCESS)
@@ -137,9 +135,9 @@ inline int pin(const void *host, unsigned long long bytes) {
     info.pNext = &external;
     info.size = pinned.size;
     info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;  // (direct_copy's output too)
-    if (g.vkCreateBuffer(g.device, &info, nullptr, &pinned.buffer) != VK_SUCCESS) return -4;
+    if (g.vkCreateBuffer(g.device, &info, nullptr, pinned.buffer.put()) != VK_SUCCESS) return -4;
     VkMemoryRequirements requirements;
-    g.vkGetBufferMemoryRequirements(g.device, pinned.buffer, &requirements);
+    g.vkGetBufferMemoryRequirements(g.device, pinned.buffer.get(), &requirements);
     int type = memory_type(requirements.memoryTypeBits & properties.memoryTypeBits, 0);
     VkImportMemoryHostPointerInfoEXT import{VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT};
     import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
@@ -148,14 +146,11 @@ inline int pin(const void *host, unsigned long long bytes) {
     allocate.pNext = &import;
     allocate.allocationSize = pinned.size;
     allocate.memoryTypeIndex = static_cast<uint32_t>(type);
-    if (type < 0 || g.vkAllocateMemory(g.device, &allocate, nullptr, &pinned.memory) != VK_SUCCESS
-        || g.vkBindBufferMemory(g.device, pinned.buffer, pinned.memory, 0) != VK_SUCCESS) {
-        if (pinned.memory) g.vkFreeMemory(g.device, pinned.memory, nullptr);
-        g.vkDestroyBuffer(g.device, pinned.buffer, nullptr);
+    if (type < 0 || g.vkAllocateMemory(g.device, &allocate, nullptr, pinned.memory.put()) != VK_SUCCESS
+        || g.vkBindBufferMemory(g.device, pinned.buffer.get(), pinned.memory.get(), 0) != VK_SUCCESS)
         return -5;
-    }
     std::lock_guard<std::mutex> lock(g_registry);
-    g_pins.push_back(pinned);
+    g_pins.push_back(std::move(pinned));
     return 0;
 }
 
@@ -163,8 +158,6 @@ inline int unpin(const void *host) {
     std::lock_guard<std::mutex> lock(g_registry);
     for (size_t i = 0; i < g_pins.size(); ++i) {
         if (g_pins[i].asked != host) continue;
-        g_device.vkDestroyBuffer(g_device.device, g_pins[i].buffer, nullptr);
-        g_device.vkFreeMemory(g_device.device, g_pins[i].memory, nullptr);
         g_pins.erase(g_pins.begin() + static_cast<std::ptrdiff_t>(i));
         return 0;
     }
@@ -177,7 +170,7 @@ inline bool find_pin(const void *host, size_t bytes, VkBuffer &buffer, VkDeviceS
     std::lock_guard<std::mutex> lock(g_registry);
     for (const Pin &pinned : g_pins) {
         if (at >= pinned.start && at + bytes <= pinned.start + pinned.size) {
-            buffer = pinned.buffer;
+            buffer = pinned.buffer.get();
             offset = at - pinned.start;
             return true;
         }

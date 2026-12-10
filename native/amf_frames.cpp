@@ -63,6 +63,7 @@
 #include <cstdio>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -309,7 +310,7 @@ struct Decoder : FrameQueue {
         uint64_t copied;
     };
     std::vector<Deferred> deferred;
-    handover::Slots vk;
+    std::optional<handover::Slots> vk;  // once the process has its Vulkan device (start_handover)
     Session session;
 
     std::vector<amf::AMFSurface *> slots;  // slot -> picture in host memory, or null
@@ -328,7 +329,7 @@ void recycle(Decoder *d) {
         while (!d->returned.empty()) {
             int slot = d->returned.front();
             d->returned.pop_front();
-            const uint64_t copied = d->handing_over ? d->vk.copy_pending(slot) : 0;
+            const uint64_t copied = d->handing_over ? d->vk->copy_pending(slot) : 0;
             if (d->slots[slot]) {  // a scaled picture is its buffer's
                 if (copied && !handover::timeline_reached(copied))
                     d->deferred.push_back({d->slots[slot], copied});
@@ -336,7 +337,7 @@ void recycle(Decoder *d) {
                     back.push_back(d->slots[slot]);
             }
             d->slots[slot] = nullptr;
-            if (d->handing_over) d->vk.unhold(slot);
+            if (d->handing_over) d->vk->unhold(slot);
             d->free_slots.push_back(slot);
             d->changed.notify_all();
         }
@@ -506,7 +507,7 @@ bool finish_pending(Decoder *d) {
         if (!d->stopped()) d->fail("copying a decoded picture on the GPU failed");
         return false;
     }
-    if (!d->vk.convert(p.slot, p.index)) {
+    if (!d->vk->convert(p.slot, p.index)) {
         d->fail("copying a decoded picture on the GPU failed");
         return false;
     }
@@ -557,7 +558,7 @@ bool deliver_held(Decoder *d, amf::AMFSurface *surface, long long pts, ID3D11Tex
     std::string why;
     const VkFormat format = d->params.bit_depth > 8 ? VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16
                                                     : VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
-    const int source = d->vk.source_of(handle, desc.Width, desc.Height, format, why);
+    const int source = d->vk->source_of(handle, desc.Width, desc.Height, format, why);
     if (source < 0) {
         trace(("hand-over: through Direct3D 11's copies from now on: " + why).c_str());
         return false;
@@ -587,7 +588,7 @@ bool deliver_held(Decoder *d, amf::AMFSurface *surface, long long pts, ID3D11Tex
     d->signals->Signal(d->fence, ++d->fence_value);
     d->immediate->Flush();
     d->session.context->UnlockDX11();
-    d->vk.hold(slot, source, left, top);
+    d->vk->hold(slot, source, left, top);
     {
         std::lock_guard<std::mutex> guard(d->mutex);
         d->slots[slot] = surface;  // given back to AMF when the slot is (recycle)
@@ -613,7 +614,7 @@ bool deliver_on_gpu(Decoder *d, amf::AMFSurface *surface, long long pts) {
     }
     if (!d->holding_decided) {
         d->holding_decided = true;
-        d->holding = d->touch && d->fence && d->vk.can_hold();
+        d->holding = d->touch && d->fence && d->vk->can_hold();
     }
     if (d->holding) {
         bool stopped = false;
@@ -683,6 +684,7 @@ bool start_handover(Decoder *d, std::string &why) {
         why = handover::g_device.error;
         return false;
     }
+    d->vk.emplace();
     const bool wide = d->params.bit_depth > 8;
     D3D11_TEXTURE2D_DESC shared{};
     shared.Width = static_cast<UINT>(d->params.crop_w);
@@ -731,7 +733,7 @@ bool start_handover(Decoder *d, std::string &why) {
         why = "Direct3D 11 cannot share its pictures";
         return false;
     }
-    bool made = d->vk.make(d->params, textures,
+    bool made = d->vk->make(d->params, textures,
                            wide ? VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16 : VK_FORMAT_G8_B8R8_2PLANE_420_UNORM, why);
     for (HANDLE texture : textures) CloseHandle(texture);  // Vulkan holds the textures' memory now
     if (made && d->fence) {  // for holding AMF's pictures (deliver_held); without, they are copied
@@ -889,12 +891,12 @@ void destroy(Decoder *d) {
         d->collector.join();
     }
     trace("close: releasing the pictures held");
-    if (handover::g_device.device) d->vk.finish_copies();  // (the copies still reading them)
+    if (d->vk) d->vk->finish_copies();  // (the copies still reading them)
     for (amf::AMFSurface *surface : d->slots) {
         if (surface) surface->Release();
     }
     for (const Decoder::Deferred &later : d->deferred) later.surface->Release();
-    if (handover::g_device.device) d->vk.free();  // before the texture it imported
+    d->vk.reset();  // before the texture it imported
     if (d->copied) d->copied->Release();
     if (d->fence) d->fence->Release();
     if (d->signals) d->signals->Release();
@@ -914,7 +916,7 @@ void destroy(Decoder *d) {
 // A hand-over copy's result for the API: a failure ends the decoding, with why.
 int download_result(Decoder *d, bool copied) {
     if (copied) return 0;
-    d->fail(d->vk.error);
+    d->fail(d->vk->error);
     return NVF_ERROR;
 }
 
@@ -1052,7 +1054,7 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
 // Copies the slot's picture, cropped (and scaled) and planes packed, into `host`.
 NVF_API int nvf_download(void *handle, int slot, void *host) {
     Decoder *d = static_cast<Decoder *>(handle);
-    if (d->handing_over) return download_result(d, d->vk.download(slot, host));
+    if (d->handing_over) return download_result(d, d->vk->download(slot, host));
     if (d->buffered) {  // scaled when it was decoded
         memcpy(host, d->buffers[slot].data(), d->buffers[slot].size());
         return 0;
@@ -1071,7 +1073,7 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
 NVF_API int nvf_copy_luma(void *handle, int slot, unsigned long long dst, long long dst_pitch) {
     Decoder *d = static_cast<Decoder *>(handle);
     if (!d->handing_over) return NVF_ERROR;  // pictures in system memory: there is no GPU copy to make
-    return download_result(d, d->vk.copy_luma(slot, dst, dst_pitch));
+    return download_result(d, d->vk->copy_luma(slot, dst, dst_pitch));
 }
 
 // nvf_copy_luma, not waited for where the picture is held and the GPU has a
@@ -1083,7 +1085,7 @@ NVF_API int nvf_copy_luma_async(void *handle, int slot, unsigned long long dst, 
     Decoder *d = static_cast<Decoder *>(handle);
     if (!d->handing_over) return NVF_ERROR;
     uint64_t signalled = 0;
-    const int result = download_result(d, d->vk.copy_luma(slot, dst, dst_pitch, &signalled));
+    const int result = download_result(d, d->vk->copy_luma(slot, dst, dst_pitch, &signalled));
     *value = signalled;
     return result;
 }
@@ -1094,7 +1096,7 @@ NVF_API int nvf_copy_planes_async(void *handle, int slot, const unsigned long lo
     Decoder *d = static_cast<Decoder *>(handle);
     if (!d->handing_over) return NVF_ERROR;
     uint64_t signalled = 0;
-    const int result = download_result(d, d->vk.copy_planes(slot, addresses, pitches, &signalled));
+    const int result = download_result(d, d->vk->copy_planes(slot, addresses, pitches, &signalled));
     *value = signalled;
     return result;
 }
@@ -1130,14 +1132,14 @@ NVF_API int nvf_unpin(void *handle, void *host) {
 NVF_API int nvf_copy_planes(void *handle, int slot, const unsigned long long *addresses, const long long *pitches) {
     Decoder *d = static_cast<Decoder *>(handle);
     if (!d->handing_over) return NVF_ERROR;
-    return download_result(d, d->vk.copy_planes(slot, addresses, pitches));
+    return download_result(d, d->vk->copy_planes(slot, addresses, pitches));
 }
 
 // The slot's planes, each to its own address (null: not wanted), rows `pitches` apart.
 NVF_API int nvf_download_planes(void *handle, int slot, void *const *planes, const long long *pitches) {
     Decoder *d = static_cast<Decoder *>(handle);
     if (!d->handing_over) return NVF_ERROR;
-    return download_result(d, d->vk.download_planes(slot, planes, pitches));
+    return download_result(d, d->vk->download_planes(slot, planes, pitches));
 }
 
 // The hand-over's: Vulkan VMAF's memory (vv_export's opaque Win32 handle of

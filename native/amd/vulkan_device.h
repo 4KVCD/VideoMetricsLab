@@ -188,6 +188,24 @@ inline bool timeline_reached(uint64_t value) {
     return g_device.vkGetSemaphoreCounterValue(g_device.device, g_device.timeline, &now) == VK_SUCCESS && now >= value;
 }
 
+// Whether the timeline semaphore reaches `value` within `ns` nanoseconds
+// (blocked, not spinning).
+inline bool timeline_wait(uint64_t value, uint64_t ns) {
+    Device &g = g_device;
+    static PFN_vkWaitSemaphores wait =
+        reinterpret_cast<PFN_vkWaitSemaphores>(g.vkGetDeviceProcAddr(g.device, "vkWaitSemaphores"));
+    if (!value || timeline_reached(value)) return true;
+    if (!wait) {
+        Sleep(1);
+        return timeline_reached(value);
+    }
+    VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+    info.semaphoreCount = 1;
+    info.pSemaphores = &g.timeline;
+    info.pValues = &value;
+    return wait(g.device, &info, ns) == VK_SUCCESS;
+}
+
 // The timeline semaphore as a new opaque Win32 handle the caller imports and
 // closes: a duplicate of one export, made by the first call (Vulkan lets a
 // semaphore be exported as an NT handle only once). Every caller (VMAF's and

@@ -1,9 +1,10 @@
-// What a decoder's hand-over is made of on the process's Vulkan device (vulkan_device.h): buffers, and commands
-// recorded and run one batch at a time.
+// What a decoder's hand-over is made of on the process's Vulkan device (vulkan_device.h): buffers, imported
+// textures, and commands recorded and run one batch at a time. Each is destroyed with the object that owns it.
 
 #pragma once
 
 #include <algorithm>
+#include <utility>
 
 #include "amd/vulkan_device.h"
 
@@ -13,12 +14,56 @@
 
 namespace handover {
 
+// A Vulkan object of the process's device (null: none), destroyed with its owner by `Destroy`, Device's function
+// for its kind.
+template <class Handle, auto Destroy>
+class Owned {
+public:
+    Owned() = default;
+    Owned(Owned &&other) noexcept : handle_(std::exchange(other.handle_, Handle{})) {}
+    // A swap: what this one had is destroyed with `other`. Don't destroy it here: a struct's members are assigned
+    // first to last, so that a Buffer's memory would be freed before the buffer in it is destroyed.
+    Owned &operator=(Owned &&other) noexcept {
+        std::swap(handle_, other.handle_);
+        return *this;
+    }
+    ~Owned() {
+        if (handle_) (g_device.*Destroy)(g_device.device, handle_, nullptr);
+    }
+
+    Handle get() const { return handle_; }
+    explicit operator bool() const { return handle_ != Handle{}; }
+    // Where the call that makes the object writes it (there is none yet).
+    Handle *put() { return &handle_; }
+
+private:
+    Handle handle_{};
+};
+
+using OwnedMemory = Owned<VkDeviceMemory, &Device::vkFreeMemory>;  // (freeing it also unmaps it)
+using OwnedBuffer = Owned<VkBuffer, &Device::vkDestroyBuffer>;
+using OwnedImage = Owned<VkImage, &Device::vkDestroyImage>;
+using OwnedImageView = Owned<VkImageView, &Device::vkDestroyImageView>;
+using OwnedFence = Owned<VkFence, &Device::vkDestroyFence>;
+using OwnedCommandPool = Owned<VkCommandPool, &Device::vkDestroyCommandPool>;
+using OwnedDescriptorPool = Owned<VkDescriptorPool, &Device::vkDestroyDescriptorPool>;
+
+// The members of these structs are destroyed last to first: what is in the memory, or looks at the image, stands
+// after it.
+
 // A buffer of `size` bytes: device-local, or host-visible and mapped.
 struct Buffer {
-    VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
+    OwnedMemory memory;
+    OwnedBuffer buffer;
     void *mapped = nullptr;
     VkDeviceSize size = 0;
+};
+
+// A Direct3D 11 texture Vulkan imported, with views of its planes where a shader reads them.
+struct Image {
+    OwnedMemory memory;
+    OwnedImage image;
+    OwnedImageView views[2];  // luma, chroma (UINT: the samples' bits)
 };
 
 // A buffer both queues use (written by one, read by the other): shared by
@@ -40,9 +85,9 @@ inline bool make_buffer(Buffer &out, VkDeviceSize size, bool host_visible) {
     info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     uint32_t families[2];
     both_families(info, families);
-    if (g.vkCreateBuffer(g.device, &info, nullptr, &out.buffer) != VK_SUCCESS) return false;
+    if (g.vkCreateBuffer(g.device, &info, nullptr, out.buffer.put()) != VK_SUCCESS) return false;
     VkMemoryRequirements requirements;
-    g.vkGetBufferMemoryRequirements(g.device, out.buffer, &requirements);
+    g.vkGetBufferMemoryRequirements(g.device, out.buffer.get(), &requirements);
     int type = host_visible
         ? memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
                                                        | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)
@@ -53,26 +98,58 @@ inline bool make_buffer(Buffer &out, VkDeviceSize size, bool host_visible) {
     VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     allocate.allocationSize = requirements.size;
     allocate.memoryTypeIndex = static_cast<uint32_t>(type);
-    if (g.vkAllocateMemory(g.device, &allocate, nullptr, &out.memory) != VK_SUCCESS
-        || g.vkBindBufferMemory(g.device, out.buffer, out.memory, 0) != VK_SUCCESS)
+    if (g.vkAllocateMemory(g.device, &allocate, nullptr, out.memory.put()) != VK_SUCCESS
+        || g.vkBindBufferMemory(g.device, out.buffer.get(), out.memory.get(), 0) != VK_SUCCESS)
         return false;
-    if (host_visible && g.vkMapMemory(g.device, out.memory, 0, VK_WHOLE_SIZE, 0, &out.mapped) != VK_SUCCESS) return false;
+    if (host_visible && g.vkMapMemory(g.device, out.memory.get(), 0, VK_WHOLE_SIZE, 0, &out.mapped) != VK_SUCCESS) return false;
     out.size = size;
     return true;
 }
 
-inline void free_buffer(Buffer &buffer) {
+// The Direct3D 11 texture `handle` (of the kind `type`), `width` x `height` in `format`, as an image for `usage`.
+// False if Vulkan cannot take it.
+inline bool import_texture(Image &out, HANDLE handle, VkExternalMemoryHandleTypeFlagBits type, uint32_t width,
+                           uint32_t height, VkFormat format, VkImageCreateFlags flags, VkImageUsageFlags usage) {
     Device &g = g_device;
-    if (buffer.buffer) g.vkDestroyBuffer(g.device, buffer.buffer, nullptr);
-    if (buffer.memory) g.vkFreeMemory(g.device, buffer.memory, nullptr);  // unmaps
-    buffer = Buffer{};
+    VkExternalMemoryImageCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
+    external.handleTypes = type;
+    VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    info.pNext = &external;
+    info.flags = flags;
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.format = format;
+    info.extent = {width, height, 1};
+    info.mipLevels = info.arrayLayers = 1;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = usage;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (g.vkCreateImage(g.device, &info, nullptr, out.image.put()) != VK_SUCCESS) return false;
+    VkMemoryWin32HandlePropertiesKHR properties{VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR};
+    g.vkGetMemoryWin32HandlePropertiesKHR(g.device, type, handle, &properties);
+    VkMemoryRequirements requirements;
+    g.vkGetImageMemoryRequirements(g.device, out.image.get(), &requirements);
+    const int memory = memory_type(requirements.memoryTypeBits & properties.memoryTypeBits, 0);
+    VkMemoryDedicatedAllocateInfo exclusive{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+    exclusive.image = out.image.get();
+    VkImportMemoryWin32HandleInfoKHR import{VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR};
+    import.pNext = &exclusive;
+    import.handleType = type;
+    import.handle = handle;
+    VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    allocate.pNext = &import;
+    allocate.allocationSize = requirements.size;
+    allocate.memoryTypeIndex = static_cast<uint32_t>(memory);
+    return memory >= 0 && g.vkAllocateMemory(g.device, &allocate, nullptr, out.memory.put()) == VK_SUCCESS
+           && g.vkBindImageMemory(g.device, out.image.get(), out.memory.get(), 0) == VK_SUCCESS;
 }
 
-// Commands recorded and run one batch at a time, waited for.
+// Commands recorded and run one batch at a time, waited for. Nothing is waited for when they are destroyed: a batch
+// submitted alone is finished first (Slots::finish_copies).
 struct Commands {
-    VkCommandPool pool = VK_NULL_HANDLE;
-    VkCommandBuffer buffer = VK_NULL_HANDLE;
-    VkFence fence = VK_NULL_HANDLE;
+    OwnedCommandPool pool;
+    OwnedFence fence;
+    VkCommandBuffer buffer = VK_NULL_HANDLE;  // the pool's
     // A batch that failed or never finished: its buffer and fence may still be
     // the GPU's, and are never used again (each later run fails).
     bool broken = false;
@@ -90,10 +167,10 @@ struct Commands {
         allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         allocate.commandBufferCount = 1;
         VkFenceCreateInfo fence_info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        if (g.vkCreateCommandPool(g.device, &pool_info, nullptr, &pool) != VK_SUCCESS) return false;
-        allocate.commandPool = pool;
+        if (g.vkCreateCommandPool(g.device, &pool_info, nullptr, pool.put()) != VK_SUCCESS) return false;
+        allocate.commandPool = pool.get();
         return g.vkAllocateCommandBuffers(g.device, &allocate, &buffer) == VK_SUCCESS
-               && g.vkCreateFence(g.device, &fence_info, nullptr, &fence) == VK_SUCCESS;
+               && g.vkCreateFence(g.device, &fence_info, nullptr, fence.put()) == VK_SUCCESS;
     }
 
     // Begins a batch (once the last one is done), after everything the queue
@@ -145,7 +222,7 @@ struct Commands {
         {
             std::lock_guard<std::mutex> lock(g.mutex);  // (the values in the order of the submissions)
             if (signal) value = ++g.timeline_value;
-            result = g.vkQueueSubmit(copies_only ? g.copy_queue : g.queue, 1, &submit, fence);
+            result = g.vkQueueSubmit(copies_only ? g.copy_queue : g.queue, 1, &submit, fence.get());
             if (signal && result != VK_SUCCESS) --g.timeline_value;
         }
         if (signal) *signal = value;
@@ -162,25 +239,18 @@ struct Commands {
         Device &g = g_device;
         if (broken) return false;
         if (!pending) return true;
-        if (g.vkWaitForFences(g.device, 1, &fence, VK_TRUE, 60ull * 1000 * 1000 * 1000) != VK_SUCCESS) {
+        const VkFence done = fence.get();
+        if (g.vkWaitForFences(g.device, 1, &done, VK_TRUE, 60ull * 1000 * 1000 * 1000) != VK_SUCCESS) {
             broken = true;
             return false;
         }
-        g.vkResetFences(g.device, 1, &fence);
+        g.vkResetFences(g.device, 1, &done);
         pending = false;
         return true;
     }
 
     // Runs the batch and waits for it.
     bool run() { return submit() && finish(); }
-
-    void free() {
-        Device &g = g_device;
-        if (pending && !broken) g.vkWaitForFences(g.device, 1, &fence, VK_TRUE, 60ull * 1000 * 1000 * 1000);
-        if (fence) g.vkDestroyFence(g.device, fence, nullptr);
-        if (pool) g.vkDestroyCommandPool(g.device, pool, nullptr);  // and its buffer
-        *this = Commands{};
-    }
 };
 
 }  // namespace handover

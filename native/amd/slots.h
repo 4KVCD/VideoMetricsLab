@@ -5,30 +5,29 @@
 // AMF decodes on Direct3D 11 as without it. Where Vulkan can import AMF's
 // own textures (which Direct3D 11 shares), a slot holds its picture's texture
 // and every copy out of it reads the texture where it is (Slots::hold,
-// direct_copy, amf_direct.slang): into Vulkan VMAF's memory at once, and into
-// the slot buffer for the other copies, which go on from there as below. On
-// a Radeon 780M that decoded a 4K pair at 113 pictures a second instead of
-// 99 (AMF's own speed), and scored VMAF v1 at 75 frames a second instead of
-// 60, every frame's score the same.
+// direct_copy, amf_direct.slang). On a Radeon 780M that decoded a 4K pair at
+// 113 pictures a second instead of 99 (AMF's own speed), and scored VMAF v1
+// at 75 frames a second instead of 60, every frame's score the same. Windows'
+// decoder (mf_frames.cpp) holds all its pictures so.
 //
-// Otherwise each picture's crop is copied
-// by Direct3D 11 into a texture shared with a Vulkan device made here on the
-// same GPU (one for the whole process, so that every decoder in it writes
-// into the same memory), and by Vulkan out of it into a slot buffer (the
-// luma, then the chroma through a scratch buffer and amf_handover.slang,
-// planar as nvdec_frames' pool holds it), and from
-// there by the GPU into the buffers Vulkan VMAF exports (nvf_import_vulkan:
-// an opaque Win32 handle from the same GPU and driver) and libvmaf's
-// pictures in system memory, made known to the GPU (nvf_pin,
-// VK_EXT_external_memory_host): nvf_copy_luma, nvf_download_planes. The CPU
-// copies nothing; a destination that is not pinned is reached through a
-// host-visible buffer and one memcpy (nvf_download, and
+// Otherwise each picture's crop is copied by Direct3D 11 into a texture
+// shared with the process's Vulkan device (vulkan_device.h), and by Vulkan
+// out of it into a slot buffer (the luma, then the chroma through a scratch
+// buffer and amf_handover.slang, planar as nvdec_frames' pool holds it).
+//
+// Either way the GPU copies a picture into the buffers Vulkan VMAF exports
+// (nvf_import_vulkan: an opaque Win32 handle from the same GPU and driver)
+// and into libvmaf's pictures in system memory, made known to the GPU
+// (nvf_pin, VK_EXT_external_memory_host): nvf_copy_luma, nvf_download_planes.
+// The CPU copies nothing; a destination that is not pinned is reached through
+// a host-visible buffer and one memcpy (nvf_download, and
 // nvf_download_planes' fallback).
 //
-// The decoding thread waits for both copies of each picture. On a Radeon
-// 780M, which shares its memory with the CPU, that scored VMAF v1 (whose
-// pace is libvmaf's CPU features') 4-11% faster than through system memory
-// with 9-31% less CPU time, a 4K or a 1080p pair. Not waiting (Vulkan
+// Where pictures are copied into slot buffers, the decoding thread waits for
+// both copies of each. On a Radeon 780M, which shares its memory with the
+// CPU, that scored VMAF v1 (whose pace is libvmaf's CPU features') 4-11%
+// faster than through system memory with 9-31% less CPU time, a 4K or a
+// 1080p pair. Not waiting (Vulkan
 // waiting for Direct3D 11's fence on the GPU, the copies in the queue's
 // order; or only while the caller waited for pictures) let a 4K pair decode
 // at 89 pictures a second instead of 62, but VMAF v1 then took up to 20%
@@ -66,28 +65,38 @@ struct Plane {
     size_t row_bytes, rows;
 };
 
-// The picture as Direct3D 11 copies it in: its shared texture, and the
-// commands that copy it on into a slot.
-struct Picture {
-    VkImage image = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    Commands convert;
-};
-
 // One of AMF's own pictures (a texture of its pool, shared by Direct3D 11 as
 // a KMT handle), imported by Vulkan, with views of its two planes.
 struct Source {
     HANDLE handle = nullptr;  // its KMT handle: which texture it is
-    VkImage image = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    VkImageView views[2] = {};  // luma, chroma (UINT: the samples' bits)
-    VkDescriptorSet set = VK_NULL_HANDLE;
+    Image texture;
+    VkDescriptorSet set = VK_NULL_HANDLE;  // the views', of Slots::direct_descriptors
 };
 
-// One decoder's slots and commands.
+// One decoder's slots and commands. Before they are destroyed, the copies still under way are waited for
+// (finish_copies), and the textures they read are still there.
 struct Slots {
     Params params{};
     size_t sample = 1;
+    std::string error;
+    std::mutex copy_lock;  // the copies out of the slots: one caller at a time
+
+    // What follows is destroyed last to first: the commands, which use
+    // everything else, then the pictures and buffers, each with the
+    // descriptor sets that name it.
+
+    // The pictures not held (amf_frames.cpp's copies): the two textures
+    // Direct3D 11 copies them into, so that it copies a picture into one
+    // while the other's goes on into its slot; the slots' buffers, planar
+    // (frame_bytes each); and the crop's U and V, interleaved, on their way
+    // into a slot. The decoding thread's.
+    OwnedDescriptorPool descriptors;
+    std::vector<VkDescriptorSet> sets;  // per slot: the slot and `chroma`
+    Image pictures[2];
+    Buffer staging;  // host-visible, for destinations that are not pinned (made when first needed)
+    Buffer chroma;
+    std::vector<Buffer> slots;
+
     // Straight from AMF's pictures (Params.handover where Vulkan imports
     // them): a slot holds its picture's texture (held[slot]), and each copy
     // out of it reads the texture itself (direct_plane, amf_direct.slang) --
@@ -98,38 +107,30 @@ struct Slots {
         int x = 0, y = 0;  // the crop's first luma sample in the texture
         uint64_t copied = 0;  // the timeline's value once its last copy not waited for is done (0: none)
     };
+    std::vector<Held> held;  // per slot
+    static constexpr uint32_t kMaxSources = 64, kMaxOutputs = 64;
+    // The descriptor pool `direct_descriptors`'s sets are made under this, by
+    // the decoding thread (source_of) and the copies (output_set). Vulkan
+    // requires a pool's allocations to be made one at a time.
+    std::mutex descriptor_lock;
+    OwnedDescriptorPool direct_descriptors;
+    std::vector<std::pair<VkBuffer, VkDescriptorSet>> outputs;  // the buffers direct_plane has written, and their sets
     // Added to by the decoding thread (source_of) while the copies read the
     // ones before (direct_copy), so they stay in place, never moved. Don't
     // use a vector: growing moves them under a copy reading one, which then
     // reads freed memory.
-    static constexpr uint32_t kMaxSources = 64, kMaxOutputs = 64;
     std::array<Source, kMaxSources> sources{};
     std::atomic<size_t> source_count{0};
-    std::vector<Held> held;  // per slot
-    std::vector<std::pair<VkBuffer, VkDescriptorSet>> outputs;  // the buffers direct_plane has written, and their sets
-    VkDescriptorPool direct_descriptors = VK_NULL_HANDLE;
-    Commands direct;  // direct_plane's (on the queue that computes; one caller at a time: `copy_lock`)
+
     // The copies not waited for (Device::timeline), taken in turn; `active`:
     // the batch direct_plane records into.
     static constexpr int kRing = 8;
     Commands ring[kRing];
     int next_ring = 0;
+    Commands direct;  // direct_plane's (on the queue that computes; one caller at a time: `copy_lock`)
     Commands *active = &direct;
-    std::vector<Buffer> slots;  // the pictures, planar (frame_bytes each): those not held (amf_frames.cpp's copies)
-    Buffer chroma;              // the crop's U and V, interleaved, on their way into a slot
-    // The descriptor pool `direct_descriptors`'s sets are made under this, by
-    // the decoding thread (source_of) and the copies (output_set). Vulkan
-    // requires a pool's allocations to be made one at a time.
-    std::mutex descriptor_lock;
-    Buffer staging;             // host-visible, for destinations that are not pinned (made when first needed)
-    // The decoding thread's: two, so that Direct3D 11 copies a picture into
-    // one while the other's goes on into its slot.
-    Picture pictures[2];
-    VkDescriptorPool descriptors = VK_NULL_HANDLE;
-    std::vector<VkDescriptorSet> sets;  // per slot: the slot and `chroma`
     Commands copying;  // nvf_copy_luma / nvf_download*'s (one caller at a time: `copy_lock`)
-    std::mutex copy_lock;
-    std::string error;
+    Commands converting[2];  // a picture of `pictures` on into its slot (the decoding thread's)
 
     Plane plane(int index) const {
         const size_t w = static_cast<size_t>(params.crop_w), h = static_cast<size_t>(params.crop_h);
@@ -138,65 +139,30 @@ struct Slots {
         return {static_cast<VkDeviceSize>(w * h * sample + (index - 1) * cw * ch * sample), cw * sample, ch};
     }
 
-    // Direct3D 11's shared texture `texture` (an NT handle), `format` and the
-    // crop's size, as pictures[index]; in the general layout from then on.
+    // Direct3D 11's shared texture `texture` (an NT handle), in `format` and of
+    // the crop's size, as pictures[index]; in the general layout from then on.
     bool import_picture(int index, HANDLE texture, VkFormat format, std::string &why) {
-        Device &g = g_device;
-        Picture &picture = pictures[index];
-        if (!picture.convert.make()) {
+        Commands &c = converting[index];
+        if (!c.make()) {
             why = "making the hand-over's commands failed";
             return false;
         }
-        VkExternalMemoryImageCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
-        external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
-        VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-        info.pNext = &external;
-        info.imageType = VK_IMAGE_TYPE_2D;
-        info.format = format;
-        info.extent = {static_cast<uint32_t>(params.crop_w), static_cast<uint32_t>(params.crop_h), 1};
-        info.mipLevels = info.arrayLayers = 1;
-        info.samples = VK_SAMPLE_COUNT_1_BIT;
-        info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        if (g.vkCreateImage(g.device, &info, nullptr, &picture.image) != VK_SUCCESS) {
-            why = "Vulkan cannot take Direct3D 11's pictures";
+        why = "Vulkan cannot take Direct3D 11's pictures";
+        if (!import_texture(pictures[index], texture, VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT,
+                            static_cast<uint32_t>(params.crop_w), static_cast<uint32_t>(params.crop_h), format, 0,
+                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
             return false;
-        }
-        VkMemoryWin32HandlePropertiesKHR properties{VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR};
-        g.vkGetMemoryWin32HandlePropertiesKHR(g.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT, texture,
-                                              &properties);
-        VkMemoryRequirements requirements;
-        g.vkGetImageMemoryRequirements(g.device, picture.image, &requirements);
-        const int type = memory_type(requirements.memoryTypeBits & properties.memoryTypeBits, 0);
-        VkMemoryDedicatedAllocateInfo exclusive{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
-        exclusive.image = picture.image;
-        VkImportMemoryWin32HandleInfoKHR import{VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR};
-        import.pNext = &exclusive;
-        import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
-        import.handle = texture;
-        VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        allocate.pNext = &import;
-        allocate.allocationSize = requirements.size;
-        allocate.memoryTypeIndex = static_cast<uint32_t>(type);
-        if (type < 0 || g.vkAllocateMemory(g.device, &allocate, nullptr, &picture.memory) != VK_SUCCESS
-            || g.vkBindImageMemory(g.device, picture.image, picture.memory, 0) != VK_SUCCESS) {
-            why = "Vulkan cannot take Direct3D 11's pictures";
-            return false;
-        }
         // Into the general layout once, before Direct3D 11 writes into it.
-        picture.convert.begin();
-        image_barrier(picture, VK_IMAGE_LAYOUT_UNDEFINED, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED);
-        if (!picture.convert.run()) {
-            why = "Vulkan cannot take Direct3D 11's pictures";
-            return false;
-        }
+        c.begin();
+        image_barrier(index, VK_IMAGE_LAYOUT_UNDEFINED, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED);
+        if (!c.run()) return false;
+        why.clear();
         return true;
     }
 
-    // `picture` from `from` (layout, queue family) to the general layout on
-    // `to`: Direct3D 11 writes it as the external queue family.
-    void image_barrier(Picture &picture, VkImageLayout layout, uint32_t from, uint32_t to) {
+    // pictures[index] from `layout` and the queue family `from` to the general
+    // layout on `to`: Direct3D 11 writes it as the external queue family.
+    void image_barrier(int index, VkImageLayout layout, uint32_t from, uint32_t to) {
         VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         barrier.srcAccessMask = 0;
         barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
@@ -204,9 +170,9 @@ struct Slots {
         barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
         barrier.srcQueueFamilyIndex = from;
         barrier.dstQueueFamilyIndex = to;
-        barrier.image = picture.image;
+        barrier.image = pictures[index].image.get();
         barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        g_device.vkCmdPipelineBarrier(picture.convert.buffer,
+        g_device.vkCmdPipelineBarrier(converting[index].buffer,
                                       VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                                       VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     }
@@ -245,14 +211,14 @@ struct Slots {
         pool_info.maxSets = static_cast<uint32_t>(p.pool);
         pool_info.poolSizeCount = 1;
         pool_info.pPoolSizes = &size;
-        if (g.vkCreateDescriptorPool(g.device, &pool_info, nullptr, &descriptors) != VK_SUCCESS) {
+        if (g.vkCreateDescriptorPool(g.device, &pool_info, nullptr, descriptors.put()) != VK_SUCCESS) {
             why = "making the hand-over's descriptors failed";
             return false;
         }
         sets.resize(slots.size());
         std::vector<VkDescriptorSetLayout> layouts(slots.size(), g.set_layout);
         VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        allocate.descriptorPool = descriptors;
+        allocate.descriptorPool = descriptors.get();
         allocate.descriptorSetCount = static_cast<uint32_t>(sets.size());
         allocate.pSetLayouts = layouts.data();
         if (g.vkAllocateDescriptorSets(g.device, &allocate, sets.data()) != VK_SUCCESS) {
@@ -260,7 +226,8 @@ struct Slots {
             return false;
         }
         for (size_t i = 0; i < slots.size(); ++i) {
-            VkDescriptorBufferInfo infos[2] = {{slots[i].buffer, 0, VK_WHOLE_SIZE}, {chroma.buffer, 0, VK_WHOLE_SIZE}};
+            VkDescriptorBufferInfo infos[2] = {{slots[i].buffer.get(), 0, VK_WHOLE_SIZE},
+                                               {chroma.buffer.get(), 0, VK_WHOLE_SIZE}};
             VkWriteDescriptorSet writes[2] = {};
             for (uint32_t b = 0; b < 2; ++b) {
                 writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -279,23 +246,23 @@ struct Slots {
     // copying) into `slot`, once it is there.
     bool convert(int slot, int index) {
         Device &g = g_device;
-        Picture &picture = pictures[index];
-        Commands &c = picture.convert;
+        const VkImage picture = pictures[index].image.get();
+        Commands &c = converting[index];
         c.begin();
         if (c.broken) return false;
-        image_barrier(picture, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_EXTERNAL, g.family);  // from Direct3D 11
+        image_barrier(index, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_EXTERNAL, g.family);  // from Direct3D 11
         VkBufferImageCopy luma{};
         luma.bufferRowLength = static_cast<uint32_t>(params.crop_w);
         luma.imageSubresource = {VK_IMAGE_ASPECT_PLANE_0_BIT, 0, 0, 1};
         luma.imageExtent = {static_cast<uint32_t>(params.crop_w), static_cast<uint32_t>(params.crop_h), 1};
-        g.vkCmdCopyImageToBuffer(c.buffer, picture.image, VK_IMAGE_LAYOUT_GENERAL, slots[slot].buffer, 1, &luma);
+        g.vkCmdCopyImageToBuffer(c.buffer, picture, VK_IMAGE_LAYOUT_GENERAL, slots[slot].buffer.get(), 1, &luma);
         const uint32_t cw = static_cast<uint32_t>((params.crop_w + 1) / 2), ch = static_cast<uint32_t>((params.crop_h + 1) / 2);
         if (!params.luma_only) {
             VkBufferImageCopy uv{};
             uv.bufferRowLength = cw;
             uv.imageSubresource = {VK_IMAGE_ASPECT_PLANE_1_BIT, 0, 0, 1};
             uv.imageExtent = {cw, ch, 1};
-            g.vkCmdCopyImageToBuffer(c.buffer, picture.image, VK_IMAGE_LAYOUT_GENERAL, chroma.buffer, 1, &uv);
+            g.vkCmdCopyImageToBuffer(c.buffer, picture, VK_IMAGE_LAYOUT_GENERAL, chroma.buffer.get(), 1, &uv);
         }
         const uint32_t luma_count = static_cast<uint32_t>(params.crop_w) * static_cast<uint32_t>(params.crop_h);
         const uint32_t first = params.shift ? 0 : luma_count;
@@ -311,7 +278,7 @@ struct Slots {
             g.vkCmdPushConstants(c.buffer, g.pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof constants, constants);
             g.vkCmdDispatch(c.buffer, groups, 1, 1);
         }
-        image_barrier(picture, VK_IMAGE_LAYOUT_GENERAL, g.family, VK_QUEUE_FAMILY_EXTERNAL);  // back to Direct3D 11
+        image_barrier(index, VK_IMAGE_LAYOUT_GENERAL, g.family, VK_QUEUE_FAMILY_EXTERNAL);  // back to Direct3D 11
         return c.run();
     }
 
@@ -331,7 +298,7 @@ struct Slots {
         if (!direct.make()) return false;
         for (Commands &c : ring)
             if (!c.make()) return false;
-        return g.vkCreateDescriptorPool(g.device, &pool_info, nullptr, &direct_descriptors) == VK_SUCCESS;
+        return g.vkCreateDescriptorPool(g.device, &pool_info, nullptr, direct_descriptors.put()) == VK_SUCCESS;
     }
 
     // AMF's texture `handle` (KMT), `width` x `height` in `format`, as one of
@@ -347,70 +314,38 @@ struct Slots {
         Device &g = g_device;
         Source source;
         source.handle = handle;
-        VkExternalMemoryImageCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
-        external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT;
-        VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-        info.pNext = &external;
-        info.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;  // its planes viewed as UINT
-        info.imageType = VK_IMAGE_TYPE_2D;
-        info.format = format;
-        info.extent = {width, height, 1};
-        info.mipLevels = info.arrayLayers = 1;
-        info.samples = VK_SAMPLE_COUNT_1_BIT;
-        info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        info.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
-        info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        auto discard = [&](const char *text) {
-            for (VkImageView view : source.views)
-                if (view) g.vkDestroyImageView(g.device, view, nullptr);
-            if (source.image) g.vkDestroyImage(g.device, source.image, nullptr);
-            if (source.memory) g.vkFreeMemory(g.device, source.memory, nullptr);
-            why = text;
+        if (!import_texture(source.texture, handle, VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT, width, height,
+                            format, VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,  // its planes viewed as UINT
+                            VK_IMAGE_USAGE_SAMPLED_BIT)) {
+            why = "Vulkan cannot take AMD's decoded pictures";
             return -1;
-        };
-        if (g.vkCreateImage(g.device, &info, nullptr, &source.image) != VK_SUCCESS)
-            return discard("Vulkan cannot take AMD's decoded pictures");
-        VkMemoryWin32HandlePropertiesKHR properties{VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR};
-        g.vkGetMemoryWin32HandlePropertiesKHR(g.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT, handle,
-                                              &properties);
-        VkMemoryRequirements requirements;
-        g.vkGetImageMemoryRequirements(g.device, source.image, &requirements);
-        const int type = memory_type(requirements.memoryTypeBits & properties.memoryTypeBits, 0);
-        VkMemoryDedicatedAllocateInfo exclusive{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
-        exclusive.image = source.image;
-        VkImportMemoryWin32HandleInfoKHR import{VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR};
-        import.pNext = &exclusive;
-        import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT;
-        import.handle = handle;
-        VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        allocate.pNext = &import;
-        allocate.allocationSize = requirements.size;
-        allocate.memoryTypeIndex = static_cast<uint32_t>(type);
-        if (type < 0 || g.vkAllocateMemory(g.device, &allocate, nullptr, &source.memory) != VK_SUCCESS
-            || g.vkBindImageMemory(g.device, source.image, source.memory, 0) != VK_SUCCESS)
-            return discard("Vulkan cannot take AMD's decoded pictures");
+        }
         const bool wide = sample == 2;
         for (int plane = 0; plane < 2; ++plane) {
             VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-            view.image = source.image;
+            view.image = source.texture.image.get();
             view.viewType = VK_IMAGE_VIEW_TYPE_2D;
             view.format = plane == 0 ? (wide ? VK_FORMAT_R16_UINT : VK_FORMAT_R8_UINT)
                                      : (wide ? VK_FORMAT_R16G16_UINT : VK_FORMAT_R8G8_UINT);
             view.subresourceRange = {static_cast<VkImageAspectFlags>(plane == 0 ? VK_IMAGE_ASPECT_PLANE_0_BIT
                                                                                 : VK_IMAGE_ASPECT_PLANE_1_BIT),
                                      0, 1, 0, 1};
-            if (g.vkCreateImageView(g.device, &view, nullptr, &source.views[plane]) != VK_SUCCESS)
-                return discard("Vulkan cannot view AMD's decoded pictures' planes");
+            if (g.vkCreateImageView(g.device, &view, nullptr, source.texture.views[plane].put()) != VK_SUCCESS) {
+                why = "Vulkan cannot view AMD's decoded pictures' planes";
+                return -1;
+            }
         }
         VkDescriptorSetAllocateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        set_info.descriptorPool = direct_descriptors;
+        set_info.descriptorPool = direct_descriptors.get();
         set_info.descriptorSetCount = 1;
         set_info.pSetLayouts = &g.direct_layouts[0];
         std::lock_guard<std::mutex> pool_lock(descriptor_lock);
-        if (g.vkAllocateDescriptorSets(g.device, &set_info, &source.set) != VK_SUCCESS)
-            return discard("making the hand-over's descriptors failed");
-        VkDescriptorImageInfo images[2] = {{VK_NULL_HANDLE, source.views[0], VK_IMAGE_LAYOUT_GENERAL},
-                                           {VK_NULL_HANDLE, source.views[1], VK_IMAGE_LAYOUT_GENERAL}};
+        if (g.vkAllocateDescriptorSets(g.device, &set_info, &source.set) != VK_SUCCESS) {
+            why = "making the hand-over's descriptors failed";
+            return -1;
+        }
+        VkDescriptorImageInfo images[2] = {{VK_NULL_HANDLE, source.texture.views[0].get(), VK_IMAGE_LAYOUT_GENERAL},
+                                           {VK_NULL_HANDLE, source.texture.views[1].get(), VK_IMAGE_LAYOUT_GENERAL}};
         VkWriteDescriptorSet writes[2] = {};
         for (uint32_t b = 0; b < 2; ++b) {
             writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -421,7 +356,7 @@ struct Slots {
             writes[b].pImageInfo = &images[b];
         }
         g.vkUpdateDescriptorSets(g.device, 2, writes, 0, nullptr);
-        sources[count] = source;
+        sources[count] = std::move(source);
         source_count.store(count + 1, std::memory_order_release);
         return static_cast<int>(count);
     }
@@ -469,7 +404,7 @@ struct Slots {
         if (outputs.size() >= kMaxOutputs) return VK_NULL_HANDLE;
         std::lock_guard<std::mutex> pool_lock(descriptor_lock);
         VkDescriptorSetAllocateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        set_info.descriptorPool = direct_descriptors;
+        set_info.descriptorPool = direct_descriptors.get();
         set_info.descriptorSetCount = 1;
         set_info.pSetLayouts = &g.direct_layouts[1];
         VkDescriptorSet set = VK_NULL_HANDLE;
@@ -500,7 +435,7 @@ struct Slots {
         barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
         barrier.srcQueueFamilyIndex = acquire ? VK_QUEUE_FAMILY_EXTERNAL : g.family;
         barrier.dstQueueFamilyIndex = acquire ? g.family : VK_QUEUE_FAMILY_EXTERNAL;
-        barrier.image = source.image;
+        barrier.image = source.texture.image.get();
         barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         g.vkCmdPipelineBarrier(active->buffer,
                                acquire ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -585,7 +520,7 @@ struct Slots {
             error = "making the hand-over's staging buffer failed";
             return false;
         }
-        VkBuffer buffers[3] = {staging.buffer, staging.buffer, staging.buffer};
+        VkBuffer buffers[3] = {staging.buffer.get(), staging.buffer.get(), staging.buffer.get()};
         VkDeviceSize offsets[3], pitches[3];
         for (int i = 0; i < 3; ++i) {
             offsets[i] = plane(i).offset;
@@ -598,12 +533,13 @@ struct Slots {
     void copy_rows(Commands &c, int slot, const Plane &p, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize pitch) {
         if (pitch == p.row_bytes) {
             VkBufferCopy whole{p.offset, offset, p.row_bytes * p.rows};
-            g_device.vkCmdCopyBuffer(c.buffer, slots[slot].buffer, buffer, 1, &whole);
+            g_device.vkCmdCopyBuffer(c.buffer, slots[slot].buffer.get(), buffer, 1, &whole);
             return;
         }
         std::vector<VkBufferCopy> rows(p.rows);
         for (size_t r = 0; r < p.rows; ++r) rows[r] = {p.offset + r * p.row_bytes, offset + r * pitch, p.row_bytes};
-        g_device.vkCmdCopyBuffer(c.buffer, slots[slot].buffer, buffer, static_cast<uint32_t>(rows.size()), rows.data());
+        g_device.vkCmdCopyBuffer(c.buffer, slots[slot].buffer.get(), buffer, static_cast<uint32_t>(rows.size()),
+                                 rows.data());
     }
 
     bool ensure_staging() {
@@ -706,7 +642,7 @@ struct Slots {
                         error = "making the hand-over's staging buffer failed";
                         return false;
                     }
-                    buffers[i] = staging.buffer;
+                    buffers[i] = staging.buffer.get();
                     offsets[i] = p.offset;
                     steps[i] = p.row_bytes;
                     staged[i] = true;
@@ -748,7 +684,7 @@ struct Slots {
                     return false;
                 }
                 VkBufferCopy whole{p.offset, p.offset, p.row_bytes * p.rows};
-                g_device.vkCmdCopyBuffer(copying.buffer, slots[slot].buffer, staging.buffer, 1, &whole);
+                g_device.vkCmdCopyBuffer(copying.buffer, slots[slot].buffer.get(), staging.buffer.get(), 1, &whole);
                 staged[i] = true;
             }
         }
@@ -782,43 +718,13 @@ struct Slots {
         }
         copying.begin();
         VkBufferCopy whole{0, 0, frame_bytes(params)};
-        g_device.vkCmdCopyBuffer(copying.buffer, slots[slot].buffer, staging.buffer, 1, &whole);
+        g_device.vkCmdCopyBuffer(copying.buffer, slots[slot].buffer.get(), staging.buffer.get(), 1, &whole);
         if (!copying.run()) {
             error = "copying a picture from the GPU failed";
             return false;
         }
         memcpy(host, staging.mapped, frame_bytes(params));
         return true;
-    }
-
-    void free() {
-        for (Picture &picture : pictures) picture.convert.free();  // once its last copy is done
-        copying.free();
-        direct.free();
-        for (Commands &c : ring) c.free();
-        for (size_t i = 0; i < source_count; ++i) {
-            Source &source = sources[i];
-            for (VkImageView view : source.views)
-                if (view) g_device.vkDestroyImageView(g_device.device, view, nullptr);
-            if (source.image) g_device.vkDestroyImage(g_device.device, source.image, nullptr);
-            if (source.memory) g_device.vkFreeMemory(g_device.device, source.memory, nullptr);
-            source = Source{};
-        }
-        source_count = 0;
-        outputs.clear();
-        if (direct_descriptors) g_device.vkDestroyDescriptorPool(g_device.device, direct_descriptors, nullptr);
-        direct_descriptors = VK_NULL_HANDLE;
-        for (Buffer &slot : slots) free_buffer(slot);
-        free_buffer(chroma);
-        free_buffer(staging);
-        for (Picture &picture : pictures) {
-            if (picture.image) g_device.vkDestroyImage(g_device.device, picture.image, nullptr);
-            if (picture.memory) g_device.vkFreeMemory(g_device.device, picture.memory, nullptr);
-            picture.image = VK_NULL_HANDLE;
-            picture.memory = VK_NULL_HANDLE;
-        }
-        if (descriptors) g_device.vkDestroyDescriptorPool(g_device.device, descriptors, nullptr);
-        descriptors = VK_NULL_HANDLE;
     }
 };
 

@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -143,7 +144,7 @@ struct Decoder : FrameQueue {
         int x = 0, y = 0;
     };
     std::vector<Texture> textures;
-    handover::Slots vk;
+    std::optional<handover::Slots> vk;  // once the process has its Vulkan device (start_handover)
 
     // The part of the decoder's pictures it shows (shown_area), as the
     // output type set says: kept as the decoder sets its type until the first
@@ -162,25 +163,6 @@ struct Decoder : FrameQueue {
     std::vector<IMFSample *> slots;
     std::deque<int> free_slots;
 };
-
-// Whether the hand-over's timeline reaches `value` within `ns` nanoseconds
-// (blocked, not spinning).
-bool timeline_wait(uint64_t value, uint64_t ns) {
-    handover::Device &g = handover::g_device;
-    static PFN_vkWaitSemaphores wait =
-        reinterpret_cast<PFN_vkWaitSemaphores>(g.vkGetDeviceProcAddr(g.device, "vkWaitSemaphores"));
-    if (!value || handover::timeline_reached(value)) return true;
-    if (!wait) {
-        Sleep(1);
-        return handover::timeline_reached(value);
-    }
-    VkSemaphoreWaitInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
-    info.semaphoreCount = 1;
-    info.pSemaphores = &g.timeline;
-    info.pValues = &value;
-    return wait(g.device, &info, ns) == VK_SUCCESS;
-}
 
 // The deferred samples whose copies are done, given back to the decoder.
 void sweep(Decoder *d) {
@@ -210,7 +192,7 @@ void sweep_thread(Decoder *d) {
             first = d->deferred.front().copied;
             for (const Decoder::Deferred &later : d->deferred) first = std::min(first, later.copied);
         }
-        timeline_wait(first, 50000000ull);  // (50 ms at most: to see sweeper_stops)
+        handover::timeline_wait(first, 50000000ull);  // (50 ms at most: to see sweeper_stops)
         sweep(d);
     }
 }
@@ -255,7 +237,7 @@ bool confirm(Decoder *d, bool all) {
 // Waits for the hand-over's timeline to reach `value`; false when decoding
 // stops first.
 bool wait_timeline(Decoder *d, uint64_t value) {
-    while (!timeline_wait(value, 100000000ull)) {  // 100 ms at a time
+    while (!handover::timeline_wait(value, 100000000ull)) {  // 100 ms at a time
         if (d->stopped()) return false;
     }
     return true;
@@ -283,7 +265,7 @@ bool deliver_copied(Decoder *d, IMFSample *sample, ID3D11Texture2D *texture, UIN
         if (FAILED(d->device->CreateTexture2D(&own, nullptr, &d->own[slot]))
             || FAILED(d->own[slot]->QueryInterface(__uuidof(IDXGIResource), reinterpret_cast<void **>(&resource)))
             || FAILED(resource->GetSharedHandle(&handle)) || !handle
-            || (d->own_source[slot] = d->vk.source_of(handle, own.Width, own.Height, format, why)) < 0) {
+            || (d->own_source[slot] = d->vk->source_of(handle, own.Width, own.Height, format, why)) < 0) {
             d->own_handle[slot] = nullptr;
             release(resource);
             texture->Release();
@@ -309,7 +291,7 @@ bool deliver_copied(Decoder *d, IMFSample *sample, ID3D11Texture2D *texture, UIN
     d->multithread->Leave();
     texture->Release();
     sample->Release();
-    d->vk.hold(slot, d->own_source[slot], 0, 0);
+    d->vk->hold(slot, d->own_source[slot], 0, 0);
     d->textures[slot] = {d->own_handle[slot], static_cast<UINT>(d->params.crop_w), static_cast<UINT>(d->params.crop_h), 0, 0};
     d->unconfirmed.push_back({slot, pts, d->fence_value});
     return confirm(d, false);
@@ -381,7 +363,7 @@ bool deliver(Decoder *d, IMFSample *sample) {
     }
     if (desc.ArraySize > 1 || held >= Decoder::kMostHeld)
         return deliver_copied(d, sample, texture, subresource, pts, slot);
-    const int source = d->vk.source_of(handle, desc.Width, desc.Height, format, why);
+    const int source = d->vk->source_of(handle, desc.Width, desc.Height, format, why);
     if (source < 0) {
         texture->Release();
         sample->Release();
@@ -397,7 +379,7 @@ bool deliver(Decoder *d, IMFSample *sample) {
     d->immediate->Flush();
     d->multithread->Leave();
     texture->Release();
-    d->vk.hold(slot, source, left, top);
+    d->vk->hold(slot, source, left, top);
     d->textures[slot] = {handle, desc.Width, desc.Height, left, top};
     {
         std::lock_guard<std::mutex> guard(d->mutex);
@@ -529,6 +511,7 @@ bool start_handover(Decoder *d, std::string &why) {
         why = handover::g_device.error;
         return false;
     }
+    d->vk.emplace();
     const bool wide = d->params.bit_depth > 8;
     ID3D11Device5 *device5 = nullptr;
     const bool fenced = SUCCEEDED(d->device->QueryInterface(__uuidof(ID3D11Device5), reinterpret_cast<void **>(&device5)))
@@ -543,10 +526,10 @@ bool start_handover(Decoder *d, std::string &why) {
         return false;
     }
     // Every picture held (no textures for amf_frames.cpp's copies).
-    if (!d->vk.make(d->params, nullptr,
+    if (!d->vk->make(d->params, nullptr,
                     wide ? VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16 : VK_FORMAT_G8_B8R8_2PLANE_420_UNORM, why))
         return false;
-    if (!d->vk.can_hold()) {  // (reading the decoder's own textures: amf_direct.slang)
+    if (!d->vk->can_hold()) {  // (reading the decoder's own textures: amf_direct.slang)
         why = "Vulkan cannot read the decoder's pictures where they are";
         return false;
     }
@@ -632,11 +615,11 @@ void destroy(Decoder *d) {
         }
         d->sweeper.join();
     }
-    if (handover::g_device.device) d->vk.finish_copies();
+    if (d->vk) d->vk->finish_copies();
     for (IMFSample *sample : d->slots)
         if (sample) sample->Release();
     for (const Decoder::Deferred &later : d->deferred) later.sample->Release();
-    if (handover::g_device.device) d->vk.free();
+    d->vk.reset();
     for (ID3D11Texture2D *&texture : d->own) release(texture);
     if (d->mft) {
         if (d->streaming) d->mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
@@ -656,7 +639,7 @@ void destroy(Decoder *d) {
 
 int download_result(Decoder *d, bool copied) {
     if (copied) return 0;
-    d->fail(d->vk.error);
+    d->fail(d->vk->error);
     return NVF_ERROR;
 }
 
@@ -821,19 +804,19 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
 
 NVF_API int nvf_download(void *handle, int slot, void *host) {
     Decoder *d = static_cast<Decoder *>(handle);
-    return download_result(d, d->vk.download(slot, host));
+    return download_result(d, d->vk->download(slot, host));
 }
 
 NVF_API int nvf_copy_luma(void *handle, int slot, unsigned long long dst, long long dst_pitch) {
     Decoder *d = static_cast<Decoder *>(handle);
-    return download_result(d, d->vk.copy_luma(slot, dst, dst_pitch));
+    return download_result(d, d->vk->copy_luma(slot, dst, dst_pitch));
 }
 
 NVF_API int nvf_copy_luma_async(void *handle, int slot, unsigned long long dst, long long dst_pitch,
                                 unsigned long long *value) {
     Decoder *d = static_cast<Decoder *>(handle);
     uint64_t signalled = 0;
-    const int result = download_result(d, d->vk.copy_luma(slot, dst, dst_pitch, &signalled));
+    const int result = download_result(d, d->vk->copy_luma(slot, dst, dst_pitch, &signalled));
     *value = signalled;
     return result;
 }
@@ -842,7 +825,7 @@ NVF_API int nvf_copy_planes_async(void *handle, int slot, const unsigned long lo
                                   unsigned long long *value) {
     Decoder *d = static_cast<Decoder *>(handle);
     uint64_t signalled = 0;
-    const int result = download_result(d, d->vk.copy_planes(slot, addresses, pitches, &signalled));
+    const int result = download_result(d, d->vk->copy_planes(slot, addresses, pitches, &signalled));
     *value = signalled;
     return result;
 }
@@ -866,12 +849,12 @@ NVF_API int nvf_unpin(void *, void *host) {
 
 NVF_API int nvf_copy_planes(void *handle, int slot, const unsigned long long *addresses, const long long *pitches) {
     Decoder *d = static_cast<Decoder *>(handle);
-    return download_result(d, d->vk.copy_planes(slot, addresses, pitches));
+    return download_result(d, d->vk->copy_planes(slot, addresses, pitches));
 }
 
 NVF_API int nvf_download_planes(void *handle, int slot, void *const *planes, const long long *pitches) {
     Decoder *d = static_cast<Decoder *>(handle);
-    return download_result(d, d->vk.download_planes(slot, planes, pitches));
+    return download_result(d, d->vk->download_planes(slot, planes, pitches));
 }
 
 NVF_API int nvf_import_vulkan(void *, void *win32_handle, unsigned long long bytes, unsigned memory_type,
@@ -909,7 +892,7 @@ NVF_API void nvf_release(void *handle, int slot) {
     IMFSample *sample;
     {
         std::lock_guard<std::mutex> guard(d->mutex);
-        const uint64_t copied = d->vk.copy_pending(slot);
+        const uint64_t copied = d->vk->copy_pending(slot);
         sample = d->slots[slot];
         d->slots[slot] = nullptr;
         if (!sample) {
@@ -918,7 +901,7 @@ NVF_API void nvf_release(void *handle, int slot) {
             d->deferred.push_back({sample, copied});
             sample = nullptr;
         }
-        d->vk.unhold(slot);
+        d->vk->unhold(slot);
         d->free_slots.push_back(slot);
         d->changed.notify_all();
     }
