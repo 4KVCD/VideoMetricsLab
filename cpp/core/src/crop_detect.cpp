@@ -1014,8 +1014,21 @@ public:
             }
         }
         const std::size_t jobs = std::min<std::size_t>(keyframe_preview_jobs(info), slots_.size());
-        for (std::size_t job = 0; job < jobs; ++job) {
-            workers_.emplace_back([this] { work(); });
+        workers_.reserve(jobs);
+        try {
+            for (std::size_t job = 0; job < jobs; ++job) {
+                workers_.emplace_back([this] { work(); });
+            }
+        } catch (const std::exception& error) {
+            // No more threads to be had: those that started decode every preview, fewer at a time. Not thrown on:
+            // the destructor, which tells the workers to end, does not run for a constructor that throws, so
+            // joining them would wait for ever.
+            if (workers_.empty()) {
+                throw;
+            }
+            logger.warning("Black bars in " + platform::path_text(info.path.filename()) + ": " +
+                           std::to_string(workers_.size()) + " of " + std::to_string(jobs) +
+                           " preview threads started: " + error.what());
         }
     }
     ~KeyframePrefetch() {
