@@ -65,11 +65,6 @@ std::vector<DecodePlan> plan_pair(const VideoInfo& source, const VideoInfo& dist
                                   int bit_depth, bool luma_only, const std::string& scale_algorithm,
                                   const std::pair<std::string, std::string>& decoders);
 
-// Throws GpuDecodeUnavailableError unless each plan's frames are of `size` and
-// `bit_depth` (its luma planes, or its whole 4:2:0 frames, as it decodes),
-// which the memory they are written into is made for.
-void require_frames_of_size(const std::vector<DecodePlan>& plans, std::pair<int, int> size, int bit_depth);
-
 // How the slots of the pairs scored are given back: each to its decoder, by
 // default, as soon as no later pair uses it; or, for VMAF v1 reading the
 // pictures where they are, once the GPU has read them
@@ -94,7 +89,10 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
                        const std::function<void(long long, long long, double)>& on_progress,
                        const CancelToken& cancel, const SlotReleases& releases = {});
 
-// Both videos' plans, the test video's first (require_same_range, then plan_pair at the request's size and depth).
+// Both videos' plans, the test video's first (plan_pair at the request's size and depth). Throws
+// GpuDecodeUnavailableError where the pair's ranges differ (require_same_range), or a plan's frames (its luma planes,
+// or its whole 4:2:0 frames, as it decodes) are not of that size and depth, which the memory they are written into and
+// every scorer of the pass are made for.
 std::vector<DecodePlan> pair_plans(const PairRequest& request, bool luma_only);
 
 // What a pass without a choice of transports asks of the decoders: four slots each, vvdec-vulkan for a VVC video
@@ -117,7 +115,6 @@ public:
     GpuFrameStream& test() { return test_; }
     GpuFrameStream& reference() { return reference_; }
     // The plans the decoders were opened with, the test video's first (sought where plan_pair_seek seeks).
-    const std::vector<DecodePlan>& plans() const { return plans_; }
     const DecodePlan& test_plan() const { return plans_[0]; }
     const DecodePlan& reference_plan() const { return plans_[1]; }
 

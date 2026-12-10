@@ -48,17 +48,6 @@ std::vector<DecodePlan> plan_pair(const VideoInfo& source, const VideoInfo& dist
     return plans;
 }
 
-void require_frames_of_size(const std::vector<DecodePlan>& plans, std::pair<int, int> size, int bit_depth) {
-    const std::size_t luma_bytes =
-        static_cast<std::size_t>(size.first) * static_cast<std::size_t>(size.second) * bytes_per_sample(bit_depth);
-    const std::size_t frame_bytes = PackedFrame(size.first, size.second, bit_depth).bytes();
-    if (std::any_of(plans.begin(), plans.end(), [&](const DecodePlan& plan) {
-            return plan.frame_bytes() != (plan.luma_only ? luma_bytes : frame_bytes);
-        })) {
-        throw GpuDecodeUnavailableError("the decoders' frames are not the size compared at");
-    }
-}
-
 void widen_to(DecodePlan& plan, const VideoInfo& info, int bit_depth) {
     if (plan.bit_depth < bit_depth) {
         plan.widen = info.full_range() ? widen_repeat : widen_shift;
@@ -281,8 +270,19 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
 
 std::vector<DecodePlan> pair_plans(const PairRequest& request, bool luma_only) {
     require_same_range(request.source, request.distorted);
-    return plan_pair(request.source, request.distorted, request.source_crop, request.distorted_crop, request.size,
-                     request.bit_depth, luma_only, request.scale_algorithm, request.decoders);
+    std::vector<DecodePlan> plans =
+        plan_pair(request.source, request.distorted, request.source_crop, request.distorted_crop, request.size,
+                  request.bit_depth, luma_only, request.scale_algorithm, request.decoders);
+    const auto [width, height] = request.size;
+    const std::size_t luma_bytes =
+        static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * bytes_per_sample(request.bit_depth);
+    const std::size_t frame_bytes = PackedFrame(width, height, request.bit_depth).bytes();
+    if (std::any_of(plans.begin(), plans.end(), [&](const DecodePlan& plan) {
+            return plan.frame_bytes() != (plan.luma_only ? luma_bytes : frame_bytes);
+        })) {
+        throw GpuDecodeUnavailableError("the decoders' frames are not the size compared at");
+    }
+    return plans;
 }
 
 StreamChoice plain_streams(const std::vector<DecodePlan>& plans, bool want_vvdec, bool hand_over) {

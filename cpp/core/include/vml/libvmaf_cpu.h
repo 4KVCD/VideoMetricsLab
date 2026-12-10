@@ -236,9 +236,8 @@ public:
 private:
     // Starts CIEDE2000, CAMBI and MS-SSIM on GPU `gpu` where it can (gpu_), and sets
     // libvmaf_metrics_. `cambi_with`: CAMBI's libvmaf options. `shared_decoder`, `kept_on_cpu`: the constructor's.
-    void start_gpu(int width, int height, int bit_depth, std::optional<int> gpu,
-                   const std::vector<std::pair<std::string, std::string>>& cambi_with, GpuFrameStream* shared_decoder,
-                   const std::vector<std::string>& kept_on_cpu);
+    void start_gpu(int width, int height, int bit_depth, const CpuPart& how,
+                   const std::vector<std::pair<std::string, std::string>>& cambi_with, GpuFrameStream* shared_decoder);
     void score(PooledPair& pair);
     void download(VmafPicture& picture, GpuFrameStream& stream, int slot, std::size_t which);
     // Whether nothing but the GPU's CAMBI reads a pair, which reads only the

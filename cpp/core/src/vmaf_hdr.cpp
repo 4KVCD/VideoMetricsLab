@@ -782,11 +782,6 @@ PairScores HdrScorer::finish() {
 // ------------------------------------------------------- decoded in the app
 
 PairScores score_decoded_hdr(const PairRequest& request, const GpuPlan& plan) {
-    for (const std::string& library : {request.decoders.first, request.decoders.second}) {
-        if (library.empty() || !decoder_available(library)) {
-            throw GpuDecodeUnavailableError("the " + library + " decoder library is not bundled");
-        }
-    }
     std::vector<DecodePlan> plans = pair_plans(request, false);
     // A VVC video decoded by vvdec-vulkan where wanted, on the GPU it picks (this pass has none of its own). AMD's
     // decoder hands its pictures over on the GPU where nothing beside reads them in system memory
@@ -803,13 +798,6 @@ PairScores score_decoded_hdr(const PairRequest& request, const GpuPlan& plan) {
                      may_share ? &test : nullptr);
     std::optional<BesideScorer> beside;  // the CPU's metrics, from the same frames
     start_beside(beside, plan, request.n_subsample);
-    if (std::any_of(streams.plans().begin(), streams.plans().end(),
-                    [&](const DecodePlan& decoded) { return decoded.frame_bytes() != scorer.frame_bytes(); })) {
-        throw LibvmafError("the decoders' frames are not the size HDR VMAF's scorer takes");
-    }
-    if (beside && beside->frame_bytes() != scorer.frame_bytes()) {
-        throw LibvmafError("the CPU's metrics take frames of another size than HDR VMAF");
-    }
     // Where HDR VMAF's GPU does not take the pictures from the decoders, they
     // go through system memory, the software decoder's read where it holds
     // them. Last, so that it goes first: its side thread's jobs use the

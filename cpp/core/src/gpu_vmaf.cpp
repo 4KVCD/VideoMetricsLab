@@ -18,7 +18,6 @@
 #include "vml/gpu_frames.h"
 #include "vml/gpu_plan.h"
 #include "vml/host_frames.h"
-#include "vml/libvmaf.h"
 #include "vml/libvmaf_cpu.h"
 #include "vml/pair_pass.h"
 #include "vml/pair_scorer.h"
@@ -48,13 +47,7 @@ PairScores score_decoded_cuda(const PairRequest& request, const GpuPlan& plan) {
             throw GpuDecodeUnavailableError("libvmaf's CUDA code takes NVIDIA's and the software decoder's");
         }
     }
-    for (const std::string& library : {source_backend, test_backend}) {
-        if (library.empty() || !decoder_available(library)) {
-            throw GpuDecodeUnavailableError("no decoder library for NVIDIA's GPU");
-        }
-    }
     std::vector<DecodePlan> plans = pair_plans(request, true);
-    require_frames_of_size(plans, request.size, request.bit_depth);
     // Declared before the decoders, so that they close first and their
     // threads stop before libvmaf closes; made after them. Both are the
     // Python app's order: NVIDIA's decoder sets the GPU's CUDA context, in
@@ -100,33 +93,13 @@ std::optional<VulkanScorer::HostSide> gpu_beside_cpu(const DecodePlan& test, std
 }
 
 PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
-    const auto& [source_backend, test_backend] = request.decoders;
     const int n_subsample = request.n_subsample;
     // HDR VMAF beside reads whole frames (its colour conversion takes the chroma too).
     const bool hdr_beside = std::ranges::find(plan.beside, "vmaf_hdr") != plan.beside.end();
     // The 6:1:1 metrics beside read the chroma too: the decoders decode whole
     // frames, and the engine is given their luma.
     const bool chroma_beside = cpu_metrics_read_chroma(plan.beside);
-    // The Vulkan engine's GPU's name; throws VmafVulkanError where Vulkan lists none such. Asked for once the
-    // decoders have started: the GPU's Vulkan driver loads meanwhile (scoring_task), which took 194 ms (RTX 5090).
-    const auto vulkan_gpu = [&plan] {
-        const std::vector<VulkanDevice> found = vulkan_devices();
-        const auto chosen = std::find_if(found.begin(), found.end(),
-                                         [&](const VulkanDevice& device) { return device.index == plan.device; });
-        if (chosen == found.end()) {
-            throw VmafVulkanError("no GPU that Vulkan can calculate VMAF on");
-        }
-        return chosen->name;
-    };
-    for (const std::string& library : {source_backend, test_backend}) {
-        if (library.empty() || !decoder_available(library)) {
-            throw GpuDecodeUnavailableError("no decoder library for " + vulkan_gpu());
-        }
-    }
     std::vector<DecodePlan> plans = pair_plans(request, !hdr_beside && !chroma_beside);
-    if (!hdr_beside) {
-        require_frames_of_size(plans, request.size, request.bit_depth);
-    }
     // How the pictures reach the engine (choose_streams, choose_transport: pair_transport.h)
     const StreamFacts asked{.engine = PairEngine::vulkan,
                             .beside = !plan.beside.empty(),
@@ -145,8 +118,13 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
     request.cancel.throw_if_cancelled();
     GpuFrameStream& test = streams.test();
     GpuFrameStream& reference = streams.reference();
-    static_cast<void>(vulkan_gpu());  // that Vulkan lists the engine's GPU, now its driver has had time to load
-    TransportFacts opened = opened_pair(asked, stream_choice, test, reference, test_backend);
+    // Whether Vulkan lists the engine's GPU, asked once the decoders have started: the GPU's Vulkan driver loads
+    // meanwhile (scoring_task), which took 194 ms (RTX 5090).
+    if (std::ranges::none_of(vulkan_devices(),
+                             [&plan](const VulkanDevice& device) { return device.index == plan.device; })) {
+        throw VmafVulkanError("no GPU that Vulkan can calculate VMAF on");
+    }
+    TransportFacts opened = opened_pair(asked, stream_choice, test, reference, request.decoders.second);
     // The metrics beside. Where the decoders and Vulkan share memory (below), HDR VMAF's GPU takes the pictures
     // from the decoders too, if it converts them (HdrScorer's `shared`); the pass's scorer then does as well.
     // After the streams, so that it goes before them: it gives back the memory NVIDIA's decoder page-locked for
@@ -208,11 +186,6 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
         // HDR VMAF took the decoders' pictures, the pass's scorer could not: both read them in system memory.
         beside.reset();
         start_beside(beside, plan, n_subsample);
-    }
-    if (beside && beside->reads_whole_frames() &&
-        std::any_of(streams.plans().begin(), streams.plans().end(),
-                    [&](const DecodePlan& decoded) { return decoded.frame_bytes() != beside->frame_bytes(); })) {
-        throw LibvmafError("the decoders' frames are not the size HDR VMAF's scorer takes");
     }
     // Last, so that it goes first: it unlocks memory with the streams.
     std::optional<HostPairs> pairs;

@@ -31,6 +31,8 @@ public:
     // with Vulkan only).
     MultiScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream* shared = nullptr, bool pictures = false,
                 GpuFrameStream* shared_reference = nullptr);
+    // Two decoders without `pictures` between them: the second would be taken for `pictures`.
+    MultiScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream*, GpuFrameStream*) = delete;
     ~MultiScorer() override;
 
     std::size_t frame_bytes() const override;

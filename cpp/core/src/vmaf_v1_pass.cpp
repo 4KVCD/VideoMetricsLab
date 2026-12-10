@@ -16,7 +16,6 @@
 #include "vmaf_v1_parts.h"
 #include "vml/app_log.h"
 #include "vml/beside_scorer.h"
-#include "vml/decode_errors.h"
 #include "vml/decode_plan.h"
 #include "vml/decoder_choice.h"
 #include "vml/gpu_frames.h"
@@ -203,13 +202,7 @@ PairScores MultiScorer::finish() {
 }
 
 PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
-    const auto& [source_backend, test_backend] = request.decoders;
     const int n_subsample = request.n_subsample;
-    for (const std::string& library : {source_backend, test_backend}) {
-        if (library.empty() || !decoder_available(library)) {
-            throw GpuDecodeUnavailableError("the " + library + " decoder library is not bundled");
-        }
-    }
     std::vector<DecodePlan> plans = pair_plans(request, false);
     // How the pictures reach the scorers (choose_streams, choose_transport: pair_transport.h)
     const StreamFacts asked{.engine = plan.backend == PlanRoute::vulkan ? PairEngine::v1_vulkan : PairEngine::v1_cuda,
@@ -226,7 +219,7 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
     PairStreams streams(request, std::move(plans), stream_choice);
     GpuFrameStream& test = streams.test();
     GpuFrameStream& reference = streams.reference();
-    TransportFacts opened = opened_pair(asked, stream_choice, test, reference, test_backend);
+    TransportFacts opened = opened_pair(asked, stream_choice, test, reference, request.decoders.second);
     // The CPU's metrics and HDR VMAF, which read the same frames. Where the
     // decoders and Vulkan share memory (below), HDR VMAF's GPU takes the
     // pictures from the decoders too, if it converts them (HdrScorer's
@@ -272,17 +265,10 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
         make_scorers<LibvmafError>(choice, make, [](const std::string& line) { logger.info(line); });
     const bool on_gpu = stays_on_gpu(transport);
     const std::optional<VulkanScorer::HostSide> mixed = cpu_written_side(transport);
-    if (std::any_of(streams.plans().begin(), streams.plans().end(),
-                    [&](const DecodePlan& decoded) { return decoded.frame_bytes() != scorer->frame_bytes(); })) {
-        throw VmafV1Error("the decoders' frames are not the size the scorers take");
-    }
     if (!on_gpu && beside && beside->reads_whole_frames() && beside->takes_decoded()) {
         // HDR VMAF took the decoders' pictures, the GPU's scorers could not: both read them in system memory.
         beside.reset();
         start_beside(beside, plan, n_subsample);
-    }
-    if (beside && beside->frame_bytes() != scorer->frame_bytes()) {
-        throw VmafV1Error("the metrics beside the GPU's take frames of another size than its own");
     }
     // The pictures through system memory, the software decoder's read where
     // it holds them (a 4K 10-bit copy less per picture: 3.4 ms). Last, so

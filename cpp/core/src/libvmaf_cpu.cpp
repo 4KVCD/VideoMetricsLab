@@ -429,7 +429,7 @@ CpuScorer::CpuScorer(int width, int height, int bit_depth, std::vector<std::stri
     packed_ = PackedFrame(width, height, bit_depth);
     frame_bytes_ = packed_.bytes();
     const ExtractorOptions cambi_with = cambi_options(how.cambi, width, height, bit_depth);
-    start_gpu(width, height, bit_depth, how.gpu, cambi_with, shared_decoder, how.kept_on_cpu);
+    start_gpu(width, height, bit_depth, how, cambi_with, shared_decoder);
     decoded_bytes_ = chroma_ ? frame_bytes_ : static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * sample_;
     std::erase_if(libvmaf_metrics_, [](const std::string& key) { return is_chroma_vmaf(key); });
     const CpuThreads split = cpu_threads(width, height, bit_depth, threads, libvmaf_metrics_, chroma_);
@@ -488,12 +488,11 @@ std::vector<std::string> CpuScorer::gpu_metrics() const {
     return on_gpu;
 }
 
-void CpuScorer::start_gpu(int width, int height, int bit_depth, std::optional<int> gpu,
-                          const ExtractorOptions& cambi_with, GpuFrameStream* shared_decoder,
-                          const std::vector<std::string>& kept_on_cpu) {
+void CpuScorer::start_gpu(int width, int height, int bit_depth, const CpuPart& how, const ExtractorOptions& cambi_with,
+                          GpuFrameStream* shared_decoder) {
     libvmaf_metrics_ = metrics_;
     const std::vector<std::string> wanted =
-        gpu ? gpu_metrics_of(metrics_, odd_, cambi_with, kept_on_cpu) : std::vector<std::string>{};
+        how.gpu ? gpu_metrics_of(metrics_, odd_, cambi_with, how.kept_on_cpu) : std::vector<std::string>{};
     if (wanted.empty()) {
         return;
     }
@@ -504,7 +503,7 @@ void CpuScorer::start_gpu(int width, int height, int bit_depth, std::optional<in
     try {
         // It takes the decoders' pictures only where it starts every metric: none is left to libvmaf, which would
         // read the pictures.
-        gpu_ = std::make_unique<GpuMetricsScorer>(width, height, bit_depth, *gpu, wanted, cambi_with,
+        gpu_ = std::make_unique<GpuMetricsScorer>(width, height, bit_depth, *how.gpu, wanted, cambi_with,
                                                   gpu_alone ? shared_decoder : nullptr);
     } catch (const LibvmafError& error) {  // VmafVulkanError among them
         logger.warning(metric_labels(wanted, " and ") + " are calculated on the CPU: " + error.what());
@@ -972,7 +971,6 @@ void fill_picture(VmafPicture& picture, const FramePlanes& frame, std::size_t sa
 PairScores score_decoded_cpu(const PairRequest& request, const GpuPlan& plan) {
     const std::vector<std::string> metrics = plan_keys(plan);
     std::vector<DecodePlan> plans = pair_plans(request, !cpu_metrics_read_chroma(metrics));
-    require_frames_of_size(plans, request.size, request.bit_depth);
     // A VVC video decoded by vvdec-vulkan where wanted, on the GPU it picks (this pass has none of its own)
     const StreamChoice choice = plain_streams(plans, request.want_vvdec, false);
     PairStreams streams(request, std::move(plans), choice);
