@@ -82,9 +82,7 @@ std::vector<std::string> may_run_on_gpu(const std::vector<std::string>& keys, bo
     const std::vector<std::string> extra =
         extra_gpu_offered ? gpu_metrics_of(keys, false, {}, kept_on_cpu) : std::vector<std::string>{};
     // VMAF YUV, as a task names U and V asked for it alone (job_runner's as_asked), is VMAF's Y and those planes.
-    const auto chroma_vmaf = [](const std::string& key) {
-        return key == vmaf_u_key || key == vmaf_v_key || key == "vmaf_yuv";
-    };
+    const auto chroma_vmaf = [](const std::string& key) { return is_chroma_vmaf(key) || key == "vmaf_yuv"; };
     std::vector<std::string> maybe;
     for (const std::string& key : keys) {
         if (has(extra, key) || (chroma_vmaf_offered && chroma_vmaf(key))) {

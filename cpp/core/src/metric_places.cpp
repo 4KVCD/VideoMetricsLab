@@ -86,7 +86,7 @@ bool shares_decode(const VideoInfo& source, const VideoInfo& test, const VmafOpt
 
 bool follows_vulkan_engine(std::string_view key) {
     return engine_takes_cpu_metric(key) || scorer_of(key) == MetricScorer::hdr_vmaf || key == "vmaf_yuv" ||
-           key == vmaf_u_key || key == vmaf_v_key;
+           is_chroma_vmaf(key);
 }
 
 EnginePlace engine_place(const CancelToken& cancel) {

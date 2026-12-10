@@ -13,6 +13,7 @@
 
 #include "ffmpeg_run_parts.h"
 #include "vml/app_log.h"
+#include "vml/chroma_vmaf.h"
 #include "vml/crop_detect.h"
 #include "vml/geometry.h"
 #include "vml/gpu_cpu_metrics.h"
@@ -521,6 +522,28 @@ GpuModels models_on_gpu(const VmafOptions& options, const std::string& model, in
 
 namespace {
 
+// The parameters `key` was scored with, as its provenance keeps them: the model of a metric of VMAF's (`model`: the
+// run's VMAF model). Each is its JSON text (results.h): the saved scores write them out as JSON.
+std::map<std::string, std::string> scored_with(const std::string& key, const std::string& model,
+                                               const VmafOptions& options) {
+    const auto parameter = [](const std::string& used) {
+        return std::map<std::string, std::string>{{"model", nlohmann::json(used).dump()}};
+    };
+    if (key == "vmaf_neg") {
+        return parameter("version=vmaf_v0.6.1neg");
+    }
+    if (uses_vmaf_model(key)) {
+        return parameter(model);
+    }
+    if (key == "vmaf_v1") {
+        return parameter(options.model_v1);
+    }
+    if (key == "vmaf_hdr") {
+        return parameter(options.model_hdr);
+    }
+    return {};
+}
+
 // Where a run's `key` scores come from: FFmpeg (`ffmpeg_version`, `ffmpeg_build`), with
 // `model` VMAF's model; or the bundled libvmaf, where it calculated them, on
 // the CPU (`cpu_keys`) or the GPU (`gpu_keys`, with `gpu_backend`).
@@ -528,19 +551,8 @@ MetricProvenance run_provenance(const std::string& key, const std::string& model
                                 const std::string& ffmpeg_version, const std::string& ffmpeg_build,
                                 const std::set<std::string, std::less<>>& cpu_keys,
                                 const std::set<std::string, std::less<>>& gpu_keys, PlanRoute gpu_backend) {
-    // Each parameter's JSON text, as every provenance keeps them
-    // (results.h): the saved scores write them out as JSON.
-    std::map<std::string, std::string> parameters;
-    if (key == "vmaf_neg") {
-        parameters["model"] = nlohmann::json("version=vmaf_v0.6.1neg").dump();
-    } else if (uses_vmaf_model(key)) {
-        parameters["model"] = nlohmann::json(model).dump();
-    } else if (key == "vmaf_v1") {
-        parameters["model"] = nlohmann::json(options.model_v1).dump();
-    } else if (key == "vmaf_hdr") {
-        parameters["model"] = nlohmann::json(options.model_hdr).dump();
-    }
-    MetricProvenance provenance = current_ffmpeg_provenance(key, ffmpeg_version, std::move(parameters), ffmpeg_build);
+    MetricProvenance provenance =
+        current_ffmpeg_provenance(key, ffmpeg_version, scored_with(key, model, options), ffmpeg_build);
     if (cpu_keys.contains(key) || gpu_keys.contains(key)) {
         provenance.implementation_build.clear();  // the bundled libvmaf's, not FFmpeg's
     }
@@ -560,8 +572,7 @@ MetricProvenance run_provenance(const std::string& key, const std::string& model
         // (ADM3, motion3, CAMBI, SpEED), so the engine's CPU metrics get the plain Vulkan build.
         const bool v1_engine = key == "vmaf_v1" || key == "vmaf_hdr";
         const bool engine_metric = engine_takes_cpu_metric(key);
-        const bool chroma_vmaf = key == "vmaf_yuv_u" || key == "vmaf_yuv_v";
-        const PlanRoute backend = v1_engine || engine_metric || chroma_vmaf ? PlanRoute::vulkan : gpu_backend;
+        const PlanRoute backend = v1_engine || engine_metric || is_chroma_vmaf(key) ? PlanRoute::vulkan : gpu_backend;
         provenance.implementation = "libvmaf/" + std::string(plan_route_text(backend));
         provenance.compute_backend = "gpu";
         provenance.implementation_version = v1_engine                      ? v1_library_build()
@@ -908,16 +919,8 @@ ComparisonResult resample_test_by_ffmpeg(const RunEnvironment& environment, cons
     result.metric_failures = scores.failed;
     count_scored_frames(result, std::span(&scores, 1), options.n_subsample);
     for (const std::string& key : scores.order) {
-        std::map<std::string, std::string> parameters;
-        if (key == "vmaf_neg") {
-            parameters["model"] = nlohmann::json("version=vmaf_v0.6.1neg").dump();
-        } else if (uses_vmaf_model(key)) {
-            parameters["model"] = nlohmann::json(model).dump();
-        } else if (key == "vmaf_v1") {
-            parameters["model"] = nlohmann::json(options.model_v1).dump();
-        }
-        MetricProvenance provenance =
-            current_ffmpeg_provenance(key, environment.ffmpeg_version, std::move(parameters), environment.ffmpeg_build);
+        MetricProvenance provenance = current_ffmpeg_provenance(
+            key, environment.ffmpeg_version, scored_with(key, model, options), environment.ffmpeg_build);
         mark_range(provenance, run_range(options, source));
         result.metric_results.add(
             FrameMetricResult{key, scores.frame, scores.time, scores.metrics.at(key), std::move(provenance)});

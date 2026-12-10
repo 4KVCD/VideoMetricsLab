@@ -47,7 +47,7 @@ struct Metric {
     explicit Metric(const MetricDefinition& metric)
         : entry(metric), key(metric.key), whole(metric_definition(scored_by(metric.key))) {
         // VMAF YUV itself and its Y are made, not scored: its U and V are.
-        const bool chroma_vmaf = key == vmaf_u_key || key == vmaf_v_key;
+        const bool chroma_vmaf = is_chroma_vmaf(key);
         const MetricScorer scorer = metric.scorer;
         engine = scorer == libvmaf_or_engine;
         libvmaf = engine || scorer == libvmaf_only || scorer == libvmaf_or_ffmpeg || chroma_vmaf;

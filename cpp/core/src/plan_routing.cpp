@@ -266,7 +266,7 @@ namespace run_parts {
 void file_gpu_metrics(RunScores& scores) {
     for (const ParsedScores& part : scores.parts) {
         for (const std::string& key : part.features_on_gpu) {
-            if (engine_takes_cpu_metric(key) || key == "vmaf_yuv_u" || key == "vmaf_yuv_v") {
+            if (engine_takes_cpu_metric(key) || is_chroma_vmaf(key)) {
                 scores.cpu_keys.erase(key);
                 scores.gpu_keys.insert(key);
             }

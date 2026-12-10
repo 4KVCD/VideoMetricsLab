@@ -49,7 +49,7 @@ constexpr double pixels_4k = 3840.0 * 2160.0;
 
 // The entry of metric_costs a key is counted under: planes as their metric, VMAF YUV's U and V as one, NEG as VMAF.
 std::string_view costed_as(const std::string& key) {
-    if (key == vmaf_u_key || key == vmaf_v_key) {
+    if (is_chroma_vmaf(key)) {
         return "vmaf_yuv_uv";
     }
     if (key == "vmaf_neg") {

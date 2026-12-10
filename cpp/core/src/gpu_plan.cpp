@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <string>
 
+#include "vml/chroma_vmaf.h"
+
 namespace vml {
 
 namespace {
@@ -106,7 +108,7 @@ GpuPlan plan_from(const nlohmann::json& text) {
 
 bool pass_may_hand_over_beside(const GpuPlan& plan) {
     const auto takes_decoded = [](const std::string& key) {
-        return key == "vmaf_yuv_u" || key == "vmaf_yuv_v" || key == "vmaf_hdr";
+        return is_chroma_vmaf(key) || key == "vmaf_hdr";
     };
     return std::ranges::all_of(plan.beside, takes_decoded);
 }

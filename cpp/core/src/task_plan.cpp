@@ -128,7 +128,7 @@ std::string heavy_cpu_unit(const std::string& key, const TaskRoutes& routes) {
     if (is_vmaf_model_key(key)) {
         return key;  // in a CPU task's keys only: the GPU's task scores them on the GPU
     }
-    if (key == vmaf_u_key || key == vmaf_v_key) {
+    if (is_chroma_vmaf(key)) {
         return routes.on_vulkan(key) && routes.chroma_on_gpu ? "" : "vmaf_yuv";
     }
     // MS-SSIM on the CPU stays with the CPU-only metrics, as before its GPU route: libvmaf's helper threads split
@@ -269,7 +269,7 @@ std::vector<std::string> keys_to_calculate(const PlanInputs& inputs) {
 PlanContext context_of(const PlanInputs& inputs, const std::vector<std::string>& keys) {
     PlanContext context;
     context.depth = bit_depth(analysis_pix_fmt({inputs.source.pix_fmt, inputs.test.pix_fmt}));
-    if (has_vmaf_model_key(keys) || contains(keys, vmaf_u_key) || contains(keys, vmaf_v_key)) {
+    if (has_vmaf_model_key(keys) || std::any_of(keys.begin(), keys.end(), is_chroma_vmaf)) {
         context.size = planned_size(inputs.source, inputs.test, inputs.options);
     }
     context.engine = !inputs.gpu.engine || inputs.gpu.engine->on_engine;

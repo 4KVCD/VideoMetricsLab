@@ -82,8 +82,6 @@ constexpr std::array<CpuFeature, 25> cpu_features{{
     {"vmaf_yuv_v", "", "", 6, light, Value::chroma_vmaf},
 }};
 
-bool is_chroma_vmaf(std::string_view key) { return key == vmaf_u_key || key == vmaf_v_key; }
-
 // The PSNR of the planes' squared errors weighted (6 Y + Cb + Cr) / 8, from
 // the planes' PSNR in dB. 10^(-PSNR / 10) is a plane's MSE / peak^2, and the
 // three planes share one peak, so it cancels. A plane at libvmaf's ceiling

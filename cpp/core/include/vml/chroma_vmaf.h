@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vml {
@@ -20,6 +21,8 @@ class VulkanScorer;    // vmaf_vulkan.h
 // The keys of the two planes' scores.
 inline constexpr const char* vmaf_u_key = "vmaf_yuv_u";
 inline constexpr const char* vmaf_v_key = "vmaf_yuv_v";
+// Whether `key` is one of them: the two parts of VMAF YUV that are scored, apart from VMAF.
+inline bool is_chroma_vmaf(std::string_view key) { return key == vmaf_u_key || key == vmaf_v_key; }
 
 // Decoders whose pictures stay on the GPU, which the planes' scorers may take
 // them from: the test video's decoder, which imports the scorers' memory
