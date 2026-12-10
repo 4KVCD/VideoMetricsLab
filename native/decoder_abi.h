@@ -56,7 +56,7 @@ struct Params {
                          // first picture is spoiled, as a driver's wrong one would be.
                          // The app gives 0
     int handover;        // AMD: the pictures stay on the GPU, for nvf_copy_luma,
-                         // nvf_download_planes and nvf_import_vulkan (amf_handover.h); not
+                         // nvf_download_planes and nvf_import_vulkan (amd/slots.h); not
                          // scaled. NVIDIA's always do; unused elsewhere
     int film_grain;      // the stream's film grain: 1 added, 0 left out, -1 as the decoder adds
                          // it by itself (the grain not known)

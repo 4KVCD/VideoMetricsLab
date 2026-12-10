@@ -1,4 +1,4 @@
-// amf_frames.cpp's picture hand-over (Params.handover, amf_handover.h): one
+// amf_frames.cpp's picture hand-over (Params.handover, amd/slots.h): one
 // decoded picture, already copied out of its shared texture by the GPU (the
 // crop's luma into the slot buffer's start, its interleaved U and V into
 // `chroma`), laid out as nvdec_frames' pool holds a picture: Y, then U, then

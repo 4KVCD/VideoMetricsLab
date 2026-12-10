@@ -28,7 +28,7 @@
 // where it is. nvf_copy_luma and nvf_copy_planes copy it into Vulkan VMAF's
 // memory. For the other copies it goes into a slot buffer, from which
 // nvf_download_planes copies it into libvmaf's pictures. The slot holds
-// AMF's surface until it is given back (deliver_on_gpu, amf_handover.h).
+// AMF's surface until it is given back (deliver_on_gpu, amd/slots.h).
 // Where Vulkan cannot import AMF's texture, each picture is copied on the
 // GPU into a texture Vulkan shares, and from there by Vulkan into a slot
 // buffer (deliver_through_copies).
@@ -38,7 +38,7 @@
 // memory (or into a slot buffer), and gives back the pictures the caller has
 // released. nvf_pop / nvf_download / nvf_release come from another thread
 // and touch only host memory and the queues, and when handing over, the
-// slot buffers, by GPU copies of their own (amf_handover.h's Slots::copying).
+// slot buffers, by GPU copies of their own (amd/slots.h's Slots::copying).
 //
 // Handing over, the pictures are collected by a thread of the decoder's own
 // (collect_thread) instead. A picture's copy waits for its decoding to end.
@@ -66,8 +66,8 @@
 #include <string>
 #include <vector>
 
+#include "amd/slots.h"
 #include "amd_device.h"
-#include "amf_handover.h"
 #include "d3d11_scale.h"
 #include "frame_queue.h"
 #include "gpu_frames.h"
@@ -288,7 +288,7 @@ struct Decoder : FrameQueue {
     UINT64 fence_value = 0;
     HANDLE fence_event = nullptr;
     ID3D11Query *copied = nullptr;
-    // Reading AMF's own textures (amf_handover.h's Slots::hold): decided at the
+    // Reading AMF's own textures (amd/slots.h's Slots::hold): decided at the
     // first picture (`holding`). A picture is queued for nvf_pop once it is
     // known to be decoded: the fence reached after a copy of 2 x 2 of its
     // samples into `touch`, which Direct3D 11 makes wait for the decoder.

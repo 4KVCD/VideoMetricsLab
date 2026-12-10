@@ -1,6 +1,6 @@
 // Windows' own decoders (Media Foundation's, on the GPU through Direct3D 11
 // video) behind gpu_frames.h's C API, for AMD's GPUs: the hand-over only
-// (Params.handover, amf_handover.h, as amf_frames.cpp's), pictures not
+// (Params.handover, amd/slots.h, as amf_frames.cpp's), pictures not
 // scaled. gpu_frames.py opens this one first and AMF's (amf_frames.cpp) where
 // it cannot.
 //
@@ -38,8 +38,8 @@
 #include <thread>
 #include <vector>
 
+#include "amd/slots.h"
 #include "amd_device.h"
-#include "amf_handover.h"
 #include "frame_queue.h"
 #include "gpu_frames.h"
 

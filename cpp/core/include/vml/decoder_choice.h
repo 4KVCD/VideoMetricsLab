@@ -51,7 +51,7 @@ inline constexpr std::string_view media_foundation_decoder = "amd-mf";
 
 // Whether `backend`'s decoder hands the plan's pictures over on the GPU
 // (GpuFrameStream's handover): NVIDIA's always, and AMD's when they are
-// neither scaled nor widened (native/amf_handover.h).
+// neither scaled nor widened (native/amd/slots.h).
 bool can_hand_over(const DecodePlan& plan, std::string_view backend);
 
 // Whether vvdec-vulkan can decode the plan's video and hand it over: VVC, neither scaled nor widened, no film grain
