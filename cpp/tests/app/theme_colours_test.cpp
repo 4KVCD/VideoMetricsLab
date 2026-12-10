@@ -6,10 +6,10 @@
 
 #include <filesystem>
 #include <fstream>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 
 #include "theme.h"
 
@@ -17,7 +17,7 @@ namespace vml::app {
 namespace {
 
 TEST(ThemeColours, EveryNameTheWindowAsksForIsOneTheThemeHas) {
-    static const std::regex asked(R"(theme::color\(\"(\w+)\")");
+    constexpr std::string_view asked = "theme::color(\"";
     std::set<std::string> names;
     for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(VML_SOURCE_DIR) / "app")) {
         if (!entry.is_regular_file() || entry.path().extension() != ".cpp") {
@@ -27,9 +27,9 @@ TEST(ThemeColours, EveryNameTheWindowAsksForIsOneTheThemeHas) {
         std::stringstream text;
         text << file.rdbuf();
         const std::string code = text.str();
-        for (auto match = std::sregex_iterator(code.begin(), code.end(), asked); match != std::sregex_iterator();
-             ++match) {
-            names.insert((*match)[1].str());
+        for (std::size_t at = code.find(asked); at != std::string::npos; at = code.find(asked, at)) {
+            at += asked.size();
+            names.insert(code.substr(at, code.find('"', at) - at));
         }
     }
     EXPECT_GT(names.size(), 3u);  // the sources were found
