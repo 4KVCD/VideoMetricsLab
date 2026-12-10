@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 #include <cstddef>
 #include <map>
@@ -17,6 +18,15 @@
 
 namespace vml::app {
 
+// A line of the readout: its text, and for a video its other metrics' fields,
+// each as wide as its column at least, kept apart until they are laid out on
+// rows.
+struct ReadoutLine {
+    QString text;
+    QStringList fields{};
+    bool operator==(const ReadoutLine&) const = default;
+};
+
 class ReadoutLayout {
 public:
     explicit ReadoutLayout(const MetricDefinition& metric) : metric_(&metric) {}
@@ -25,8 +35,8 @@ public:
     // the app's order; and whether the readout is compact: the metric shown
     // alone, and one time for all.
     void set_lines(std::vector<QString> labels, const std::vector<const MetricDefinition*>& others, bool compact);
-    // The rows fitted into `room` characters; whether they are others now.
-    bool fit_rows(int room);
+    // The rows fitted into `room` characters.
+    void fit_rows(int room);
 
     // The first line: the time read, or Go to frame's frame and its time.
     static QString time_line(double time);
@@ -34,17 +44,15 @@ public:
     // A video's line: the fields before its value, then this metric's and
     // the others' (by key).
     QString prefix(const QString& label, int frame, double time) const;
-    QString row(const QString& prefix, std::optional<double> value,
-                const std::map<std::string, std::optional<double>>& others) const;
+    ReadoutLine row(const QString& prefix, std::optional<double> value,
+                    const std::map<std::string, std::optional<double>>& others) const;
     QString missing_frame(const QString& label, int frame) const;
     // The last line for two lines at the same frame: their difference, the
     // first's score minus the second's, by their names as shown.
     QString difference_line(const QString& first, const QString& second, double difference) const;
 
-    // `text`, of such lines, with their other metrics on their rows.
-    QString wrapped(const QString& text) const;
-    // The widest and tallest text there can be for the lines shown, wrapped.
-    QStringList widest_text() const;
+    // `line` as shown: on one row, or its other metrics on theirs.
+    QString shown(const ReadoutLine& line) const;
 
 private:
     // Where a line's other metrics go on to rows of their own, and how far
@@ -52,7 +60,7 @@ private:
     struct Rows {
         std::vector<std::size_t> breaks{0};  // the first of columns_ on each row: {0} while they fit on one
         int indent = 0;                      // the most, in characters, for every line
-        bool operator==(const Rows&) const = default;
+        int room = 0;                        // a row's, in characters
     };
 
     const MetricDefinition* metric_;

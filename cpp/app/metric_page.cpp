@@ -1,8 +1,6 @@
 #include "metric_page.h"
 
 #include <QLabel>
-#include <QResizeEvent>
-#include <QStringList>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -232,21 +230,12 @@ bool MetricPage::readout_shown() const { return !readout_->isHidden(); }
 void MetricPage::update_no_data_label() { no_data_label_->setVisible(metric_named_ && curves().empty()); }
 
 void MetricPage::fit_readout() {
-    // The readout sized to the widest and tallest text it can show, from the
-    // lines now: fixed, it cut off long names; sized at each hover, it laid
-    // the tab out again each time.
     if (batch_depth_ > 0) {
         fit_due_ = true;
         return;
     }
     refresh_readout_lines();
-    readout_layout_.fit_rows(readout_room());
     readout_->fit();
-}
-
-int MetricPage::readout_room() const {
-    const QMargins margins = layout() != nullptr ? layout()->contentsMargins() : QMargins();
-    return readout_->characters_in(width() - margins.left() - margins.right());
 }
 
 void MetricPage::refresh_readout_lines() {
@@ -267,15 +256,6 @@ void MetricPage::refresh_readout_lines() {
         }
     }
     readout_layout_.set_lines(std::move(labels), others, style_.compact);
-}
-
-void MetricPage::resizeEvent(QResizeEvent* event) {
-    QWidget::resizeEvent(event);
-    // Wider or narrower, the other metrics may fit on fewer rows or need
-    // more: the readout sized and written again for them.
-    if (readout_layout_.fit_rows(readout_room())) {
-        fit_readout();
-    }
 }
 
 std::optional<QString> MetricPage::delta_row(const ReadoutPick& first, const ReadoutPick& second) const {
@@ -369,32 +349,32 @@ void MetricPage::hover_readout(double x, double y, bool place_cursor) {
         if (place_cursor) {
             chart_->set_cursor_time(x);
         }
-        readout_->say(ReadoutLayout::time_line(x));
+        readout_->say({{ReadoutLayout::time_line(x)}});
         return;
     }
     // The first line's time is the frame read's (the first row's, as its t=
     // gives it in the full readout), not the pointer's, which a snap to a dip
     // five steps away (seconds on a long video) would leave far from it.
-    QStringList lines{ReadoutLayout::time_line(start_time(*picks.front().first, picks.front().second))};
+    std::vector<ReadoutLine> lines{{ReadoutLayout::time_line(start_time(*picks.front().first, picks.front().second))}};
     for (const auto& [curve, index] : picks) {
         const double value = curve->values[index];
         const int frame = curve->frames[index];
         const QString prefix = readout_layout_.prefix(curve->label, frame, start_time(*curve, index));
         // NaN: the run has the metric but not this frame (subsampled, or a
         // metric that failed on some frames).
-        lines.append(readout_layout_.row(prefix, std::isnan(value) ? std::nullopt : std::optional(value),
-                                 other_values(*curve, frame, index)));
+        lines.push_back(readout_layout_.row(prefix, std::isnan(value) ? std::nullopt : std::optional(value),
+                                            other_values(*curve, frame, index)));
     }
     if (picks.size() == 2) {
         if (const std::optional<QString> delta = delta_row(picks[0], picks[1])) {
-            lines.append(*delta);
+            lines.push_back({*delta});
         }
     }
     if (place_cursor) {
         const auto& [curve, index] = picks.front();
         chart_->set_cursor_time(cursor_time.value_or(curve->times[index]));
     }
-    readout_->say(lines.join('\n'), picks.size());
+    readout_->say(std::move(lines), picks.size());
 }
 
 bool MetricPage::frame_readout(int frame, bool place_cursor) {
@@ -403,10 +383,10 @@ bool MetricPage::frame_readout(int frame, bool place_cursor) {
     // compared at one moment.
     const std::vector<const MetricCurve*> shown = shown_curves();
     if (shown.empty()) {
-        readout_->say(app::tr("Frame {frame}: no visible series.", {{"frame", frame}}));
+        readout_->say({{app::tr("Frame {frame}: no visible series.", {{"frame", frame}})}});
         return false;
     }
-    QStringList lines{app::tr("Frame {frame}", {{"frame", frame}})};
+    std::vector<ReadoutLine> lines{{app::tr("Frame {frame}", {{"frame", frame}})}};
     std::vector<ReadoutPick> found;  // the lines with a score at the frame
     std::optional<double> cursor_time;
     std::optional<double> first_time;  // the first line with the frame: its time, as its row's t= gives it
@@ -416,7 +396,7 @@ bool MetricPage::frame_readout(int frame, bool place_cursor) {
             // A per-second line: the second the frame is in.
             const std::optional<std::size_t> second = last_at_or_before(curve->frames, frame);
             if (!second) {
-                lines.append(readout_layout_.missing_frame(curve->label, frame));
+                lines.push_back({readout_layout_.missing_frame(curve->label, frame)});
                 continue;
             }
             index = *second;
@@ -425,7 +405,7 @@ bool MetricPage::frame_readout(int frame, bool place_cursor) {
             // to be missing, not shown with a neighbour's score.
             const std::optional<std::size_t> at = index_of_frame(*curve, frame);
             if (!at) {
-                lines.append(readout_layout_.missing_frame(curve->label, frame));
+                lines.push_back({readout_layout_.missing_frame(curve->label, frame)});
                 continue;
             }
             index = *at;
@@ -437,10 +417,10 @@ bool MetricPage::frame_readout(int frame, bool place_cursor) {
         }
         const auto others = other_values(*curve, frame, index);
         if (std::isnan(value)) {
-            lines.append(readout_layout_.row(prefix, std::nullopt, others));
+            lines.push_back(readout_layout_.row(prefix, std::nullopt, others));
             continue;
         }
-        lines.append(readout_layout_.row(prefix, value, others));
+        lines.push_back(readout_layout_.row(prefix, value, others));
         found.emplace_back(curve, index);
         if (!cursor_time) {
             cursor_time = curve->times[index];
@@ -450,18 +430,18 @@ bool MetricPage::frame_readout(int frame, bool place_cursor) {
     // difference of the whole comparison.
     if (shown.size() == 2 && found.size() == 2) {
         if (const std::optional<QString> delta = delta_row(found[0], found[1])) {
-            lines.append(*delta);
+            lines.push_back({*delta});
         }
     }
     if (style_.compact && first_time) {
         // No line gives its own time: the first line's, beside the frame.
-        lines.front() = ReadoutLayout::timed_frame_line(frame, *first_time);
+        lines.front() = {ReadoutLayout::timed_frame_line(frame, *first_time)};
     }
     if (cursor_time && place_cursor) {
         chart_->bring_into_view(*cursor_time);  // a zoomed graph moves to the frame (issue #16)
         chart_->set_cursor_time(*cursor_time);
     }
-    readout_->say(lines.join('\n'), shown.size());
+    readout_->say(std::move(lines), shown.size());
     return !found.empty();
 }
 

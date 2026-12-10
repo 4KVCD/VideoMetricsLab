@@ -135,9 +135,6 @@ public:
     // the time they take (PageLines::highlight_of).
     void set_selected_frames(std::optional<std::pair<int, int>> frames);
 
-protected:
-    void resizeEvent(QResizeEvent* event) override;
-
 private:
     friend class GraphPanelTest;  // the graph's tests (tests/app)
 
@@ -149,8 +146,6 @@ private:
     void update_no_data_label();
     void fit_readout();
     void refresh_readout_lines();
-    // The room the page gives the readout's text, in characters.
-    int readout_room() const;
     std::vector<const MetricCurve*> shown_curves() const;
     void hover_readout(double x, double y, bool place_cursor);
     bool frame_readout(int frame, bool place_cursor);

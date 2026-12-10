@@ -12,21 +12,22 @@
 
 #include <algorithm>
 #include <cmath>
-#include <vector>
+#include <utility>
 
 #include "chart.h"
 #include "export_image.h"
 #include "i18n.h"
 #include "label_widgets.h"
-#include "readout_layout.h"
 #include "theme.h"
 
 namespace vml::app {
 
 namespace {
 
-// The room around the readout's text: its 6 px margins each side, and some.
-constexpr int readout_padding = 28;
+// The readout's margin around its text.
+constexpr int readout_text_margin = 6;
+// Of the chart's width, what no readout's row takes (fit).
+constexpr int least_beside = 28;
 // The readout's panel's distance from the plot's edges.
 constexpr int readout_margin = 8;
 // The readout's place inside its panel, each side: its 1 px edge, and room
@@ -80,7 +81,7 @@ ReadoutStyle readout_style(const std::string& readout, const std::string& corner
     return {.compact = readout == "compact", .corner = place, .flip = flip};
 }
 
-FloatingReadout::FloatingReadout(ChartWidget* chart, const ReadoutLayout& layout)
+FloatingReadout::FloatingReadout(ChartWidget* chart, ReadoutLayout& layout)
     : QFrame(chart), chart_(chart), layout_(layout) {
     setObjectName("readoutPanel");
     setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -90,11 +91,11 @@ FloatingReadout::FloatingReadout(ChartWidget* chart, const ReadoutLayout& layout
     font_ = QFont(QString::fromLatin1(number_font_family));
     font_.setStyleHint(QFont::Monospace);
     label_->setFont(font_);
-    // The room around the readout's text: a 6 px margin, the text indented
+    // The room around the readout's text: its margin, the text indented
     // by half an x where it starts and at the top, and room for a whole x.
     const int x = label_->fontMetrics().horizontalAdvance(QLatin1Char('x'));
     label_->set_indent(x / 2, x - x / 2);
-    label_->setContentsMargins(6, 6, 6, 6);
+    label_->setContentsMargins(readout_text_margin, readout_text_margin, readout_text_margin, readout_text_margin);
     auto* hover_box = new QWidget;
     auto* hover_row = new QHBoxLayout(hover_box);
     hover_row->setContentsMargins(0, 0, 0, 0);
@@ -121,26 +122,27 @@ void FloatingReadout::set_place(const ReadoutStyle& style) {
 }
 
 void FloatingReadout::fit() {
-    const QFontMetrics metrics(font_);
-    const QStringList lines = layout_.widest_text();
-    int width = 0;
-    for (const QString& line : lines) {
-        width = std::max(width, metrics.horizontalAdvance(line));
-    }
-    // A maximum, not a fixed width: the label takes no more room than its
-    // text needs, and can still shrink with the window.
-    label_->setMaximumWidth(width + readout_padding);
-    // The label as tall as the text it can show; place fits it to the text
-    // it shows now.
-    label_->setFixedHeight(static_cast<int>(lines.size()) * metrics.lineSpacing() + readout_padding);
+    // The rows as wide as the panel can be: the plot less the panel's margin
+    // and edge, the text's margins, and its indent and the room after it (a
+    // whole x). Counted in the font's own advance, not one rounded to whole
+    // pixels: Menlo's 7.22 px taken as 7 let rows run 20 px past the edge on
+    // macOS.
+    const auto characters = [](const QFont& font, qreal width) {
+        return width / std::max<qreal>(1.0, QFontMetricsF(font).horizontalAdvance(QLatin1Char('x')));
+    };
+    const int room = chart_->plot_rect().width() - 2 * readout_margin - readout_edge - 2 * readout_text_margin;
+    // And no wider than the chart is in font_'s own 12 points, less some:
+    // at 100 % text size three quarters of it, the graph seen beside them.
+    layout_.fit_rows(static_cast<int>(std::floor(
+        std::min(characters(label_->font(), room) - 1, characters(font_, chart_->width() - least_beside)))));
     place();
 }
 
-void FloatingReadout::say(const QString& text, std::size_t videos) {
+void FloatingReadout::say(std::vector<ReadoutLine> lines, std::size_t videos) {
     // Dragging across one frame's pixels reports the same each time: not
     // drawn again.
-    if (text != text_ || videos != videos_) {
-        text_ = text;
+    if (lines != lines_ || videos != videos_) {
+        lines_ = std::move(lines);
         videos_ = videos;
         place();  // the text shown, and its size following it
     }
@@ -155,16 +157,9 @@ void FloatingReadout::say(const QString& text, std::size_t videos) {
 }
 
 void FloatingReadout::clear() {
-    text_.clear();
+    lines_.clear();
     videos_ = 0;
     hide();
-}
-
-int FloatingReadout::characters_in(int width) const {
-    // Counted in the font's own advance, not one rounded to whole pixels:
-    // Menlo's 7.22 px taken as 7 let rows run 20 px past the edge on macOS.
-    const qreal char_width = std::max<qreal>(1.0, QFontMetricsF(font_).horizontalAdvance(QLatin1Char('x')));
-    return static_cast<int>(std::floor((width - readout_padding) / char_width));
 }
 
 void FloatingReadout::place() {
@@ -174,14 +169,12 @@ void FloatingReadout::place() {
     // make it taller than that, the text is cut to fit (fitted_text).
     label_->set_text(fitted_text());  // for the plot's height now
     const QRect plot = chart_->plot_rect();
-    // Its own text's height, not the most it could show: the label's sizeHint
-    // is never below its minimum, which fit set to that most.
+    // The label's sizeHint is never below its minimum, the last text's height.
     label_->setMinimumHeight(0);
     const QSize text = label_->sizeHint();
     label_->setFixedHeight(text.height());
     const int room_height = std::max(0, plot.height() - 2 * readout_margin);
-    const int width = std::min(std::min(text.width(), label_->maximumWidth()) + readout_edge,
-                               std::max(0, plot.width() - 2 * readout_margin));
+    const int width = std::min(text.width() + readout_edge, std::max(0, plot.width() - 2 * readout_margin));
     const QSize size(width, std::min(text.height() + readout_edge, room_height));
     setGeometry(place_in(flipped_ ? flipped_corner(size) : corner_, size));
 }
@@ -229,16 +222,15 @@ QString FloatingReadout::fitted_text() const {
     // comes), so a readout taller than the plot could not be scrolled: the
     // rows past the bottom were out of reach. Cut instead, after the last
     // whole video that fits, the lines after the videos (Δ) with them.
-    const QStringList lines = text_.split(QLatin1Char('\n'));
     QStringList rows;  // each line's rows, as shown
     std::vector<int> counts;
     int total = 0;
-    for (const QString& line : lines) {
-        rows.append(layout_.wrapped(line));
+    for (const ReadoutLine& line : lines_) {
+        rows.append(layout_.shown(line));
         counts.push_back(static_cast<int>(rows.back().count(QLatin1Char('\n'))) + 1);
         total += counts.back();
     }
-    const auto videos = std::min<qsizetype>(static_cast<qsizetype>(videos_), lines.size() - 1);
+    const auto videos = std::min<qsizetype>(static_cast<qsizetype>(videos_), rows.size() - 1);
     // The rows the plot has room for: its height less the panel's margin
     // and edge, the label's margins and the indent above its text, in the
     // font the label draws in.
@@ -264,7 +256,7 @@ QString FloatingReadout::fitted_text() const {
 
 bool FloatingReadout::eventFilter(QObject* watched, QEvent* event) {
     if (watched == chart_ && event->type() == QEvent::Resize) {
-        place();
+        fit();  // wider or narrower, the other metrics may need other rows
     } else if (watched == chart_ && event->type() == QEvent::MouseMove) {
         follow_pointer(static_cast<QMouseEvent*>(event)->position().toPoint());
     } else if (watched == chart_ && event->type() == QEvent::Leave) {

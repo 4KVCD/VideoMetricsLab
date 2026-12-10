@@ -216,10 +216,32 @@ protected:
         panel.tabs_->setCurrentIndex(static_cast<int>(at - shown.begin()));
         return *panel.pages_.at(key);
     }
-    // The readout's text, before it is wrapped to the page's width, and as shown.
-    static QString readout(const MetricPage& page) { return page.readout_->text_; }
+    // The readout's text, each line on one row, and as shown.
+    static QString readout(const MetricPage& page) {
+        static const QRegularExpression spaces_at_end(QStringLiteral(" +$"));
+        QStringList rows;
+        for (const ReadoutLine& line : page.readout_->lines_) {
+            rows.append(line.fields.isEmpty() ? line.text
+                                              : (line.text + line.fields.join(QStringLiteral("  "))).remove(spaces_at_end));
+        }
+        return rows.join(QLatin1Char('\n'));
+    }
     static QString shown_readout(const MetricPage& page) { return page.readout_->label_->text(); }
-    static const QFont& readout_font(const MetricPage& page) { return page.readout_->font_; }
+    // The chart as wide as a readout of `characters` a row needs: its text's indent and margins, its panel's edge, and
+    // that panel's distance from the plot's sides.
+    static void give_room(MetricPage& page, int characters) {
+        ChartWidget& chart = page.chart();
+        const qreal advance = QFontMetricsF(shown_font(page)).horizontalAdvance(QLatin1Char('x'));
+        const int room = static_cast<int>(std::ceil((characters + 1) * advance)) + 2 * 6 + 2 * 3 + 2 * 8;
+        chart.resize(room + chart.width() - chart.plot_rect().width(), 400);
+        QResizeEvent resized(chart.size(), QSize());  // resize() sends none to a hidden widget
+        QCoreApplication::sendEvent(&chart, &resized);
+    }
+    // Whether the readout's panel is as large as its text.
+    static bool readout_whole(const MetricPage& page) {
+        const QSize text = page.readout_->label_->sizeHint();
+        return page.readout_->width() >= text.width() + 2 * 3 && page.readout_->height() >= text.height() + 2 * 3;
+    }
     // The width the readout has for its text, in the chart's pixels.
     static int readout_room(const MetricPage& page) { return page.readout_->label_->contentsRect().width(); }
     static int readout_height(const MetricPage& page) { return page.readout_->label_->maximumHeight(); }
@@ -1028,11 +1050,11 @@ TEST_F(GraphPanelTest, TheReadoutTellsALineAddedOrRescored) {
 
 // The other metrics go on to more rows where they do not fit the page's
 // width, the same columns on every video's rows: with Metric Graphs' 20-odd
-// metrics, one row ran past the readout's right edge and was cut. The page
+// metrics, one row ran past the readout's right edge and was cut. The chart
 // is sized in the readout font's characters: its width in pixels differs by
 // platform, and the room was once counted in an advance rounded to whole
 // pixels (macOS's Menlo, 7.22 px taken as 7, ran 20 px past the edge). On a
-// page narrower than the names and frame before the fields, the rows after
+// chart narrower than the names and frame before the fields, the rows after
 // the first start further left, still in the same columns.
 TEST_F(GraphPanelTest, TheReadoutWrapsTheOtherMetricsInColumns) {
     const std::vector<std::string> others{"psnr", "ssim", "xpsnr", "psnr_yuv", "ssim_yuv", "ms_ssim",
@@ -1049,16 +1071,11 @@ TEST_F(GraphPanelTest, TheReadoutWrapsTheOtherMetricsInColumns) {
     GraphPanel& panel = rig.panel;
     panel.add_runs(runs);
     MetricPage& vmaf = page(panel, "vmaf");
-    const QFontMetricsF metrics(readout_font(vmaf));
-    const QMargins margins = vmaf.layout()->contentsMargins();
     // 100 characters: the fields wrap after the names and frame (about 60);
     // 45: fewer than those, but more than the widest field.
     for (const int characters : {100, 45}) {
         const bool narrow = characters < 60;
-        const int room = static_cast<int>(std::ceil(characters * metrics.horizontalAdvance(QLatin1Char('x'))));
-        vmaf.resize(room + 28 + margins.left() + margins.right(), 400);
-        QResizeEvent resized(vmaf.size(), QSize());  // resize() sends none to a hidden widget
-        QCoreApplication::sendEvent(&vmaf, &resized);
+        give_room(vmaf, characters);
         vmaf.show_frame(1);
 
         const QString shown = shown_readout(vmaf);
@@ -1078,7 +1095,7 @@ TEST_F(GraphPanelTest, TheReadoutWrapsTheOtherMetricsInColumns) {
             // On the narrow page a video's first row, its name and frame
             // already wider than the room, is cut at the edge.
             if (!narrow || row_in_video > 0) {
-                EXPECT_LE(metrics.horizontalAdvance(row), room) << characters << ": " << row.toStdString();
+                EXPECT_LE(row.size(), characters) << row.toStdString();
             }
             for (const std::string& key : others) {
                 const std::string_view label = metric_definition(key).label;
@@ -1090,6 +1107,37 @@ TEST_F(GraphPanelTest, TheReadoutWrapsTheOtherMetricsInColumns) {
         }
         ASSERT_EQ(places["[a]"].size(), others.size()) << characters << ":\n" << shown.toStdString();
         EXPECT_EQ(places["[a]"], places["[b]"]) << characters << ":\n" << shown.toStdString();
+    }
+}
+
+// A score wider than its column (SSIMULACRA2 far below 0) is shown whole,
+// and every row within the panel, at any width: it was cut to the column's
+// width where the metrics go on to rows of their own, and at the panel's
+// edge, which was no wider than a usual score needs, nor than the readout at
+// 100 % of Windows' text size.
+TEST_F(GraphPanelTest, AScoreWiderThanItsColumnIsShownWhole) {
+    ComparisonResult a = vmaf_result("a.mkv", {90.0F, 80.0F});
+    ComparisonResult b = vmaf_result("b.mkv", {90.0F, 80.0F});
+    for (const char* key : {"ssimulacra2", "psnr", "ssim", "ms_ssim", "xpsnr"}) {
+        add_frames(a, key, {0, 1}, {10.0F, 20.0F});
+        add_frames(b, key, {0, 1}, {10.0F, key == std::string_view("ssimulacra2") ? -12345.67F : 20.0F});
+    }
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
+    panel.add_runs({{shared(std::move(a)), "a", {}}, {shared(std::move(b)), "b", {}}});
+    MetricPage& vmaf = page(panel, "vmaf");
+    for (const int text_size : {9, 16}) {
+        QFont font = shown_font(vmaf);
+        font.setPointSize(text_size);
+        vmaf.findChild<ReadoutLabel*>()->setFont(font);
+        // From 68: the first row, the name to the first other metric, is 64.
+        for (const int characters : {68, 75, 90, 105, 160}) {
+            give_room(vmaf, characters);
+            vmaf.show_frame(1);
+            EXPECT_TRUE(shown_readout(vmaf).contains(QStringLiteral("=-12345.67"))) << shown_readout(vmaf).toStdString();
+            EXPECT_TRUE(readout_whole(vmaf)) << text_size << " pt, " << characters << ":\n"
+                                             << shown_readout(vmaf).toStdString();
+        }
     }
 }
 

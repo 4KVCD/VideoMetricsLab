@@ -13,12 +13,14 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <vector>
+
+#include "readout_layout.h"
 
 namespace vml::app {
 
 class ChartWidget;
 class ReadoutLabel;
-class ReadoutLayout;
 
 // How the readout over the graph is shown (Settings > Appearance > Readout:
 // Settings' graph_readout, graph_readout_corner and graph_readout_flip).
@@ -44,26 +46,24 @@ class FloatingReadout final : public QFrame {
     Q_OBJECT
 
 public:
-    // Over `chart`, whose child it is; its text's rows are `layout`'s.
-    FloatingReadout(ChartWidget* chart, const ReadoutLayout& layout);
+    // Over `chart`, whose child it is; its text laid out by `layout`.
+    FloatingReadout(ChartWidget* chart, ReadoutLayout& layout);
 
     // The corner and the flip of `style`; back in its own corner, until the
     // pointer is over it again.
     void set_place(const ReadoutStyle& style);
-    // Sized to the widest text there can be for the lines `layout` has now.
+    // Its rows fitted to the plot's width for the lines `layout` has now, and
+    // the panel to its text.
     void fit();
-    // Shown saying `text`: its first line (the time or frame), then a line
-    // for each of `videos` videos, then any others (the Δ line).
-    void say(const QString& text, std::size_t videos = 0);
+    // Shown saying `lines`: the first (the time or frame), then one for each
+    // of `videos` videos, then any others (the Δ line).
+    void say(std::vector<ReadoutLine> lines, std::size_t videos = 0);
     // Hidden, and its text forgotten.
     void clear();
 
-    // The room for text in a page `width` pixels wide, in characters.
-    int characters_in(int width) const;
-
 protected:
     void paintEvent(QPaintEvent* event) override;
-    // The chart's: resized, the panel is placed again; the pointer on it.
+    // The chart's: its size, and the pointer on it.
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
@@ -79,18 +79,18 @@ private:
     // The pointer at `position` on the chart (none: it left): with flip_, the
     // panel moves to the other side while the pointer is over its own place.
     void follow_pointer(std::optional<QPoint> position);
-    // text_ as shown: wrapped to the page's width, and, where it is taller
-    // than the plot, cut after the last whole video that fits, with a line
-    // that says how many more there are.
+    // lines_ as shown: the other metrics on their rows, and, where they are
+    // taller than the plot, cut after the last whole video that fits, with a
+    // line that says how many more there are.
     QString fitted_text() const;
 
     ChartWidget* chart_;
-    const ReadoutLayout& layout_;
+    ReadoutLayout& layout_;
     ReadoutStyle::Corner corner_ = ReadoutStyle::Corner::upper_left;
     bool flip_ = false;
     bool flipped_ = false;  // on the side opposite corner_'s (follow_pointer)
-    QString text_;
-    std::size_t videos_ = 0;  // the videos' lines in it
+    std::vector<ReadoutLine> lines_;
+    std::size_t videos_ = 0;  // those of videos, after the first
     ReadoutLabel* label_ = nullptr;
     // The readout's monospaced font. Its rows are counted, and the label's
     // most width is measured, in it as it is here, at Qt's 12 points; the

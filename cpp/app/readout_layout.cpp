@@ -1,8 +1,7 @@
 #include "readout_layout.h"
 
-#include <QStringList>
-
 #include <algorithm>
+#include <utility>
 
 #include "i18n.h"
 #include "window_helpers.h"
@@ -12,12 +11,10 @@ namespace vml::app {
 
 namespace {
 
-// Stands in for a value when sizing a readout column: digits at their
-// widest, so that a column's width never depends on the value under the
-// pointer.
+// Stands in for a value when sizing a readout column, so that a column's
+// width doesn't depend on the value under the pointer. A score can be wider
+// (SSIMULACRA2 below -99.99): its line alone then goes on further right.
 constexpr double widest_sample = -88.88;
-// The same for the difference of two scores of 0 to 100.
-constexpr double widest_difference = -888.88;
 
 // How long a text is as Python counts it: in characters, not UTF-16 units.
 int length_of(const QString& text) { return static_cast<int>(text.toUcs4().size()); }
@@ -62,7 +59,7 @@ void ReadoutLayout::set_lines(std::vector<QString> labels, const std::vector<con
     }
 }
 
-bool ReadoutLayout::fit_rows(int room) {
+void ReadoutLayout::fit_rows(int room) {
     // Where a line's other metrics go on to a row of their own, for the
     // room there is for the readout now (Metric Graphs' 20-odd metrics
     // ran past its right edge). The same rows for every line, so that the
@@ -78,7 +75,7 @@ bool ReadoutLayout::fit_rows(int room) {
     for (const auto& [metric, width] : columns_) {
         widest = std::max(widest, width);
     }
-    Rows rows{.breaks = {0}, .indent = std::clamp(room - widest, 0, start)};
+    Rows rows{.breaks = {0}, .indent = std::clamp(room - widest, 0, start), .room = room};
     int used = start;
     for (std::size_t column = 0; column < columns_.size(); ++column) {
         const int width = columns_[column].second;
@@ -90,7 +87,7 @@ bool ReadoutLayout::fit_rows(int room) {
             used += (row_start ? 0 : 2) + width;
         }
     }
-    return std::exchange(rows_, rows) != rows;
+    rows_ = std::move(rows);
 }
 
 QString ReadoutLayout::time_line(double time) {
@@ -120,17 +117,17 @@ QString ReadoutLayout::timed_frame_line(int frame, double time) {
     return app::tr("Frame {frame}   Time: {time}", {{"frame", frame}, {"time", qt_text(format_hms(time, 2))}});
 }
 
-QString ReadoutLayout::row(const QString& prefix, std::optional<double> value,
-                           const std::map<std::string, std::optional<double>>& others) const {
-    // One line's readout: the shared fields, this page's metric, then "|"
-    // and the other metrics, each padded to a width set by the metric, not
+ReadoutLine ReadoutLayout::row(const QString& prefix, std::optional<double> value,
+                               const std::map<std::string, std::optional<double>>& others) const {
+    // One line's readout: the shared fields, this page's metric and "|", then
+    // the other metrics, each padded to a width set by the metric, not
     // by the value, so that the columns line up. A line without a column's
     // value leaves it blank rather than shifting the rest along.
     const QString label = qt_text(metric_->label);
     const QString main =
         value ? label + "=" + qt_text(metric_->format_value(*value)) : app::tr("no {metric}", {{"metric", label}});
     if (columns_.empty()) {
-        return prefix + main;
+        return {prefix + main};
     }
     QStringList fields;
     for (const auto& [metric, width] : columns_) {
@@ -140,7 +137,7 @@ QString ReadoutLayout::row(const QString& prefix, std::optional<double> value,
                                  : qt_text(metric->label) + "=" + qt_text(metric->format_value(*found->second));
         fields.append(pad_right(text, width));
     }
-    return trimmed_right(prefix + pad_right(main, main_width_) + readout_bar + fields.join(QStringLiteral("  ")));
+    return {prefix + pad_right(main, main_width_) + readout_bar, std::move(fields)};
 }
 
 QString ReadoutLayout::missing_frame(const QString& label, int frame) const {
@@ -152,63 +149,25 @@ QString ReadoutLayout::difference_line(const QString& first, const QString& seco
     return QStringLiteral("Δ (%1 − %2) = %3").arg(first, second, qt_text(metric_->format_delta(difference)));
 }
 
-QString ReadoutLayout::wrapped(const QString& text) const {
-    // `text`'s lines with their other metrics in rows at rows_.breaks, the
-    // rows after the first indented to where its fields start, at most
-    // rows_.indent. A row with no field filled (a metric this line lacks) is
-    // left out; lines with no fields (the time, Δ, a frame not in a run) are
-    // as they were.
-    const std::vector<std::size_t>& breaks = rows_.breaks;
-    if (breaks.size() <= 1) {
-        return text;
-    }
+QString ReadoutLayout::shown(const ReadoutLine& line) const {
+    // Its other metrics in rows at rows_.breaks, the rows after the first
+    // indented to where its fields start, at most rows_.indent; less where a
+    // score wider than its column would go past the room. A row with no field
+    // filled (a metric this line lacks) is left out.
     QStringList rows;
-    for (const QString& line : text.split(QLatin1Char('\n'))) {
-        // The bracketed name before it is padded to series_width_: the bar
-        // is looked for after it, in case a name has one.
-        const qsizetype bar = line.indexOf(readout_bar, std::min<qsizetype>(series_width_, line.size()));
-        if (bar < 0) {
-            rows.append(line);
-            continue;
-        }
-        const qsizetype first = bar + readout_bar.size();
-        QStringList fields;
-        qsizetype at = first;
-        for (const auto& [metric, width] : columns_) {
-            fields.append(line.mid(at, width));
-            at += width + 2;
-        }
-        const QString indent(std::min(length_of(line.left(first)), rows_.indent), QLatin1Char(' '));
-        for (std::size_t row = 0; row < breaks.size(); ++row) {
-            const auto begin = static_cast<qsizetype>(breaks[row]);
-            const auto end = row + 1 < breaks.size() ? static_cast<qsizetype>(breaks[row + 1]) : fields.size();
-            const QString row_fields = trimmed_right(fields.mid(begin, end - begin).join(QStringLiteral("  ")));
-            if (row == 0) {
-                rows.append(trimmed_right(line.left(first) + row_fields));
-            } else if (!row_fields.isEmpty()) {
-                rows.append(indent + row_fields);
-            }
+    const int indent = std::min(length_of(line.text), rows_.indent);
+    for (std::size_t row = 0; row < rows_.breaks.size(); ++row) {
+        const auto begin = static_cast<qsizetype>(rows_.breaks[row]);
+        const auto end =
+            row + 1 < rows_.breaks.size() ? static_cast<qsizetype>(rows_.breaks[row + 1]) : line.fields.size();
+        const QString fields = trimmed_right(line.fields.mid(begin, end - begin).join(QStringLiteral("  ")));
+        if (row == 0) {
+            rows.append(line.fields.isEmpty() ? line.text : trimmed_right(line.text + fields));
+        } else if (!fields.isEmpty()) {
+            rows.append(QString(std::clamp(rows_.room - length_of(fields), 0, indent), QLatin1Char(' ')) + fields);
         }
     }
     return rows.join(QLatin1Char('\n'));
-}
-
-QStringList ReadoutLayout::widest_text() const {
-    QStringList lines{time_line(0.0)};
-    if (compact_) {  // Go to frame's first line names the time too (MetricPage::frame_readout)
-        lines.append(timed_frame_line(8'888'888, 0.0));
-    }
-    std::map<std::string, std::optional<double>> widest;
-    for (const auto& [metric, width] : columns_) {
-        widest[std::string(metric->key)] = widest_sample;
-    }
-    for (const QString& label : labels_) {
-        lines.append(row(prefix(label, 8'888'888, 0.0), widest_sample, widest));
-    }
-    if (labels_.size() == 2) {
-        lines.append(difference_line(labels_[0], labels_[1], widest_difference));
-    }
-    return wrapped(lines.join(QLatin1Char('\n'))).split(QLatin1Char('\n'));
 }
 
 }  // namespace vml::app
