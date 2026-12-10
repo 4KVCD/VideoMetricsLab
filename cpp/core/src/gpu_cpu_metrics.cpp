@@ -196,13 +196,19 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
     const bool shares = shared != nullptr && !is_odd_size(width, height) &&
                         (luma_only || (engine.shared_chroma != nullptr && shared->copies_planes()));
     // Each metric the engine refuses (one it lacks, or cambi.c refusing the
-    // options or the size) is left to libvmaf. `keys` are started together.
-    // In a shared context a refusal is only noted (`refused`): the context is
-    // then made again without sharing, which may start it.
+    // options or the size) is left to libvmaf (`left_out`). `keys` are started
+    // together. In a shared context a refusal is only noted (`refused`): the
+    // context is then made again without sharing, which may start it.
     std::string refused;
+    std::vector<std::string> left_out;
+    // The context is not to be used, so nothing more is started in it: a shared context lacks a metric, or a start
+    // failed (any answer but unsupported_options), maybe part-way: a shader the driver does not compile, no memory
+    // left. libvmaf-fast up to v1.4.1 would record the passes such a start had made, those without a shader too;
+    // later ones refuse every frame after it.
+    bool unusable = false;
     const auto start = [&](std::vector<std::string> keys, auto&& begin) {
-        std::erase_if(keys, [&](const std::string& key) { return !has(metrics, key); });
-        if (keys.empty()) {
+        std::erase_if(keys, [&](const std::string& key) { return !has(metrics, key) || has(left_out, key); });
+        if (keys.empty() || unusable) {
             return false;
         }
         const int code = begin();
@@ -213,12 +219,13 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
         const std::string why =
             code == unsupported_options ? std::string("options it does not take") : std::string(engine.error());
         if (s.shared) {
-            if (refused.empty()) {
-                refused = metric_labels(keys, " and ") + ": " + why;
-            }
+            refused = metric_labels(keys, " and ") + ": " + why;
+            unusable = true;
         } else {
             logger.warning(metric_labels(keys, " and ") + " on the CPU: the GPU did not start " +
                            (keys.size() == 1 ? "it" : "them") + " (" + why + ")");
+            left_out.insert(left_out.end(), keys.begin(), keys.end());
+            unusable = code != unsupported_options;
         }
         return false;
     };
@@ -242,6 +249,15 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
             })) {
             s.ms_ssim_planes = ms_ssim_planes;
         }
+    };
+    const auto drop_context = [&] {
+        s.metrics.clear();
+        s.ms_ssim_planes = 0;
+        s.shared_chroma.reset();
+        s.shared.reset();  // the decoder's imports go back before the context
+        engine.destroy(s.gpu);
+        s.gpu = nullptr;
+        unusable = false;
     };
     if (shares) {
         // A VMAF v1 context made with vulkan_shared_flag: the engine's passes
@@ -274,12 +290,7 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
                 // A metric the engine does not calculate from shared memory
                 // (an older engine's MS-SSIM, CIEDE2000 or MS-SSIM YUV): all
                 // through system memory.
-                s.metrics.clear();
-                s.ms_ssim_planes = 0;
-                s.shared_chroma.reset();
-                s.shared.reset();  // the decoder's imports go back before the context
-                engine.destroy(s.gpu);
-                s.gpu = nullptr;
+                drop_context();
             }
         }
         if (s.shared) {
@@ -290,9 +301,12 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
                         refused + ")");
         }
     }
-    if (s.gpu == nullptr) {
+    while (s.gpu == nullptr) {
         s.check(create(false), "Starting Vulkan");
         start_all();
+        if (unusable && left_out.size() < metrics.size()) {
+            drop_context();  // the others start in a new one
+        }
     }
     if (s.metrics.empty()) {
         throw VmafVulkanError("the GPU started none of " + std::to_string(metrics.size()) + " metrics");
