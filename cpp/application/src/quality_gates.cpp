@@ -69,16 +69,7 @@ std::string GateRule::text() const {
 
 std::vector<GateRule> read_gate_rules(const std::string& text) {
     std::vector<GateRule> rules;
-    for (std::size_t start = 0; start <= text.size();) {
-        std::size_t end = text.find(',', start);
-        if (end == std::string::npos) {
-            end = text.size();
-        }
-        const std::string part = ascii_lower(python_strip(text.substr(start, end - start)));
-        start = end + 1;
-        if (part.empty()) {
-            continue;
-        }
+    for (const std::string& part : comma_parts(ascii_lower(text))) {
         const std::size_t at = part.find_first_of("<>");
         const std::string shape = "write METRIC>=VALUE or METRIC.STATISTIC>=VALUE (>=, >, <= or <), such as vmaf>=95";
         if (at == std::string::npos || at == 0) {

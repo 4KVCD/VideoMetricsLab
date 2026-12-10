@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "argument_parser.h"
 #include "vml/encoding_loop.h"
 #include "vml/option_values.h"
 #include "vml/quality_gates.h"
@@ -318,12 +319,17 @@ struct Arguments {
 
 // A wrong command; what() is argparse's message (usage, then the error), and
 // error() the error alone ("VideoMetricsLab-cli compare: error: ...").
+// progress_jsonl: it asks for --progress jsonl, read as the parser reads
+// options even where the rest does not parse (false where --progress itself is
+// what is wrong), so the error is said as a problem event.
 class UsageError : public std::runtime_error {
 public:
     explicit UsageError(const std::string& error) : std::runtime_error(error), error_(error) {}
     UsageError(const std::string& usage, const std::string& error)
         : std::runtime_error(usage + error), error_(error) {}
     const std::string& error() const { return error_; }
+
+    bool progress_jsonl = false;
 
 private:
     std::string error_;
@@ -332,33 +338,14 @@ private:
 // The arguments, without the program's name. Throws UsageError.
 Arguments parse_arguments(const std::vector<std::string>& arguments);
 
-// Whether `arguments` (as parse_arguments takes them) ask compare for
-// --progress jsonl, read as its parser reads options (abbreviations,
-// --option=value, the last one given), even where they do not parse: a wrong
-// command is then said as a problem event. False for one whose --progress
-// cannot be read itself.
-bool progress_jsonl_asked(const std::vector<std::string>& arguments);
-
 // The commands, in the order the top help lists them.
 const std::vector<std::string>& command_names();
 
 // What a command's parser reads, for describe: each of its arguments, the
 // options that cannot be given together, those of which one must be, and
 // its help as -h prints it.
-struct ArgumentFacts {
-    std::vector<std::string> names;  // its option strings, or a positional's name
-    bool positional = false;
-    bool takes_value = false;  // an option that takes a value (not a flag)
-    bool many = false;         // a positional that takes one or more
-    bool required = false;
-    bool hidden = false;  // taken, but left out of the help on purpose (an old option kept for scripts)
-    bool repeatable = false;  // an option whose every value is kept when it is given more than once
-    // The words an option takes, as the parser refuses any other ("choose from ..."); empty for any value.
-    std::vector<std::string> choices;
-};
 struct CommandFacts {
-    std::string name;
-    std::vector<ArgumentFacts> arguments;  // in the order the parser has them
+    std::vector<argparse::Argument> arguments;  // in the order the parser has them
     std::vector<std::pair<std::string, std::string>> exclusive;  // by their first option strings
     std::vector<std::vector<std::string>> one_required;           // sets of which one must be given
     std::string help;

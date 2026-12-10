@@ -179,7 +179,7 @@ int main(int argc, char** argv) {
         app_log::log_to_console(verbose ? app_log::Level::info : app_log::Level::error);
         return run_command(arguments, *chosen, gpu_source == GpuChoiceSource::settings, session);
     } catch (const cli::UsageError& error) {
-        if (cli::progress_jsonl_asked(words)) {
+        if (error.progress_jsonl) {
             cli::Progress(false, true).problem(error.error());  // every line an event: the error, not the usage
         } else {
             platform::write_text(platform::Stream::error, std::string(error.what()) + "\n");

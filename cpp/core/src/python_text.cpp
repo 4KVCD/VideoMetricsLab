@@ -265,6 +265,18 @@ std::string first_characters(std::string_view text, std::size_t count) {
     return std::string(text);
 }
 
+std::vector<std::string> comma_parts(std::string_view text) {
+    std::vector<std::string> parts;
+    while (!text.empty()) {
+        const std::size_t comma = text.find(',');
+        if (const std::string_view part = python_strip(text.substr(0, comma)); !part.empty()) {
+            parts.emplace_back(part);
+        }
+        text = comma == std::string_view::npos ? std::string_view() : text.substr(comma + 1);
+    }
+    return parts;
+}
+
 std::string last_characters(std::string_view text, std::size_t count) {
     std::size_t start = text.size();
     for (std::size_t kept = 0; start > 0 && kept < count; ++kept) {

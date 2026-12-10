@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 
 #include "arguments.h"
+#include "compare_parts.h"
 #include "exit_codes.h"
 #include "rules.h"
 
@@ -86,7 +87,7 @@ TEST(Describe, EachCommandsHelpListsWhatItsParserReads) {
             listed.insert(entry.names.begin(), entry.names.end());
         }
         std::set<std::string> read;
-        for (const ArgumentFacts& argument : facts.arguments) {
+        for (const argparse::Argument& argument : facts.arguments) {
             if (argument.hidden) {
                 continue;  // left out of the help on purpose
             }
@@ -104,15 +105,15 @@ TEST(Describe, EachCommandsHelpListsWhatItsParserReads) {
                     << name << " " << option << ": not in " << argument.names.front() << "'s entry";
             }
             if (!argument.positional) {
-                EXPECT_EQ(!entry->value.empty(), argument.takes_value) << name << " " << argument.names.front();
+                EXPECT_EQ(!entry->value.empty(), argument.takes_value()) << name << " " << argument.names.front();
             }
             EXPECT_FALSE(entry->text.empty()) << name << " " << argument.names.front();
         }
         // A positional the help names apart that a list before it takes (settings' FILE [NAME ...], read as one).
-        const bool takes_more = !facts.arguments.empty() && std::any_of(facts.arguments.begin(), facts.arguments.end(),
-                                                                         [](const ArgumentFacts& argument) {
-                                                                             return argument.positional && argument.many;
-                                                                         });
+        const bool takes_more =
+            std::any_of(facts.arguments.begin(), facts.arguments.end(), [](const argparse::Argument& argument) {
+                return argument.nargs == argparse::Nargs::one_or_more;
+            });
         for (const HelpEntry& entry : help.entries) {
             if (takes_more && !entry.names.front().starts_with('-') && !read.contains(entry.names.front())) {
                 listed.erase(entry.names.front());
@@ -233,6 +234,30 @@ TEST(Describe, CommandsHaveTheirSummariesAndTheirParsersChoices) {
                 if (argument["names"][0] == "--stat") {
                     EXPECT_TRUE(argument["choices"].is_array());
                 }
+            }
+        }
+    }
+}
+
+// The lists of compare's options kept apart from its parser miss none: those
+// the settings fill in, as the help says ("default: the app's"), and the
+// files written, which must not be one of the files read.
+TEST(Describe, ComparesListsOfItsOptionsMissNone) {
+    const CompareArguments plain = parse_arguments({"compare", "r.mkv", "t.mkv"}).compare;
+    const std::vector<std::string> from_settings = options_from_settings(plain, true);
+    std::set<std::string> written;
+    for (const auto& [option, value] : output_files(plain)) {
+        written.insert(option);
+    }
+    const std::set<std::string> read{"--batch", "--list", "--settings"};
+    const std::regex says_so("default: [^)]*the app's");
+    for (const HelpEntry& entry : read_help(command_facts("compare").help).entries) {
+        for (const std::string& option : entry.names) {  // several options may share an entry
+            if (option.starts_with("--") && std::regex_search(entry.text, says_so)) {
+                EXPECT_EQ(std::ranges::count(from_settings, option), 1) << option << ": not in options_from_settings";
+            }
+            if (entry.value == "FILE" && !read.contains(option)) {
+                EXPECT_TRUE(written.contains(option)) << option << ": not in output_files";
             }
         }
     }

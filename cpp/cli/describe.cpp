@@ -255,7 +255,7 @@ Json describe_json() {
         command["usage"] = help.usage;
         command["description"] = help.description;
         Json arguments = Json::array();
-        for (const ArgumentFacts& argument : facts.arguments) {
+        for (const argparse::Argument& argument : facts.arguments) {
             const HelpEntry* entry = nullptr;
             for (const HelpEntry& listed : help.entries) {
                 if (std::find(listed.names.begin(), listed.names.end(), argument.names.front()) != listed.names.end()) {
@@ -264,22 +264,11 @@ Json describe_json() {
             }
             Json described{{"names", argument.names}, {"positional", argument.positional}};
             const std::string value = entry != nullptr ? entry->value : std::string();
-            described["takes_value"] = argument.takes_value;
+            described["takes_value"] = argument.takes_value();
             // The value as -h shows it; none for a flag, a positional, and a hidden option, which -h does not show.
-            described["value"] = argument.takes_value && !value.empty() ? Json(value) : Json(nullptr);
-            // The words it takes: as its parser refuses others, or, for a positional, as its name lists them
-            // ("{export,profiles,import}").
-            Json choices = argument.choices.empty() ? Json(nullptr) : Json(argument.choices);
-            const std::string& first = argument.names.front();
-            if (argument.positional && first.size() > 2 && first.front() == '{' && first.back() == '}') {
-                choices = Json::array();
-                std::istringstream listed{first.substr(1, first.size() - 2)};
-                for (std::string word; std::getline(listed, word, ',');) {
-                    choices.push_back(word);
-                }
-            }
-            described["choices"] = choices;
-            described["many"] = argument.many;
+            described["value"] = argument.takes_value() && !value.empty() ? Json(value) : Json(nullptr);
+            described["choices"] = argument.choices.empty() ? Json(nullptr) : Json(argument.choices);
+            described["many"] = argument.nargs == argparse::Nargs::one_or_more;
             described["required"] = argument.required;
             described["repeatable"] = argument.repeatable;
             described["hidden"] = argument.hidden;

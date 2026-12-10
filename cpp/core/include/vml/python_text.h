@@ -57,6 +57,10 @@ std::string first_characters(std::string_view text, std::size_t count);
 // keeps the end of a program's error output for a message.
 std::string last_characters(std::string_view text, std::size_t count);
 
+// The parts of `text` between its commas, each without the whitespace around
+// it; empty ones are left out.
+std::vector<std::string> comma_parts(std::string_view text);
+
 // `parts` with `separator` between them, as Python's separator.join(parts).
 // `parts` is any range of strings or string views.
 template <typename Parts>

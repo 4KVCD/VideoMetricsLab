@@ -7,11 +7,24 @@
 #include <set>
 
 #include "rules.h"
+#include "vml/append.h"
 #include "vml/python_text.h"
 
 namespace vml::cli::argparse {
 
 namespace {
+
+// One reading of an option string (argparse's option tuple): its action
+// (nullptr: no such option), the option string it was read as, and an
+// argument given in the same string.
+struct OptionTuple {
+    const Action* action;
+    std::string option_string;
+    std::optional<std::string> separator;  // "=", "" or none
+    std::optional<std::string> explicit_argument;
+};
+
+using OptionStrings = std::vector<std::pair<std::string, const Action*>>;  // in the order they were added
 
 const Action* exact_option(const OptionStrings& options, const std::string& text) {
     for (const auto& [option, action] : options) {
@@ -53,8 +66,6 @@ std::vector<OptionTuple> option_tuples(const OptionStrings& options, const std::
     return found;
 }
 
-}  // namespace
-
 // argparse's _parse_optional: how a string is read, as one or more options,
 // or nothing for an argument.
 std::optional<std::vector<OptionTuple>> parse_optional(const OptionStrings& options, const std::string& text) {
@@ -85,8 +96,6 @@ std::optional<std::vector<OptionTuple>> parse_optional(const OptionStrings& opti
     }
     return std::vector<OptionTuple>{{nullptr, text, std::nullopt, std::nullopt}};
 }
-
-namespace {
 
 // How many of the pattern's strings, from `at`, each positional takes, as
 // argparse's regular expressions match them: -*A-* for one, -*A[A-]* for one
@@ -134,6 +143,9 @@ public:
     // Printed (from a help or version action).
     std::vector<std::string> read();
 
+    // last_value (argument_parser.h).
+    std::optional<std::string> last_value(const std::string& option) const;
+
 private:
     void take_action(const Action& action, const std::vector<std::string>& values);
     std::size_t consume_optional(std::size_t start);
@@ -156,11 +168,12 @@ private:
 ArgumentReader::ArgumentReader(const Parser& parser, const std::vector<std::string>& strings, GivenArguments* given)
     : parser_(parser), strings_(strings), given_(given) {
     for (const Action& action : parser.actions) {
-        for (const std::string& option : action.option_strings) {
-            options_.emplace_back(option, &action);
-        }
-        if (action.option_strings.empty()) {
+        if (action.positional) {
             positionals_.push_back(&action);
+            continue;
+        }
+        for (const std::string& option : action.names) {
+            options_.emplace_back(option, &action);
         }
     }
     for (std::size_t i = 0; i < strings.size(); ++i) {
@@ -176,6 +189,21 @@ ArgumentReader::ArgumentReader(const Parser& parser, const std::vector<std::stri
             pattern_ += 'A';
         }
     }
+}
+
+std::optional<std::string> ArgumentReader::last_value(const std::string& option) const {
+    const Action* const asked = parser_.option(option);
+    std::optional<std::string> value;
+    for (const auto& [at, tuples] : option_at_) {
+        if (tuples.size() != 1 || tuples.front().action != asked) {
+            continue;  // another option, or an abbreviation of more than one
+        }
+        value = tuples.front().explicit_argument;
+        if (!value && at + 1 < pattern_.size() && pattern_[at + 1] == 'A') {
+            value = strings_[at + 1];
+        }
+    }
+    return value;
 }
 
 std::vector<std::string> ArgumentReader::read() {
@@ -215,10 +243,8 @@ void ArgumentReader::take_action(const Action& action, const std::vector<std::st
     seen_.insert(&action);
     action.take(values);
     // What is given, by its first name; a positional read with no value was not given.
-    if (given_ != nullptr && (!action.option_strings.empty() || !values.empty())) {
-        std::vector<std::string>& kept =
-            (*given_)[action.option_strings.empty() ? action.metavar : action.option_strings.front()];
-        kept.insert(kept.end(), values.begin(), values.end());
+    if (given_ != nullptr && (!action.positional || !values.empty())) {
+        append((*given_)[action.names.front()], values);
     }
     for (const auto& [a, b] : parser_.exclusive) {
         const Action* first = parser_.option(a);
@@ -351,6 +377,11 @@ void ArgumentReader::check_required() const {
 std::vector<std::string> parse_known(const Parser& parser, const std::vector<std::string>& strings,
                                      GivenArguments* given) {
     return ArgumentReader(parser, strings, given).read();
+}
+
+std::optional<std::string> last_value(const Parser& parser, const std::vector<std::string>& strings,
+                                      const std::string& option) {
+    return ArgumentReader(parser, strings, nullptr).last_value(option);
 }
 
 }  // namespace vml::cli::argparse
