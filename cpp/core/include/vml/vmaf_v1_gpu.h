@@ -108,6 +108,11 @@ public:
     // (`cpu` may then be no planes). After start_mixed.
     void add_decoded_mixed(VulkanScorer::HostSide host, const FramePlanes& cpu, GpuFrameStream& gpu, int gpu_slot);
 
+    // Whether the engine calculates SpEED: not with `gpu_speed` false, nor
+    // where the engine does not take the model's options for it. libvmaf's
+    // CPU code then does.
+    bool calculates_speed() const;
+
     // Whether the engine reads the decoders' pictures where they are.
     bool pictures() const;
 

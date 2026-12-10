@@ -94,13 +94,18 @@ VulkanProbeFrames speed_probe_frames() {
 }
 
 // Whether `device` calculates SpEED as libvmaf does, to the last bit, with
-// speed_probe_model. Frames without any SpEED prove nothing: no pass.
+// speed_probe_model. Frames without any SpEED prove nothing: no pass. Throws
+// VmafV1Error where the GPU does not calculate it: libvmaf's values, held to
+// themselves, would pass.
 bool speed_matches(std::optional<int> device) {
     const std::filesystem::path path = resource_folder() / "models" / platform::path_from_text(speed_probe_model);
     const VulkanProbeFrames frames = speed_probe_frames();
     const V1Reference expected = v1_cpu_reference(path, speed_probe_width, speed_probe_height, speed_probe_bits,
                                                   frames.reference, frames.distorted);
     V1Scorer scorer(speed_probe_width, speed_probe_height, speed_probe_bits, path, {.device = device, .threads = 2});
+    if (!scorer.calculates_speed()) {
+        throw VmafV1Error("the bundled Vulkan engine does not calculate it");
+    }
     for (std::size_t i = 0; i < frames.reference.size(); ++i) {
         scorer.add(frames.reference[i], frames.distorted[i]);
     }

@@ -701,6 +701,8 @@ void V1Scorer::add_decoded_mixed(VulkanScorer::HostSide host, const FramePlanes&
     ++s.count;
 }
 
+bool V1Scorer::calculates_speed() const { return state_->on_gpu.contains(v1_speed); }
+
 bool V1Scorer::pictures() const { return state_->pictures; }
 
 void V1Scorer::release_later(GpuFrameStream& stream, int slot, bool reference) {
