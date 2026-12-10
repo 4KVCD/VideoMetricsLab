@@ -101,10 +101,10 @@ void MainWindow::run_dev_command(dev::Command command) {
         }
         const qsizetype now = codes.indexOf(language());
         if (language() == long_text_language) {
-            qunsetenv("VML_DEV_LANGUAGE");
+            restart_dev_language_ = QString();
             settings_.language = codes.front().toStdString();
         } else if (now + 1 == codes.size()) {
-            qputenv("VML_DEV_LANGUAGE", long_text_language.toUtf8());
+            restart_dev_language_ = long_text_language;
         } else {
             settings_.language = codes.at(now < 0 ? 0 : now + 1).toStdString();
         }

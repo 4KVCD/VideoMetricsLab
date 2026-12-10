@@ -109,9 +109,8 @@ constexpr Branches listed[] = {
     {2, "os", "core/src/update_check.cpp"},
     {7, "maker", "core/src/video.cpp"},
     {1, "os", "core/src/vmaf_cuda.cpp"},
-    {1, "os", "core/src/vmaf_vulkan.cpp"},
     {9, "maker", "core/src/vship.cpp"},
-    {7, "os", "core/src/vship.cpp"},
+    {6, "os", "core/src/vship.cpp"},
     {1, "os", "core/src/vship_frames.h"},
 };
 

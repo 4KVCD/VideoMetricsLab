@@ -299,6 +299,11 @@ private:
     // for Restart now, without saving the window's place, size and videos
     // over the settings imported.
     bool restart_for_import_ = false;
+    // The restarted app's VML_DEV_LANGUAGE (the dev tools' next language): an
+    // empty one removes it; none leaves it as this app has it. Given to the
+    // restarted app alone: this process's environment is never changed
+    // (vml/process_start.h).
+    std::optional<QString> restart_dev_language_;
     dev::Overlay* dev_overlay_ = nullptr;  // with VML_DEV=1 only
     int dev_fake_step_ = 0;                // the faked state next (next_fake_state)
     // The next run started is faked (dev_tools.h): taken by start_run.

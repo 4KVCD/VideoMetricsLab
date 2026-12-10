@@ -253,8 +253,15 @@ VshipBuild default_vship_build(std::string_view setting);
 
 // The Vulkan the app bundles on macOS (tools/vulkan): Khronos' loader, with
 // MoltenVK as its driver, which Vship's and the Vulkan VMAF's builds there are
-// linked to. The first call points the loader at MoltenVK (VK_DRIVER_FILES).
+// linked to, its loader pointed at MoltenVK by point_vulkan_at_bundled_moltenvk.
 std::filesystem::path vulkan_library_path();
+
+// Points the bundled Vulkan loader at MoltenVK (VK_DRIVER_FILES) and quiets
+// MoltenVK (MVK_CONFIG_LOG_LEVEL), on macOS; nothing elsewhere. Before Vulkan
+// is first loaded here, by the app's probe or by Vship's library, which loads
+// it itself; the programs this one starts (its GPU processes) inherit it. Only
+// through prepare_process_environment (process_start.h), before any thread.
+void point_vulkan_at_bundled_moltenvk();
 
 // A GPU as the Vulkan loader lists it, with its driver: for a results file's
 // record of the machine that scored.

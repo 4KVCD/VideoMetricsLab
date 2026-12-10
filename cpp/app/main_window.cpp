@@ -593,7 +593,19 @@ void MainWindow::restart_if_asked() {
         // Restart now, asked for (offer_restart): the app again, as it was
         // started (the portable launcher's profile is in the environment it
         // inherits), now that this one has saved everything.
-        QProcess::startDetached(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1));
+        QProcess restarted;
+        restarted.setProgram(QCoreApplication::applicationFilePath());
+        restarted.setArguments(QCoreApplication::arguments().mid(1));
+        if (restart_dev_language_) {
+            QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+            if (restart_dev_language_->isEmpty()) {
+                environment.remove(QStringLiteral("VML_DEV_LANGUAGE"));
+            } else {
+                environment.insert(QStringLiteral("VML_DEV_LANGUAGE"), *restart_dev_language_);
+            }
+            restarted.setProcessEnvironment(environment);
+        }
+        restarted.startDetached();
     }
 }
 

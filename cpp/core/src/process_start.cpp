@@ -4,8 +4,11 @@
 #include "vml/hardware_decoding.h"
 #include "vml/isolated.h"
 #include "vml/platform/system.h"
+#include "vml/vship.h"
 
 namespace vml {
+
+void prepare_process_environment() { point_vulkan_at_bundled_moltenvk(); }
 
 std::optional<int> run_if_isolated_task(const std::vector<std::string>& words,
                                         std::span<const IsolatedTask> more_tasks) {

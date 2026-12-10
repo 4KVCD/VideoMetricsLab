@@ -17,8 +17,10 @@
 #include "test_session.h"
 #include "vml/isolated.h"
 #include "vml/platform/system.h"
+#include "vml/process_start.h"
 
 int main(int argc, char** argv) {
+    vml::prepare_process_environment();  // first: before any thread (process_start.h)
     const vml::testing::PrivateHome home;  // the isolated GPU work, its children, inherit it
     if (qgetenv("VML_TEST_ON_SCREEN") != "1") {
         qputenv("QT_QPA_PLATFORM", "offscreen");

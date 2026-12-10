@@ -1,14 +1,15 @@
 // How both programs start, the window (app/main.cpp) and the command line
 // (cli/main.cpp), in one place so that they cannot start differently:
 //
+//     prepare_process_environment();
 //     if (const std::optional<int> code = run_if_isolated_task(words)) {
 //         return *code;  // this process was one of the program's own tasks
 //     }
 //     ... the front end's arguments and the settings, read once ...
 //     choose_process_gpu(asked_gpu, settings_gpu);
 //
-// Between the two calls each front end does what is its own (the window's
-// Qt start, the command line's parsing).
+// Between the last two calls each front end does what is its own (the
+// window's Qt start, the command line's parsing), starting no thread.
 #pragma once
 
 #include <optional>
@@ -19,6 +20,15 @@
 #include "vml/isolated.h"
 
 namespace vml {
+
+// Sets the environment variables this process and the programs it starts
+// need (the bundled Vulkan's: point_vulkan_at_bundled_moltenvk): the first
+// thing a program linking the engine does, before it starts any thread.
+// After the start (choose_process_gpu's VML_GPU is the last change) the
+// environment is never changed: on macOS and Linux a setenv beside another
+// thread's program start (posix_spawn reads `environ`) or getenv can read
+// memory the setenv freed ("could not start ffmpeg (Bad address)").
+void prepare_process_environment();
 
 // When this process was started as an isolated task (isolated.h: this program
 // again, with isolated_argument, a task's name and its request file): runs the

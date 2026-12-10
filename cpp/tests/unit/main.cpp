@@ -13,6 +13,7 @@
 #include "vml/process_start.h"
 
 int main(int argc, char** argv) {
+    vml::prepare_process_environment();  // first: before any thread (process_start.h)
     // This program again, as the child of an isolated test (isolated_test.cpp): its task, not the tests.
     const std::vector<std::string> words = vml::platform::utf8_arguments(argc, argv);
     if (const std::optional<int> code = vml::run_if_isolated_task(words, vml::testing::isolated_test_tasks())) {

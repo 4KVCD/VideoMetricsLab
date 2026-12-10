@@ -456,6 +456,9 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     }
     argv.push_back(nullptr);
     pid_t id = -1;
+    // This process's own environment, which nothing changes once it has
+    // started (vml/process_start.h): a setenv on another thread could free the
+    // `environ` the spawn is reading (EFAULT, "Bad address").
     const int spawned = posix_spawnp(&id, argv.front(), &actions, &attributes, argv.data(), environ);
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attributes);

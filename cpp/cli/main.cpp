@@ -142,6 +142,7 @@ int run_command(const cli::Arguments& arguments, const cli::ChosenSettings& chos
 }  // namespace
 
 int main(int argc, char** argv) {
+    vml::prepare_process_environment();  // first: before any thread (process_start.h)
 #ifndef _WIN32
     // Output to a pipe whose reader has gone (`vml-cli compare ... | head`)
     // fails, as on Windows, rather than ending the program with SIGPIPE

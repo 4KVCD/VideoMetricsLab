@@ -215,6 +215,7 @@ private:
 
 int main(int argc, char** argv) {
     using namespace vml;
+    prepare_process_environment();  // first: before any thread (process_start.h)
     const std::vector<std::string> words = platform::utf8_arguments(argc, argv);
     // This program again, as the process of its own that native GPU code
     // runs in (isolated.h): a task and its request, not the window.

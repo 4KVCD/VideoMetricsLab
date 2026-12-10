@@ -73,7 +73,9 @@ void close_native_handle(void* handle);
 // An environment variable's value, or nothing when it is not set.
 std::optional<std::string> environment_variable(std::string_view name);
 // Sets an environment variable for this process and the programs it starts
-// from now on; an empty value removes it.
+// from now on; an empty value removes it. Only while no other thread runs (as
+// the process starts, or in a test): elsewhere than on Windows, a change beside
+// another thread's program start or getenv may make them read freed memory.
 void set_environment_variable(std::string_view name, const std::string& value);
 
 // The environment's variables whose names start with `prefix` (on Windows in

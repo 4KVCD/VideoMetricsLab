@@ -579,40 +579,31 @@ std::string VshipLibrary::handler_error(void* handler, int code) const {
 
 namespace {
 
-// The bundled Vulkan's folder (macOS), its loader pointed at it once, before
-// Vulkan is first loaded in this process: by the app's probe, or by Vship's
-// library, which loads it itself (in a GPU process of its own, too). The
-// loader's driver is MoltenVK, from its manifest beside it, which says only
-// its errors on standard error. Its fast math stays on its default, on
-// demand: Vship-fast turns it off in the kernels that need Metal's safe math
-// and keeps it in CVVDP's and its YUV-to-RGB step (an M1 Pro: CVVDP 1.24x
-// faster than with it off everywhere, scores within 2e-6; libvmaf-fast's
-// Vulkan VMAF the same to the byte either way). A value the user set stays,
-// the loader's older name for its drivers (VK_ICD_FILENAMES) too, which
-// VK_DRIVER_FILES would otherwise override.
-std::filesystem::path vulkan_folder() {
-    const std::filesystem::path folder = resource_folder() / "tools" / "vulkan";
-#ifdef __APPLE__
-    static const bool prepared = [&folder] {
-        if (std::getenv("VK_ICD_FILENAMES") == nullptr) {
-            setenv("VK_DRIVER_FILES", platform::path_text(folder / "MoltenVK_icd.json").c_str(), 0);
-        }
-        setenv("MVK_CONFIG_LOG_LEVEL", "1", 0);
-        return true;
-    }();
-    static_cast<void>(prepared);
-#endif
-    return folder;
-}
+// The bundled Vulkan's folder (macOS).
+std::filesystem::path vulkan_folder() { return resource_folder() / "tools" / "vulkan"; }
 
 }  // namespace
+
+void point_vulkan_at_bundled_moltenvk() {
+#ifdef __APPLE__
+    // The loader's driver is MoltenVK, from its manifest beside it, which says
+    // only its errors on standard error. Its fast math stays on its default,
+    // on demand: Vship-fast turns it off in the kernels that need Metal's safe
+    // math and keeps it in CVVDP's and its YUV-to-RGB step (an M1 Pro: CVVDP
+    // 1.24x faster than with it off everywhere, scores within 2e-6;
+    // libvmaf-fast's Vulkan VMAF the same to the byte either way). A value the
+    // user set stays (setenv's 0), the loader's older name for its drivers
+    // (VK_ICD_FILENAMES) too, which VK_DRIVER_FILES would otherwise override.
+    if (std::getenv("VK_ICD_FILENAMES") == nullptr) {
+        setenv("VK_DRIVER_FILES", platform::path_text(vulkan_folder() / "MoltenVK_icd.json").c_str(), 0);
+    }
+    setenv("MVK_CONFIG_LOG_LEVEL", "1", 0);
+#endif
+}
 
 std::filesystem::path vulkan_library_path() { return vulkan_folder() / "libvulkan.1.dylib"; }
 
 std::filesystem::path vship_library_path(VshipBuild build) {
-#ifdef __APPLE__
-    static_cast<void>(vulkan_folder());  // the loader pointed at MoltenVK before Vship loads it
-#endif
     return resource_folder() / "tools" / "vship" / vship_folder(build) / platform::shared_library_name("libvship");
 }
 
