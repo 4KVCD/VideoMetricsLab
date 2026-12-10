@@ -71,10 +71,6 @@ namespace {
 // would crowd out the graph it describes.
 constexpr int visible_series_rows = 4;
 
-// How many steps either side of the pointer the readout looks for a point to
-// snap to.
-constexpr double hover_search_steps = 5;
-
 // Stands in for a value when sizing a readout column: digits at their
 // widest, so that a column's width never depends on the value under the
 // pointer.
@@ -268,7 +264,7 @@ ReadoutStyle readout_style(const std::string& readout, const std::string& corner
 }
 
 MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
-    : QWidget(parent), metric_(&metric), sign_(worst_is_high(metric) ? -1.0F : 1.0F) {
+    : QWidget(parent), metric_(&metric), lines_(metric) {
     // The readout's other metrics in their new order (extra_columns).
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { refresh_readout_layout(); });
     placeholder_ = worst_is_high(metric)
@@ -402,7 +398,7 @@ void MetricPage::set_frame_curve(int series_id, const SeriesEntry& entry) {
             curve.others.push_back({metric, seconds->frame, seconds->values, false, true, seconds_end(*seconds)});
         }
     }
-    curves_[series_id] = std::move(curve);
+    lines_.set(series_id, std::move(curve));
     update_no_data_label();
     fit_hover_label();
 }
@@ -442,7 +438,7 @@ void MetricPage::set_timeline_curve(int series_id, const SeriesEntry& entry) {
     curve.label = shown_label(entry);
     curve.visible = entry.visible;
     curve.starts = starts;
-    curves_[series_id] = std::move(curve);
+    lines_.set(series_id, std::move(curve));
     update_no_data_label();
     fit_hover_label();
 }
@@ -463,7 +459,7 @@ bool MetricPage::erase_curves(const std::vector<int>& series_ids) {
     // The readout sized again once, however many go. Whether any went.
     std::vector<int> removed;
     for (const int id : series_ids) {
-        if (curves_.erase(id) > 0) {
+        if (lines_.erase(id)) {
             removed.push_back(id);
         }
     }
@@ -492,23 +488,16 @@ void MetricPage::end_batch() {
 }
 
 void MetricPage::renumber(const std::map<int, int>& renumbered) {
-    std::map<int, MetricCurve> curves;
-    for (auto& [id, curve] : curves_) {
-        const auto found = renumbered.find(id);
-        curves.emplace(found == renumbered.end() ? id : found->second, std::move(curve));
-    }
-    curves_ = std::move(curves);
+    lines_.renumber(renumbered);
     chart_->renumber(renumbered);
     refresh_difference();  // the order may have swapped which is first
     refresh_highlight();
 }
 
 void MetricPage::set_visible(int series_id, bool visible) {
-    const auto found = curves_.find(series_id);
-    if (found == curves_.end()) {
+    if (!lines_.set_visible(series_id, visible)) {
         return;
     }
-    found->second.visible = visible;
     chart_->set_series_visible(series_id, visible);
     fit_hover_label();
     refresh_difference();
@@ -516,11 +505,9 @@ void MetricPage::set_visible(int series_id, bool visible) {
 }
 
 void MetricPage::set_label(int series_id, const QString& label) {
-    const auto found = curves_.find(series_id);
-    if (found == curves_.end() || found->second.label == label) {
+    if (!lines_.set_label(series_id, label)) {
         return;
     }
-    found->second.label = label;
     fit_hover_label();
     refresh_difference();
 }
@@ -532,32 +519,18 @@ void MetricPage::set_difference(bool on) {
     }
 }
 
-std::optional<std::pair<int, int>> MetricPage::difference_pair() const {
-    // The series' ids follow the table's order.
-    std::vector<int> shown;
-    for (const auto& [id, curve] : curves_) {
-        if (curve.visible) {
-            shown.push_back(id);
-        }
-    }
-    if (shown.size() != 2) {
-        return std::nullopt;
-    }
-    return std::pair(shown[0], shown[1]);
-}
-
 void MetricPage::refresh_difference() {
     if (batch_depth_ > 0) {
         difference_due_ = true;
         return;
     }
-    const auto pair = difference_on_ ? difference_pair() : std::nullopt;
+    const auto pair = difference_on_ ? lines_.difference_pair() : std::nullopt;
     if (!pair) {
         chart_->set_band(std::nullopt);
         return;
     }
-    const MetricCurve* first = &curves_.at(pair->first);
-    const MetricCurve* second = &curves_.at(pair->second);
+    const MetricCurve* first = lines_.curve(pair->first);
+    const MetricCurve* second = lines_.curve(pair->second);
     // The band's times are the first line's: its owner is kept with the
     // difference, whatever later replaces the line.
     auto drawn = std::make_shared<std::pair<std::shared_ptr<const void>, std::vector<float>>>(
@@ -573,57 +546,11 @@ void MetricPage::set_selected_frames(std::optional<std::pair<int, int>> frames) 
 }
 
 void MetricPage::refresh_highlight() {
-    // From the shown lines with points among the frames, together: the runs
-    // of one video share its times, a shorter line reaches only part of the
-    // range, and a subsampled one without a point there is passed over.
     if (batch_depth_ > 0) {
         highlight_due_ = true;
         return;
     }
-    std::optional<std::pair<double, double>> seconds;
-    if (selected_frames_) {
-        for (const auto& [id, curve] : curves_) {
-            if (!curve.visible) {
-                continue;
-            }
-            const auto [begin, end] = points_in_range(curve.frames, *selected_frames_, !curve.starts.empty());
-            if (begin < end) {
-                const auto [first, second] = time_span(curve, begin, end);
-                seconds = seconds ? std::pair(std::min(seconds->first, first), std::max(seconds->second, second))
-                                  : std::pair(first, second);
-            }
-        }
-    }
-    chart_->set_highlight(seconds);
-}
-
-std::optional<int> MetricPage::frame_at(double time) const {
-    for (const auto& [id, curve] : curves_) {
-        if (!curve.visible || curve.frames.empty()) {
-            continue;
-        }
-        if (curve.starts.empty()) {
-            return curve.frames[nearest_index(curve.times, time)];
-        }
-        // A per-second line: the frame as far into its second as `time` is,
-        // counted up to the next second's first frame. The last second's
-        // frames are not known: its first.
-        const std::size_t second = second_at(curve, time);
-        if (second + 1 >= curve.frames.size()) {
-            return curve.frames[second];
-        }
-        const double start = curve.starts[second];
-        const double length = curve.starts[second + 1] - start;
-        const int count = curve.frames[second + 1] - curve.frames[second];
-        const double into = length > 0 ? std::clamp((time - start) / length, 0.0, 1.0) : 0.0;
-        return curve.frames[second] + std::clamp(static_cast<int>(into * count), 0, std::max(0, count - 1));
-    }
-    return std::nullopt;
-}
-
-const MetricCurve* MetricPage::curve(int series_id) const {
-    const auto found = curves_.find(series_id);
-    return found == curves_.end() ? nullptr : &found->second;
+    chart_->set_highlight(selected_frames_ ? lines_.highlight_of(*selected_frames_) : std::nullopt);
 }
 
 void MetricPage::set_metric_named(bool named) {
@@ -642,7 +569,7 @@ void MetricPage::set_readout_style(const ReadoutStyle& style) {
 
 bool MetricPage::readout_shown() const { return readout_panel_ != nullptr && !readout_panel_->isHidden(); }
 
-void MetricPage::update_no_data_label() { no_data_label_->setVisible(metric_named_ && curves_.empty()); }
+void MetricPage::update_no_data_label() { no_data_label_->setVisible(metric_named_ && curves().empty()); }
 
 void MetricPage::fit_hover_label() {
     // The readout sized to the widest and tallest text it can show, from the
@@ -783,7 +710,7 @@ void MetricPage::fit_readout_margins() {
 
 std::vector<QString> MetricPage::visible_labels() const {
     std::vector<QString> labels;
-    for (const auto& [id, curve] : curves_) {
+    for (const auto& [id, curve] : curves()) {
         if (curve.visible) {
             labels.push_back(curve.label);
         }
@@ -822,7 +749,7 @@ std::vector<const MetricDefinition*> MetricPage::extra_columns() const {
         return {};
     }
     std::set<const MetricDefinition*> present;
-    for (const auto& [id, curve] : curves_) {
+    for (const auto& [id, curve] : curves()) {
         if (curve.visible) {
             for (const MetricCurve::Other& other : curve.others) {
                 present.insert(other.metric);
@@ -1032,121 +959,6 @@ void MetricPage::set_hover_text(const QString& text, std::size_t videos) {
     }
 }
 
-std::size_t MetricPage::find_hover_index(const MetricCurve& curve, double x, double y, double half_window) const {
-    // The frame to report for the line at the pointer. Not merely the one
-    // nearest in time, which makes a narrow dip hard to land on: of the
-    // points within `half_window`, the one nearest in time at or below the
-    // pointer's height, else the lowest (mirrored for a lower-is-better
-    // metric: the worst frame either way).
-    const std::span<const double> times = curve.times;
-    const auto lo =
-        static_cast<std::size_t>(std::lower_bound(times.begin(), times.end(), x - half_window) - times.begin());
-    const auto hi =
-        static_cast<std::size_t>(std::upper_bound(times.begin(), times.end(), x + half_window) - times.begin());
-    if (lo >= hi) {
-        return nearest_index(times, x);
-    }
-    if (std::isinf(y)) {
-        // The graph's keys (ChartWidget::move_key_cursor): the frame at
-        // their cursor itself, scored or not, never a dip near it.
-        return nearest_index(times, x);
-    }
-    // Compared as 32-bit floats, as numpy compares the scores with the
-    // pointer. NaN is never at or below it.
-    const auto at_or_below = static_cast<float>(y * sign_);
-    std::optional<std::size_t> nearest;
-    double nearest_distance = 0;
-    std::optional<std::size_t> lowest;
-    float lowest_value = 0;
-    for (std::size_t i = lo; i < hi; ++i) {
-        const float value = curve.values[i] * sign_;
-        if (value <= at_or_below) {
-            const double distance = std::abs(times[i] - x);
-            if (!nearest || distance < nearest_distance) {
-                nearest = i;
-                nearest_distance = distance;
-            }
-        }
-        if (std::isfinite(value) && (!lowest || value < lowest_value)) {
-            lowest = i;
-            lowest_value = value;
-        }
-    }
-    if (nearest) {
-        return *nearest;
-    }
-    // Every point near the pointer missing this metric: the nearest frame in
-    // time, whose readout says it has no value.
-    return lowest ? *lowest : nearest_index(times, x);
-}
-
-std::optional<MetricPage::HoverPoint> MetricPage::find_shared_hover_point(const std::vector<const MetricCurve*>& shown,
-                                                                         double x, double y, double x_per_pixel) const {
-    // find_hover_index for several lines: one point for all of them, by the
-    // same rule over their points together, whose moment and frame every
-    // line's readout is of. Nothing when no line has a scored point near `x`.
-    if (std::isinf(y)) {
-        // The graph's keys (ChartWidget::move_key_cursor): the point nearest
-        // their cursor in time, scored or not; the first line's of two as
-        // near, the one the cursor steps along (ChartWidget::key_times).
-        std::optional<HoverPoint> nearest;
-        double nearest_distance = 0;
-        for (const MetricCurve* curve : shown) {
-            if (curve->times.empty()) {
-                continue;
-            }
-            const std::size_t index = nearest_index(curve->times, x);
-            const double distance = std::abs(curve->times[index] - x);
-            if (!nearest || distance < nearest_distance) {
-                nearest = HoverPoint{curve, index};
-                nearest_distance = distance;
-            }
-        }
-        return nearest;
-    }
-    const auto at_or_below = static_cast<float>(y * sign_);
-    std::optional<HoverPoint> best;
-    double best_distance = 0;
-    std::optional<HoverPoint> fallback;
-    float fallback_value = 0;
-    for (const MetricCurve* curve : shown) {
-        const std::span<const double> times = curve->times;
-        const double half_window = std::max(step_of(times), x_per_pixel) * hover_search_steps;
-        const auto lo = std::lower_bound(times.begin(), times.end(), x - half_window) - times.begin();
-        const auto hi = std::upper_bound(times.begin(), times.end(), x + half_window) - times.begin();
-        if (lo >= hi) {
-            continue;
-        }
-        std::optional<std::ptrdiff_t> lowest;
-        float lowest_value = 0;
-        std::optional<std::ptrdiff_t> nearest;
-        double nearest_distance = 0;
-        for (auto i = lo; i < hi; ++i) {
-            const float value = curve->values[static_cast<std::size_t>(i)] * sign_;
-            if (std::isfinite(value) && (!lowest || value < lowest_value)) {
-                lowest = i;
-                lowest_value = value;
-            }
-            if (value <= at_or_below) {
-                const double distance = std::abs(times[static_cast<std::size_t>(i)] - x);
-                if (!nearest || distance < nearest_distance) {
-                    nearest = i;
-                    nearest_distance = distance;
-                }
-            }
-        }
-        if (lowest && (!fallback || lowest_value < fallback_value)) {
-            fallback = HoverPoint{curve, static_cast<std::size_t>(*lowest)};
-            fallback_value = lowest_value;
-        }
-        if (nearest && (!best || nearest_distance < best_distance)) {
-            best = HoverPoint{curve, static_cast<std::size_t>(*nearest)};
-            best_distance = nearest_distance;
-        }
-    }
-    return best ? best : fallback;
-}
-
 std::optional<QString> MetricPage::delta_row(const ReadoutPick& first, const ReadoutPick& second) const {
     // The two lines' difference, as the Difference band pairs them: only for
     // the same frame (CVVDP: the same second), and only where both have a
@@ -1187,7 +999,7 @@ void MetricPage::refresh_readout(const std::map<int, SeriesEntry>& entries) {
 MetricPage::ReadoutPicks MetricPage::readout_picks(double x, double y,
                                                    const std::map<int, SeriesEntry>& entries) const {
     std::vector<std::pair<const SeriesEntry*, const MetricCurve*>> shown;
-    for (const auto& [id, curve] : curves_) {
+    for (const auto& [id, curve] : curves()) {
         const auto entry = entries.find(id);
         if (curve.visible && entry != entries.end()) {
             shown.emplace_back(&entry->second, &curve);
@@ -1214,7 +1026,7 @@ MetricPage::ReadoutPicks MetricPage::readout_picks(double x, double y,
         for (const auto& [entry, curve] : shown) {
             curves.push_back(curve);
         }
-        const std::optional<HoverPoint> anchor = find_shared_hover_point(curves, x, y, x_per_pixel);
+        const std::optional<PageLines::HoverPoint> anchor = lines_.find_shared_hover_point(curves, x, y, x_per_pixel);
         const double target = anchor ? anchor->curve->times[anchor->index] : x;  // nothing near: the pointer's time
         for (const auto& [entry, curve] : shown) {
             // The anchor's own line finds its own point: frames are in order, each once.
@@ -1228,7 +1040,7 @@ MetricPage::ReadoutPicks MetricPage::readout_picks(double x, double y,
     } else {
         const auto& [entry, curve] = shown.front();
         const double half_window = std::max(step_of(curve->times), x_per_pixel) * hover_search_steps;
-        picks.emplace_back(entry, curve, find_hover_index(*curve, x, y, half_window));
+        picks.emplace_back(entry, curve, lines_.find_hover_index(*curve, x, y, half_window));
     }
     return result;
 }
@@ -1284,7 +1096,7 @@ bool MetricPage::frame_readout(int frame, const std::map<int, SeriesEntry>& entr
     // dip nearby, this is the frame asked for, so that two runs can be
     // compared at one moment.
     std::vector<std::pair<const SeriesEntry*, const MetricCurve*>> shown;
-    for (const auto& [id, curve] : curves_) {
+    for (const auto& [id, curve] : curves()) {
         const auto entry = entries.find(id);
         if (curve.visible && entry != entries.end()) {
             shown.emplace_back(&entry->second, &curve);
@@ -1353,102 +1165,6 @@ bool MetricPage::frame_readout(int frame, const std::map<int, SeriesEntry>& entr
     return !found.empty();
 }
 
-namespace {
-
-// A line's points in time: each frame's time on a per-frame line, each
-// second's start on a per-second one.
-std::span<const double> point_times(const MetricCurve& curve) {
-    return curve.starts.empty() ? curve.times : std::span<const double>(curve.starts);
-}
-
-// Whether a line is shown with a time for each of its frames, so that a time
-// can be found among its frames and the other way round.
-bool shown_in_time(const MetricCurve& curve) {
-    return curve.visible && !curve.frames.empty() && point_times(curve).size() == curve.frames.size();
-}
-
-}  // namespace
-
-std::optional<double> MetricPage::time_of_frame(int frame) const {
-    // From the first shown line whose frames reach `frame`, else the first
-    // shown line at its own pace: the frame boxes reach the longest line's
-    // last frame (frame_range). The first line alone answered before, so a
-    // frame past its end was given its pace, not the longer line's time.
-    const MetricCurve* chosen = nullptr;
-    for (const auto& [id, curve] : curves_) {
-        if (!shown_in_time(curve)) {
-            continue;
-        }
-        if (chosen == nullptr || frame <= curve.frames.back()) {
-            chosen = &curve;
-        }
-        if (frame <= curve.frames.back()) {
-            break;
-        }
-    }
-    if (chosen == nullptr) {
-        return std::nullopt;
-    }
-    const MetricCurve& curve = *chosen;
-    const std::span<const double> times = point_times(curve);
-    // Between two points, as far between their times as between their frames.
-    const std::size_t i = last_at_or_before(curve.frames, frame).value_or(0);
-    if (i + 1 >= curve.frames.size()) {
-        // Past the last point: at the line's own pace.
-        const double per_frame = curve.frames.size() > 1 && curve.frames.back() > curve.frames.front()
-                                     ? (times.back() - times.front()) /
-                                           static_cast<double>(curve.frames.back() - curve.frames.front())
-                                     : 0.0;
-        return times[i] + per_frame * static_cast<double>(frame - curve.frames[i]);
-    }
-    const double span = static_cast<double>(curve.frames[i + 1] - curve.frames[i]);
-    return times[i] + (times[i + 1] - times[i]) * static_cast<double>(frame - curve.frames[i]) / span;
-}
-
-std::optional<int> MetricPage::frame_at_time(double seconds, bool at_or_after) const {
-    if (metric_->kind != MetricKind::sequence) {
-        // The first shown line the time is not past the end of answers, as
-        // the first line with the frame does in time_of_frame.
-        std::vector<LineTimes> lines;
-        for (const auto& [id, curve] : curves_) {
-            if (shown_in_time(curve)) {
-                lines.push_back({curve.frames, curve.times, 0.0});
-            }
-        }
-        return vml::frame_at_time(lines, seconds, at_or_after);
-    }
-    // A per-second line: its frames are not each known; the frame that far
-    // into its second (frame_at), stepped to the side asked.
-    if (std::none_of(curves_.begin(), curves_.end(), [](const auto& line) { return shown_in_time(line.second); })) {
-        return std::nullopt;
-    }
-    const std::optional<int> frame = frame_at(seconds);
-    if (!frame) {
-        return std::nullopt;
-    }
-    const std::optional<double> time = time_of_frame(*frame);
-    if (time && at_or_after && *time < seconds - half_a_millisecond) {
-        return *frame + 1;
-    }
-    if (time && !at_or_after && *time > seconds + half_a_millisecond) {
-        return *frame > 0 ? std::optional(*frame - 1) : std::nullopt;
-    }
-    return frame;
-}
-
-std::pair<int, int> MetricPage::frame_range() const {
-    std::optional<int> lo;
-    std::optional<int> hi;
-    for (const auto& [id, curve] : curves_) {
-        if (!curve.visible || curve.frames.empty()) {
-            continue;
-        }
-        lo = lo ? std::min(*lo, curve.frames.front()) : curve.frames.front();
-        hi = hi ? std::max(*hi, curve.frames.back()) : curve.frames.back();
-    }
-    return {lo.value_or(0), hi.value_or(0)};
-}
-
 // ================================================================ the tab
 
 GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& exports, Host& host, QWidget* parent)
@@ -1469,11 +1185,11 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     frame_controls_->set_timeline(FrameControls::Timeline{
         [this](int frame) -> std::optional<double> {
             const auto page = pages_.find(std::string(current_metric().key));
-            return page == pages_.end() ? std::nullopt : page->second->time_of_frame(frame);
+            return page == pages_.end() ? std::nullopt : page->second->lines().time_of_frame(frame);
         },
         [this](double seconds, bool at_or_after) -> std::optional<int> {
             const auto page = pages_.find(std::string(current_metric().key));
-            return page == pages_.end() ? std::nullopt : page->second->frame_at_time(seconds, at_or_after);
+            return page == pages_.end() ? std::nullopt : page->second->lines().frame_at_time(seconds, at_or_after);
         }});
     // Exports of a feature-length run take seconds each: written off the
     // window's thread, so that the window does not freeze.
@@ -1905,8 +1621,8 @@ void GraphPanel::on_range_changed(bool finished) {
 
 void GraphPanel::on_range_dragged(MetricPage* page, double start, double now, bool finished) {
     // While the drag lasts, the boxes and the shading follow the pointer.
-    const std::optional<int> first = page->frame_at(start);
-    const std::optional<int> last = page->frame_at(now);
+    const std::optional<int> first = page->lines().frame_at(start);
+    const std::optional<int> last = page->lines().frame_at(now);
     if (first && last) {
         frame_controls_->set_dragged_range(*first, *last, finished);
     }
@@ -1926,7 +1642,7 @@ void GraphPanel::refresh_page_controls() {
     if (page == pages_.end()) {
         return;
     }
-    auto [lo, hi] = page->second->frame_range();
+    auto [lo, hi] = page->second->lines().frame_range();
     hi = std::max(lo, hi);
     frame_controls_->set_bounds(lo, hi);
     const bool possible = page->second->difference_possible();
@@ -2893,7 +2609,7 @@ void GraphPanel::write_difference(std::shared_ptr<const ComparisonResult> first,
 
 std::optional<std::pair<int, int>> GraphPanel::shown_difference_pair() const {
     const auto page = pages_.find(std::string(current_metric().key));
-    return page == pages_.end() ? std::nullopt : page->second->difference_pair();
+    return page == pages_.end() ? std::nullopt : page->second->lines().difference_pair();
 }
 
 std::vector<std::string> GraphPanel::selected_identities() {

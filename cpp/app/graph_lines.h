@@ -100,18 +100,6 @@ std::size_t second_at(const MetricCurve& curve, double x);
 // When point `index` begins: its frame's time, or its second's start.
 double start_time(const MetricCurve& curve, std::size_t index);
 
-// The points of a line among frames `range` (first, last) as [begin, end)
-// indices into `frames` (ascending): those numbered within it, or for a
-// per-second line, whose points are numbered by their second's first frame,
-// the seconds that overlap it.
-std::pair<std::size_t, std::size_t> points_in_range(std::span<const int> frames, std::pair<int, int> range,
-                                                     bool per_second);
-
-// When points `begin` to `end` - 1 of a line begin and end in time: from half
-// a frame before the first frame to half a frame after the last, or for a
-// per-second line, from the first second's start to the last's end.
-std::pair<double, double> time_span(const MetricCurve& curve, std::size_t begin, std::size_t end);
-
 // A line's scores among frames `range` (points_in_range).
 std::span<const float> scores_in_range(const MetricCurve& curve, std::pair<int, int> range);
 
@@ -136,5 +124,70 @@ std::vector<float> difference_of(const MetricCurve& first, const MetricCurve& se
 // The other metrics at this point: by index where they share the line's
 // frame numbers, by frame number where they do not.
 std::map<std::string, std::optional<double>> other_values(const MetricCurve& curve, int frame, std::size_t index);
+
+// How many steps either side of the pointer the readout looks for a point to
+// snap to.
+inline constexpr double hover_search_steps = 5;
+
+// The lines of one metric's page, by series: what they are asked, by frame,
+// by time and by the pointer's place. The series' ids follow the table's order.
+class PageLines {
+public:
+    explicit PageLines(const MetricDefinition& metric);
+
+    const std::map<int, MetricCurve>& curves() const { return curves_; }
+    // The line of `series_id`, or none.
+    const MetricCurve* curve(int series_id) const;
+
+    // Adds or replaces a line; takes one away, whether there was one.
+    void set(int series_id, MetricCurve curve) { curves_[series_id] = std::move(curve); }
+    bool erase(int series_id) { return curves_.erase(series_id) > 0; }
+    // Gives the lines the new ids `renumbered` names (old to new).
+    void renumber(const std::map<int, int>& renumbered);
+    // Whether there is such a line; for set_label, whether its name changed.
+    bool set_visible(int series_id, bool visible);
+    bool set_label(int series_id, const QString& label);
+
+    // The frame numbers the shown lines span, for the Go to frame box.
+    std::pair<int, int> frame_range() const;
+    // The series ids of the two shown lines, in the table's order, when
+    // exactly two are shown: the pair the band draws.
+    std::optional<std::pair<int, int>> difference_pair() const;
+    // The seconds frames `frames.first` to `frames.second` take, over the
+    // shown lines with a point among them; nothing where none has one.
+    std::optional<std::pair<double, double>> highlight_of(std::pair<int, int> frames) const;
+
+    // The frame at time `time` on the first shown line, for a range dragged
+    // across the chart: its nearest point's, or within a per-second line's
+    // second, the frame that far into it. Nothing when no line is shown.
+    std::optional<int> frame_at(double time) const;
+    // The first shown line's frames in time, for the time boxes
+    // (FrameControls::Timeline): a frame's time, and the frame at a time,
+    // the first at it or after or the last at it or before, within half a
+    // millisecond. A per-second line (CVVDP) places a frame between its
+    // seconds' first frames.
+    std::optional<double> time_of_frame(int frame) const;
+    std::optional<int> frame_at_time(double seconds, bool at_or_after) const;
+
+    // The frame to report for a line at time `x`, value `y` of the pointer: the
+    // worst nearby, so that a dip is easy to land on. An infinite `y` (the
+    // graph's keys): the frame nearest in time.
+    std::size_t find_hover_index(const MetricCurve& curve, double x, double y, double half_window) const;
+    // A line's point.
+    struct HoverPoint {
+        const MetricCurve* curve = nullptr;
+        std::size_t index = 0;
+    };
+    // The same for several lines: one point for all of them.
+    std::optional<HoverPoint> find_shared_hover_point(const std::vector<const MetricCurve*>& shown, double x, double y,
+                                                      double x_per_pixel) const;
+
+private:
+    const MetricDefinition* metric_;
+    // Hover snaps to the worst frame nearby: a dip for VMAF, a peak for
+    // Butteraugli. The search works on sign * value, so lowest means worst.
+    float sign_;
+    std::map<int, MetricCurve> curves_;
+};
 
 }  // namespace vml::app

@@ -140,8 +140,10 @@ public:
     void set_visible(int series_id, bool visible);
     // The line's name as shown changed (GraphPanel::refresh_view).
     void set_label(int series_id, const QString& label);
-    const MetricCurve* curve(int series_id) const;
-    const std::map<int, MetricCurve>& curves() const { return curves_; }
+    // The page's lines: which frame is when, and the pair of a difference.
+    const PageLines& lines() const { return lines_; }
+    const MetricCurve* curve(int series_id) const { return lines_.curve(series_id); }
+    const std::map<int, MetricCurve>& curves() const { return lines_.curves(); }
     // Whether the tab names a metric (GraphPanel::show_metric_names): while
     // it names none, the note that no line has this metric's data is not
     // shown either, as it names the metric.
@@ -180,33 +182,16 @@ public:
     // Go to frame), for the lines shown now: after a line is shown or
     // hidden. The crosshair and the view stay where they are.
     void refresh_readout(const std::map<int, SeriesEntry>& entries);
-    // The frame numbers the shown lines span, for the Go to frame box.
-    std::pair<int, int> frame_range() const;
 
     // Draws the difference of the two shown lines, the first (in the
     // table's order) minus the second, in a band under them, while exactly
     // two are shown (difference_possible).
     void set_difference(bool on);
-    bool difference_possible() const { return difference_pair().has_value(); }
-    // The series ids of the two shown lines, in the table's order, when
-    // exactly two are shown: the pair the band draws.
-    std::optional<std::pair<int, int>> difference_pair() const;
+    bool difference_possible() const { return lines_.difference_pair().has_value(); }
 
-    // Shades frames `frames.first` to `frames.second` (nothing: none), as
-    // the first shown line (in the table's order) with a point among them
-    // places them in time.
+    // Shades frames `frames.first` to `frames.second` (nothing: none) over
+    // the time they take (PageLines::highlight_of).
     void set_selected_frames(std::optional<std::pair<int, int>> frames);
-    // The frame at time `time` on the first shown line, for a range dragged
-    // across the chart: its nearest point's, or within a per-second line's
-    // second, the frame that far into it. Nothing when no line is shown.
-    std::optional<int> frame_at(double time) const;
-    // The first shown line's frames in time, for the time boxes
-    // (FrameControls::Timeline): a frame's time, and the frame at a time,
-    // the first at it or after or the last at it or before, within half a
-    // millisecond. A per-second line (CVVDP) places a frame between its
-    // seconds' first frames.
-    std::optional<double> time_of_frame(int frame) const;
-    std::optional<int> frame_at_time(double seconds, bool at_or_after) const;
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
@@ -264,14 +249,6 @@ private:
     QString fitted_readout() const;
     void hover_readout(double x, double y, const std::map<int, SeriesEntry>& entries, bool place_cursor);
     bool frame_readout(int frame, const std::map<int, SeriesEntry>& entries, bool place_cursor);
-    std::size_t find_hover_index(const MetricCurve& curve, double x, double y, double half_window) const;
-    // A line's point.
-    struct HoverPoint {
-        const MetricCurve* curve = nullptr;
-        std::size_t index = 0;
-    };
-    std::optional<HoverPoint> find_shared_hover_point(const std::vector<const MetricCurve*>& shown, double x, double y,
-                                                      double x_per_pixel) const;
     // A line's row in the readout: its run, line and point.
     using ReadoutPick = std::tuple<const SeriesEntry*, const MetricCurve*, std::size_t>;
     // The shown lines' rows for the pointer at time `x`, value `y`, in the
@@ -285,12 +262,9 @@ private:
     std::optional<QString> delta_row(const ReadoutPick& first, const ReadoutPick& second) const;
 
     const MetricDefinition* metric_;
-    // Hover snaps to the worst frame nearby: a dip for VMAF, a peak for
-    // Butteraugli. The search works on sign * value, so lowest means worst.
-    float sign_;
+    PageLines lines_;  // only lines with data
     QString placeholder_;
-    std::map<int, MetricCurve> curves_;  // by series, only lines with data
-    bool metric_named_ = true;           // set_metric_named
+    bool metric_named_ = true;  // set_metric_named
     bool difference_on_ = false;
     // Batches open, and what they put off until the last ends.
     int batch_depth_ = 0;
