@@ -521,25 +521,27 @@ private:
         const LevelRings& full = frame_.level[0];
         const LevelRings& half = frame_.level[1];
         const std::size_t xs = half.xsize;
-        const std::size_t ys = half.ysize;
+        const std::size_t pairs = full.xsize / 2;  // the columns before an odd last one
         for (std::size_t c = 0; c < 3; ++c) {
+            const Ring& in = full.at(kRgb, picture, c);
             const Ring& out = half.at(kRgb, picture, c);
-            float* row_out = out.row(oy);
-            std::fill(row_out, row_out + out.stride, 0.0f);
-            for (std::size_t y = 2 * oy; y < std::min(2 * oy + 2, full.ysize); ++y) {
-                const float* row_in = full.at(kRgb, picture, c).row(y);
-                for (std::size_t x = 0; x < full.xsize; ++x) {
-                    row_out[x / 2] += 0.25f * row_in[x];
+            const float* const upper = in.row(2 * oy);
+            float* const row_out = out.row(oy);
+            // From +0 on, as libjxl adds to a row of zeros: a sum of -0s is +0.
+            if (2 * oy + 1 < full.ysize) {
+                const float* const lower = in.row(2 * oy + 1);
+                for (std::size_t x = 0; x < pairs; ++x) {
+                    row_out[x] = 0.0f + 0.25f * upper[2 * x] + 0.25f * upper[2 * x + 1] + 0.25f * lower[2 * x] +
+                                 0.25f * lower[2 * x + 1];
                 }
-            }
-            if ((full.xsize & 1) != 0) {
-                row_out[xs - 1] *= 2.0f;
-            }
-            if ((full.ysize & 1) != 0 && oy == ys - 1) {
-                for (std::size_t x = 0; x < xs; ++x) {
-                    row_out[x] *= 2.0f;
+                if (pairs < xs) row_out[pairs] = (0.0f + 0.25f * upper[2 * pairs] + 0.25f * lower[2 * pairs]) * 2.0f;
+            } else {
+                for (std::size_t x = 0; x < pairs; ++x) {
+                    row_out[x] = (0.0f + 0.25f * upper[2 * x] + 0.25f * upper[2 * x + 1]) * 2.0f;
                 }
+                if (pairs < xs) row_out[pairs] = (0.0f + 0.25f * upper[2 * pairs]) * 2.0f * 2.0f;
             }
+            std::fill(row_out + xs, row_out + out.stride, 0.0f);
         }
     }
 
