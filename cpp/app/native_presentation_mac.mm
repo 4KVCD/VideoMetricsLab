@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -60,6 +61,15 @@ constexpr std::array<float, 4> background = video_surround_rgba;
 // (PQ in BT.2020, extended dynamic range), as Windows' swapchain is.
 enum class Space { sdr, hdr10 };
 
+// Whether a presenter is still there for its window's notifications. They run
+// on the main thread, and the presenter ends on another (NativePool::stop):
+// `mutex` is held while a notification uses the presenter, so its end waits
+// for that, and while `alive` is set to false, so later ones do nothing.
+struct PresenterGuard {
+    std::mutex mutex;
+    bool alive = true;
+};
+
 struct Presenter {
     VMLNativeVideoView* view = nil;
     CAMetalLayer* layer = nil;
@@ -76,9 +86,7 @@ struct Presenter {
     // The window's notifications that it was covered, uncovered, minimised
     // or restored (removed with the presenter).
     std::vector<id> observers;
-    // False once the presenter is going: a notification already queued on
-    // the main queue then does nothing (DisplayWatch's guard).
-    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
+    std::shared_ptr<PresenterGuard> guard = std::make_shared<PresenterGuard>();
 };
 
 // The shader's constants, as native/d3d11_tonemap.cpp's present_constants
@@ -262,7 +270,7 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, Nat
     // Shown again (uncovered, restored) with no frame coming (paused): the
     // frame kept while it was not is drawn then (present_paced).
     Presenter* raw = presenter.get();
-    const std::shared_ptr<std::atomic<bool>> alive = raw->alive;
+    const std::shared_ptr<PresenterGuard> guard = raw->guard;
     for (NSNotificationName name : {NSWindowDidChangeOcclusionStateNotification, NSWindowDidDeminiaturizeNotification,
                                     NSWindowDidMiniaturizeNotification}) {
         raw->observers.push_back([[NSNotificationCenter defaultCenter]
@@ -270,7 +278,8 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, Nat
                         object:nil
                          queue:[NSOperationQueue mainQueue]
                     usingBlock:^(NSNotification* note) {
-                      if (alive->load() && note.object == raw->view.window) {
+                      const std::lock_guard used(guard->mutex);
+                      if (guard->alive && note.object == raw->view.window) {
                           raw->shown = on_screen(*raw);
                           {
                               const std::lock_guard lock(mutex_);
@@ -293,18 +302,21 @@ NativePresentation::~NativePresentation() {
         thread_.join();
     }
     auto* presenter = static_cast<Presenter*>(presenter_);
-    presenter->alive->store(false);
+    {
+        const std::lock_guard unused(presenter->guard->mutex);
+        presenter->guard->alive = false;
+    }
     for (id observer : presenter->observers) {
         [[NSNotificationCenter defaultCenter] removeObserver:observer];
     }
-    // The view goes on the window's thread, which AppKit's views belong to.
-    VMLNativeVideoView* view = presenter->view;
+    // The view goes on the window's thread, which AppKit's views belong to:
+    // the presenter too, as it can hold the view's last reference.
     dispatch_async(dispatch_get_main_queue(), ^{
-      NSWindow* window = view.window;
-      [view removeFromSuperview];
+      NSWindow* window = presenter->view.window;
+      [presenter->view removeFromSuperview];
       keep_keys(window);
+      delete presenter;
     });
-    delete presenter;
 }
 
 void NativePresentation::follow_window() { follow(*static_cast<Presenter*>(presenter_)); }
