@@ -1029,6 +1029,39 @@ TEST_F(GraphPanelTest, AReadoutTallerThanThePlotSaysWhatIsNotShown) {
     }
 }
 
+// On a plot too low for every video with its other metrics, each video's
+// first row is shown, with this graph's score, where more videos are shown
+// so: no video was, only how many there are, and with room for one whole
+// video that one alone.
+TEST_F(GraphPanelTest, AReadoutOnALowPlotShowsEachVideosScore) {
+    std::vector<GraphPanel::Run> runs;
+    for (const char* name : {"a", "b"}) {
+        ComparisonResult result = vmaf_result(std::string(name) + ".mkv", {90.0F, 80.0F});
+        for (const char* key : {"psnr", "ssim", "xpsnr", "ms_ssim", "psnr_hvs", "ciede2000", "ssimulacra2", "butteraugli"}) {
+            add_frames(result, key, {0, 1}, {10.0F, 20.0F});
+        }
+        runs.push_back({shared(std::move(result)), QString::fromLatin1(name), {}});
+    }
+    GraphRig rig;
+    GraphPanel& panel = rig.panel;
+    panel.add_runs(runs);
+    MetricPage& vmaf = page(panel, "vmaf");
+    give_room(vmaf, 68);  // a row for each of the other metrics
+    ChartWidget& chart = vmaf.chart();
+    const int around = chart.height() - plot(vmaf).height() + 40;  // the chart's axes, the readout's margins
+    for (const int lines : {5, 12}) {  // a whole video has 8 rows
+        chart.resize(chart.width(), around + lines * QFontMetrics(shown_font(vmaf)).lineSpacing());
+        vmaf.show_frame(1);
+        const QString shown = shown_readout(vmaf);
+        const QStringList rows = shown.split(QLatin1Char('\n'));
+        ASSERT_GE(rows.size(), 3) << shown.toStdString();
+        EXPECT_TRUE(rows[1].startsWith("[a]") && rows[1].contains("=80.00")) << shown.toStdString();
+        EXPECT_TRUE(rows[2].startsWith("[b]") && rows[2].contains("=80.00")) << shown.toStdString();
+        EXPECT_FALSE(shown.contains("not shown")) << shown.toStdString();
+        EXPECT_TRUE(readout_whole(vmaf)) << shown.toStdString();
+    }
+}
+
 // A line added or given new scores while a readout is shown (a run's next
 // result, a run file imported): the readout tells it, as it does a line
 // ticked on, rather than the numbers before.

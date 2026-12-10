@@ -80,8 +80,9 @@ private:
     // panel moves to the other side while the pointer is over its own place.
     void follow_pointer(std::optional<QPoint> position);
     // lines_ as shown: the other metrics on their rows, and, where they are
-    // taller than the plot, cut after the last whole video that fits, with a
-    // line that says how many more there are.
+    // taller than the plot, cut after the last whole video that fits (or each
+    // video's first row alone, where more of them are shown so), with a line
+    // that says how many more there are.
     QString fitted_text() const;
 
     ChartWidget* chart_;

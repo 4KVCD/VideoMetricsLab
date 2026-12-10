@@ -249,6 +249,18 @@ QString FloatingReadout::fitted_text() const {
         used += counts[static_cast<std::size_t>(1 + kept)];
         ++kept;
     }
+    // The first row of each, with this graph's score, where more videos are
+    // shown so: a whole video can take as many rows as twenty scores.
+    const qsizetype first_rows = rows.size() <= fit ? videos : std::clamp<qsizetype>(fit - 2, 0, videos);
+    if (first_rows > kept) {
+        kept = first_rows;
+        for (QString& row : rows) {
+            row = row.section(QLatin1Char('\n'), 0, 0);
+        }
+        if (rows.size() <= fit) {
+            return rows.join(QLatin1Char('\n'));
+        }
+    }
     QStringList shown = rows.mid(0, 1 + kept);
     shown.append(app::ntr("{count} more video not shown", "{count} more videos not shown", videos - kept));
     return shown.join(QLatin1Char('\n'));
