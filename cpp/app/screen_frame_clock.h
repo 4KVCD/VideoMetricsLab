@@ -11,9 +11,13 @@
 #include <thread>
 #endif
 
+class QWidget;
 class QWindow;
 
 namespace vml::app {
+
+// A frame of the screen `widget` is on, in whole milliseconds.
+int frame_ms(const QWidget& widget);
 
 class ScreenFrameClock : public QObject {
     Q_OBJECT

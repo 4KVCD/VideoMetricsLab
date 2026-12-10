@@ -3,13 +3,23 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QPointer>
+#include <QScreen>
+#include <QWidget>
 #include <QWindow>
+
+#include <algorithm>
 
 #ifdef Q_OS_WIN
 #include <dwmapi.h>
 #endif
 
 namespace vml::app {
+
+int frame_ms(const QWidget& widget) {
+    const QScreen* screen = widget.screen();
+    const double rate = screen != nullptr ? screen->refreshRate() : 60.0;
+    return static_cast<int>(1000.0 / std::clamp(rate, 30.0, 500.0));
+}
 
 ScreenFrameClock& ScreenFrameClock::instance() {
     static QPointer<ScreenFrameClock> clock;

@@ -4,14 +4,11 @@
 #include <QEvent>
 #include <QKeyEvent>
 #include <QFontMetrics>
-#include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPen>
-#include <QPointF>
 #include <QRegion>
 #include <QResizeEvent>
-#include <QScreen>
 #include <QSize>
 #include <QTimer>
 #include <QApplication>
@@ -27,6 +24,7 @@
 #include <vector>
 
 #include "chart_drawing.h"
+#include "hover_pacer.h"
 #include "key_bindings.h"
 #include "screen_frame_clock.h"
 #include "theme.h"
@@ -73,26 +71,6 @@ QString time_text(double seconds, double step) {
 }
 
 double line_width = 1.0;
-
-// How long the pointer waits for a frame of the screen that was asked for, in frames, should none come.
-constexpr int frames_without_a_frame = 3;
-// How long before a frame of the screen the pointer is reported. Measured at
-// 120 Hz on a busy PC: 97-100% of the frames got one report at 4 ms, against
-// 95-99% at 3 ms and 75-99% at 2 ms; the report takes about 0.8 ms.
-constexpr int hover_lead_ms = 4;
-
-// The rows a value axis spans in `rect`: from its bottom row (the lowest
-// value) to its top row (the highest), both on the frame drawn around it.
-// Spanning the rect's height instead put the highest value on the row above
-// the frame: a VMAF line at 100 over the line for 100.
-double rows_spanned(const QRect& rect) {
-    return std::max(1, rect.height() - 1);
-}
-
-// The row, in `rect`, of a value `fraction` of the way up its axis.
-double row_at(const QRect& rect, double fraction) {
-    return rect.bottom() - fraction * rows_spanned(rect);
-}
 
 }  // namespace
 
@@ -141,16 +119,8 @@ ChartWidget::ChartWidget(QString y_axis_label, std::optional<double> fixed_y_max
     resize_settle_->setSingleShot(true);
     resize_settle_->setInterval(100);
     connect(resize_settle_, &QTimer::timeout, this, [this] { update(); });
-    hover_pace_ = new QTimer(this);
-    hover_pace_->setSingleShot(true);
-    hover_pace_->setTimerType(Qt::PreciseTimer);
-    connect(hover_pace_, &QTimer::timeout, this, [this] {
-        if (pending_hover_) {
-            const QPoint pos = *pending_hover_;
-            pending_hover_.reset();
-            report_hover(pos);
-        }
-    });
+    hover_ = new HoverPacer(this);
+    connect(hover_, &HoverPacer::report, this, &ChartWidget::report_hover);
     paint_pace_ = new QTimer(this);
     paint_pace_->setSingleShot(true);
     paint_pace_->setTimerType(Qt::PreciseTimer);
@@ -492,7 +462,7 @@ double ChartWidget::value_at(int py) const {
         return invert_y_ ? -infinity : infinity;
     }
     const auto [y0, y1] = y_range_;
-    const double fraction = height_fraction((rect.bottom() - py) / rows_spanned(rect));
+    const double fraction = height_fraction((rect.bottom() - py) / rows_spanned(rect), invert_y_);
     return y0 + fraction * (y1 - y0);
 }
 
@@ -541,7 +511,7 @@ std::vector<std::pair<int, QString>> ChartWidget::ticks_for(const QRect& rect, s
     const double step = nice_value_step(y1 - y0, count);
     std::vector<std::pair<int, QString>> ticks;
     for (double value = std::ceil(y0 / step) * step; value <= y1; value += step) {
-        const double fraction = height_fraction((value - y0) / std::max(1e-9, y1 - y0));
+        const double fraction = height_fraction((value - y0) / std::max(1e-9, y1 - y0), invert_y_);
         // The sum of steps lands next to 0, not on it, for a range across it
         // (5.55e-17 for a band of +-0.0015), and ceil() gives -0.0 for a range
         // starting just below it: both are labelled "0".
@@ -582,13 +552,7 @@ void ChartWidget::request_paint() {
         return;
     }
     update();
-    paint_pace_->start(frame_ms());
-}
-
-int ChartWidget::frame_ms() const {
-    // A frame of the screen the chart is on, in whole milliseconds.
-    const double rate = screen() != nullptr ? screen()->refreshRate() : 60.0;
-    return static_cast<int>(1000.0 / std::clamp(rate, 30.0, 500.0));
+    paint_pace_->start(frame_ms(*this));
 }
 
 void ChartWidget::resizeEvent(QResizeEvent* event) {
@@ -669,9 +633,31 @@ void ChartWidget::draw(QPixmap& pixmap, const theme::ChartColours& colours) cons
     draw_axes(painter, colours);
     const QRect lines = lines_rect();
     const std::optional<QRect> band = band_rect();
-    // The shaded stretches as columns of pixels, those that touch or overlap
-    // drawn as one: thousands of weak segments (a long video's) are each a
-    // pixel or two at most, and one fill per stretch took 200 ms a paint.
+    draw_shaded(painter, colours.highlight);
+    draw_highlight(painter, lines, colours.highlight);
+    if (band) {
+        draw_highlight(painter, *band, colours.highlight);
+    }
+    // The frame under the lines: the axis's ends are its top and bottom rows,
+    // and a line there (VMAF at 100) is drawn on it, not hidden by it.
+    painter.setPen(QPen(colours.axis, 1));
+    painter.drawRect(lines.adjusted(0, 0, -1, -1));
+    for (const ChartSeries* series : visible_series()) {
+        draw_series(painter, lines, *series, y_range_);
+    }
+    if (band) {
+        draw_band(painter, *band, colours);
+    }
+    painter.end();
+}
+
+void ChartWidget::draw_shaded(QPainter& painter, const QColor& colour) const {
+    // Across the lines and the band, as columns of pixels, those that touch
+    // or overlap drawn as one: thousands of weak segments (a long video's)
+    // are each a pixel or two at most, and one fill per stretch took 200 ms
+    // a paint.
+    const QRect lines = lines_rect();
+    const std::optional<QRect> band = band_rect();
     std::vector<std::pair<int, int>> columns;
     columns.reserve(shaded_.size());
     for (const auto& seconds : shaded_) {
@@ -692,26 +678,11 @@ void ChartWidget::draw(QPixmap& pixmap, const theme::ChartColours& colours) cons
         }
     }
     for (const auto& [left, right] : merged) {
-        painter.fillRect(QRect(QPoint(left, lines.top()), QPoint(right, lines.bottom())), colours.highlight);
+        painter.fillRect(QRect(QPoint(left, lines.top()), QPoint(right, lines.bottom())), colour);
         if (band) {
-            painter.fillRect(QRect(QPoint(left, band->top()), QPoint(right, band->bottom())), colours.highlight);
+            painter.fillRect(QRect(QPoint(left, band->top()), QPoint(right, band->bottom())), colour);
         }
     }
-    draw_highlight(painter, lines, colours.highlight);
-    if (band) {
-        draw_highlight(painter, *band, colours.highlight);
-    }
-    // The frame under the lines: the axis's ends are its top and bottom rows,
-    // and a line there (VMAF at 100) is drawn on it, not hidden by it.
-    painter.setPen(QPen(colours.axis, 1));
-    painter.drawRect(lines.adjusted(0, 0, -1, -1));
-    for (const ChartSeries* series : visible_series()) {
-        draw_series(painter, lines, *series, y_range_);
-    }
-    if (band) {
-        draw_band(painter, *band, colours);
-    }
-    painter.end();
 }
 
 void ChartWidget::draw_highlight(QPainter& painter, const QRect& rect, const QColor& colour) const {
@@ -750,7 +721,7 @@ void ChartWidget::draw_band(QPainter& painter, const QRect& rect, const theme::C
     // The band's line, its zero line, frame and label (its grid and ticks
     // are draw_axes').
     const auto [y0, y1] = band_range_;
-    const double zero_fraction = height_fraction((0.0 - y0) / std::max(1e-9, y1 - y0));
+    const double zero_fraction = height_fraction((0.0 - y0) / std::max(1e-9, y1 - y0), invert_y_);
     const auto zero_row = static_cast<int>(std::lround(row_at(rect, zero_fraction)));
     painter.setPen(QPen(colours.axis, 1));
     painter.drawLine(rect.left(), zero_row, rect.right(), zero_row);
@@ -833,94 +804,9 @@ void ChartWidget::draw_axes(QPainter& painter, const theme::ChartColours& colour
 
 void ChartWidget::draw_series(QPainter& painter, const QRect& rect, const ChartSeries& series,
                               std::pair<double, double> range) const {
-    // One line: point by point when there are few, else one min/max stroke
-    // per column of about a pixel of the mouse (draw_columns).
-    //
-    // Dragged left or right, the line must move without changing shape. So
-    // it is drawn in the screen's own pixels (at 175 %, a pixel of the mouse
-    // is 1.75 of the screen's), on a grid of pixels that starts at time 0,
-    // not at the view's start: a frame's place within its pixel, and the
-    // frames a column sums up, are the same wherever the view starts, and a
-    // drag moves the whole drawing by whole pixels.
     const View view = current_view();
-    const double y0 = range.first;  // not a structured binding: the lambda below takes it
-    const double y1 = range.second;
-    const double ratio = painter.device()->devicePixelRatioF();
-    const double seconds_per_screen_pixel = std::max(1e-12, view.span) / (rect.width() * ratio);
-    const int cell = std::max(1, static_cast<int>(std::lround(ratio)));  // a column's width (draw_columns)
-    // A time's x on the screen: its pixel on the grid, less the grid's pixel
-    // at the plot's left edge (a whole number). The view's start falls within
-    // half a pixel of the edge.
-    const double origin = std::nearbyint(view.start / seconds_per_screen_pixel - rect.left() * ratio);
-    const auto to_x = [=](double t) { return t / seconds_per_screen_pixel - origin; };
-    const double y_span = std::max(1e-9, y1 - y0);
-    const auto to_y = [&](double value) {
-        return row_at(rect, height_fraction((value - y0) / y_span)) * ratio;
-    };
-    // The frames in view, those of the edge columns' pixels outside it, and
-    // one more each side, which a line in view is joined to.
-    const std::span<const double> times = series.times;
-    const auto count_all = static_cast<std::ptrdiff_t>(times.size());
-    const double margin = (cell + 1) * seconds_per_screen_pixel;
-    std::ptrdiff_t lo = std::lower_bound(times.begin(), times.end(), view.start - margin) - times.begin();
-    std::ptrdiff_t hi = std::upper_bound(times.begin(), times.end(), view.start + view.span + margin) - times.begin();
-    lo = std::max<std::ptrdiff_t>(0, lo - 1);
-    hi = std::min(count_all, hi + 1);
-    if (hi - lo < 1) {
-        return;
-    }
-    const std::span<const double> shown_times = times.subspan(lo, hi - lo);
-    const std::span<const float> shown_values = series.values.subspan(lo, hi - lo);
-    painter.save();
-    // What lies outside the view stays out of the side margins. Not clipped
-    // above and below: a line at the axis's top or bottom is drawn on the
-    // frame's row (to_y), and a pen wider than a screen pixel would lose half
-    // of it.
-    painter.setClipRect(QRect(rect.left(), 0, rect.width(), height()));
-    painter.scale(1.0 / ratio, 1.0 / ratio);
-    // Settings' width, in pixels of the mouse (1, as before, unless changed).
-    const double own_width = own_line_width_.value_or(chart_line_width());
-    const double pen_width = ratio * own_width;
-    QPen pen(series.color, pen_width);
-    const std::vector<double> pattern = dash_pattern(series.dash);
-    painter.setPen(pen);
-
-    // Point by point while the view holds at most two frames a pixel of the
-    // mouse. Counted from the line's frame rate, not from the frames in
-    // view, which a drag changes by one or two: near the threshold, each
-    // drag would switch between the two ways of drawing.
-    const double data_span = times.back() - times.front();
-    const double frames_in_view = data_span > 0 ? static_cast<double>(count_all - 1) / data_span * view.span : 0.0;
-    const bool by_points = frames_in_view <= rect.width() * 2.0;
-    std::vector<QLineF> strokes =
-        by_points ? draw_points(painter, shown_times, shown_values, to_x, to_y)
-                  : draw_columns(shown_times, shown_values, seconds_per_screen_pixel, cell, origin, to_y);
-    if (!pattern.empty()) {
-        if (by_points) {
-            // A dash as long as its stretch, not half a width more each end.
-            // Not on columns: a flat column (a line pinned at 100) is a
-            // stroke of no length, which a flat cap draws as nothing.
-            pen.setCapStyle(Qt::FlatCap);
-            painter.setPen(pen);
-        }
-        // In the line's widths, but never under two screen pixels a stretch.
-        std::vector<double> lengths;
-        for (const double widths : pattern) {
-            lengths.push_back(std::max(2.0, widths * std::max(pen_width, 1.5 * ratio)));
-        }
-        // Only what is in view is cut: a sparse line deeply zoomed has
-        // strokes millions of pixels long.
-        const double view_left = rect.left() * ratio;
-        dash_lines(strokes, lengths, origin, view_left - 4 * ratio, view_left + (rect.width() + 4) * ratio);
-    }
-    painter.drawLines(strokes.data(), static_cast<int>(strokes.size()));
-    if (series.marks.size() == times.size()) {
-        // A dot 4 pixels of the mouse across, and as many apart; wider with a
-        // wider line, which would hide it.
-        const double radius = 2 * ratio * std::max(1.0, own_width);
-        draw_marks(painter, series, lo, hi, seconds_per_screen_pixel * 2 * radius, radius, to_x, to_y);
-    }
-    painter.restore();
+    draw_line(painter, series, {rect, height(), view.start, view.span, range, invert_y_},
+              own_line_width_.value_or(chart_line_width()));
 }
 
 // ------------------------------------------------------------------- cursor
@@ -1006,16 +892,11 @@ void ChartWidget::mouseMoveEvent(QMouseEvent* event) {
         return;
     }
     if (!plot_rect().contains(pos)) {
-        forget_hover();
+        hover_->forget();
         emit left();
         return;
     }
-    if (waiting_for_hover_frame()) {
-        pending_hover_ = pos;  // reported at this frame's time
-        return;
-    }
-    report_hover(pos);
-    ask_for_hover_frame();
+    hover_->move(pos);
 }
 
 void ChartWidget::report_hover(QPoint pos) {
@@ -1023,62 +904,15 @@ void ChartWidget::report_hover(QPoint pos) {
     emit hovered(*key_time_, value_at(pos.y()));
 }
 
-bool ChartWidget::waiting_for_hover_frame() const {
-    return hover_frame_asked_ && hover_frame_asked_at_.elapsed() < frames_without_a_frame * frame_ms();
-}
-
-void ChartWidget::ask_for_hover_frame() {
-    // A mouse reports far more moves than a screen shows: each would repaint
-    // the readout, 500 times a second while the pointer sweeps the chart,
-    // keeping a core busy. So the pointer is reported once a frame of the
-    // screen. A timer cannot keep to that: it drifts against the frames, and a
-    // whole frame's wait (8.8 ms against a 120 Hz screen's 8.33) left 6-9% of
-    // them without a new position.
-    ScreenFrameClock& clock = ScreenFrameClock::instance();
-    const unsigned request = ++hover_frame_request_;
-    hover_frame_asked_ = true;
-    hover_frame_asked_at_.start();
-    connect(
-        &clock, &ScreenFrameClock::frame_started, this,
-        [this, request] {
-            if (request == hover_frame_request_) {  // not one asked for before the pointer left
-                on_hover_frame();
-            }
-        },
-        Qt::SingleShotConnection);
-    clock.request_frame(window()->windowHandle());
-}
-
-void ChartWidget::on_hover_frame() {
-    hover_frame_asked_ = false;
-    if (!pending_hover_) {
-        return;  // the pointer has stopped: its next move is reported at once
-    }
-    // The next frame is asked for now: asked for after the report, close to the
-    // frame's end, it can come a frame late (61-96% of a 120 Hz screen's frames
-    // got a report).
-    ask_for_hover_frame();
-    // The report is made shortly before the next frame, so that the frame shows
-    // the pointer's newest position: made now, it would be nearly a frame old.
-    hover_pace_->start(std::max(0, frame_ms() - hover_lead_ms));
-}
-
-void ChartWidget::forget_hover() {
-    ++hover_frame_request_;
-    hover_frame_asked_ = false;
-    hover_pace_->stop();
-    pending_hover_.reset();
-}
-
 void ChartWidget::leaveEvent(QEvent* event) {
-    forget_hover();
+    hover_->forget();
     emit left();
     QWidget::leaveEvent(event);
 }
 
 void ChartWidget::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
-        forget_hover();
+        hover_->forget();
         if (range_selection_ && event->modifiers().testFlag(Qt::ShiftModifier) && has_data()) {
             selection_start_ = time_within_data(event->position().toPoint().x());
             setCursor(Qt::SizeHorCursor);

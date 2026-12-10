@@ -17,6 +17,7 @@ add_library(vml_app STATIC
     bitrate_panel.cpp
     chart.cpp
     chart_drawing.cpp
+    hover_pacer.cpp
     chevron_icons.cpp
     click_twice.cpp
     combo_behaviour.cpp

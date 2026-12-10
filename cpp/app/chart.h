@@ -10,7 +10,6 @@
 #pragma once
 
 #include <QColor>
-#include <QElapsedTimer>
 #include <QPixmap>
 #include <QPoint>
 #include <QRect>
@@ -75,6 +74,8 @@ double nice_time_step(double span);
 // A 1, 2 or 5 times a power of ten spacing for a value axis, giving about
 // `ticks` ticks across `span`.
 double nice_value_step(double span, double ticks = 8);
+
+class HoverPacer;
 
 class ChartWidget : public QWidget {
     Q_OBJECT
@@ -233,7 +234,6 @@ private:
     View current_view() const;  // view_, or all of the data
     std::vector<const ChartSeries*> visible_series() const;
     void recompute_y_range();
-    double height_fraction(double value_fraction) const { return invert_y_ ? 1.0 - value_fraction : value_fraction; }
     void invalidate(bool refit = false);
     void rebuild_cache();
     QPixmap render(const theme::ChartColours& colours) const;
@@ -241,6 +241,7 @@ private:
     bool cache_matches_display() const;
     void draw_axes(QPainter& painter, const theme::ChartColours& colours) const;
     void draw_band(QPainter& painter, const QRect& rect, const theme::ChartColours& colours) const;
+    void draw_shaded(QPainter& painter, const QColor& colour) const;
     void draw_highlight(QPainter& painter, const QRect& rect, const QColor& colour) const;
     void draw_shade(QPainter& painter, const QRect& rect, const QColor& colour,
                     const std::pair<double, double>& seconds) const;
@@ -251,14 +252,9 @@ private:
     void draw_series(QPainter& painter, const QRect& rect, const ChartSeries& series,
                      std::pair<double, double> range) const;
     void report_hover(QPoint pos);
-    bool waiting_for_hover_frame() const;
-    void ask_for_hover_frame();
-    void on_hover_frame();
-    void forget_hover();
     // Ends a pan or a Shift+drag at `pos`, as the button's release does.
     void end_drag(QPoint pos);
     void request_paint();
-    int frame_ms() const;
     // The crosshair's pixel column now; nothing without one or outside the plot.
     std::optional<int> cursor_pixel() const;
 
@@ -306,13 +302,7 @@ private:
     // drawing is shown stretched, and drawn again once the size settles.
     // Drawn at every size, a dozen two-hour lines took 54 ms a step.
     QTimer* resize_settle_ = nullptr;
-    // The pointer is reported once per frame of the screen (ask_for_hover_frame):
-    // the last move since, when this timer, started as the frame starts, is up.
-    QTimer* hover_pace_ = nullptr;
-    std::optional<QPoint> pending_hover_;
-    bool hover_frame_asked_ = false;
-    QElapsedTimer hover_frame_asked_at_;
-    unsigned hover_frame_request_ = 0;  // the frame asked for last, of those still to come
+    HoverPacer* hover_ = nullptr;  // the pointer's moves, once a frame of the screen
     // The chart is drawn again at most once per frame too (request_paint).
     QTimer* paint_pace_ = nullptr;
     bool paint_due_ = false;
