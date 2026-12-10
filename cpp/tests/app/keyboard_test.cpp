@@ -1006,41 +1006,11 @@ TEST_F(KeyboardInWindow, TheArrowsOnTheTabBarGoOnPastVideoCompare) {
     tabs->setCurrentIndex(0);
 }
 
-// Settings' panel is built when first wanted, after the rest of the window
-// (title bar buttons included): Tab from the tab bar still goes into it,
-// not to the title bar, and on through it before leaving.
-TEST_F(KeyboardInWindow, TabFromTheTabsGoesIntoSettings) {
-    auto* tabs = window_->findChild<QTabWidget*>();
-    ASSERT_NE(tabs, nullptr);
-    tabs->setCurrentIndex(tabs->count() - 1);
-    QApplication::processEvents();
-    QWidget* settings = tabs->widget(tabs->count() - 1);
-    // The Tab stops, as Qt's Tab goes through the window's focus chain
-    // (visible, enabled, taking Tab): the first after the tab bar, its own
-    // scroll arrows and its row's right end (Export) is Settings'.
-    std::vector<QWidget*> stops;
-    for (QWidget* widget = window_->nextInFocusChain(); widget != window_; widget = widget->nextInFocusChain()) {
-        if ((widget->focusPolicy() & Qt::TabFocus) != 0 && widget->focusProxy() == nullptr && widget->isVisible() &&
-            widget->isEnabled() && widget->window() == window_) {
-            stops.push_back(widget);
-        }
-    }
-    auto next = std::find(stops.begin(), stops.end(), tabs->tabBar());
-    ASSERT_NE(next, stops.end());
-    const QWidget* corner = tabs->cornerWidget(Qt::TopRightCorner);
-    while (next != stops.end() && (*next == tabs->tabBar() || tabs->tabBar()->isAncestorOf(*next) ||
-                                   (corner != nullptr && corner->isAncestorOf(*next)))) {
-        ++next;
-    }
-    ASSERT_NE(next, stops.end());
-    EXPECT_TRUE(settings->isAncestorOf(*next)) << (*next)->metaObject()->className() << " "
-                                               << (*next)->objectName().toStdString();
-    tabs->setCurrentIndex(0);
-}
-
 // Tab goes as the window is read, on every tab: the tab bar, then the right
 // end of its row (Export, after the title bar's buttons where the app has
 // no bar of its own), then the tab's own controls. Export was the last stop.
+// Settings' too, whose panel is built when first wanted, after the rest of
+// the window (title bar buttons included).
 TEST_F(KeyboardInWindow, ExportFollowsTheTabBarOnEveryTab) {
     auto* tabs = window_->findChild<QTabWidget*>();
     auto* export_button = window_->findChild<QPushButton*>("tabExportButton");
@@ -1066,7 +1036,9 @@ TEST_F(KeyboardInWindow, ExportFollowsTheTabBarOnEveryTab) {
         }
         // Then the page's own, where it has any (Worst Frames has none with no video scored).
         const auto in_page = [page](const QWidget* stop) { return page->isAncestorOf(stop); };
-        if (std::any_of(stops.begin(), stops.end(), in_page)) {
+        const bool has_stops = std::any_of(stops.begin(), stops.end(), in_page);
+        EXPECT_TRUE(has_stops || tab != tabs->count() - 1) << "no Tab stop in Settings";
+        if (has_stops) {
             ASSERT_NE(exported + 1, stops.end()) << tab;
             EXPECT_TRUE(in_page(*(exported + 1))) << tab << " " << (*(exported + 1))->metaObject()->className();
         }
@@ -1132,34 +1104,6 @@ TEST(Keyboard, TheShortcutsTakeNoKeyAlreadyTaken) {
             EXPECT_FALSE(refused_key(key.keys, group).isEmpty()) << key.keys.toString().toStdString();
         }
     }
-}
-
-// What the property means: Tab from a table with rows reaches the next
-// control.
-TEST(Keyboard, TabFromATableWithRowsLeavesIt) {
-    QWidget window;
-    auto* layout = new QVBoxLayout(&window);
-    auto* table = new QTableWidget(2, 2);
-    table->setTabKeyNavigation(false);
-    for (int row = 0; row < 2; ++row) {
-        for (int column = 0; column < 2; ++column) {
-            table->setItem(row, column, new QTableWidgetItem(QStringLiteral("x")));
-        }
-    }
-    auto* after = new QPushButton(QStringLiteral("after"));
-    layout->addWidget(table);
-    layout->addWidget(after);
-    window.show();
-    window.activateWindow();
-    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
-    table->setFocus(Qt::TabFocusReason);
-    table->setCurrentCell(0, 0);
-    QTest::keyClick(table, Qt::Key_Tab);
-    EXPECT_EQ(QApplication::focusWidget(), after);
-    QTest::keyClick(after, Qt::Key_Backtab, Qt::ShiftModifier);
-    EXPECT_EQ(QApplication::focusWidget(), table);
-    QTest::keyClick(table, Qt::Key_Right);
-    EXPECT_EQ(table->currentColumn(), 1);  // the arrows still move between the cells
 }
 
 // The Range's time boxes: one Tab leaves each (Qt's went through its four

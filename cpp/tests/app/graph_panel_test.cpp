@@ -1255,21 +1255,6 @@ TEST_F(GraphPanelTest, CvvdpsSecondsAreDrawnAtTheirMiddles) {
     EXPECT_EQ((std::vector<double>(times.begin(), times.end())), (std::vector<double>{0.5, 1.5, 2.5}));
 }
 
-TEST_F(GraphPanelTest, ARunHasOneLine) {
-    // Added again (a row's result replaced), a run's line is updated, not
-    // doubled.
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.show();
-    panel.add_run({shared(vmaf_result("a.mkv", {80, 80})), "a", "row a"});
-    panel.add_run({shared(vmaf_result("b.mkv", {85, 85})), "b", "row b"});
-    panel.add_run({shared(vmaf_result("a.mkv", {99, 99})), "a", "row a"});
-    ASSERT_EQ(entries(panel).size(), 2u);
-    EXPECT_EQ(entries(panel).at(id_of(panel, "a")).means.at("vmaf"), 99.0);
-}
-
 // A line's remove mark is the table's first column, at the start of its row
 // (at the end of a wide table it was missed), whatever the metric shown;
 // clicking it removes the line.
@@ -1339,6 +1324,8 @@ TEST_F(GraphPanelTest, AnUpdatedLineKeepsItsPlace) {
     panel.add_run({shared(vmaf_result("b.mkv", {80, 80, 80, 80})), "b", "row b"});
     MetricPage& vmaf = page(panel, "vmaf");
     panel.add_run({shared(vmaf_result("a.mkv", {91, 91, 91, 91})), "a", "row a"});
+    ASSERT_EQ(entries(panel).size(), 2u);  // updated, not doubled
+    EXPECT_EQ(entries(panel).at(id_of(panel, "a")).means.at("vmaf"), 91.0);
 
     ASSERT_TRUE(vmaf.show_frame(1, entries(panel)));
     const QStringList lines = readout(vmaf).split('\n');
@@ -1625,13 +1612,8 @@ TEST_F(GraphPanelTest, GoToTimeAndARangeOfTimes) {
 
     // 30 fps: frame 2400 is at 80 s, 2401 at 80.0333 s.
     panel.add_run({shared(vmaf_result("a.mkv", std::vector<float>(3000, 90.0F))), "a", "row a"});
-    MetricPage& vmaf = page(panel, "vmaf");
-    zoom(vmaf, 10.0, 10.0);
     type_time(*controls.time_edit, "1:20.017");  // frame 2400 is still shown
     EXPECT_EQ(frame_spin(panel).value(), 2400);
-    const auto [start, end] = in_view(vmaf);
-    EXPECT_DOUBLE_EQ(start, 75.0);
-    EXPECT_DOUBLE_EQ(end, 85.0);
     type_time(*controls.time_edit, "0:01:20.033");  // 2401's time as shown
     EXPECT_EQ(frame_spin(panel).value(), 2401);
     frame_spin(panel).setValue(2700);

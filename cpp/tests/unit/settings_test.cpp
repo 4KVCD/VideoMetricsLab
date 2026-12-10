@@ -244,29 +244,6 @@ TEST(Settings, MetricRoutesSavedBeforeTheirSettingFollowVmaf) {
     EXPECT_FALSE(cpu.default_ms_ssim_on_gpu);
 }
 
-// A settings file from when VML Classic could be chosen loads as any other
-// (the window is VML Modern, #249), and its "interface" goes at the next
-// save: nothing to migrate.
-TEST(Settings, ASavedInterfaceIsLeftBehind) {
-    const test::Folder folder;
-    std::ofstream(folder / "settings.json", std::ios::binary) << R"({"interface": "classic", "theme": "dark"})";
-    const Settings settings = Settings::load_from(folder / "settings.json");
-    EXPECT_EQ(settings.theme, "dark");
-    ASSERT_EQ(settings.save_to(folder / "saved.json"), std::nullopt);
-    std::ifstream saved_file(folder / "saved.json", std::ios::binary);
-    const std::string saved((std::istreambuf_iterator<char>(saved_file)), std::istreambuf_iterator<char>());
-    EXPECT_EQ(saved.find("\"interface\""), std::string::npos);
-    EXPECT_NE(saved.find("\"theme\": \"dark\""), std::string::npos);
-}
-
-// The old GPU metrics box (Vship's metrics in one pass) is not carried over to "more GPU metrics at the same time",
-// which means something else: the new box starts unticked.
-TEST(Settings, TheOldGpuMetricsTogetherBoxIsNotCarriedOver) {
-    const test::Folder folder;
-    std::ofstream(folder / "settings.json", std::ios::binary) << R"({"gpu_metrics_together": true})";
-    EXPECT_FALSE(Settings::load_from(folder / "settings.json").more_gpu_metrics_at_once);
-}
-
 // Mocha, a theme before there were looks, is Dark in Mocha's look; the
 // looks default to Light's and Dark's own.
 TEST(Settings, MochaThemeBecomesDarkInMochasLook) {

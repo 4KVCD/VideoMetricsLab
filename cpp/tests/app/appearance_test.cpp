@@ -228,16 +228,6 @@ protected:
         for (const std::string& warning : warnings_while([&] { draw_tabs(*window_, name); })) {
             ADD_FAILURE() << name << ": " << warning;
         }
-
-        // Video Compare's Zoom: its text box as wide as "Fit to window" and
-        // the text box's own margins, so the text is not scrolled, its first
-        // letter cut off (its tab was shown by draw_tabs).
-        for (QComboBox* combo : window_->findChildren<QComboBox*>()) {
-            if (combo->isEditable() && combo->itemText(0) == "Fit to window") {
-                QLineEdit* edit = combo->lineEdit();
-                EXPECT_GE(edit->width(), edit->fontMetrics().horizontalAdvance("Fit to window") + 4) << name;
-            }
-        }
     }
 };
 

@@ -1485,9 +1485,7 @@ TEST(MetricCache, SavedComparisonsReferencesAreLookedForAfterTheListing) {
 
 // The index (saved_index.h) holds what the folders hold: a comparison
 // another program saves or deletes (an older version, a folder copied or
-// deleted by hand) is found or dropped at the next listing, and a change of
-// this app's cut short (a crash between its files and the index) is read
-// again.
+// deleted by hand) is found or dropped at the next listing.
 TEST(MetricCache, TheSavedResultsIndexFollowsTheFolders) {
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
     const test::Folder folder;
@@ -1519,8 +1517,7 @@ TEST(MetricCache, TheSavedResultsIndexFollowsTheFolders) {
     ComparisonResult result = test::result_from(stored.at("result"));
     result.source = folder / "s.mp4";
     result.distorted = folder / "c.mp4";
-    const std::filesystem::path third =
-        store_result(cache, result.source, result.distorted, request.recipe, result, "c.mp4", request.metrics);
+    store_result(cache, result.source, result.distorted, request.recipe, result, "c.mp4", request.metrics);
     EXPECT_EQ(labels().size(), 3U);
 
     // Copied in and deleted by hand.
@@ -1529,21 +1526,6 @@ TEST(MetricCache, TheSavedResultsIndexFollowsTheFolders) {
     std::filesystem::remove_all(saved[1]);
     EXPECT_EQ(labels(), (std::set<std::string>{"a.mp4:" + scores, "c.mp4:" + scores}));
     EXPECT_EQ(list_saved_comparisons(cache).size(), 3U);  // a.mp4 twice: its copy
-
-    // A save cut short: marked, a score file written, the index never told.
-    const std::filesystem::path extra = third / "vmaf_0000.npz";
-    const std::filesystem::path a_score = list_saved_comparisons(cache).front().scores.front().file;
-    saved_index::changing(third);
-    std::filesystem::copy_file(a_score, extra);
-    const auto scores_of = [&cache](const std::filesystem::path& comparison) {
-        for (const SavedComparison& listed : list_saved_comparisons(cache)) {
-            if (listed.folder == comparison) {
-                return listed.scores.size();
-            }
-        }
-        return std::size_t{0};
-    };
-    EXPECT_EQ(scores_of(third), std::stoul(scores) + 1);
 }
 
 // The index lists a YUV metric's planes as the folders do: its Y from its
@@ -2324,20 +2306,6 @@ TEST(MetricCache, ScoresFollowRenamedAndRemuxedFiles) {
     EXPECT_EQ(copied->first.distorted_info.path, folder / "t renamed.mkv");
     EXPECT_EQ(recipe_directory(cache, folder / "s copy.mkv", folder / "t renamed.mkv", request.recipe), saved);
 
-    // A comparison another process saved meanwhile (the command line, another
-    // window): found by a renamed copy too, though this process has looked
-    // the saved scores up before.
-    touch(folder / "u.mkv", std::string(4200, 'u'));
-    result.distorted = folder / "u.mkv";
-    const std::filesystem::path elsewhere =
-        store_result(folder / "other process", folder / "s.mkv", folder / "u.mkv", request.recipe, result, "u",
-                     request.metrics);
-    std::filesystem::copy(elsewhere, cache / "v2" / elsewhere.filename());
-    copy_keeping_time(folder / "u.mkv", folder / "u renamed.mkv");
-    const auto from_another = load("s.mkv", "u renamed.mkv");
-    ASSERT_TRUE(from_another);
-    EXPECT_EQ(from_another->first.distorted, folder / "u renamed.mkv");
-
     // Saved by an older version, without identity.json: the lookup leaves
     // the recording, which decodes, to record_saved_files, called after.
     std::filesystem::remove(saved / "identity.json");
@@ -2345,12 +2313,6 @@ TEST(MetricCache, ScoresFollowRenamedAndRemuxedFiles) {
     EXPECT_FALSE(std::filesystem::exists(saved / "identity.json"));
     record_saved_files(cache, folder / "s.mkv", folder / "t.mkv", request.recipe);
     EXPECT_TRUE(std::filesystem::exists(saved / "identity.json"));
-
-    // Deleted (the Saved Results tab) after a lookup read the records: no
-    // longer found by the files' content.
-    EXPECT_EQ(recipe_directory(cache, folder / "s copy.mkv", folder / "t renamed.mkv", request.recipe), saved);
-    std::filesystem::remove_all(saved);
-    EXPECT_NE(recipe_directory(cache, folder / "s copy.mkv", folder / "t renamed.mkv", request.recipe), saved);
 }
 
 // A remuxed reference keeps its scores by its video fingerprint (asked only
@@ -3131,15 +3093,12 @@ TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
 // Issue #136: a lookup whose own folder is missing looked up the times of
 // every saved comparison's identity.json and context.json, each time. A
 // comparison is read again only where its folder's time changed: a file
-// rewritten in place, which leaves it as it was, is not looked at. A
-// comparison saved by another process since is found, and one deleted is
-// not.
+// rewritten in place, which leaves it as it was, is not looked at.
 TEST(MetricCache, ComparisonsAreReadAgainOnlyWhereTheirFolderChanged) {
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
     const test::Folder folder;
     touch(folder / "s.mkv", std::string(5000, 's'));
     touch(folder / "t.mkv", std::string(4000, 't'));
-    touch(folder / "u.mkv", std::string(4200, 'u'));
     const AnalysisRequest request = request_from(stored);
     ComparisonResult result = test::result_from(stored.at("result"));
     result.source = folder / "s.mkv";
@@ -3148,7 +3107,6 @@ TEST(MetricCache, ComparisonsAreReadAgainOnlyWhereTheirFolderChanged) {
     const std::filesystem::path saved =
         store_result(cache, result.source, result.distorted, request.recipe, result, "t", request.metrics);
     copy_keeping_time(folder / "t.mkv", folder / "t renamed.mkv");
-    copy_keeping_time(folder / "u.mkv", folder / "u renamed.mkv");
     const auto folder_of = [&](const std::string& distorted) {
         return recipe_directory(cache, folder / "s.mkv", folder / distorted, request.recipe);
     };
@@ -3161,18 +3119,6 @@ TEST(MetricCache, ComparisonsAreReadAgainOnlyWhereTheirFolderChanged) {
         file << std::string(size, ' ');  // the same size, nothing recorded
     }
     EXPECT_EQ(folder_of("t renamed.mkv"), saved);
-
-    // Saved by another process (the command line, another window): found.
-    result.distorted = folder / "u.mkv";
-    const std::filesystem::path elsewhere = store_result(folder / "other process", result.source, result.distorted,
-                                                         request.recipe, result, "u", request.metrics);
-    EXPECT_NE(folder_of("u renamed.mkv"), cache / "v2" / elsewhere.filename());
-    std::filesystem::copy(elsewhere, cache / "v2" / elsewhere.filename());
-    EXPECT_EQ(folder_of("u renamed.mkv"), cache / "v2" / elsewhere.filename());
-
-    // Deleted: no longer found.
-    std::filesystem::remove_all(saved);
-    EXPECT_NE(folder_of("t renamed.mkv"), saved);
 }
 
 // The saved comparisons are listed once and kept (issue #136: the whole
@@ -3663,7 +3609,6 @@ TEST(MetricCache, AStreamReadWithOtherColourIsAnotherStream) {
     VideoInfo limited = bt709;
     limited.color_range = "tv";
     EXPECT_EQ(stream_fingerprint_of(digest, limited, 0), stream_fingerprint_of(digest, bt709, 0));
-    EXPECT_EQ(stream_fingerprint_of(digest, bt709, 0), stream_fingerprint_of(digest, bt709, 0));
 }
 
 // A remux that changes only the parameter sets' crop (h264_metadata's

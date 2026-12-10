@@ -689,41 +689,12 @@ TEST(PerceptualRouting, APassWhoseInputFailedIsMadeOnceMore) {
     EXPECT_EQ(attempts, 1);
 }
 
-// A Vship pass in which vvdec-vulkan failed is made again with the app's own decoders (VVC with VVdeC on the CPU),
-// vvdec-vulkan off for the run and the other GPU decoders still trusted; vvdec-vulkan failing again ends the pass.
-TEST(PerceptualRouting, APassWhoseVvdecVulkanFailedIsMadeAgainWithVvdecOnTheCpu) {
-    trust_gpu_decoding();
-    struct TrustedAgain {  // the process-wide latches left as they were, however the test ends
-        ~TrustedAgain() { trust_gpu_decoding(); }
-    } trusted_again;
-    std::vector<bool> natives;
-    const auto vvdec_failure = std::make_exception_ptr(
-        GpuDecodeFailedError("vvdec-vulkan failed", std::string(vvdec_decoder), true));
-    const auto pass = [&natives, vvdec_failure](int failures) {
-        return [&natives, vvdec_failure, failures](bool native) {
-            natives.push_back(native);
-            if (static_cast<int>(natives.size()) <= failures) {
-                std::rethrow_exception(vvdec_failure);
-            }
-            return scored("cvvdp", 9.5f, "gpu");
-        };
-    };
-    const PerceptualTaskOutput output = remade_vship_pass(pass(1), nullptr, CancelToken());
-    EXPECT_TRUE(output.metrics.has("cvvdp"));
-    EXPECT_EQ(natives, (std::vector<bool>{true, true}));
-    EXPECT_TRUE(vvdec_turned_off());
-    EXPECT_FALSE(gpu_decoding_distrusted());
-    natives.clear();
-    EXPECT_THROW(remade_vship_pass(pass(2), nullptr, CancelToken()), VshipUnavailableError);
-    EXPECT_EQ(natives.size(), 2u);
-}
-
 // Each decoding failure of a Vship pass, faked: its log-free side effects (each status's text and kind, the
 // run's switches) and how the pass is made again. A seek refused: range seeks off, the same decoders from the
-// start. vvdec-vulkan failed: VVdeC on the CPU, vvdec-vulkan off. A GPU decoder failed: FFmpeg decodes, the GPU's
-// decoding distrusted; the app's own decoder failed: FFmpeg decodes, the GPU still trusted. A decoder that says
-// its packets repeat timestamps does not refuse the pair here, unlike in the other passes. A failure where FFmpeg
-// decoded already is the pass's own.
+// start. vvdec-vulkan failed: VVdeC on the CPU, vvdec-vulkan off; failing again, it ends the pass. A GPU decoder
+// failed: FFmpeg decodes, the GPU's decoding distrusted; the app's own decoder failed: FFmpeg decodes, the GPU
+// still trusted. A decoder that says its packets repeat timestamps does not refuse the pair here, unlike in the
+// other passes. A failure where FFmpeg decoded already is the pass's own.
 TEST(PerceptualRouting, EachDecodingFailureOfAVshipPassHasItsStatusesAndSwitches) {
     trust_gpu_decoding();
     struct TrustedAgain {  // the process-wide latches left as they were, however the test ends
@@ -793,6 +764,17 @@ TEST(PerceptualRouting, EachDecodingFailureOfAVshipPassHasItsStatusesAndSwitches
                  VshipUnavailableError);
     EXPECT_EQ(natives, (std::vector<bool>{false}));
     EXPECT_TRUE(statuses.empty());
+
+    natives.clear();
+    const auto vvdec_failing_twice = [&natives](bool native) {
+        natives.push_back(native);
+        if (natives.size() <= 2) {
+            throw GpuDecodeFailedError("vvdec-vulkan lost its device.", std::string(vvdec_decoder), true);
+        }
+        return scored("cvvdp", 9.5f, "gpu");
+    };
+    EXPECT_THROW(remade_vship_pass(vvdec_failing_twice, on_status, CancelToken()), VshipUnavailableError);
+    EXPECT_EQ(natives, (std::vector<bool>{true, true}));
 }
 
 // A task whose GPU video decoding is found wrong while it runs (maybe by another video) is scored again with its
