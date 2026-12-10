@@ -10,7 +10,6 @@
 #include "ffmpeg_run_parts.h"
 #include "vml/cancel.h"
 #include "vml/chroma_vmaf.h"
-#include "vml/decode_facts.h"
 #include "vml/decoder_choice.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_cpu_metrics.h"
@@ -63,8 +62,7 @@ bool pass_feeds_cpu_metrics(const VideoInfo& source, const VideoInfo& distorted,
     if (ffmpeg_decodes(decoding.source) || ffmpeg_decodes(decoding.distorted)) {
         return true;
     }
-    return !source.scaled_to && !distorted.scaled_to && !app_decoding_refused(source.path, distorted.path) &&
-           decoders_here(decoding).has_value();
+    return app_decoders(source, distorted, decoding).has_value();
 }
 
 }  // namespace run_parts

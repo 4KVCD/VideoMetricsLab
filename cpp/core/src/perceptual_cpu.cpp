@@ -1039,9 +1039,8 @@ HardwareDecoding gpu_feeds(const PerceptualRequest& request, const StatusCallbac
         }
     }
     // A pair whose first packets repeat timestamps: FFmpeg's, as in score_plan_as_planned
-    const std::string& ffprobe = request.environment.ffprobe;
     if ((feeds.source || feeds.distorted) &&
-        (timestamps_repeat_early(ffprobe, source.path) || timestamps_repeat_early(ffprobe, distorted.path))) {
+        packets_repeat_timestamps(request.environment.ffprobe, source.path, distorted.path)) {
         logger.info("SSIMULACRA2/Butteraugli on the CPU: the videos are decoded by FFmpeg (a video's packets "
                     "repeat timestamps)");
         refuse_app_decoding(source.path, distorted.path, on_status);

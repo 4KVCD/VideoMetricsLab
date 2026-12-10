@@ -946,8 +946,7 @@ PerceptualTaskOutput score_vship_pass(const PerceptualRequest& request, const Pa
         [&](bool native) { return VshipPass(request, plan, native, on_progress, on_status, cancel).run(); },
         on_status, cancel,
         !app_decoding_refused(request.source.path, request.distorted.path) &&
-            !timestamps_repeat_early(request.environment.ffprobe, request.source.path) &&
-            !timestamps_repeat_early(request.environment.ffprobe, request.distorted.path));
+            !packets_repeat_timestamps(request.environment.ffprobe, request.source.path, request.distorted.path));
 }
 
 // One attempt of run_vship_pass in a process of its own, `vvdec_used` set where it opened vvdec-vulkan.

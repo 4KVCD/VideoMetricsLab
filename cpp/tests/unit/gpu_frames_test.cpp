@@ -525,6 +525,26 @@ TEST(GpuFrames, DecodesTheVideosThePythonAppDecodesItself) {
     EXPECT_GE(checked, 20);  // at least the cases without the software decoder
 }
 
+// The app decodes a pair itself (app_decoders) where it has decoders for it, but not one with a video whose size
+// changes, nor one its decoders were found not to take.
+TEST(GpuFrames, FfmpegDecodesAPairWhoseSizeChangesOrThatTheAppsDecodersRefused) {
+    const test::DecodingTrusted trusted;
+    const HardwareDecoding decoding{"cuda", "cuda"};
+    VideoInfo source;
+    source.path = "app-decoders-source.mkv";
+    VideoInfo test;
+    test.path = "app-decoders-test.mkv";
+    const auto decoders = decoders_here(decoding);
+    ASSERT_TRUE(decoders.has_value());
+    EXPECT_EQ(app_decoders(source, test, decoding), decoders);
+    VideoInfo scaled = test;
+    scaled.scaled_to = std::pair(1920, 1080);
+    EXPECT_FALSE(app_decoders(source, scaled, decoding).has_value());
+    EXPECT_FALSE(app_decoders(scaled, test, decoding).has_value());
+    note_app_decoding_refused(source.path, test.path);
+    EXPECT_FALSE(app_decoders(source, test, decoding).has_value());
+}
+
 // A Mac's VideoToolbox pictures come to the app through its own decoder
 // (VideoToolbox's engine in the software decoder's library), not FFmpeg's
 // pipes; beside the software decoder too, for a video it decodes on the CPU.

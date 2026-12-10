@@ -203,6 +203,11 @@ bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::
     return repeats;
 }
 
+bool packets_repeat_timestamps(const std::string& ffprobe, const std::filesystem::path& source,
+                               const std::filesystem::path& distorted) {
+    return timestamps_repeat_early(ffprobe, source) || timestamps_repeat_early(ffprobe, distorted);
+}
+
 void note_app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted) {
     std::pair identities{file_identity(source), file_identity(distorted)};
     const std::lock_guard lock(refused_mutex);

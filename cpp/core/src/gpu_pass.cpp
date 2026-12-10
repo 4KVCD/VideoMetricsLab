@@ -339,15 +339,9 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
 // score_plan_unwatched, without making the pass again for CIEDE2000, CAMBI and MS-SSIM.
 ParsedScores score_plan_as_planned(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                                    const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    // A video whose size changes is decoded by FFmpeg, which scales each of
-    // its frames (size_changes.h); the app's decoders read one size.
     std::optional<std::pair<std::string, std::string>> decoders =
-        run.source.scaled_to || run.distorted.scaled_to || app_decoding_refused(run.source.path, run.distorted.path)
-            ? std::nullopt
-            : decoders_here(run.decoding);
-    // A pair whose first packets repeat timestamps: FFmpeg at once, as after the app's decoder failed on one.
-    if (decoders && (timestamps_repeat_early(run.environment.ffprobe, run.source.path) ||
-                     timestamps_repeat_early(run.environment.ffprobe, run.distorted.path))) {
+        app_decoders(run.source, run.distorted, run.decoding);
+    if (decoders && packets_repeat_timestamps(run.environment.ffprobe, run.source.path, run.distorted.path)) {
         logger.info(doing(plan) + ": the videos are decoded by FFmpeg (a video's packets repeat timestamps)");
         refuse_app_decoding(run.source.path, run.distorted.path, on_status);
         decoders.reset();
@@ -536,9 +530,7 @@ bool decoded_in_app(const VideoInfo& source, const VideoInfo& distorted, const s
                     const std::optional<CropBox>& distorted_crop, std::pair<int, int> size,
                     const std::string& scale_algorithm, const HardwareDecoding& decoding, const std::string& ffmpeg) {
     const std::optional<std::pair<std::string, std::string>> decoders =
-        source.scaled_to || distorted.scaled_to || app_decoding_refused(source.path, distorted.path)
-            ? std::nullopt
-            : decoders_here(decoding);  // as score_plan
+        app_decoders(source, distorted, decoding);  // as score_plan
     if (!decoders || !decodes_codec(ascii_lower(source.codec_name), decoders->first) ||
         !decodes_codec(ascii_lower(distorted.codec_name), decoders->second) ||
         source.full_range() != distorted.full_range()) {  // as require_same_range

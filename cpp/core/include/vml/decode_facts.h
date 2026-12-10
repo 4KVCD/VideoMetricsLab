@@ -25,6 +25,10 @@ bool app_decoding_refused(const std::filesystem::path& source, const std::filesy
 // given, asked as it reads; true ends the read, with no answer (asked again next time).
 bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file,
                              const std::function<bool()>& stop = nullptr);
+// The same of a pair, asked of the source first: whether FFmpeg is to decode it at once, as after a decoder of the
+// app's failed on it.
+bool packets_repeat_timestamps(const std::string& ffprobe, const std::filesystem::path& source,
+                               const std::filesystem::path& distorted);
 // Its answer where it was given already, without asking ffprobe (the window's thread; it reads the file's
 // size and time): nothing where it wasn't.
 std::optional<bool> timestamps_repeat_known(const std::filesystem::path& file);

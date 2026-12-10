@@ -17,6 +17,7 @@
 #include "decode_plan_parts.h"
 #include "gpu_frames_parts.h"
 #include "vml/decode_errors.h"
+#include "vml/decode_facts.h"
 #include "vml/film_grain_detect.h"
 #include "vml/gpu_decoders.h"
 #include "vml/platform/system.h"
@@ -244,6 +245,14 @@ std::optional<std::pair<std::string, std::string>> decoders_here(const HardwareD
         return std::nullopt;  // two GPU makers' decoders
     }
     return std::pair(decoders[0], decoders[1]);
+}
+
+std::optional<std::pair<std::string, std::string>> app_decoders(const VideoInfo& source, const VideoInfo& distorted,
+                                                                const HardwareDecoding& decoding) {
+    if (source.scaled_to || distorted.scaled_to || app_decoding_refused(source.path, distorted.path)) {
+        return std::nullopt;
+    }
+    return decoders_here(decoding);
 }
 
 bool downloads_at_once(const std::string& source_decoder, const std::string& test_decoder) {

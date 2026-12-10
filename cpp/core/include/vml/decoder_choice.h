@@ -132,6 +132,13 @@ bool nvidia_decodes_10bit_h264();
 // Two GPU makers' decoders are never used together.
 std::optional<std::pair<std::string, std::string>> decoders_here(const HardwareDecoding& decoding);
 
+// decoders_here for this pair: nothing either where a video's size changes, as FFmpeg scales each of its frames
+// (size_changes.h: the app's decoders read one size), or where the app's decoders were found not to take the pair
+// (app_decoding_refused). Asks no program: whether the packets repeat timestamps (packets_repeat_timestamps) is asked
+// by the pass itself as it starts, not by the plans made before it.
+std::optional<std::pair<std::string, std::string>> app_decoders(const VideoInfo& source, const VideoInfo& distorted,
+                                                                const HardwareDecoding& decoding);
+
 // The app's decoder for a video FFmpeg would decode with `hwaccel`: the GPU's,
 // or the software decoder for one FFmpeg would decode in software; nothing
 // where FFmpeg decodes it.
