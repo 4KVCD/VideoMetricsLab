@@ -67,6 +67,12 @@ const PresenterApi& presenter_api() {
     return api;
 }
 
+// Ends a presenter: its swapchain goes now, its window with the view's.
+void destroy_presenter(NativeDevice& device, void* presenter) {
+    const std::lock_guard lock(device.lock());
+    presenter_api().destroy(presenter);
+}
+
 }  // namespace
 
 std::optional<QString> NativePresentation::unavailable() { return presenter_api().problem; }
@@ -97,7 +103,12 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, HWN
     if (presenter_ == nullptr) {
         throw std::runtime_error("Could not set up the native video presentation");
     }
-    thread_ = std::thread([this] { present_paced(); });
+    try {
+        thread_ = std::thread([this] { present_paced(); });
+    } catch (...) {
+        destroy_presenter(*device_, presenter_);  // no destructor runs
+        throw;
+    }
 }
 
 NativePresentation::~NativePresentation() {
@@ -109,8 +120,7 @@ NativePresentation::~NativePresentation() {
     if (thread_.joinable()) {
         thread_.join();
     }
-    const std::lock_guard lock(device_->lock());
-    presenter_api().destroy(presenter_);
+    destroy_presenter(*device_, presenter_);
 }
 
 void NativePresentation::follow_window() { presenter_api().follow(presenter_, window_); }
