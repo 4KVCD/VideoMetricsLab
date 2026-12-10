@@ -5,6 +5,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <exception>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -196,30 +197,25 @@ public:
     // Saves `result`, job `job`'s, as `target` says, then tells ScoresSaved or
     // SaveFailed. The write shares the result: nothing is copied.
     void save(std::size_t job, const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
-        {
-            const std::lock_guard lock(mutex_);
-            ++pending_;
-        }
-        try {
-            submit(job, target, std::move(result));
-        } catch (...) {
-            done();  // never queued: not waited for
-            throw;
-        }
+        auto folder = std::make_shared<std::filesystem::path>();
+        write([target, result = std::move(result), folder] { *folder = store(target, *result); },
+              [this, job, folder](const std::string& error) {
+                  if (error.empty()) {
+                      tell_safely(on_event_, ScoresSaved{job, *folder});
+                  } else {
+                      tell_safely(on_event_, SaveFailed{job, error});
+                  }
+              });
     }
 
     // Saves `result` as `target` says, telling nothing: a failure is logged.
     void save_quietly(const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
-        {
-            const std::lock_guard lock(mutex_);
-            ++pending_;
-        }
-        try {
-            submit(std::nullopt, target, std::move(result));
-        } catch (...) {
-            done();
-            throw;
-        }
+        write([target, result = std::move(result)] { store(target, *result); },
+              [label = target.label](const std::string& error) {
+                  if (!error.empty()) {
+                      logger.warning("Could not save the frame counts of " + label + ": " + error);
+                  }
+              });
     }
 
     // Waits until every save asked for has been written and told.
@@ -229,29 +225,30 @@ public:
     }
 
 private:
-    // `job`: whose save it is, told; none for a saved run's, logged.
-    void submit(std::optional<std::size_t> job, const SaveTarget& target,
-                std::shared_ptr<const ComparisonResult> result) {
-        auto folder = std::make_shared<std::filesystem::path>();
-        writes_.submit(
-            [target, result = std::move(result), folder] {
-                *folder = store_result(target.folder, result->source, target.test, target.recipe, *result, target.label,
-                                       target.metrics);
-            },
-            [this, job, folder, label = target.label](const std::string& error) {
-                if (!job) {
-                    if (!error.empty()) {
-                        logger.warning("Could not save the frame counts of " + label + ": " + error);
-                    }
-                } else if (error.empty()) {
-                    tell_safely(on_event_, ScoresSaved{*job, *folder});
-                } else {
-                    tell_safely(on_event_, SaveFailed{*job, error});
-                }
+    static std::filesystem::path store(const SaveTarget& target, const ComparisonResult& result) {
+        return store_result(target.folder, result.source, target.test, target.recipe, result, target.label,
+                            target.metrics);
+    }
+
+    // Queues `work`, then `told` with why it failed (empty: it did not). Every write goes through here: it is counted
+    // (wait) until both have ended, or at once no more where it could not be queued.
+    void write(std::function<void()> work, std::function<void(const std::string& error)> told) {
+        {
+            const std::lock_guard lock(mutex_);
+            ++pending_;
+        }
+        try {
+            writes_.submit(std::move(work), [this, told = std::move(told)](const std::string& error) {
+                told(error);
                 done();
             });
+        } catch (...) {
+            done();
+            throw;
+        }
     }
-    // A save asked for has ended.
+
+    // A write has ended.
     void done() {
         const std::lock_guard lock(mutex_);
         --pending_;
