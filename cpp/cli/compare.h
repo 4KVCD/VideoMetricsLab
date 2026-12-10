@@ -1,5 +1,4 @@
-// The compare command: the test videos against the reference, as the
-// Python app's command line compares them (vmaf_app/cli.py).
+// The compare command: the test videos against the reference.
 //
 // It calculates FFmpeg's metrics: VMAF v0.6.1, NEG and v1 on the CPU in
 // the app with its libvmaf-fast (or FFmpeg's libvmaf where that fails),
@@ -8,9 +7,7 @@
 // GPU beside its other metrics on the CPU;
 // SSIMULACRA2, Butteraugli and CVVDP (on each --cvvdp-display) on the GPU
 // with Vship; and SSIMULACRA2 and Butteraugli on the CPU with the app's own
-// engines. What it cannot do yet (FFmpeg pairing the frames, with
-// VML_VMAF_PIPES=canvas) it says, and exits with code 2, rather than giving
-// other answers than the Python app would.
+// engines.
 // Scores are read from and saved to the app's saved scores (metric_cache.h),
 // which the window shares: a score saved before is not calculated again
 // (unless --recalculate), and every result is saved as it comes in.

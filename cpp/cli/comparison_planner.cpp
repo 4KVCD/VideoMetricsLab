@@ -88,21 +88,6 @@ std::optional<std::string> sdr_display_note(const CompareArguments& arguments, c
            " (or another HDR preset, or Automatic in the app's Settings) models an HDR one.";
 }
 
-// What this C++ version cannot do yet of a video's VMAF on the GPU (a task
-// of its own, plan_tasks), or nothing.
-std::optional<std::string> gpu_not_yet(const std::vector<MetricTask>& tasks) {
-    // VMAF's task alone: Vship's, in the GPU's queue too, pairs its frames
-    // itself whatever VML_VMAF_PIPES says.
-    if (std::none_of(tasks.begin(), tasks.end(),
-                     [](const MetricTask& task) { return task.kind == TaskKind::gpu_vmaf; })) {
-        return std::nullopt;
-    }
-    if (ascii_lower(platform::environment_variable("VML_VMAF_PIPES").value_or("")) == "canvas") {
-        return "VMAF on the GPU with FFmpeg pairing the frames (VML_VMAF_PIPES=canvas)";
-    }
-    return std::nullopt;
-}
-
 // The window's warning before SSIMULACRA2 or Butteraugli on the CPU for a
 // long video (MainWindow::confirm_long_cpu_perceptual), as a note: the run
 // goes on, as nothing is asked on the command line.
@@ -122,12 +107,10 @@ std::string long_cpu_run_note(const LongCpuRun& run) {
 // under `cache_folder` (when `use_saved`; a saved comparison's files are
 // recorded there when `save`), looked for with `stream_reads`; with everything saved, takes the
 // saved result and adds none (the Python app's cli._queue). `setup` is
-// pair_setup's (pair_job.h). Returns what this version cannot do yet of the
-// job's VMAF on the GPU (gpu_not_yet), or nothing.
-std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, PairSetup setup,
-                                 const PerceptualBackends& backends, const CvvdpSettings& cvvdp, bool use_saved,
-                                 bool save, const std::filesystem::path& cache_folder, StreamReads& stream_reads,
-                                 std::vector<VmafJob>& jobs) {
+// pair_setup's (pair_job.h).
+void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const PerceptualBackends& backends,
+           const CvvdpSettings& cvvdp, bool use_saved, bool save, const std::filesystem::path& cache_folder,
+           StreamReads& stream_reads, std::vector<VmafJob>& jobs) {
     // The request the window makes for a row: what the saved scores are
     // looked up and saved under, so that the window and vml-cli find each other's.
     const auto on_vship = [&backends](const std::string& key) {
@@ -193,7 +176,7 @@ std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, Pair
         }
         append(facts.metrics, video.not_applicable);
         video.facts = std::move(facts);
-        return std::nullopt;
+        return;
     }
     std::vector<std::string> calculated = video.metrics;
     std::erase_if(calculated, [&kept](const std::string& key) { return kept.has(key); });
@@ -206,7 +189,6 @@ std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, Pair
     }
     jobs.push_back(pair_job(source, *video.info, std::move(setup), video.metrics, backends, cvvdp, std::move(saved),
                             std::move(kept), video.path));
-    return gpu_not_yet(jobs.back().tasks);
 }
 
 }  // namespace
@@ -344,14 +326,13 @@ std::optional<VideoInfo> ComparisonPlanner::read_test(const std::filesystem::pat
     return info;
 }
 
-std::optional<std::string> ComparisonPlanner::plan(const std::filesystem::path& path,
-                                                   const std::function<CommandRead()>& read,
-                                                   const std::string& ffmpeg) {
+void ComparisonPlanner::plan(const std::filesystem::path& path, const std::function<CommandRead()>& read,
+                             const std::string& ffmpeg) {
     const std::optional<VideoInfo> info =
         read_test(path, read, arguments_.source_crop.value_or(CropEdges{}), arguments_.test_crop.value_or(CropEdges{}));
     if (!info) {
         list.entries.push_back(entry_for(path));  // compared again, it is refused again
-        return std::nullopt;
+        return;
     }
     for (ComparisonEntry& entry : entries_of(path, *info)) {
         // The film grain choice it is read with (--film-grain, else Settings'),
@@ -359,22 +340,16 @@ std::optional<std::string> ComparisonPlanner::plan(const std::filesystem::path& 
         if (!entry.with_film_grain) {
             entry.with_film_grain = info->with_film_grain;
         }
-        if (std::optional<std::string> missing = add_and_plan(entry, &*info, std::nullopt, ffmpeg)) {
-            return missing;
-        }
+        add_and_plan(entry, &*info, std::nullopt, ffmpeg);
     }
-    return std::nullopt;
 }
 
-std::optional<std::string> ComparisonPlanner::add_and_plan(const ComparisonEntry& entry, const VideoInfo* info,
-                                                           const std::optional<std::string>& width_note,
-                                                           const std::string& ffmpeg) {
+void ComparisonPlanner::add_and_plan(const ComparisonEntry& entry, const VideoInfo* info,
+                                     const std::optional<std::string>& width_note, const std::string& ffmpeg) {
     list.entries.push_back(entry);
-    if (std::optional<std::string> missing = plan_listed(entry, info, width_note, ffmpeg)) {
-        return missing;
-    }
+    plan_listed(entry, info, width_note, ffmpeg);
     if (std::ranges::find(entry.metrics, "cvvdp") == entry.metrics.end()) {
-        return std::nullopt;
+        return;
     }
     for (std::size_t display = 1; display < displays_.size(); ++display) {
         if (std::optional<ComparisonEntry> other =
@@ -383,28 +358,23 @@ std::optional<std::string> ComparisonPlanner::add_and_plan(const ComparisonEntry
             plan_other_display(*other, ffmpeg);
         }
     }
-    return std::nullopt;
 }
 
-std::optional<std::string> ComparisonPlanner::plan_listed(const ComparisonEntry& entry, const VideoInfo* info,
-                                                          const std::optional<std::string>& width_note,
-                                                          const std::string& ffmpeg) {
+void ComparisonPlanner::plan_listed(const ComparisonEntry& entry, const VideoInfo* info,
+                                    const std::optional<std::string>& width_note, const std::string& ffmpeg) {
     // (a resolution test's CVVDP on another display is still a resolution
     // test: it is the display entry, planned with the test it is for)
     if (entry.cvvdp_display_of) {
         plan_other_display(entry, ffmpeg);
-        return std::nullopt;
+    } else if (entry.options.resample_test) {
+        plan_resolution_test(entry, width_note, ffmpeg);
+    } else {
+        plan_entry(entry, *info, ffmpeg);
     }
-    if (entry.options.resample_test) {
-        return plan_resolution_test(entry, width_note, ffmpeg);
-    }
-    return plan_entry(entry, *info, ffmpeg);
 }
 
-std::optional<std::string> ComparisonPlanner::plan_list(const ComparisonList& given,
-                                                        const std::function<CommandRead(std::size_t)>& read,
-                                                        const std::vector<std::filesystem::path>& tests,
-                                                        const std::string& ffmpeg) {
+void ComparisonPlanner::plan_list(const ComparisonList& given, const std::function<CommandRead(std::size_t)>& read,
+                                  const std::vector<std::filesystem::path>& tests, const std::string& ffmpeg) {
     list = given;
     std::map<std::filesystem::path, std::optional<VideoInfo>> infos;  // each video's, as read once
     for (const ComparisonEntry& entry : given.entries) {
@@ -419,7 +389,7 @@ std::optional<std::string> ComparisonPlanner::plan_list(const ComparisonList& gi
                     file, [&read, test] { return read(test); }, manual ? entry.options.manual_source_crop : CropEdges{},
                     manual ? entry.options.manual_test_crop : CropEdges{});
                 if (command_wrong) {
-                    return std::nullopt;
+                    return;
                 }
             }
             if (!found->second) {
@@ -427,11 +397,8 @@ std::optional<std::string> ComparisonPlanner::plan_list(const ComparisonList& gi
             }
             info = &*found->second;
         }
-        if (std::optional<std::string> missing = plan_listed(entry, info, std::nullopt, ffmpeg)) {
-            return missing;
-        }
+        plan_listed(entry, info, std::nullopt, ffmpeg);
     }
-    return std::nullopt;
 }
 
 ComparisonEntry ComparisonPlanner::entry_for(const std::filesystem::path& path) const {
@@ -527,8 +494,7 @@ VmafOptions with_queued_part(VmafOptions options, const VmafOptions& asked, cons
 }
 
 // Plans `entry`, its video read as `info`.
-std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& entry, const VideoInfo& info,
-                                                         const std::string& ffmpeg) {
+void ComparisonPlanner::plan_entry(const ComparisonEntry& entry, const VideoInfo& info, const std::string& ffmpeg) {
     TestVideo& video = videos.emplace_back();
     video.path = entry.identity_path();
     video.info = info;
@@ -559,7 +525,7 @@ std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& 
     if (video.metrics.empty()) {
         video.error = "none of the metrics asked for can be calculated for it";
         video.error_code = codes::no_metric;
-        return std::nullopt;
+        return;
     }
     add_colour_notes(video);
     if (const std::optional<std::string> note = sdr_display_note(arguments_, video.source, video, displays_)) {
@@ -577,14 +543,13 @@ std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& 
                                           entry.options.resample_test.has_value()))) {
         aligned = aligned_entry(video, entry, ffmpeg);
         if (!aligned) {
-            return std::nullopt;
+            return;
         }
     }
     try {
-        return queue_jobs(video, entry, aligned ? *aligned : entry, ffmpeg);
+        queue_jobs(video, entry, aligned ? *aligned : entry, ffmpeg);
     } catch (const std::exception& error) {
         refuse(video, entry, error.what());
-        return std::nullopt;
     }
 }
 
@@ -677,7 +642,7 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
     return std::nullopt;
 }
 
-std::optional<std::string> ComparisonPlanner::plan_resolution_tests(const std::string& ffmpeg) {
+void ComparisonPlanner::plan_resolution_tests(const std::string& ffmpeg) {
     const Size reference(source_.width, source_.height);
     const ComparisonEntry base = entry_for(source_.path);
     for (const auto& [width, scaler] : arguments_.resolution_tests) {
@@ -696,16 +661,12 @@ std::optional<std::string> ComparisonPlanner::plan_resolution_tests(const std::s
                          std::to_string(resample_smallest_width(reference)) + " to " +
                          std::to_string(resample_largest_width(reference)) + " wide";
         }
-        if (std::optional<std::string> missing = add_and_plan(entry, nullptr, width_note, ffmpeg)) {
-            return missing;
-        }
+        add_and_plan(entry, nullptr, width_note, ffmpeg);
     }
-    return std::nullopt;
 }
 
-std::optional<std::string> ComparisonPlanner::plan_resolution_test(const ComparisonEntry& entry,
-                                                                   const std::optional<std::string>& width_note,
-                                                                   const std::string& ffmpeg) {
+void ComparisonPlanner::plan_resolution_test(const ComparisonEntry& entry, const std::optional<std::string>& width_note,
+                                             const std::string& ffmpeg) {
     TestVideo& video = videos.emplace_back();
     video.path = entry.path;
     video.media_path = entry.media_path;
@@ -715,7 +676,7 @@ std::optional<std::string> ComparisonPlanner::plan_resolution_test(const Compari
     if (!resolution_test_possible(source_)) {
         video.error = "the reference is too small for a resolution test";
         video.error_code = codes::not_comparable;
-        return std::nullopt;
+        return;
     }
     if (width_note) {
         video.note(codes::resolution_test_width, *width_note);
@@ -729,19 +690,18 @@ std::optional<std::string> ComparisonPlanner::plan_resolution_test(const Compari
     if (video.metrics.empty()) {
         video.error = "none of the metrics asked for can be calculated for it";
         video.error_code = codes::no_metric;
-        return std::nullopt;
+        return;
     }
     add_colour_notes(video);
     if (const std::optional<std::string> note = sdr_display_note(arguments_, video.source, video, displays_)) {
         video.note(codes::sdr_display, *note);
     }
     try {
-        return queue_jobs(video, entry, entry, ffmpeg);
+        queue_jobs(video, entry, entry, ffmpeg);
     } catch (const std::exception& error) {
         video.error = error.what();
         video.error_code = codes::not_comparable;
     }
-    return std::nullopt;
 }
 
 std::vector<TestVideo*> ComparisonPlanner::job_targets() {
@@ -897,11 +857,10 @@ std::vector<std::string> ComparisonPlanner::unused_argument_notes() const {
 
 // Queues the job that compares `video`, checked against the reference first,
 // unless everything is saved. `ffmpeg` is asked which decoders this PC has,
-// where a video may be decoded on the GPU. Returns what the command line
-// cannot do yet of its job, or nothing; throws when the two videos cannot be
-// compared as asked.
-std::optional<std::string> ComparisonPlanner::queue_jobs(TestVideo& video, const ComparisonEntry& asked,
-                                                         const ComparisonEntry& entry, const std::string& ffmpeg) {
+// where a video may be decoded on the GPU. Throws when the two videos cannot
+// be compared as asked.
+void ComparisonPlanner::queue_jobs(TestVideo& video, const ComparisonEntry& asked, const ComparisonEntry& entry,
+                                   const std::string& ffmpeg) {
     video.options = options_for_metrics(entry.options, video.metrics);
     // Its options with the model resolved go to the job; video.options
     // (none) stay what its saved scores are looked up by.
@@ -916,18 +875,14 @@ std::optional<std::string> ComparisonPlanner::queue_jobs(TestVideo& video, const
         video.display = display.first;
     }
     const std::size_t queued = jobs.size();
-    if (std::optional<std::string> missing = queue(video, video.source, std::move(setup), entry.backends,
-                                                   display.second, reads_saved(video), save_, cache_folder_,
-                                                   stream_reads_, jobs)) {
-        return missing;
-    }
+    queue(video, video.source, std::move(setup), entry.backends, display.second, reads_saved(video), save_,
+          cache_folder_, stream_reads_, jobs);
     if (jobs.size() > queued) {
         job_videos_.emplace_back(videos.size() - 1, std::nullopt);
     }
     if (cvvdp) {
         cvvdp_queued_[entry.path] = {videos.size() - 1, asked.options, entry.options};
     }
-    return std::nullopt;
 }
 
 // CVVDP on a further display (cvvdp_display_entry): a comparison of its own,

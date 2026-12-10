@@ -1,5 +1,5 @@
-# The command line, ported from vmaf_app/cli.py as far as compare.h says: its
-# code (vml_cli, which the tests use too) and the program, vml-cli.
+# The command line: its code (vml_cli, which the tests use too) and the program,
+# vml-cli.
 add_library(vml_cli STATIC
     align.cpp
     stills_at.cpp

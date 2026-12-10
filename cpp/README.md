@@ -142,11 +142,8 @@ own (the
 program again, with `--vml-isolated`), so that a crash in libvmaf, Vship
 or the GPU's driver ends that process and not the run: FFmpeg's filters
 then calculate VMAF and the others on the CPU, and the app's engines
-SSIMULACRA2 and Butteraugli. For a run it cannot do
-yet (FFmpeg pairing the frames with `VML_VMAF_PIPES=canvas`), it says what it
-cannot do and exits with code 2, rather than giving other answers than the
-Python app. It reads and saves the app's saved scores, in the same files as
-the Python app (v2.0 and before): a score either saved is not calculated
+SSIMULACRA2 and Butteraugli. It reads and saves the app's saved scores, in
+the same files as the Python app (v2.0 and before): a score either saved is not calculated
 again (unless `--recalculate`), by the same rules. `vml-cli devices` says FFmpeg's
 version and where each metric is calculated on the PC, as the Python app's
 did.

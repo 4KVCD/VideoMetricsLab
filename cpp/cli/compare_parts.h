@@ -78,20 +78,15 @@ public:
     // The command's videos: plans the comparisons of the video at `path`
     // (as `read` gives it: it throws ProbeError where the video cannot be
     // read), each way the command compares it, added to `list`; kept in
-    // `videos` with why it is not compared, if it is not. Returns what the
-    // command line cannot do yet of it, or nothing.
-    std::optional<std::string> plan(const std::filesystem::path& path, const std::function<CommandRead()>& read,
-                                    const std::string& ffmpeg);
+    // `videos` with why it is not compared, if it is not.
+    void plan(const std::filesystem::path& path, const std::function<CommandRead()>& read, const std::string& ffmpeg);
     // Plans each --resolution-test (the reference with itself, scaled down
-    // and back), after the test videos, added to `list`. Returns what the
-    // command line cannot do yet of it, or nothing.
-    std::optional<std::string> plan_resolution_tests(const std::string& ffmpeg);
+    // and back), after the test videos, added to `list`.
+    void plan_resolution_tests(const std::string& ffmpeg);
     // --list: plans `given`'s entries as they are, in order, each video
-    // read once: `read(i)` reads `tests[i]`. Returns what the command line
-    // cannot do yet of it, or nothing.
-    std::optional<std::string> plan_list(const ComparisonList& given,
-                                         const std::function<CommandRead(std::size_t)>& read,
-                                         const std::vector<std::filesystem::path>& tests, const std::string& ffmpeg);
+    // read once: `read(i)` reads `tests[i]`.
+    void plan_list(const ComparisonList& given, const std::function<CommandRead(std::size_t)>& read,
+                   const std::vector<std::filesystem::path>& tests, const std::string& ffmpeg);
     // Each job's video, once every video is planned (the lists no longer grow).
     std::vector<TestVideo*> job_targets();
     // What --align on checks a pair whose lengths differ with: ffprobe, where it says
@@ -135,21 +130,19 @@ private:
                                        const CropEdges& source_crop, const CropEdges& test_crop);
     // `entry` added to `list` and planned, and after it CVVDP on each further
     // display of the command's (the further entries' too).
-    std::optional<std::string> add_and_plan(const ComparisonEntry& entry, const VideoInfo* info,
-                                            const std::optional<std::string>& width_note, const std::string& ffmpeg);
+    void add_and_plan(const ComparisonEntry& entry, const VideoInfo* info, const std::optional<std::string>& width_note,
+                      const std::string& ffmpeg);
     // Plans `entry` by its kind: a resolution test (`width_note` said first,
     // where given), CVVDP on another display, or a video read as `info`.
-    std::optional<std::string> plan_listed(const ComparisonEntry& entry, const VideoInfo* info,
-                                           const std::optional<std::string>& width_note, const std::string& ffmpeg);
-    std::optional<std::string> plan_entry(const ComparisonEntry& entry, const VideoInfo& info,
-                                          const std::string& ffmpeg);
-    std::optional<std::string> plan_resolution_test(const ComparisonEntry& entry,
-                                                    const std::optional<std::string>& width_note,
-                                                    const std::string& ffmpeg);
+    void plan_listed(const ComparisonEntry& entry, const VideoInfo* info, const std::optional<std::string>& width_note,
+                     const std::string& ffmpeg);
+    void plan_entry(const ComparisonEntry& entry, const VideoInfo& info, const std::string& ffmpeg);
+    void plan_resolution_test(const ComparisonEntry& entry, const std::optional<std::string>& width_note,
+                              const std::string& ffmpeg);
     // Queues `video`'s own job: `entry`'s comparison, or as it was `asked` for where lining up gave it its
     // range and leads.
-    std::optional<std::string> queue_jobs(TestVideo& video, const ComparisonEntry& asked, const ComparisonEntry& entry,
-                                          const std::string& ffmpeg);
+    void queue_jobs(TestVideo& video, const ComparisonEntry& asked, const ComparisonEntry& entry,
+                    const std::string& ffmpeg);
     void plan_other_display(const ComparisonEntry& entry, const std::string& ffmpeg);
     // Whether `video`'s scores may be read from the saved scores: those it
     // would save (TestVideo::save_scores).
@@ -237,10 +230,7 @@ std::optional<std::string> near_miss_note(const TestVideo& video);
 // lined up around one.
 VmafOptions with_queued_part(VmafOptions options, const VmafOptions& asked, const VmafOptions& queued);
 
-// compare_options.cpp: what the command asks for that this version cannot do
-// yet, and why --model's file cannot be VMAF's model.
-std::optional<std::string> not_yet(const CompareArguments& arguments, const Settings& settings,
-                                   const std::vector<std::string>& asked);
+// compare_options.cpp: why --model's file cannot be VMAF's model.
 std::optional<std::string> model_file_wrong(const CompareArguments& arguments, const std::vector<std::string>& asked);
 
 // compare.cpp: the comparisons the command asks for, their test videos found.

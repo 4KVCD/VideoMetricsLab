@@ -1302,7 +1302,7 @@ it finds them in where it stops at the first.
 | --- | --- | --- |
 | `compare` | 0 | every video got every metric asked for that applies to it |
 | `compare` | 1 | a video failed or lost a metric, or a file asked for could not be written |
-| `compare` | 2 | a wrong command: options that do not fit, FFmpeg that cannot be used, a --log-file that cannot be opened, or what this version cannot compare yet; nothing is compared |
+| `compare` | 2 | a wrong command: options that do not fit, FFmpeg that cannot be used, or a --log-file that cannot be opened; nothing is compared |
 | `compare` | 3 | a quality gate failed: every score asked for is there, but a test video misses a --require bar or has a weak segment with --fail-on-segments |
 | `compare` | 4 | an input could not be read: the reference, a test video or a pattern that finds no file (the other videos are still compared), or the --batch list, the --list file or the --settings file (nothing is compared) |
 | `compare` | 124 | --timeout cancelled the run, or --video-timeout stopped a video |

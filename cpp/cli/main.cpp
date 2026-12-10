@@ -1,5 +1,4 @@
-// VideoMetricsLab from a terminal, in C++: the Python app's command line
-// (vmaf_app/cli.py), as far as it has been ported (compare.h says how far).
+// VideoMetricsLab from a terminal.
 //
 //     vml-cli compare REFERENCE TEST [TEST ...] [options]
 //     vml-cli bitrate VIDEO [VIDEO ...] [options]

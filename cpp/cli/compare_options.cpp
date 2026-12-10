@@ -12,7 +12,6 @@
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_choice.h"
 #include "vml/gpu_decoders.h"
-#include "vml/metrics.h"
 #include "vml/model_select.h"
 #include "vml/option_values.h"
 #include "vml/pair_job.h"
@@ -205,25 +204,6 @@ CvvdpDisplayChoice display_for(const std::vector<CvvdpDisplayChoice>& displays, 
         return displays.front();
     }
     return on_display(automatic_cvvdp_preset(&reference), fill);
-}
-
-// What the command asks for that this C++ version cannot do yet, or
-// nothing.
-std::optional<std::string> not_yet(const CompareArguments& arguments, const Settings& settings,
-                                   const std::vector<std::string>& asked) {
-    const bool vmaf = has_vmaf_model_key(asked);
-    const std::optional<std::string> vmaf_on = vmaf_where(arguments);
-    const bool cpu_metrics = std::any_of(asked.begin(), asked.end(), [](const std::string& key) {
-        return is_cpu_metric(key);
-    });
-    // The app scores VMAF on the CPU, PSNR, SSIM and XPSNR (and their 6:1:1
-    // forms) itself; with FFmpeg's frames, the C++ app pairs them itself only.
-    const bool vmaf_on_cpu = vmaf && !(vmaf_on ? *vmaf_on == "gpu" : settings.default_vmaf_on_gpu);
-    if ((cpu_metrics || vmaf_on_cpu) &&
-        ascii_lower(platform::environment_variable("VML_VMAF_PIPES").value_or("")) == "canvas") {
-        return "VMAF on the CPU, PSNR, SSIM or XPSNR with FFmpeg pairing the frames (VML_VMAF_PIPES=canvas)";
-    }
-    return std::nullopt;
 }
 
 namespace {

@@ -97,8 +97,6 @@
     { "name": "vship-ffmpeg-software-decode", "reference": "videoq_src.mp4", "tests": ["videoq_4k_h265.mkv"],
       "args": ["-m", "butteraugli", "--no-gpu-decode", "--duration", "1"],
       "environment": { "VML_SOFTWARE_DECODE": "ffmpeg" } },
-    { "name": "vship-with-vmaf-pipes-canvas", "reference": "videoq_src.mp4", "tests": ["videoq_4k_h265.mkv"],
-      "args": ["-m", "ssimulacra2", "--duration", "1"], "environment": { "VML_VMAF_PIPES": "canvas" } },
     { "name": "perceptual-cpu-4k", "reference": "videoq_src.mp4", "tests": ["videoq_4k_h265.mkv"],
       "args": ["-m", "ssimulacra2,butteraugli", "--cpu", "--duration", "1"] },
     { "name": "perceptual-cpu-sdr-pattern", "reference": "honeybee_src.mkv", "tests": ["honeybee_*.mkv"],

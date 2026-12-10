@@ -1,9 +1,7 @@
 // VMAF and VMAF NEG on the GPU: the passes whose videos the app decodes, and the
 // frames' way to the scorer (the Vulkan engine, vmaf_vulkan.h, or libvmaf's CUDA
 // code, vmaf_cuda.h), paired frame N with frame N. (VMAF v1 with them: vmaf_v1_pass.h;
-// from one FFmpeg per video: gpu_attempt.h.) A port of the parts of
-// vmaf_app/core/vmaf_gpu.py and vmaf_vulkan.py the C++ app has so far. Not
-// yet: FFmpeg pairing them (VML_VMAF_PIPES=canvas).
+// from one FFmpeg per video: gpu_attempt.h.)
 #pragma once
 
 #include <optional>

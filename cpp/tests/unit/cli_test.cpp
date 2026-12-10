@@ -550,9 +550,7 @@ TEST(CommandLine, AListedVmafYuvBringsItsVmaf) {
     StreamReads reads;
     ComparisonPlanner planner(arguments, settings, clip, displays, entry.metrics, true,
                               {.folder = {}, .read = false, .save = false}, reads);
-    const std::optional<std::string> missing = planner.plan_list(
-        list, [&tested](std::size_t) { return CommandRead{tested, {}}; }, {entry.path}, "no ffmpeg");
-    EXPECT_EQ(missing, std::nullopt);
+    planner.plan_list(list, [&tested](std::size_t) { return CommandRead{tested, {}}; }, {entry.path}, "no ffmpeg");
     ASSERT_EQ(planner.videos.size(), 1U);
     EXPECT_EQ(planner.videos[0].error, "");
     ASSERT_EQ(planner.jobs.size(), 1U);

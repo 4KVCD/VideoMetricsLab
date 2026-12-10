@@ -304,16 +304,9 @@ std::optional<int> plan_comparison(Comparison& comparison, std::size_t index, Co
         comparison.planner.emplace(arguments, settings, comparison.source, displays, asked, metrics_named, saved,
                                    stream_reads);
     planner.use_for_alignment(tools.ffprobe.path, &progress, cancel, stage);
-    const auto cannot_yet = [](const std::string& missing) {
-        print_error("The C++ command line cannot do this yet: " + missing + ".");
-        return exit_usage;
-    };
     if (comparison.list) {
         const auto read = [&reads, index](std::size_t test) { return reads.test(index, test); };
-        if (const std::optional<std::string> missing =
-                planner.plan_list(*comparison.list, read, comparison.tests, tools.ffmpeg.path)) {
-            return cannot_yet(*missing);
-        }
+        planner.plan_list(*comparison.list, read, comparison.tests, tools.ffmpeg.path);
         if (planner.command_wrong) {
             print_error(*planner.command_wrong);
             return exit_usage;
@@ -325,10 +318,7 @@ std::optional<int> plan_comparison(Comparison& comparison, std::size_t index, Co
         for (std::size_t test = 0; test < comparison.tests.size(); ++test) {
             const auto read = [&reads, index, test] { return reads.test(index, test); };
             const std::size_t first = planner.videos.size();
-            if (const std::optional<std::string> missing =
-                    planner.plan(comparison.tests[test], read, tools.ffmpeg.path)) {
-                return cannot_yet(*missing);
-            }
+            planner.plan(comparison.tests[test], read, tools.ffmpeg.path);
             // Its row goes with each video the file gives (each way it is compared).
             if (!comparison.rows.empty()) {
                 for (std::size_t video = first; video < planner.videos.size(); ++video) {
@@ -340,9 +330,7 @@ std::optional<int> plan_comparison(Comparison& comparison, std::size_t index, Co
                 return exit_usage;
             }
         }
-        if (const std::optional<std::string> missing = planner.plan_resolution_tests(tools.ffmpeg.path)) {
-            return cannot_yet(*missing);
-        }
+        planner.plan_resolution_tests(tools.ffmpeg.path);
     }
     if (planner.videos.empty()) {
         if (!arguments.batch) {
@@ -621,8 +609,8 @@ void CompareCommand::take_saved_scores_use() {
 }
 
 // The rest of what makes a wrong command, said before the videos are read: CVVDP's displays, the metrics' models
-// and segments, --require, --vship, the decoders asked for, what the command line cannot do yet, and a log file
-// that cannot be written. Takes the metrics compared.
+// and segments, --require, --vship, the decoders asked for, and a log file that cannot be written. Takes the
+// metrics compared.
 std::optional<int> CompareCommand::refuse_wrong_arguments() {
     try {
         displays_ = cvvdp_displays(arguments_, settings_);
@@ -671,10 +659,6 @@ std::optional<int> CompareCommand::refuse_wrong_arguments() {
     if (const std::optional<std::string> missing =
             missing_gpu_maker(arguments_.gpu_decode, detected_gpu_vendors(), platform::lists_gpus())) {
         print_error(*missing);
-        return exit_usage;
-    }
-    if (const std::optional<std::string> missing = not_yet(arguments_, settings_, asked_)) {
-        print_error("The C++ command line cannot do this yet: " + *missing + ".");
         return exit_usage;
     }
     if (arguments_.log_file &&
