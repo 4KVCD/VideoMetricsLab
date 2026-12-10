@@ -78,16 +78,18 @@ inline void both_families(VkBufferCreateInfo &info, uint32_t families[2]) {
     info.pQueueFamilyIndices = families;
 }
 
+// `out` (empty until then) as a buffer of `size` bytes; left empty where it cannot be made whole.
 inline bool make_buffer(Buffer &out, VkDeviceSize size, bool host_visible) {
     Device &g = g_device;
+    Buffer made;
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = std::max<VkDeviceSize>(4, (size + 3) & ~VkDeviceSize(3));
     info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     uint32_t families[2];
     both_families(info, families);
-    if (g.vkCreateBuffer(g.device, &info, nullptr, out.buffer.put()) != VK_SUCCESS) return false;
+    if (g.vkCreateBuffer(g.device, &info, nullptr, made.buffer.put()) != VK_SUCCESS) return false;
     VkMemoryRequirements requirements;
-    g.vkGetBufferMemoryRequirements(g.device, out.buffer.get(), &requirements);
+    g.vkGetBufferMemoryRequirements(g.device, made.buffer.get(), &requirements);
     int type = host_visible
         ? memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
                                                        | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)
@@ -98,11 +100,14 @@ inline bool make_buffer(Buffer &out, VkDeviceSize size, bool host_visible) {
     VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     allocate.allocationSize = requirements.size;
     allocate.memoryTypeIndex = static_cast<uint32_t>(type);
-    if (g.vkAllocateMemory(g.device, &allocate, nullptr, out.memory.put()) != VK_SUCCESS
-        || g.vkBindBufferMemory(g.device, out.buffer.get(), out.memory.get(), 0) != VK_SUCCESS)
+    if (g.vkAllocateMemory(g.device, &allocate, nullptr, made.memory.put()) != VK_SUCCESS
+        || g.vkBindBufferMemory(g.device, made.buffer.get(), made.memory.get(), 0) != VK_SUCCESS)
         return false;
-    if (host_visible && g.vkMapMemory(g.device, out.memory.get(), 0, VK_WHOLE_SIZE, 0, &out.mapped) != VK_SUCCESS) return false;
-    out.size = size;
+    if (host_visible
+        && g.vkMapMemory(g.device, made.memory.get(), 0, VK_WHOLE_SIZE, 0, &made.mapped) != VK_SUCCESS)
+        return false;
+    made.size = size;
+    out = std::move(made);
     return true;
 }
 
