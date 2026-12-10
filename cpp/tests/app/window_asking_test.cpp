@@ -20,6 +20,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <utility>
@@ -78,11 +79,9 @@ protected:
         window_->rows_.set_reference(video("C:/clips/reference.mkv"));
     }
     void TearDown() override {
-        if (window_->run_ != nullptr) {
-            window_->run_->cancel();
-        }
-        EXPECT_TRUE(QTest::qWaitFor([] { return window_->run_ == nullptr; }));
+        EXPECT_TRUE(run_ends_once_cancelled());
         window_->fake_run_ = FakeRun::none;
+        window_->settings_.film_grain_default = "ask";
         window_->read_batches_.clear();
         window_->remove_all_rows();
         window_->clear_reference();
@@ -101,6 +100,12 @@ protected:
         info.duration = 10;
         info.codec_name = "h264";
         info.format_name = "matroska,webm";
+        return info;
+    }
+    static VideoInfo video_with_film_grain(const std::filesystem::path& path) {
+        VideoInfo info = video(path);
+        info.codec_name = "vvc";
+        info.film_grain = film_grain_h274;
         return info;
     }
     // A test video's row asking for PSNR alone (no GPU check to wait for), read.
@@ -186,6 +191,24 @@ protected:
     }
     // A run started and ended, as the window counts them.
     static void run_came_and_went() { ++window_->run_number_; }
+    // A run that only counts the saved scores' frames, of every row.
+    static void start_counting() {
+        std::vector<int> rows(window_->rows_.size());
+        std::iota(rows.begin(), rows.end(), 0);
+        window_->fake_run_ = FakeRun::endless;
+        window_->start_count_run(rows);
+        ASSERT_TRUE(window_->run_active_);
+    }
+    static void choose_film_grain_default(const std::string& choice) {
+        window_->settings_.film_grain_default = choice;
+        window_->on_default_settings_changed();
+    }
+    static bool run_ends_once_cancelled() {
+        if (window_->run_ != nullptr) {
+            window_->run_->cancel();
+        }
+        return QTest::qWaitFor([] { return window_->run_ == nullptr; });
+    }
     static bool run_started() { return window_->run_ != nullptr; }
     static std::vector<std::string> run_videos() {
         std::vector<std::string> names;
@@ -455,6 +478,18 @@ TEST_F(WindowAskingTest, AnImportedRunKeepsItsReferenceWhileAnotherIsRead) {
     EXPECT_TRUE(question.isEmpty());
 }
 
+// What waits for a run's end is done at any run's: one that only counts
+// frames takes Settings' defaults changed during it too.
+TEST_F(WindowAskingTest, WhatWaitsForARunIsDoneAtItsEnd) {
+    const std::shared_ptr<RowData> a = add_row("C:/clips/a.mkv");
+    read_again(a, video_with_film_grain("C:/clips/a.mkv"));
+    start_counting();
+    choose_film_grain_default("without");
+    EXPECT_EQ(a->video_info->with_film_grain, std::nullopt);
+    EXPECT_TRUE(run_ends_once_cancelled());
+    EXPECT_EQ(a->video_info->with_film_grain, std::optional(false));
+}
+
 // The questions Calculate metrics asks itself: a video unchecked and read
 // meanwhile can put the rows in another order, and the checked ones are still
 // those calculated, and those answered for.
@@ -463,10 +498,7 @@ TEST_F(WindowAskingTest, CalculateTakesTheVideosCheckedAsItWasClicked) {
     const std::shared_ptr<RowData> b = add_row("C:/clips/b.mkv");
     const std::shared_ptr<RowData> c = add_row("C:/clips/c.mkv");
     check(c, false);
-    VideoInfo with_grain = video("C:/clips/b.mkv");
-    with_grain.codec_name = "vvc";
-    with_grain.film_grain = film_grain_h274;
-    read_again(b, with_grain);
+    read_again(b, video_with_film_grain("C:/clips/b.mkv"));
     dialogs().ask_film_grain = [](const QStringList&) {
         reorder({0, 2, 1});
         return std::optional(FilmGrainAnswer{false, false});

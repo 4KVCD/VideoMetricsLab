@@ -1271,9 +1271,6 @@ void MainWindow::on_all_finished() {
         // working in another tab (KI-42).
         result_tabs_->add_to_graph(finished);
     }
-    if (defaults_changed_in_run_) {
-        on_default_settings_changed();  // what Settings' defaults changed to during the run
-    }
     // Videos whose display rows never finished (failed, cancelled): as they are.
     for (const std::shared_ptr<RowData>& waiting : std::exchange(auto_export_waiting_, {})) {
         if (row_index_of(waiting.get())) {
@@ -1330,6 +1327,9 @@ void MainWindow::on_run_ended() {
     run_book_.clear_saved_rows();
     status_->run_ended();
     run_.reset();  // its thread has told its end: joined at once
+    if (defaults_changed_in_run_ && !closing_) {
+        on_default_settings_changed();  // what Settings' defaults changed to during the run
+    }
 }
 
 }  // namespace vml::app

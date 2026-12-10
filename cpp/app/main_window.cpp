@@ -1646,7 +1646,7 @@ void MainWindow::on_default_settings_changed() {
     // Unlike the other defaults, film grain's is for every video without a
     // choice of its own, not only new ones: until then it is to be asked.
     // During a run (Settings stays open), the rows and the panel are left as
-    // they are until it ends (on_all_finished).
+    // they are until it ends (on_run_ended).
     defaults_changed_in_run_ = run_active_;
     if (alignment_setting_ != settings_.align_by_content || alignment_whole_setting_ != settings_.align_whole_video) {
         refresh_length_note();  // checks started, or those under way stopped (start_alignment_checks)
