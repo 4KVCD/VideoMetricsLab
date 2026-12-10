@@ -240,8 +240,10 @@ struct Commands {
         if (broken) return false;
         if (!pending) return true;
         const VkFence done = fence.get();
-        if (g.vkWaitForFences(g.device, 1, &done, VK_TRUE, 60ull * 1000 * 1000 * 1000) != VK_SUCCESS) {
+        const VkResult result = g.vkWaitForFences(g.device, 1, &done, VK_TRUE, 60ull * 1000 * 1000 * 1000);
+        if (result != VK_SUCCESS) {
             broken = true;
+            if (result == VK_TIMEOUT) g.stuck = true;
             return false;
         }
         g.vkResetFences(g.device, 1, &done);

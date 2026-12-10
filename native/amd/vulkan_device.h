@@ -10,6 +10,7 @@
 #define VK_NO_PROTOTYPES
 #include "vulkan/vulkan.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -79,6 +80,8 @@ struct Device {
     // cannot share one. `timeline_value`: the last value signalled (under `mutex`).
     VkSemaphore timeline = VK_NULL_HANDLE;
     uint64_t timeline_value = 0;
+    // A batch did not end in the time it was given: the GPU may still run it.
+    std::atomic<bool> stuck{false};
     // The timeline's Win32 handle, exported once (under `mutex`): Vulkan lets
     // a semaphore be exported as an NT handle only once, so every caller of
     // nvf_timeline, in every run of the process, gets a duplicate of this one.
@@ -194,13 +197,9 @@ enum class TimelineWait { reached, timed_out, failed };
 // Waits until the timeline semaphore reaches `value`, `ns` nanoseconds at most (blocked, not spinning).
 inline TimelineWait timeline_wait(uint64_t value, uint64_t ns) {
     Device &g = g_device;
-    static PFN_vkWaitSemaphores wait =
+    static PFN_vkWaitSemaphores wait =  // (every Vulkan 1.3 device has it, and shared() takes no older one)
         reinterpret_cast<PFN_vkWaitSemaphores>(g.vkGetDeviceProcAddr(g.device, "vkWaitSemaphores"));
     if (!value || timeline_reached(value)) return TimelineWait::reached;
-    if (!wait) {
-        Sleep(1);
-        return timeline_reached(value) ? TimelineWait::reached : TimelineWait::timed_out;
-    }
     VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
     info.semaphoreCount = 1;
     info.pSemaphores = &g.timeline;
@@ -210,6 +209,21 @@ inline TimelineWait timeline_wait(uint64_t value, uint64_t ns) {
     case VK_TIMEOUT: return TimelineWait::timed_out;
     default: return TimelineWait::failed;
     }
+}
+
+// Waits for every copy submitted so far that was not waited for, 10 s at most. False if one may still run after that,
+// or if any batch ever went unfinished (`stuck`): what the copies write into must then not be freed. A lost device
+// runs nothing any more.
+inline bool copies_ended() {
+    Device &g = g_device;
+    if (g.stuck) return false;
+    uint64_t last = 0;
+    {
+        std::lock_guard<std::mutex> lock(g.mutex);
+        last = g.timeline_value;
+    }
+    if (timeline_wait(last, 10ull * 1000 * 1000 * 1000) == TimelineWait::timed_out) g.stuck = true;
+    return !g.stuck;
 }
 
 // The timeline semaphore as a new opaque Win32 handle the caller imports and

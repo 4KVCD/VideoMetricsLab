@@ -85,7 +85,10 @@ inline int import_memory(void *handle, unsigned long long bytes, uint32_t memory
     return 0;
 }
 
+// Frees an import, once no copy writes into it: the caller may give it back while copies it did not wait for are under
+// way (nvf_copy_luma_async), as when the other decoder of a pair fails. Where they do not end, it is left as it is.
 inline void unimport(void *memory) {
+    if (!copies_ended()) return;
     const unsigned long long base = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(memory));
     std::lock_guard<std::mutex> lock(g_registry);
     for (size_t i = 0; i < g_imports.size(); ++i) {
