@@ -1244,15 +1244,15 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
         }
         return true;
     }
-    for (const char* id : {"previous_video", "next_video", "previous_frame", "next_frame", "previous_worst",
-                           "next_worst", "worst_or_segments", "zoom_fit", "zoom_100", "zoom_toggle", "zoom_in",
-                           "zoom_out"}) {
-        if (!matches(key, id)) {
+    for (const KeyAction& action : key_actions()) {
+        const std::string_view id = action.id;
+        // Another place's keys (the graphs' have the same), and the two above.
+        if (action.group != KeyGroup::video_compare || id == "show_source" || id == "play_pause" || !matches(key, id)) {
             continue;
         }
         // The worst frames' keys while their buttons are shown (a scored
         // pair); else the key is left to whatever has the focus.
-        const bool worst = std::string_view(id).ends_with("_worst") || std::string_view(id) == "worst_or_segments";
+        const bool worst = id.ends_with("_worst") || id == "worst_or_segments";
         if (worst && worst_row_->isHidden()) {
             return std::nullopt;
         }
@@ -1261,7 +1261,7 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
         // Frames can leave it), the default keys would switch the video, not
         // the worst frame. Text and spin boxes keep them; a drop-down keeps
         // the kind's key, a letter it finds an item by.
-        const bool steps = std::string_view(id).ends_with("_worst");
+        const bool steps = id.ends_with("_worst");
         const bool combo = qobject_cast<QComboBox*>(focus) != nullptr;
         const bool kept_by_focus = steps ? typing && !combo : typing;
         if (kept_by_focus || tab_bar_key || qobject_cast<QSlider*>(focus) != nullptr) {
@@ -1269,7 +1269,7 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
         }
         // Switching videos or worst frames on a held key would race through
         // them; a frame step repeats, as a held button would.
-        if (!key.isAutoRepeat() || std::string_view(id).ends_with("_frame")) {
+        if (!key.isAutoRepeat() || id.ends_with("_frame")) {
             run_compare_action(id);
         }
         return true;

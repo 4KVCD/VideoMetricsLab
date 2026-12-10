@@ -843,6 +843,9 @@ TEST_F(FramePanelTest, TheWorstFramesAreSteppedThroughByKeysAndAMouseChoice) {
     QKeyEvent held(QEvent::KeyPress, Qt::Key_PageDown, Qt::NoModifier, QString(), true);
     QApplication::sendEvent(panel->viewer, &held);
     EXPECT_EQ(panel->frame_spin->value(), 40);
+    QKeyEvent repeated(QEvent::KeyPress, Qt::Key_Period, Qt::NoModifier, QStringLiteral("."), true);
+    QApplication::sendEvent(panel->viewer, &repeated);
+    EXPECT_EQ(panel->frame_spin->value(), 41);  // the next frame: a held key repeats it
     // With the focus on the test video's drop-down, the key steps the list,
     // not the drop-down to the other video.
     panel->activateWindow();  // else nothing has the focus offscreen

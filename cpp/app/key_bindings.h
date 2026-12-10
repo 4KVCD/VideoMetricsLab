@@ -49,10 +49,12 @@ const std::vector<KeyGroup>& key_groups();
 struct KeyAction {
     const char* id;  // stable: what settings.json names it by
     KeyGroup group;
+    const char* text;  // what it does (N_); none for a tab and 100%, which action_text names
     std::vector<QKeySequence> defaults;  // at most two
 };
 
-// Every action that has a key, in the list's order.
+// Every action that has a key, in the list's order. Video Compare's are also
+// the ones a mouse gesture can be given (mouse_actions).
 const std::vector<KeyAction>& key_actions();
 const KeyAction* key_action(std::string_view id);
 

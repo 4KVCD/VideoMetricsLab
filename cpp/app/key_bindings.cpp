@@ -96,49 +96,49 @@ const std::vector<KeyAction>& key_actions() {
     // a player's (Space, the arrows); frame steps on , and . as mpv's; the
     // worst frames on Page Up and Page Down, as a player's chapters.
     static const std::vector<KeyAction> all{
-        {"add_videos", KeyGroup::window, {key(Qt::CTRL | Qt::Key_O)}},
-        {"choose_reference", KeyGroup::window, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_O)}},
-        {"import_run", KeyGroup::window, {key(Qt::CTRL | Qt::Key_I)}},
-        {"calculate", KeyGroup::window, {key(Qt::Key_F5)}},
-        {"pause", KeyGroup::window, {key(Qt::Key_F6)}},
-        {"cancel", KeyGroup::window, {key(Qt::SHIFT | Qt::Key_F5)}},
-        {"export_all", KeyGroup::window, {key(Qt::CTRL | Qt::Key_E)}},
-        {"settings", KeyGroup::window, {key(Qt::CTRL | Qt::Key_Comma)}},
-        {"shortcuts", KeyGroup::window, {key(Qt::Key_F1)}},
-        {"tab_1", KeyGroup::tabs, {key(Qt::CTRL | Qt::Key_1)}},
-        {"tab_2", KeyGroup::tabs, {key(Qt::CTRL | Qt::Key_2)}},
-        {"tab_3", KeyGroup::tabs, {key(Qt::CTRL | Qt::Key_3)}},
-        {"tab_4", KeyGroup::tabs, {key(Qt::CTRL | Qt::Key_4)}},
-        {"tab_5", KeyGroup::tabs, {key(Qt::CTRL | Qt::Key_5)}},
-        {"tab_6", KeyGroup::tabs, {key(Qt::CTRL | Qt::Key_6)}},
-        {"tab_7", KeyGroup::tabs, {key(Qt::CTRL | Qt::Key_7)}},
-        {"tab_8", KeyGroup::tabs, {key(Qt::CTRL | Qt::Key_8)}},
-        {"remove_selected", KeyGroup::videos, {QKeySequence(QKeySequence::Delete)}},
-        {"graph_previous_frame", KeyGroup::graphs, {key(Qt::Key_Left)}},
-        {"graph_next_frame", KeyGroup::graphs, {key(Qt::Key_Right)}},
-        {"graph_back_ten", KeyGroup::graphs, {key(Qt::SHIFT | Qt::Key_Left)}},
-        {"graph_forward_ten", KeyGroup::graphs, {key(Qt::SHIFT | Qt::Key_Right)}},
-        {"graph_first_frame", KeyGroup::graphs, {key(Qt::Key_Home)}},
-        {"graph_last_frame", KeyGroup::graphs, {key(Qt::Key_End)}},
-        {"graph_page_back", KeyGroup::graphs, {key(Qt::Key_PageUp)}},
-        {"graph_page_forward", KeyGroup::graphs, {key(Qt::Key_PageDown)}},
-        {"graph_zoom_in", KeyGroup::graphs, {key(Qt::Key_Plus), key(Qt::Key_Equal)}},
-        {"graph_zoom_out", KeyGroup::graphs, {key(Qt::Key_Minus)}},
-        {"graph_whole", KeyGroup::graphs, {key(Qt::Key_0)}},
-        {"play_pause", KeyGroup::video_compare, {key(Qt::Key_Space)}},
-        {"show_source", KeyGroup::video_compare, {key(Qt::Key_S)}},
-        {"previous_video", KeyGroup::video_compare, {key(Qt::Key_Left)}},
-        {"next_video", KeyGroup::video_compare, {key(Qt::Key_Right)}},
-        {"previous_frame", KeyGroup::video_compare, {key(Qt::Key_Comma)}},
-        {"next_frame", KeyGroup::video_compare, {key(Qt::Key_Period)}},
-        {"previous_worst", KeyGroup::video_compare, {key(Qt::Key_PageUp)}},
-        {"next_worst", KeyGroup::video_compare, {key(Qt::Key_PageDown)}},
-        {"worst_or_segments", KeyGroup::video_compare, {key(Qt::Key_W)}},
-        {"zoom_fit", KeyGroup::video_compare, {key(Qt::CTRL | Qt::Key_0)}},
-        {"zoom_100", KeyGroup::video_compare, {}},
-        {"zoom_toggle", KeyGroup::video_compare, {}},
-        {"zoom_in", KeyGroup::video_compare, {}},
-        {"zoom_out", KeyGroup::video_compare, {}},
+        {"add_videos", KeyGroup::window, N_("Add files"), {key(Qt::CTRL | Qt::Key_O)}},
+        {"choose_reference", KeyGroup::window, N_("Choose the reference"), {key(Qt::CTRL | Qt::SHIFT | Qt::Key_O)}},
+        {"import_run", KeyGroup::window, N_("Import run file..."), {key(Qt::CTRL | Qt::Key_I)}},
+        {"calculate", KeyGroup::window, N_("Calculate metrics"), {key(Qt::Key_F5)}},
+        {"pause", KeyGroup::window, N_("Pause / resume"), {key(Qt::Key_F6)}},
+        {"cancel", KeyGroup::window, N_("Cancel"), {key(Qt::SHIFT | Qt::Key_F5)}},
+        {"export_all", KeyGroup::window, N_("Export"), {key(Qt::CTRL | Qt::Key_E)}},
+        {"settings", KeyGroup::window, N_("Settings"), {key(Qt::CTRL | Qt::Key_Comma)}},
+        {"shortcuts", KeyGroup::window, N_("Keyboard shortcuts"), {key(Qt::Key_F1)}},
+        {"tab_1", KeyGroup::tabs, nullptr, {key(Qt::CTRL | Qt::Key_1)}},
+        {"tab_2", KeyGroup::tabs, nullptr, {key(Qt::CTRL | Qt::Key_2)}},
+        {"tab_3", KeyGroup::tabs, nullptr, {key(Qt::CTRL | Qt::Key_3)}},
+        {"tab_4", KeyGroup::tabs, nullptr, {key(Qt::CTRL | Qt::Key_4)}},
+        {"tab_5", KeyGroup::tabs, nullptr, {key(Qt::CTRL | Qt::Key_5)}},
+        {"tab_6", KeyGroup::tabs, nullptr, {key(Qt::CTRL | Qt::Key_6)}},
+        {"tab_7", KeyGroup::tabs, nullptr, {key(Qt::CTRL | Qt::Key_7)}},
+        {"tab_8", KeyGroup::tabs, nullptr, {key(Qt::CTRL | Qt::Key_8)}},
+        {"remove_selected", KeyGroup::videos, N_("Remove selected"), {QKeySequence(QKeySequence::Delete)}},
+        {"graph_previous_frame", KeyGroup::graphs, N_("Previous frame"), {key(Qt::Key_Left)}},
+        {"graph_next_frame", KeyGroup::graphs, N_("Next frame"), {key(Qt::Key_Right)}},
+        {"graph_back_ten", KeyGroup::graphs, N_("Ten frames back"), {key(Qt::SHIFT | Qt::Key_Left)}},
+        {"graph_forward_ten", KeyGroup::graphs, N_("Ten frames forward"), {key(Qt::SHIFT | Qt::Key_Right)}},
+        {"graph_first_frame", KeyGroup::graphs, N_("The first frame"), {key(Qt::Key_Home)}},
+        {"graph_last_frame", KeyGroup::graphs, N_("The last frame"), {key(Qt::Key_End)}},
+        {"graph_page_back", KeyGroup::graphs, N_("Back the graph's width"), {key(Qt::Key_PageUp)}},
+        {"graph_page_forward", KeyGroup::graphs, N_("Forward the graph's width"), {key(Qt::Key_PageDown)}},
+        {"graph_zoom_in", KeyGroup::graphs, N_("Zoom in"), {key(Qt::Key_Plus), key(Qt::Key_Equal)}},
+        {"graph_zoom_out", KeyGroup::graphs, N_("Zoom out"), {key(Qt::Key_Minus)}},
+        {"graph_whole", KeyGroup::graphs, N_("The whole graph"), {key(Qt::Key_0)}},
+        {"play_pause", KeyGroup::video_compare, N_("Play / pause"), {key(Qt::Key_Space)}},
+        {"show_source", KeyGroup::video_compare, N_("Hold to see the source"), {key(Qt::Key_S)}},
+        {"previous_video", KeyGroup::video_compare, N_("Previous test video"), {key(Qt::Key_Left)}},
+        {"next_video", KeyGroup::video_compare, N_("Next test video"), {key(Qt::Key_Right)}},
+        {"previous_frame", KeyGroup::video_compare, N_("Previous frame"), {key(Qt::Key_Comma)}},
+        {"next_frame", KeyGroup::video_compare, N_("Next frame"), {key(Qt::Key_Period)}},
+        {"previous_worst", KeyGroup::video_compare, N_("Previous worst"), {key(Qt::Key_PageUp)}},
+        {"next_worst", KeyGroup::video_compare, N_("Next worst"), {key(Qt::Key_PageDown)}},
+        {"worst_or_segments", KeyGroup::video_compare, N_("Worst frames or weak segments"), {key(Qt::Key_W)}},
+        {"zoom_fit", KeyGroup::video_compare, N_("Fit to window"), {key(Qt::CTRL | Qt::Key_0)}},
+        {"zoom_100", KeyGroup::video_compare, nullptr, {}},
+        {"zoom_toggle", KeyGroup::video_compare, N_("Fit to window or 100%"), {}},
+        {"zoom_in", KeyGroup::video_compare, N_("Zoom in"), {}},
+        {"zoom_out", KeyGroup::video_compare, N_("Zoom out"), {}},
     };
     return all;
 }
@@ -150,42 +150,9 @@ const KeyAction* key_action(std::string_view id) {
 }
 
 QString action_text(std::string_view id) {
-    static const std::map<std::string_view, const char*> texts{
-        {"add_videos", N_("Add files")},
-        {"choose_reference", N_("Choose the reference")},
-        {"import_run", N_("Import run file...")},
-        {"calculate", N_("Calculate metrics")},
-        {"pause", N_("Pause / resume")},
-        {"cancel", N_("Cancel")},
-        {"export_all", N_("Export")},
-        {"settings", N_("Settings")},
-        {"shortcuts", N_("Keyboard shortcuts")},
-        {"remove_selected", N_("Remove selected")},
-        {"graph_previous_frame", N_("Previous frame")},  // as Video Compare's
-        {"graph_next_frame", N_("Next frame")},
-        {"graph_back_ten", N_("Ten frames back")},
-        {"graph_forward_ten", N_("Ten frames forward")},
-        {"graph_first_frame", N_("The first frame")},
-        {"graph_last_frame", N_("The last frame")},
-        {"graph_page_back", N_("Back the graph's width")},
-        {"graph_page_forward", N_("Forward the graph's width")},
-        {"graph_zoom_in", N_("Zoom in")},
-        {"graph_zoom_out", N_("Zoom out")},
-        {"graph_whole", N_("The whole graph")},
-        {"play_pause", N_("Play / pause")},
-        {"show_source", N_("Hold to see the source")},
-        {"previous_video", N_("Previous test video")},
-        {"next_video", N_("Next test video")},
-        {"previous_frame", N_("Previous frame")},
-        {"next_frame", N_("Next frame")},
-        {"previous_worst", N_("Previous worst")},  // the buttons' text
-        {"next_worst", N_("Next worst")},
-        {"worst_or_segments", N_("Worst frames or weak segments")},
-        {"zoom_fit", N_("Fit to window")},
-        {"zoom_toggle", N_("Fit to window or 100%")},
-        {"zoom_in", N_("Zoom in")},
-        {"zoom_out", N_("Zoom out")},
-    };
+    if (id.empty()) {
+        return app::tr("Nothing");
+    }
     if (id == "zoom_100") {
         return percent_text(1.0);
     }
@@ -193,11 +160,10 @@ QString action_text(std::string_view id) {
         const int index = std::stoi(std::string(id.substr(4))) - 1;
         return named_tabs()->tabText(index).remove(QLatin1Char('&'));
     }
-    if (id.empty()) {
-        return app::tr("Nothing");
-    }
-    const auto found = texts.find(id);
-    return found != texts.end() ? app::tr(found->second) : QString::fromUtf8(id.data(), static_cast<qsizetype>(id.size()));
+    const KeyAction* action = key_action(id);
+    return action != nullptr && action->text != nullptr
+               ? app::tr(action->text)
+               : QString::fromUtf8(id.data(), static_cast<qsizetype>(id.size()));
 }
 
 void name_tabs_by(QTabWidget* tabs) { named_tabs() = tabs; }
@@ -354,10 +320,15 @@ const std::vector<std::string>& mouse_actions() {
     // The worst frames' are given to no gesture by default, nor is
     // Play/Pause: a click on it can't go with an action on the double-click
     // (mouse_bindings_without_clash), and the double-click zooms.
-    static const std::vector<std::string> all{"",           "play_pause",     "show_source",    "previous_video",
-                                              "next_video", "previous_frame", "next_frame",     "previous_worst",
-                                              "next_worst", "worst_or_segments", "zoom_fit",   "zoom_100",
-                                              "zoom_toggle", "zoom_in",       "zoom_out"};
+    static const std::vector<std::string> all = [] {
+        std::vector<std::string> actions{""};
+        for (const KeyAction& action : key_actions()) {
+            if (action.group == KeyGroup::video_compare) {
+                actions.emplace_back(action.id);
+            }
+        }
+        return actions;
+    }();
     return all;
 }
 
