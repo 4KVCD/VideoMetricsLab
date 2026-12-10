@@ -101,6 +101,9 @@ QString path_key(const std::filesystem::path& path) {
     return qt_text(platform::path_text(resolved_path(path))).toCaseFolded();
 }
 
+// The same for a path as a scan's calls name it.
+QString key_of_text(const QString& path) { return path_key(platform::path_from_text(path.toStdString())); }
+
 // A bitrate as shown: in kb/s, or Mb/s from 1000 kb/s.
 QString rate_text(double kbps) {
     if (kbps >= 10'000) {
@@ -126,9 +129,14 @@ QString status_text(const BitrateEntry& entry) {
     return {};
 }
 
+// Why a file could not be read, as the line under the graph says it.
+QString failure_text(const BitrateEntry& entry) {
+    return app::tr("Could not analyze {name}: {error}", {{"name", name_of(entry.path)}, {"error", entry.error}});
+}
+
 // A file's square: its line's colour, and its dashes if it has any.
 QPixmap swatch_of(const BitrateEntry& entry, qreal ratio) {
-    return look_swatch({.color = entry.color, .dash = entry.dash}, 12, ratio);
+    return look_swatch(entry.look, 12, ratio);
 }
 
 void forget_what_was_read(BitrateEntry& entry) {
@@ -533,24 +541,24 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
     for (const std::filesystem::path& path : paths) {
         const QString key = path_key(path);
         const auto info = infos.find(path);
-        const auto found = std::find_if(entries_.begin(), entries_.end(),
-                                        [&key](const auto& item) { return item.first == key; });
-        if (found != entries_.end()) {
-            BitrateEntry& entry = found->second;
+        if (BitrateEntry* entry = listed(key)) {
             if (info != infos.end()) {
-                if (!entry.info || media_info_string(*entry.info) != media_info_string(info->second)) {
-                    changed_rows.push_back(static_cast<int>(found - entries_.begin()));
+                if (!entry->info || media_info_string(*entry->info) != media_info_string(info->second)) {
+                    changed_rows.push_back(row_for_key(key));
                 }
-                entry.info = info->second;
+                entry->info = info->second;
             }
-            entry.by_hand = entry.by_hand || !analyze;  // a run's file added here too stays as added here
+            entry->by_hand = entry->by_hand || !analyze;  // a run's file added here too stays as added here
             // Encoded again under the same name: what was read is of another video.
-            if (analyze && entry.data && file_identity(path) != entry.read_as) {
-                forget_what_was_read(entry);
-                changed_rows.push_back(static_cast<int>(found - entries_.begin()));
+            if (analyze && entry->data && file_identity(path) != entry->read_as) {
+                forget_what_was_read(*entry);
+                if (!to_be_read(key)) {
+                    entry->state = BitrateState::ready;
+                }
+                changed_rows.push_back(row_for_key(key));
                 lines_changed = true;
             }
-            if (analyze && !entry.data) {
+            if (analyze && !entry->data) {
                 added.push_back(key);
             }
             continue;
@@ -562,9 +570,7 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
             entry = std::move(aside->second);
             set_aside_.erase(aside);
             // Its look may have changed while it was aside (its slot taken, the palette).
-            const VideoLook look = colors_->look_for(entry.look_path.empty() ? entry.path : entry.look_path);
-            entry.color = look.color;
-            entry.dash = look.dash;
+            entry.look = colors_->look_for(entry.look_path);
             entry.reference = false;  // add_and_analyze says again
             if (file_identity(path) != entry.read_as) {
                 forget_what_was_read(entry);
@@ -572,9 +578,7 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
             }
         } else {
             entry.path = path;
-            const VideoLook look = colors_->look_for(path);
-            entry.color = look.color;
-            entry.dash = look.dash;
+            entry.look = colors_->look_for(path);
             entry.look_path = path;
             entry.series = next_series_++;
         }
@@ -615,7 +619,7 @@ void BitratePanel::add_and_analyze(const std::vector<VideoInfo>& infos) {
     }
     add_files(paths, by_path, true);
     if (!infos.empty()) {
-        if (BitrateEntry* reference = entry_of_key(path_key(infos.front().path))) {
+        if (BitrateEntry* reference = listed(path_key(infos.front().path))) {
             reference->reference = true;
         }
     }
@@ -648,6 +652,10 @@ void BitratePanel::follow_videos(const std::vector<std::filesystem::path>& liste
         }
         item = entries_.erase(item);
     }
+    show_files_left();
+}
+
+void BitratePanel::show_files_left() {
     if (entries_.empty()) {
         frame_controls->forget_range();  // a range of frames of no video
         refresh_range_label();
@@ -655,22 +663,19 @@ void BitratePanel::follow_videos(const std::vector<std::filesystem::path>& liste
     }
     rebuild_table();
     refresh_plot();
-    update_buttons();
 }
 
 void BitratePanel::cancel() {
     for (const QString& key : pending_) {
-        const auto found = std::find_if(entries_.begin(), entries_.end(),
-                                        [&key](const auto& item) { return item.first == key; });
-        if (found != entries_.end()) {
-            found->second.state = BitrateState::stopped;
+        if (BitrateEntry* entry = listed(key)) {
+            entry->state = BitrateState::stopped;
         }
     }
     pending_.clear();
     if (scan_) {
-        stopping_ = true;
+        scan_->stopping = true;
         status_label->setText(app::tr("Stopping bitrate analysis\xE2\x80\xA6"));
-        scan_->cancel();
+        scan_->cancel.cancel();
     }
     refresh_table_values();
     update_buttons();
@@ -720,13 +725,7 @@ void BitratePanel::on_remove_selected() {
             std::erase(pending_, key);
         }
     }
-    if (entries_.empty()) {
-        frame_controls->forget_range();  // a range of frames of no video
-        refresh_range_label();
-        status_label->setText(empty_status());  // not what was said of files no longer listed (KI-35)
-    }
-    rebuild_table();
-    refresh_plot();
+    show_files_left();
 }
 
 void BitratePanel::on_calculate_or_stop() {
@@ -758,8 +757,8 @@ void BitratePanel::on_analyze_checked() {
                               "No to keep their data and calculate only files without bitrate data.",
                               completed))) {
         std::erase_if(keys, [this](const QString& key) {
-            return std::any_of(entries_.begin(), entries_.end(),
-                               [&key](const auto& item) { return item.first == key && item.second.data; });
+            const BitrateEntry* entry = listed(key);
+            return entry != nullptr && entry->data;
         });
     }
     if (!keys.empty()) {
@@ -767,38 +766,36 @@ void BitratePanel::on_analyze_checked() {
     }
 }
 
-void BitratePanel::queue_keys(const std::vector<QString>& keys) {
+void BitratePanel::queue_keys(const std::vector<QString>& keys, const QString& failed) {
     // Queues files, and starts reading if nothing is being read.
-    if (stopping_) {
+    if (stopping()) {
         return;
     }
     std::vector<int> queued_rows;
     for (const QString& key : keys) {
-        const auto found = std::find_if(entries_.begin(), entries_.end(),
-                                        [&key](const auto& item) { return item.first == key; });
-        if (found != entries_.end() && !active_keys_.contains(key)) {
-            found->second.state = BitrateState::queued;
-            queued_rows.push_back(static_cast<int>(found - entries_.begin()));
+        if (BitrateEntry* entry = listed(key); entry != nullptr && !to_be_read(key)) {
+            entry->state = BitrateState::queued;
+            queued_rows.push_back(row_for_key(key));
             if (std::find(pending_.begin(), pending_.end(), key) == pending_.end()) {
                 pending_.push_back(key);
             }
         }
     }
     refresh_table_rows(queued_rows);  // their status
-    start_pending();
+    start_pending(failed);
 }
 
-void BitratePanel::start_pending() {
+void BitratePanel::start_pending(const QString& failed) {
     // One scan at a time, of every file queued so far.
     if (scan_) {
         return;
     }
     std::vector<BitrateJob> jobs;
+    std::set<QString> unread;
     for (const QString& key : pending_) {
-        const auto found = std::find_if(entries_.begin(), entries_.end(),
-                                        [&key](const auto& item) { return item.first == key; });
-        if (found != entries_.end()) {
-            jobs.emplace_back(found->second.path, found->second.info);
+        if (const BitrateEntry* entry = listed(key)) {
+            jobs.emplace_back(entry->path, entry->info);
+            unread.insert(key);
         }
     }
     pending_.clear();
@@ -806,48 +803,41 @@ void BitratePanel::start_pending() {
         update_buttons();
         return;
     }
-    active_keys_.clear();
-    for (const auto& [path, info] : jobs) {
-        active_keys_.insert(path_key(path));
-    }
     // `this` is only handed to the calls posted, which run on the window's
     // thread while the panel is there (tasks_).
-    scan_ = tasks_.run(
+    const CancelToken cancel = tasks_.run(
         pool_, TaskPool::When::later,
         [this, ffprobe = host_.ffprobe(), jobs = std::move(jobs), store = host_.store_folder()](
             const BackgroundTasks::Post& post, const CancelToken& cancel) {
             scan(ffprobe, jobs, store, this, post, cancel);
         },
         [this] { on_scan_finished(); });
+    scan_ = Scan{.cancel = cancel, .unread = std::move(unread), .failed = failed};
     update_buttons();
     progress->setValue(0);
     progress->setVisible(true);
 }
 
-BitrateEntry* BitratePanel::entry_for(const QString& path_text) {
-    return entry_of_key(path_key(platform::path_from_text(path_text.toStdString())));
+const BitrateEntry* BitratePanel::listed(const QString& key) const {
+    const int row = row_for_key(key);
+    return row < 0 ? nullptr : &entries_[static_cast<std::size_t>(row)].second;
 }
 
-BitrateEntry* BitratePanel::entry_of_key(const QString& key) {
-    const auto found =
-        std::find_if(entries_.begin(), entries_.end(), [&key](const auto& item) { return item.first == key; });
-    return found == entries_.end() ? nullptr : &found->second;
+BitrateEntry* BitratePanel::listed(const QString& key) {
+    const int row = row_for_key(key);
+    return row < 0 ? nullptr : &entries_[static_cast<std::size_t>(row)].second;
 }
 
 int BitratePanel::row_for_key(const QString& key) const {
-    for (std::size_t row = 0; row < entries_.size(); ++row) {
-        if (entries_[row].first == key) {
-            return static_cast<int>(row);
-        }
-    }
-    return -1;
+    const auto found = std::ranges::find(entries_, key, &Files::value_type::first);
+    return found == entries_.end() ? -1 : static_cast<int>(found - entries_.begin());
 }
 
 void BitratePanel::on_file_started(const QString& path) {
-    if (stopping_) {
+    if (stopping()) {
         return;
     }
-    if (BitrateEntry* entry = entry_for(path)) {
+    if (BitrateEntry* entry = listed(key_of_text(path))) {
         entry->state = BitrateState::reading;
         status_label->setText(
             app::tr("Analyzing {name}\xE2\x80\xA6", {{"name", name_of(platform::path_from_text(path.toStdString()))}}));
@@ -857,25 +847,29 @@ void BitratePanel::on_file_started(const QString& path) {
 }
 
 void BitratePanel::on_progress(const QString& path, long long done, long long total) {
-    if (stopping_) {
+    if (stopping()) {
         return;
     }
     progress->setValue(static_cast<int>(
         std::min(99.0, std::nearbyint(static_cast<double>(done) / static_cast<double>(std::max(1LL, total)) * 100))));
-    if (BitrateEntry* entry = entry_for(path)) {
+    const QString key = key_of_text(path);
+    if (BitrateEntry* entry = listed(key)) {
         entry->state = BitrateState::packets_read;
         entry->packets_read = done;
         // That cell alone: every row again for each 500 packets would cost
         // the window's thread for nothing.
-        const int row = row_for_key(path_key(entry->path));
-        if (row >= 0 && table->item(row, col_status) != nullptr) {
-            table->item(row, col_status)->setText(status_text(*entry));
+        if (QTableWidgetItem* status = table->item(row_for_key(key), col_status)) {
+            status->setText(status_text(*entry));
         }
     }
 }
 
 void BitratePanel::on_analyzed(const BitrateAnalyzed& analyzed) {
-    BitrateEntry* entry = entry_for(analyzed.path);
+    const QString key = key_of_text(analyzed.path);
+    if (scan_) {
+        scan_->unread.erase(key);
+    }
+    BitrateEntry* entry = listed(key);
     if (entry == nullptr) {
         return;  // removed while it was read
     }
@@ -892,29 +886,37 @@ void BitratePanel::on_analyzed(const BitrateAnalyzed& analyzed) {
 }
 
 void BitratePanel::on_failed(const QString& path, const QString& error) {
-    BitrateEntry* entry = entry_for(path);
-    if (entry == nullptr) {
-        return;
+    const QString key = key_of_text(path);
+    if (scan_) {
+        scan_->unread.erase(key);
+        scan_->failed = key;
     }
-    entry->state = BitrateState::failed;
-    entry->error = error;
-    forget_what_was_read(*entry);  // read again and failed: the file is no longer what it was
+    if (BitrateEntry* entry = listed(key)) {
+        show_failed(*entry, error);
+    }
+}
+
+void BitratePanel::show_failed(BitrateEntry& entry, const QString& error) {
+    entry.state = BitrateState::failed;
+    entry.error = error;
+    forget_what_was_read(entry);  // read again and failed: the file is no longer what it was
     refresh_table_values();
     refresh_plot();
-    status_label->setText(app::tr("Could not analyze {name}: {error}",
-                                  {{"name", name_of(entry->path)}, {"error", error}}));
+    status_label->setText(failure_text(entry));
 }
 
 void BitratePanel::on_frame_rate_wanted(const BitrateAnalyzed& wanted) {
-    if (BitrateEntry* entry = entry_for(wanted.path)) {
+    // Not read yet: it stays in the scan's unread, for Stop to say so.
+    const QString key = key_of_text(wanted.path);
+    if (BitrateEntry* entry = listed(key)) {
         entry->info = wanted.info;
         entry->state = BitrateState::queued;
         refresh_table_values();
-        frame_rates_wanted_.push_back(path_key(entry->path));
+        frame_rates_wanted_.push_back(key);
     }
 }
 
-void BitratePanel::ask_frame_rates() {
+void BitratePanel::ask_frame_rates(QString failed) {
     // Once the scan has ended: a dialog's own event loop must not wait inside it.
     // The answered files are read in the next one. Everything is found again
     // after each answer, by its key: the list may have changed meanwhile.
@@ -923,7 +925,7 @@ void BitratePanel::ask_frame_rates() {
     std::optional<double> for_the_others;
     for (std::size_t index = 0; index < keys.size(); ++index) {
         std::optional<double> fps = for_the_others;
-        if (const BitrateEntry* asked = entry_of_key(keys[index]); !fps && asked != nullptr) {
+        if (const BitrateEntry* asked = listed(keys[index]); !fps && asked != nullptr) {
             const std::optional<FrameRateAnswer> answer =
                 dialogs.ask_frame_rate(name_of(asked->path), 0, static_cast<int>(keys.size() - index - 1));
             if (answer) {
@@ -931,7 +933,7 @@ void BitratePanel::ask_frame_rates() {
                 for_the_others = answer->for_the_others ? fps : std::nullopt;
             }
         }
-        BitrateEntry* entry = entry_of_key(keys[index]);
+        BitrateEntry* entry = listed(keys[index]);
         if (entry == nullptr || !entry->info) {
             continue;  // removed while it was asked about
         }
@@ -939,49 +941,41 @@ void BitratePanel::ask_frame_rates() {
             entry->info->set_frame_rate(*fps);
             answered.push_back(keys[index]);
         } else {
-            on_failed(qt_text(platform::path_text(entry->path)),
-                      tr_message(QString::fromStdString(frame_rate_unknown_problem(*entry->info))));
+            show_failed(*entry, tr_message(QString::fromStdString(frame_rate_unknown_problem(*entry->info))));
+            failed = keys[index];
         }
     }
     if (!answered.empty()) {
-        queue_keys(answered);
+        queue_keys(answered, failed);
     }
 }
 
 void BitratePanel::on_scan_finished() {
     // Cleans up after a scan, and starts the next if files were queued.
-    const bool stopped = stopping_;
-    if (stopped) {
-        for (auto& [key, entry] : entries_) {
-            if (active_keys_.contains(key) && entry.state != BitrateState::complete &&
-                entry.state != BitrateState::failed) {
-                entry.state = BitrateState::stopped;
+    const Scan ended = std::move(*scan_);
+    scan_.reset();
+    if (ended.stopping) {
+        for (const QString& key : ended.unread) {
+            if (BitrateEntry* entry = listed(key)) {
+                entry->state = BitrateState::stopped;
             }
         }
         refresh_table_values();
-    }
-    // on_failed's reason stays on show: "complete" would be said over it.
-    const bool any_failed = std::any_of(entries_.begin(), entries_.end(), [this](const auto& item) {
-        return active_keys_.contains(item.first) && item.second.state == BitrateState::failed;
-    });
-    stopping_ = false;
-    scan_.reset();
-    active_keys_.clear();
-    if (stopped) {
         frame_rates_wanted_.clear();
     } else if (!frame_rates_wanted_.empty()) {
-        QTimer::singleShot(0, this, [this] { ask_frame_rates(); });
+        QTimer::singleShot(0, this, [this, failed = ended.failed] { ask_frame_rates(failed); });
     }
     if (!pending_.empty()) {
-        start_pending();
+        start_pending(ended.failed);
     } else {
-        if (entries_.empty()) {
-            status_label->setText(empty_status());  // emptied while it read
-        } else if (stopped || !any_failed) {
-            status_label->setText(stopped ? app::tr("Bitrate analysis stopped. Completed bitrate data is kept.")
-                                          : app::tr("Bitrate analysis complete. Values contain the first video "
-                                                    "stream only."));
-        }
+        const BitrateEntry* failed = listed(ended.failed);
+        status_label->setText(
+            entries_.empty() ? empty_status()  // emptied while it read
+            : ended.stopping ? app::tr("Bitrate analysis stopped. Completed bitrate data is kept.")
+            // Why a file failed stays on show: "complete" would be said over it.
+            : failed != nullptr && failed->state == BitrateState::failed
+                ? failure_text(*failed)
+                : app::tr("Bitrate analysis complete. Values contain the first video stream only."));
         progress->setVisible(false);
         update_buttons();
     }
@@ -990,12 +984,7 @@ void BitratePanel::on_scan_finished() {
 // ------------------------------------------------------------------ the table
 
 void BitratePanel::rebuild_table() {
-    populating_ = true;
-    table->setRowCount(static_cast<int>(entries_.size()));
-    for (std::size_t row = 0; row < entries_.size(); ++row) {
-        set_table_row(static_cast<int>(row), entries_[row].second);
-    }
-    populating_ = false;
+    refresh_table_values();
     update_buttons();
 }
 
@@ -1013,6 +1002,7 @@ void BitratePanel::refresh_table_rows(const std::vector<int>& rows) {
 
 void BitratePanel::refresh_table_values() {
     populating_ = true;
+    table->setRowCount(static_cast<int>(entries_.size()));
     for (std::size_t row = 0; row < entries_.size(); ++row) {
         set_table_row(static_cast<int>(row), entries_[row].second);
     }
@@ -1079,8 +1069,7 @@ void BitratePanel::on_table_item_changed(QTableWidgetItem* item) {
 
 void BitratePanel::choose_video_color(int row) {
     if (row >= 0 && row < static_cast<int>(entries_.size())) {
-        const BitrateEntry& entry = entries_[static_cast<std::size_t>(row)].second;
-        colors_->choose(entry.look_path.empty() ? entry.path : entry.look_path, this);
+        colors_->choose(entries_[static_cast<std::size_t>(row)].second.look_path, this);
     }
 }
 
@@ -1090,12 +1079,11 @@ void BitratePanel::on_video_looks_changed() {
     populating_ = true;
     for (std::size_t row = 0; row < entries_.size(); ++row) {
         BitrateEntry& entry = entries_[row].second;
-        const VideoLook look = colors_->look_for(entry.look_path.empty() ? entry.path : entry.look_path);
-        if (look.color == entry.color && look.dash == entry.dash) {
+        const VideoLook look = colors_->look_for(entry.look_path);
+        if (look == entry.look) {
             continue;
         }
-        entry.color = look.color;
-        entry.dash = look.dash;
+        entry.look = look;
         cell(static_cast<int>(row), col_use)->setData(Qt::DecorationRole, swatch_of(entry, devicePixelRatioF()));
         chart->set_series_look(entry.series, look);
     }
@@ -1104,26 +1092,22 @@ void BitratePanel::on_video_looks_changed() {
 
 void BitratePanel::update_buttons() {
     const bool running = scan_.has_value();
-    analyze_button->setText(stopping_ ? app::tr("Stopping\xE2\x80\xA6")
+    analyze_button->setText(stopping() ? app::tr("Stopping\xE2\x80\xA6")
                             : running ? app::tr("Stop")
                                       : app::tr("Calculate bitrate"));
     analyze_button->setToolTip(running ? app::tr("Stop bitrate analysis and keep completed bitrate data.")
                                        : app::tr(calculate_tooltip));
-    analyze_button->setEnabled((running || !entries_.empty()) && !stopping_);
+    analyze_button->setEnabled((running || !entries_.empty()) && !stopping());
     remove_button->setEnabled(!entries_.empty());
     graph_save->refresh();
 }
 
 // ------------------------------------------------------------------ the graph
 
-std::string BitratePanel::view_name() const {
-    if (frame_radio->isChecked()) {
-        return "frame";
-    }
-    if (gop_radio->isChecked()) {
-        return "gop";
-    }
-    return "second";
+BitrateView BitratePanel::view() const {
+    return frame_radio->isChecked() ? BitrateView::frame
+           : gop_radio->isChecked() ? BitrateView::gop
+                                    : BitrateView::second;
 }
 
 std::shared_ptr<const BitratePlot> BitratePanel::entry_plot(BitrateEntry& entry) const {
@@ -1131,12 +1115,13 @@ std::shared_ptr<const BitratePlot> BitratePanel::entry_plot(BitrateEntry& entry)
     if (!entry.data) {
         return nullptr;
     }
-    const std::pair<std::string, bool> key{view_name(), adjust_start_checkbox->isChecked()};
-    auto& plot = entry.plots[key];
+    const BitrateView shown = view();
+    const bool adjust_start = adjust_start_checkbox->isChecked();
+    auto& plot = entry.plots[{shown, adjust_start}];
     if (!plot) {
-        plot = std::make_shared<const BitratePlot>(key.first == "frame"   ? frame_plot(*entry.data, key.second)
-                                                   : key.first == "gop" ? gop_plot(*entry.data, key.second)
-                                                                        : second_plot(*entry.data, key.second));
+        plot = std::make_shared<const BitratePlot>(shown == BitrateView::frame ? frame_plot(*entry.data, adjust_start)
+                                                   : shown == BitrateView::gop ? gop_plot(*entry.data, adjust_start)
+                                                                               : second_plot(*entry.data, adjust_start));
     }
     return plot;
 }
@@ -1168,12 +1153,12 @@ void BitratePanel::refresh_plot() {
         return !values.empty() && *std::ranges::max_element(values) >= 1000;
     });
     value_scale_ = mega ? 1000 : 1;
-    const std::string view = view_name();
-    if (view == "frame") {
+    const BitrateView shown = view();
+    if (shown == BitrateView::frame) {
         chart->set_y_axis_label(mega ? app::tr("Frame size (Mbit)") : app::tr("Frame size (kbit)"));
         value_unit_ = mega ? app::tr("Mbit") : app::tr("kbit");
     } else {
-        if (view == "gop") {
+        if (shown == BitrateView::gop) {
             chart->set_y_axis_label(mega ? app::tr("GOP bitrate (Mb/s)") : app::tr("GOP bitrate (kb/s)"));
         } else {
             chart->set_y_axis_label(mega ? app::tr("Video bitrate (Mb/s)") : app::tr("Video bitrate (kb/s)"));
@@ -1189,7 +1174,8 @@ void BitratePanel::refresh_plot() {
             std::shared_ptr<const std::vector<std::uint8_t>> frame_types;
         };
         // Only the frame graph has a point for each frame.
-        auto line = std::make_shared<DrawnLine>(DrawnLine{plot, {}, view == "frame" ? entry->frame_types : nullptr});
+        auto line = std::make_shared<DrawnLine>(
+            DrawnLine{plot, {}, shown == BitrateView::frame ? entry->frame_types : nullptr});
         if (mega) {
             line->mega_values = plot->values;
             for (float& value : line->mega_values) {
@@ -1197,8 +1183,8 @@ void BitratePanel::refresh_plot() {
             }
         }
         const std::vector<float>& values = mega ? line->mega_values : plot->values;
-        ChartSeries series{std::span(plot->times), std::span(values), line, entry->color, true};
-        series.dash = entry->dash;
+        ChartSeries series{std::span(plot->times), std::span(values), line, entry->look.color, true};
+        series.dash = entry->look.dash;
         if (line->frame_types && frame_types_box->isChecked()) {
             series.marks = *line->frame_types;
             series.mark_colors = frame_type_colors();
@@ -1238,7 +1224,7 @@ void BitratePanel::refresh_difference() {
     // The first line (in the table's order) minus the second, in a band under the graph, while the box is on and
     // exactly two lines are drawn: frame by frame on the frame graph, over time on the stepped ones.
     const bool possible = current_plots_.size() == 2;
-    const bool frames = view_name() == "frame";
+    const bool frames = view() == BitrateView::frame;
     difference_box->setEnabled(possible);
     difference_box->setToolTip(
         !possible ? app::tr("Show exactly two videos to draw their difference.")
@@ -1317,7 +1303,7 @@ void BitratePanel::write_readout(double time, const std::vector<std::optional<Re
 void BitratePanel::on_hovered(double time) {
     // Each line's point nearest the pointer.
     chart->set_cursor_time(time);
-    const bool frame_graph = view_name() == "frame";
+    const bool frame_graph = view() == BitrateView::frame;
     std::vector<std::optional<ReadoutPoint>> points;
     for (const auto& [name, plot, frame_types, packets, start] : current_plots_) {
         const std::optional<std::size_t> index = nearest_point(plot->times, time);
@@ -1332,7 +1318,7 @@ void BitratePanel::on_frame_requested(int frame) {
     // Each line at its own frame `frame` (videos differ in frame rate and
     // start), the readout's time the first's; a shorter video says it lacks
     // it.
-    const bool frame_graph = view_name() == "frame";
+    const bool frame_graph = view() == BitrateView::frame;
     std::vector<std::optional<ReadoutPoint>> points;
     std::optional<double> time;
     for (const auto& [name, plot, frame_types, packets, start] : current_plots_) {
@@ -1378,7 +1364,7 @@ std::optional<int> BitratePanel::frame_at_time(double seconds, bool at_or_after)
 }
 
 std::optional<int> BitratePanel::frame_at(double time) const {
-    const bool frame_graph = view_name() == "frame";
+    const bool frame_graph = view() == BitrateView::frame;
     for (const auto& [name, plot, frame_types, packets, start] : current_plots_) {
         if (const std::optional<std::size_t> index = nearest_point(plot->times, time)) {
             return static_cast<int>(frame_shown(packets->times, start, frame_graph, *index, time));
@@ -1513,7 +1499,7 @@ ExportTable BitratePanel::export_table() const {
         const QString name = entry_name(entry);
         exported.second.emplace_back(
             entry.reference ? app::tr("{name} (the reference)", {{"name", name}}) : name,
-            VideoLook{.color = entry.color, .dash = entry.dash},
+            entry.look,
             std::vector<QString>{qt_text(format_hms(entry.data->duration(), 2)),
                                  python_format("{count:,}", {{"count", entry.data->frame_count()}}),
                                  summary ? rate_text(summary->average_kbps) : QString(),
@@ -1551,36 +1537,21 @@ QPixmap BitratePanel::render_export_image(QSize size) {
 }
 
 std::optional<BitrateState> BitratePanel::state_of(const std::filesystem::path& path) const {
-    const QString key = path_key(path);
-    for (const auto& [listed, entry] : entries_) {
-        if (listed == key) {
-            return entry.data ? BitrateState::complete : entry.state;
-        }
-    }
-    return std::nullopt;
+    const BitrateEntry* entry = listed(path_key(path));
+    return entry == nullptr ? std::nullopt : std::optional(entry->data ? BitrateState::complete : entry->state);
 }
 
 std::shared_ptr<const BitrateData> BitratePanel::data_of(const std::filesystem::path& path) const {
-    const QString key = path_key(path);
-    for (const auto& [listed, entry] : entries_) {
-        if (listed == key) {
-            return entry.data;
-        }
-    }
-    return nullptr;
+    const BitrateEntry* entry = listed(path_key(path));
+    return entry == nullptr ? nullptr : entry->data;
 }
 
 bool BitratePanel::wants_reading(const std::filesystem::path& path) const {
-    const QString key = path_key(path);
-    for (const auto& [listed, entry] : entries_) {
-        if (listed == key) {
-            if (entry.data) {
-                return file_identity(path) != entry.read_as;
-            }
-            return entry.state == BitrateState::ready || entry.state == BitrateState::stopped;
-        }
+    const BitrateEntry* entry = listed(path_key(path));
+    if (entry != nullptr && entry->data) {
+        return file_identity(path) != entry->read_as;
     }
-    return true;
+    return entry == nullptr || entry->state == BitrateState::ready || entry->state == BitrateState::stopped;
 }
 
 BitratePanel::Files BitratePanel::files_to_draw(
@@ -1604,28 +1575,24 @@ BitratePanel::Files BitratePanel::files_to_draw(
             // coloured by the key: an older comparison of the file now at
             // that path, drawn beside it, is a line of its own.
             entry.path = bitrate.info.path.empty() ? path : bitrate.info.path;
-            const VideoLook look = colors_->look_for(path);
-            entry.color = look.color;
-            entry.dash = look.dash;
+            entry.look = colors_->look_for(path);
             entry.look_path = path;
             entry.info = bitrate.info;
             entry.data = std::make_shared<const BitrateData>(bitrate.data);
             entry.frame_types = std::make_shared<const std::vector<std::uint8_t>>(
                 bitrate.frame_types.value_or(std::vector<std::uint8_t>()));
         } else {
-            const auto found = std::find_if(entries_.begin(), entries_.end(),
-                                            [&key](const auto& item) { return item.first == key; });
-            if (found == entries_.end() || !found->second.data) {
+            const BitrateEntry* read = listed(key);
+            if (read == nullptr || !read->data) {
                 continue;
             }
-            entry.path = found->second.path;
-            entry.color = found->second.color;
-            entry.dash = found->second.dash;
-            entry.look_path = found->second.look_path;
-            entry.info = found->second.info;
-            entry.data = found->second.data;
-            entry.frame_types = found->second.frame_types;
-            entry.read_as = found->second.read_as;
+            entry.path = read->path;
+            entry.look = read->look;
+            entry.look_path = read->look_path;
+            entry.info = read->info;
+            entry.data = read->data;
+            entry.frame_types = read->frame_types;
+            entry.read_as = read->read_as;
         }
         entry.reference = reference;
         entry.state = BitrateState::complete;

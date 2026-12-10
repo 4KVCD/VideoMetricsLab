@@ -63,6 +63,17 @@ protected:
     static void failed(BitratePanel& panel, const std::filesystem::path& path, const QString& error) {
         panel.on_failed(QString::fromStdString(platform::path_text(path)), error);
     }
+    // A scan of every file listed, none of them read yet; and its end.
+    static void start_scan(BitratePanel& panel) {
+        panel.scan_.emplace();
+        for (const auto& [key, listed] : panel.entries_) {
+            panel.scan_->unread.insert(key);
+        }
+    }
+    static void end_scan(BitratePanel& panel) { panel.on_scan_finished(); }
+    static void started(BitratePanel& panel, const std::filesystem::path& path) {
+        panel.on_file_started(QString::fromStdString(platform::path_text(path)));
+    }
     static void hover(BitratePanel& panel, double time) { panel.on_hovered(time); }
     static bool idle(const BitratePanel& panel) { return !panel.busy(); }
     static const BitrateEntry& entry(const BitratePanel& panel, std::size_t row) {
@@ -432,7 +443,7 @@ TEST_F(BitratePanelTest, TheExportedImageNamesItsGraphAndLines) {
         EXPECT_EQ(std::get<0>(rows[0]).toStdString(), "source.mkv (the reference)");
         const auto& [label, color, cells] = rows[1];
         EXPECT_EQ(label.toStdString(), "encode.mkv");
-        EXPECT_EQ(color.color, entry(*panel, 1).color);
+        EXPECT_EQ(color.color, entry(*panel, 1).look.color);
         ASSERT_EQ(cells.size(), 5u);
         EXPECT_EQ(cells[0].toStdString(), "0:00:02.00");
         EXPECT_EQ(cells[1].toStdString(), "4");
@@ -506,6 +517,58 @@ TEST_F(BitratePanelTest, AFileChangedSinceItWasReadIsNotShownAsItWas) {
     failed(*panel, path, "gone");
     EXPECT_FALSE(entry(*panel, 0).data);
     EXPECT_EQ(cell(*panel, 0, col_average).toStdString(), "");
+}
+
+// A file made again under its name while the scan that has read it goes on
+// with others is queued again; it stayed "Complete" without figures, and an
+// export left it out (RB84). One the scan has yet to read is not.
+TEST_F(BitratePanelTest, AFileMadeAgainDuringAScanIsQueuedAgain) {
+    VideoColors colors;
+    const auto panel = make_panel(colors);
+    const test::Folder folder;
+    const std::filesystem::path first = folder / "first.mkv";
+    const std::filesystem::path second = folder / "second.mkv";
+    std::ofstream(first) << "first encode";
+    std::ofstream(second) << "another";
+    panel->add_files({first, second});
+    start_scan(*panel);
+    analyzed(*panel, first, two_seconds(first));
+    std::ofstream(first) << "the second encode, of another size";
+    panel->add_files({first, second}, {}, true);
+    EXPECT_EQ(panel->state_of(first), BitrateState::queued);
+    EXPECT_EQ(panel->state_of(second), BitrateState::ready);
+}
+
+// Why a file could not be read is said under the graph once the rest of its
+// scan is read; the line stayed at "Analyzing ..." (RB85).
+TEST_F(BitratePanelTest, AFailureIsSaidAtTheScansEnd) {
+    VideoColors colors;
+    const auto panel = make_panel(colors);
+    const test::Folder folder;
+    panel->add_files({folder / "broken.mkv", folder / "fine.mkv"});
+    start_scan(*panel);
+    failed(*panel, folder / "broken.mkv", "no video");
+    started(*panel, folder / "fine.mkv");
+    EXPECT_TRUE(panel->status_label->text().startsWith("Analyzing fine.mkv"));
+    analyzed(*panel, folder / "fine.mkv", two_seconds(folder / "fine.mkv"));
+    end_scan(*panel);
+    EXPECT_EQ(panel->status_label->text().toStdString(), "Could not analyze broken.mkv: no video");
+}
+
+// And at the end of the next scan, of the files queued meanwhile.
+TEST_F(BitratePanelTest, AFailureIsSaidAtTheEndOfTheScanAfterIt) {
+    VideoColors colors;
+    const auto panel = make_panel(colors, "no-such-ffprobe");
+    const test::Folder folder;
+    panel->add_files({folder / "broken.mkv"});
+    start_scan(*panel);
+    failed(*panel, folder / "broken.mkv", "no video");
+    panel->add_files({folder / "queued.mkv"}, {}, true);
+    end_scan(*panel);  // starts the next
+    EXPECT_FALSE(idle(*panel));
+    analyzed(*panel, folder / "queued.mkv", two_seconds(folder / "queued.mkv"));
+    end_scan(*panel);
+    EXPECT_EQ(panel->status_label->text().toStdString(), "Could not analyze broken.mkv: no video");
 }
 
 // #205: a graph export asks the tab to read only the files it wants read. A
@@ -590,8 +653,8 @@ TEST_F(BitratePanelTest, AnExportsSavedBitrateIsShownByItsFilesName) {
     EXPECT_EQ(cell(*exported, 2, col_file).toStdString(), "encode.mkv (2)");
     EXPECT_EQ(entry(*exported, 2).path, encode);
     EXPECT_EQ(entry(*exported, 2).data->sizes, saved.data.sizes);
-    EXPECT_EQ(entry(*exported, 2).color, colors.for_path(key));
-    EXPECT_NE(entry(*exported, 2).color, entry(*exported, 1).color);
+    EXPECT_EQ(entry(*exported, 2).look.color, colors.for_path(key));
+    EXPECT_NE(entry(*exported, 2).look.color, entry(*exported, 1).look.color);
     // Alone with the reference (its own graph): its file's name.
     const auto alone = make_panel(colors);
     alone->show_files(BitratePanel::files_at(files, {reference, key}));
@@ -611,14 +674,14 @@ TEST_F(BitratePanelTest, ALinesColourIsTheSessionsForItsVideo) {
     panel->add_files({first, second});
     analyzed(*panel, first, two_seconds(first));
     analyzed(*panel, second, two_seconds(second));
-    EXPECT_EQ(entry(*panel, 1).color, second_colour);
-    EXPECT_EQ(entry(*panel, 0).color, colors.for_path(first));
-    EXPECT_NE(entry(*panel, 0).color, second_colour);
+    EXPECT_EQ(entry(*panel, 1).look.color, second_colour);
+    EXPECT_EQ(entry(*panel, 0).look.color, colors.for_path(first));
+    EXPECT_NE(entry(*panel, 0).look.color, second_colour);
     EXPECT_EQ(line_color(*panel, 1), second_colour);
 
     zoom_to(*panel, {0.5, 1.5});
     colors.pick(first, QColor("#123456"), std::nullopt);
-    EXPECT_EQ(entry(*panel, 0).color, QColor("#123456"));
+    EXPECT_EQ(entry(*panel, 0).look.color, QColor("#123456"));
     EXPECT_EQ(line_color(*panel, 0), QColor("#123456"));
     const QPixmap swatch = panel->table->item(0, col_use)->data(Qt::DecorationRole).value<QPixmap>();
     EXPECT_EQ(swatch.toImage().pixelColor(0, 0), QColor("#123456"));

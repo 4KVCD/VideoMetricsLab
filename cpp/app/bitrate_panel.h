@@ -54,6 +54,10 @@ class ChartWidget;
 class FrameControls;
 class VideoColors;
 
+// The graph chosen: each frame's size, or the bitrate over each second or
+// each group of pictures.
+enum class BitrateView { frame, second, gop };
+
 // How far a file in the Bitrate tab has got.
 enum class BitrateState { ready, queued, reading, packets_read, complete, failed, stopped };
 
@@ -64,8 +68,9 @@ struct BitrateEntry {
     // Its name where its file's is not enough: the second of one file name
     // in an export's panel, numbered (show_files). Empty: its file's name.
     QString label;
-    QColor color;
-    int series = 0;  // its line's key on the chart
+    VideoLook look;                   // its line's colour and style (VideoColors)
+    std::filesystem::path look_path;  // the path it is asked by: its key's, for one read for an export
+    int series = 0;                   // its line's key on the chart
     std::optional<VideoInfo> info;
     std::shared_ptr<const BitrateData> data;
     std::shared_ptr<const std::vector<std::uint8_t>> frame_types;  // read_frame_types: a type per frame, or none
@@ -78,15 +83,11 @@ struct BitrateEntry {
     BitrateState state = BitrateState::ready;
     long long packets_read = 0;  // while it is read
     QString error;               // why it could not be, once failed
-    // By graph ("frame", "second", "gop") and whether the start is moved to 0.
-    std::map<std::pair<std::string, bool>, std::shared_ptr<const BitratePlot>> plots;
+    // By graph, and whether the start is moved to 0.
+    std::map<std::pair<BitrateView, bool>, std::shared_ptr<const BitratePlot>> plots;
     // The frame range's figures (frames_summary), worked out when the range
     // or the packets change; nothing without a range or any of its frames.
     std::optional<BitrateSummary> range_summary;
-    // Its line's style, with `color` its look (VideoColors), and the path
-    // that look was asked by (its key's, for one read for an export).
-    LineDash dash = LineDash::solid;
-    std::filesystem::path look_path{};
 };
 
 // One file a scan has read: its details and its packets.
@@ -220,21 +221,30 @@ private:
 
     friend class BitratePanelTest;  // the panel's tests (tests/app)
 
-    BitrateEntry* entry_for(const QString& path_text);
-    BitrateEntry* entry_of_key(const QString& key);
+    // The file listed under `key` (path_key); none once it has gone.
+    const BitrateEntry* listed(const QString& key) const;
+    BitrateEntry* listed(const QString& key);
     int row_for_key(const QString& key) const;
+    // Files have gone from the list: the table and the graph without them.
+    void show_files_left();
     void on_add_files();
     void on_remove_selected();
     void on_calculate_or_stop();
     void on_analyze_checked();
-    void queue_keys(const std::vector<QString>& keys);
-    void start_pending();
+    // `failed`: the file whose failure is still to be said at the end
+    // (Scan::failed), of the scan before.
+    void queue_keys(const std::vector<QString>& keys, const QString& failed = {});
+    // Whether the scan running has yet to read the file of `key`.
+    bool to_be_read(const QString& key) const { return scan_ && scan_->unread.contains(key); }
+    bool stopping() const { return scan_ && scan_->stopping; }
+    void start_pending(const QString& failed = {});
     void on_file_started(const QString& path);
     void on_progress(const QString& path, long long done, long long total);
     void on_analyzed(const BitrateAnalyzed& analyzed);
     void on_failed(const QString& path, const QString& error);
+    void show_failed(BitrateEntry& entry, const QString& error);
     void on_frame_rate_wanted(const BitrateAnalyzed& wanted);
-    void ask_frame_rates();
+    void ask_frame_rates(QString failed);
     void on_scan_finished();
     // Reads `jobs` in turn on a pool thread, each file's details first with
     // ffprobe when not known, and tells `panel` through `post`. `store`: the
@@ -261,7 +271,7 @@ private:
     // Every file's look asked for again (VideoColors::looks_changed).
     void on_video_looks_changed();
     void update_buttons();
-    std::string view_name() const;
+    BitrateView view() const;
     std::shared_ptr<const BitratePlot> entry_plot(BitrateEntry& entry) const;
     void refresh_plot();  // the lines drawn again, the zoom kept
     void refresh_difference();  // the Difference band and box, for the lines drawn
@@ -319,11 +329,20 @@ private:
     // over.
     std::map<QString, BitrateEntry> set_aside_;
     std::vector<QString> pending_;  // queued, in order
-    std::set<QString> active_keys_;            // being read by the scan
     std::vector<QString> frame_rates_wanted_;  // to be asked for once the scan ends
     TaskPool& pool_;
-    std::optional<CancelToken> scan_;  // the scan running, if any
-    bool stopping_ = false;
+    // The scan running.
+    struct Scan {
+        CancelToken cancel;
+        // Its files still to be read. One read already is as any other file:
+        // made again while the others are read, it is queued for the next scan.
+        std::set<QString> unread;
+        bool stopping = false;
+        // The last file that could not be read, of this scan or the ones it
+        // followed without a pause; none if all were.
+        QString failed{};
+    };
+    std::optional<Scan> scan_;
     bool populating_ = false;
     // Whether the plot view pressed last was ticked already: a click on it
     // then shows all of it again, as a click on another view does.
