@@ -792,23 +792,18 @@ HWY_INLINE float MaltaDiffPixel(const float r0, const float r1, const double nor
 // VideoMetricsLab: MaltaDiffPixel's half-open objectives for a vector of
 // pixels, in doubles as there (primary is the symmetric objective, s2 the
 // second scaler, both widened from float exactly). Each lane takes the
-// branch MaltaDiffPixel takes; a lane no objective applies to keeps
-// primary, which then narrows back to the same float.
+// branch MaltaDiffPixel takes: where r0 < 0, the pair with both signs turned
+// takes the other branch's, its impact then turned back. A lane no objective
+// applies to keeps primary, which then narrows back to the same float (a
+// primary of -0 as +0: MaltaUnit squares each sum, so no score sees it).
 template <class DD>
 HWY_INLINE Vec<DD> MaltaHalfOpen(DD dd, Vec<DD> primary, Vec<DD> s2, Vec<DD> r0, Vec<DD> r1) {
-  const auto too_small = Mul(Set(dd, 0.55), Abs(r0));
-  const auto too_big = Mul(Set(dd, 1.05), Abs(r0));
-  // r0 < 0: r1 above -too_small, else below -too_big.
-  const auto neg_small = Sub(primary, Mul(s2, Add(r1, too_small)));
-  const auto neg_big = Add(primary, Mul(s2, Sub(Neg(r1), too_big)));
-  const auto negative = IfThenElse(Gt(r1, Neg(too_small)), neg_small,
-                                   IfThenElse(Lt(r1, Neg(too_big)), neg_big, primary));
-  // r0 >= 0: r1 below too_small, else above too_big.
-  const auto pos_small = Add(primary, Mul(s2, Sub(too_small, r1)));
-  const auto pos_big = Sub(primary, Mul(s2, Sub(r1, too_big)));
-  const auto positive = IfThenElse(Lt(r1, too_small), pos_small,
-                                   IfThenElse(Gt(r1, too_big), pos_big, primary));
-  return IfThenElse(Lt(r0, Zero(dd)), negative, positive);
+  const auto sign = And(r0, Set(dd, -0.0));
+  const auto abs0 = Abs(r0);
+  const auto turned1 = Xor(r1, sign);
+  // The nearest value to turned1 from too_small (0.55 |r0|) to too_big.
+  const auto nearest = Min(Max(turned1, Mul(Set(dd, 0.55), abs0)), Mul(Set(dd, 1.05), abs0));
+  return Add(primary, Xor(Mul(s2, Sub(nearest, turned1)), sign));
 }
 
 // VideoMetricsLab: MaltaDiffPixel for a vector of pixels, each lane with its
