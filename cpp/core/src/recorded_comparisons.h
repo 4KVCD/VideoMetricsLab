@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "saved_identity.h"
 #include "vml/cancel.h"
 
 namespace vml::cache_parts {
@@ -24,22 +25,10 @@ struct CoverCheck;
 struct RecordedComparison {
     std::filesystem::path folder;
     nlohmann::json recipe;
-    std::string source_path, source_sampled, source_video, source_stream;
-    // Whether its reference's stream was recorded, in this form: empty for a
-    // reference with none to read (raw pictures).
-    bool source_stream_recorded = false;
-    // Files confirmed since by their streams to be its reference and its test
-    // video at other paths or times (identity.json's "confirmed"): found by
-    // their paths as the recorded ones are.
-    std::vector<std::string> source_confirmed, distorted_confirmed;
-    std::string distorted_path, distorted_sampled;
-    std::string distorted_rate, distorted_head, distorted_stream;
-    // Whether its test video's stream was recorded, in this form: empty for
-    // one with none to read (raw pictures).
-    bool distorted_stream_recorded = false;
+    SavedVideo reference, test;
     // One saved before identity.json was recorded (before 2026-11-18): only
-    // its recipe and the paths its context.json saved, the other texts
-    // empty (folder_named_by_saved_paths).
+    // its recipe and the paths its context.json saved, nothing of its videos
+    // (folder_named_by_saved_paths).
     bool named_by_paths = false;
     std::string saved_source, saved_distorted;
     // Its folder's time when it was read (as_read).

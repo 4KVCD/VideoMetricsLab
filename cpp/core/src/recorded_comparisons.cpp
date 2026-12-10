@@ -60,7 +60,7 @@ namespace {
 // (folder_named_by_saved_paths). Nothing where context.json has no recipe or
 // cannot be read.
 ReadComparison recorded_as(const std::filesystem::path& folder, std::filesystem::file_time_type folder_time,
-                           std::optional<nlohmann::json> identity, const std::optional<nlohmann::json>& recipe,
+                           const std::optional<SavedIdentity>& identity, const std::optional<nlohmann::json>& recipe,
                            const std::string& saved_source, const std::string& saved_distorted) {
     ReadComparison read{folder_time, nullptr};
     if (!recipe || recipe->is_null()) {
@@ -81,33 +81,16 @@ ReadComparison recorded_as(const std::filesystem::path& folder, std::filesystem:
         }
         return read;
     }
-    if (identity->is_object()) {
-        RecordedComparison recorded;
-        recorded.folder = folder;
-        recorded.recipe = *recipe;
-        recorded.source_path = text_at(*identity, "source", "path");
-        recorded.source_sampled = text_at(*identity, "source", "sampled");
-        recorded.source_video = text_at(*identity, "source", "video");
-        if (stream_of_this_format(*identity, "source")) {
-            recorded.source_stream = text_at(*identity, "source", "stream");
-            recorded.source_stream_recorded = true;
-        }
-        recorded.source_confirmed = texts_at(*identity, "source", "confirmed");
-        recorded.distorted_path = text_at(*identity, "distorted", "path");
-        recorded.distorted_confirmed = texts_at(*identity, "distorted", "confirmed");
-        recorded.distorted_sampled = text_at(*identity, "distorted", "sampled");
-        recorded.distorted_rate = text_at(*identity, "distorted", "rate");
-        if (stream_of_this_format(*identity)) {
-            recorded.distorted_head = text_at(*identity, "distorted", "stream_head");
-            recorded.distorted_stream = text_at(*identity, "distorted", "stream");
-            recorded.distorted_stream_recorded = true;
-        }
-        recorded.folder_time = folder_time;
-        if (stream_in_doubt(*identity, "source") || stream_in_doubt(*identity, "distorted")) {
-            recorded.cover_check = std::make_shared<CoverCheck>();
-        }
-        read.recorded = std::make_shared<const RecordedComparison>(std::move(recorded));
+    RecordedComparison recorded;
+    recorded.folder = folder;
+    recorded.recipe = *recipe;
+    recorded.reference = identity->video(VideoSide::reference);
+    recorded.test = identity->video(VideoSide::test);
+    recorded.folder_time = folder_time;
+    if (identity->stream_in_doubt()) {
+        recorded.cover_check = std::make_shared<CoverCheck>();
     }
+    read.recorded = std::make_shared<const RecordedComparison>(std::move(recorded));
     return read;
 }
 
@@ -129,9 +112,9 @@ std::shared_ptr<const RecordedComparison> checked_for_covers(
         return check->checked;
     }
     bool unread = false;
-    std::optional<nlohmann::json> identity = read_identity(recorded->folder, unread);
+    const std::optional<SavedIdentity> identity = SavedIdentity::read_without_covers(recorded->folder, unread);
     std::shared_ptr<const RecordedComparison> checked =
-        recorded_as(recorded->folder, recorded->folder_time, std::move(identity), recorded->recipe, {}, {}).recorded;
+        recorded_as(recorded->folder, recorded->folder_time, identity, recorded->recipe, {}, {}).recorded;
     if (!unread) {
         check->checked = checked;
     }
@@ -143,7 +126,8 @@ namespace {
 // Its folder's files read.
 ReadComparison read_comparison(const std::filesystem::path& folder, std::filesystem::file_time_type folder_time) {
     const std::optional<nlohmann::json> context = read_json(folder / "context.json");
-    const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
+    bool unread = false;  // looked into below: whether the file is there
+    const std::optional<SavedIdentity> identity = SavedIdentity::read_file(folder, unread);
     // The saved paths as the index takes them (saved_index.cpp), only where
     // they are needed: reading the whole comparison takes longer. Not for an
     // identity.json there and unreadable (held open by another program): a
@@ -168,14 +152,9 @@ ReadComparison read_comparison(const std::filesystem::path& folder, std::filesys
 // folder's files. Its texts are empty where the folder had no such file.
 ReadComparison indexed_comparison(const std::filesystem::path& folder, std::filesystem::file_time_type folder_time,
                                   const IndexedRecord& record) {
-    const auto parsed = [](const std::string& text) -> std::optional<nlohmann::json> {
-        if (text.empty()) {
-            return std::nullopt;
-        }
-        nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
-        return json.is_discarded() ? std::nullopt : std::optional(std::move(json));
-    };
-    return recorded_as(folder, folder_time, parsed(record.identity), parsed(record.recipe), record.source,
+    nlohmann::json recipe = nlohmann::json::parse(record.recipe, nullptr, false);
+    return recorded_as(folder, folder_time, SavedIdentity::from_text(record.identity),
+                       recipe.is_discarded() ? std::nullopt : std::optional(std::move(recipe)), record.source,
                        record.distorted);
 }
 
@@ -351,11 +330,5 @@ bool as_read(const RecordedComparison& recorded) {
 }
 
 }  // namespace cache_parts
-
-using namespace cache_parts;
-
-void saved_comparison_deleted(const std::filesystem::path& folder) {
-    recorded_changed(folder);
-}
 
 }  // namespace vml

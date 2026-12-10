@@ -121,11 +121,6 @@ bool record_streams(const std::filesystem::path& base, const std::filesystem::pa
 // record_saved_files) has none until read. Reads nothing of the files.
 bool streams_wanted(const std::filesystem::path& base, const std::filesystem::path& distorted);
 
-// This process deleted the comparison saved in `folder` itself (saved_results.h's
-// delete_saved_comparison): the listing of the saved comparisons that
-// recipe_directory keeps, to find files moved, renamed or remuxed, drops it.
-void saved_comparison_deleted(const std::filesystem::path& folder);
-
 // The hash that names a comparison's folder: of both files' identities and
 // the recipe's.
 std::string recipe_hash(const std::filesystem::path& source, const std::filesystem::path& distorted,
@@ -388,21 +383,6 @@ std::optional<BitrateStats> saved_bitrate_stats(const std::filesystem::path& bas
 // where it recorded none (saved before it was recorded), false where no
 // file is there.
 bool saved_file_at(const std::filesystem::path& folder, bool reference, const std::filesystem::path& path);
-
-// Records that the reference (`source`) and/or the test video (`distorted`)
-// of the comparison saved in `folder` are now at another path, the same
-// files (saved_relocation.h checks that first): its context.json's paths and
-// its identity.json's path identities are rewritten, nothing else of what
-// they recorded (sampled hashes, fingerprints). context.json keeps its time,
-// so the comparison keeps its saved date. The caller tells the index
-// (saved_index::Change). Throws std::runtime_error (or a
-// filesystem_error) where a file cannot be read or written; a comparison
-// without an identity.json cannot be told to be the same files, and throws.
-// A resolution test (its context.json's resample_target) is written as a new
-// one's save writes it: `distorted` is the made-up path, its info and
-// identity the reference's file (`source`, which must then be given too).
-void rewrite_saved_paths(const std::filesystem::path& folder, const std::optional<std::filesystem::path>& source,
-                         const std::optional<std::filesystem::path>& distorted);
 
 // How many comparisons are saved under `base`, and the bytes their files
 // and the saved bitrate (bitrate_store.h) take, for Settings; and each

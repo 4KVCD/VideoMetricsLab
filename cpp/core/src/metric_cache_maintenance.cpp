@@ -15,6 +15,7 @@
 #include <system_error>
 #include <tuple>
 
+#include "folder_edit.h"
 #include "known_files.h"
 #include "metric_cache_parts.h"
 #include "recorded_comparisons.h"
@@ -25,7 +26,6 @@
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
 #include "vml/result_json.h"
-#include "vml/saved_index.h"
 #include "vml/saved_results.h"
 namespace vml {
 
@@ -119,11 +119,11 @@ bool reference_where_saved(const std::filesystem::path& folder) {
     if (!context || !context->is_object() || !context->contains("source")) {
         return true;  // not a comparison this app can read: nothing to keep it for
     }
-    const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
-    const bool recorded = identity && identity->is_object();
-    return reference_still_there(platform::path_from_text(python_str(context->at("source"))),
-                                 recorded ? text_at(*identity, "source", "path") : std::string(),
-                                 recorded ? text_at(*identity, "source", "sampled") : std::string());
+    bool unread = false;  // as one not recorded
+    const std::optional<SavedIdentity> identity = SavedIdentity::read_file(folder, unread);
+    const SavedVideo recorded = identity ? identity->video(VideoSide::reference) : SavedVideo();
+    return reference_still_there(platform::path_from_text(python_str(context->at("source"))), recorded.path,
+                                 recorded.sampled);
 }
 
 bool reference_still_there(const std::filesystem::path& source, const std::string& recorded,
@@ -161,7 +161,7 @@ void clear_saved_bitrate(const std::filesystem::path& base, const std::vector<st
     std::set<std::string> wanted;
     for (const std::filesystem::path& comparison : kept) {
         bool unread = false;
-        (void)read_json(comparison / "identity.json", unread);
+        (void)SavedIdentity::read_file(comparison, unread);
         if (unread) {
             return;
         }
@@ -216,7 +216,7 @@ ClearedResults clear_saved_results(const std::filesystem::path& base) {
     // The strays first: a .deleted that is no folder would stop every
     // comparison's delete, which moves it there.
     {
-        const saved_index::Change change(std::move(stray_rows));
+        const FolderEdit edit(std::move(stray_rows));
         for (const std::filesystem::path& stray : strays) {
             std::filesystem::remove_all(stray, ignored);
         }
@@ -234,39 +234,35 @@ bool saved_file_at(const std::filesystem::path& folder, bool reference, const st
     if (!std::filesystem::is_regular_file(path, error)) {
         return false;
     }
-    const std::optional<nlohmann::json> identity = read_identity(folder);
-    const char* side = reference ? "source" : "distorted";
-    const std::string recorded = identity && identity->is_object() ? text_at(*identity, side, "path") : std::string();
+    const std::optional<SavedIdentity> identity = SavedIdentity::read_without_covers(folder);
+    const SavedVideo recorded = identity ? identity->video(side_of(reference)) : SavedVideo();
     // Or a file confirmed since by its stream to be that one (moved, copied).
-    return recorded.empty() || known_as(file_identity(path), recorded, texts_at(*identity, side, "confirmed"));
+    return recorded.path.empty() || recorded.is_file(file_identity(path));
 }
 
-void rewrite_saved_paths(const std::filesystem::path& folder, const std::optional<std::filesystem::path>& source,
-                         const std::optional<std::filesystem::path>& distorted) {
+void cache_parts::rewrite_saved_paths(FolderEdit& edit, const std::filesystem::path& folder,
+                                      const std::optional<std::filesystem::path>& source,
+                                      const std::optional<std::filesystem::path>& distorted) {
     const std::filesystem::path context_file = folder / "context.json";
-    const std::filesystem::path identity_file = folder / "identity.json";
     std::optional<nlohmann::json> context = read_json(context_file);
     bool unread = false;
-    std::optional<nlohmann::json> identity = read_identity(folder, unread);
-    if (unread || !context || !context->is_object() || !identity || !identity->is_object()) {
+    std::optional<SavedIdentity> identity = SavedIdentity::read_without_covers(folder, unread);
+    if (unread || !context || !context->is_object() || !identity) {
         throw std::runtime_error("The saved result's files could not be read: " + platform::path_text(folder));
     }
     // `file` is what the side's info and identity describe: its own path,
     // but for a resolution test's test video, which has no file of its own.
-    const auto rewrite = [&](const std::filesystem::path& path, const std::filesystem::path& file, const char* side,
-                             const char* info) {
-        (*context)[side] = python_path_text(path);
+    const auto rewrite = [&](const std::filesystem::path& path, const std::filesystem::path& file, VideoSide side) {
+        const bool reference = side == VideoSide::reference;
+        const char* info = reference ? "source_info" : "distorted_info";
+        (*context)[reference ? "source" : "distorted"] = python_path_text(path);
         if (auto found = context->find(info); found != context->end() && found->is_object()) {
             (*found)["path"] = python_path_text(file);
         }
-        auto& recorded = (*identity)[side];
-        if (!recorded.is_object()) {
-            recorded = nlohmann::json::object();
-        }
-        recorded["path"] = file_identity(file);
+        identity->set_path(side, file_identity(file));
     };
     if (source) {
-        rewrite(*source, *source, "source", "source_info");
+        rewrite(*source, *source, VideoSide::reference);
     }
     if (distorted) {
         // A resolution test's save records the reference's file as its test
@@ -277,57 +273,51 @@ void rewrite_saved_paths(const std::filesystem::path& folder, const std::optiona
             throw std::runtime_error("A resolution test's test video moves only with its reference: " +
                                      platform::path_text(folder));
         }
-        rewrite(*distorted, resolution_test ? *source : *distorted, "distorted", "distorted_info");
+        rewrite(*distorted, resolution_test ? *source : *distorted, VideoSide::test);
     }
     // The saved date is context.json's time (dates_saved_comparison): kept.
     std::error_code error;
     const std::filesystem::file_time_type context_time = std::filesystem::last_write_time(context_file, error);
-    write_atomically(identity_file, python_json_compact(*identity));
-    write_atomically(context_file, python_json_compact(*context));
+    edit.write_identity(folder, *identity);
+    edit.write_context(folder, python_json_compact(*context));
     if (!error) {
         std::filesystem::last_write_time(context_file, context_time, error);
     }
-    recorded_changed(folder);
 }
 
 std::optional<bool> saved_file_confirmed(const std::filesystem::path& folder, bool reference,
                                          const std::filesystem::path& file, const CancelToken& cancel) {
-    const std::optional<nlohmann::json> identity = read_identity(folder);
-    if (!identity || !identity->is_object()) {
+    const std::optional<SavedIdentity> identity = SavedIdentity::read_without_covers(folder);
+    if (!identity) {
         return std::nullopt;
     }
-    const char* side = reference ? "source" : "distorted";
-    const std::string path = text_at(*identity, side, "path");
+    const SavedVideo recorded = identity->video(side_of(reference));
     const std::string now = file_identity(file);
-    if (known_as(now, path, texts_at(*identity, side, "confirmed"))) {
+    if (recorded.is_file(now)) {
         return true;
     }
     // Its stream, where recorded and streams are read: read here (a job of
     // its own, so allowed to read whole streams), and it decides.
-    const std::string stream = stream_of_this_format(*identity, side) ? text_at(*identity, side, "stream") : "";
-    if (!stream.empty()) {
+    if (!recorded.stream_text().empty()) {
         StreamReads reads{.cancel = cancel, .whole = true};
         if (const std::optional<bool> same =
-                stream_is(file, stream, reference ? "" : text_at(*identity, side, "stream_head"),
+                stream_is(file, *recorded.stream, recorded.stream_head,
                           "a scored video moved to where Relocate files looks", reads)) {
             if (*same) {
-                note_confirmed(folder, reference, now);
+                note_confirmed(folder, side_of(reference), now);
             }
             return *same;
         }
     }
-    return same_size_and_time(now, path) ? std::optional(true) : std::nullopt;
+    return same_size_and_time(now, recorded.path) ? std::optional(true) : std::nullopt;
 }
 
 SavedVideoIdentity saved_video_identity(const std::filesystem::path& folder, bool reference) {
-    const std::optional<nlohmann::json> identity = read_identity(folder);
-    if (!identity || !identity->is_object()) {
-        return {};
-    }
-    const char* side = reference ? "source" : "distorted";
-    SavedVideoIdentity recorded{text_at(*identity, side, "sampled"), texts_at(*identity, side, "confirmed")};
-    if (const std::string path = text_at(*identity, side, "path"); !path.empty()) {
-        recorded.files.insert(recorded.files.begin(), path);
+    const std::optional<SavedIdentity> identity = SavedIdentity::read_without_covers(folder);
+    const SavedVideo video = identity ? identity->video(side_of(reference)) : SavedVideo();
+    SavedVideoIdentity recorded{video.sampled, video.confirmed};
+    if (!video.path.empty()) {
+        recorded.files.insert(recorded.files.begin(), video.path);
     }
     return recorded;
 }

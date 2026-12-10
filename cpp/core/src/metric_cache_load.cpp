@@ -5,11 +5,11 @@
 // where both have one; and other displays' CVVDP scores.
 #include "vml/metric_cache.h"
 
+#include "folder_edit.h"
 #include "metric_cache_parts.h"
 #include "saved_context.h"
 #include "saved_score_files.h"
 #include "score_validity.h"
-#include "vml/saved_index.h"
 
 #include <algorithm>
 #include <cmath>
@@ -805,8 +805,8 @@ void record_saved_files(const std::filesystem::path& base, const std::filesystem
     std::error_code error;
     if (std::filesystem::exists(directory / "context.json", error) &&
         !std::filesystem::exists(directory / "identity.json", error)) {
-        const saved_index::Change change(directory);
-        record_identity(directory, source, distorted, recipe, true);
+        FolderEdit edit(directory);
+        record_identity(edit, directory, source, distorted, recipe, true);
     }
     // A file found by its stream at another path or time: recorded, for the
     // next process to find it by its path.

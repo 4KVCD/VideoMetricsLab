@@ -54,16 +54,13 @@ bool is_plane(const std::string& key) {
     return metric != nullptr && metric->is_plane();
 }
 
-// Where a comparison's file is, as its identity.json recorded it (`side`).
-AuditFile file_state(const std::filesystem::path& path, const nlohmann::json& identity, const char* side) {
+// Where a comparison's file is, `recorded` in its identity.json.
+AuditFile file_state(const std::filesystem::path& path, const cache_parts::SavedVideo& recorded) {
     std::error_code error;
     if (path.empty() || !std::filesystem::is_regular_file(path, error)) {
         return AuditFile::gone;
     }
-    return reference_still_there(path, cache_parts::text_at(identity, side, "path"),
-                                 cache_parts::text_at(identity, side, "sampled"))
-               ? AuditFile::here
-               : AuditFile::stale;
+    return reference_still_there(path, recorded.path, recorded.sampled) ? AuditFile::here : AuditFile::stale;
 }
 
 std::string path_as_compared(const std::filesystem::path& path) {
@@ -183,7 +180,8 @@ void read_score_files(const SavedComparison& comparison, const nlohmann::json& c
 
 // The Health Report's row of `comparison`, its score files read into
 // `reads` (each once: what the rule picks from, and what is loaded).
-HealthRow health_row(const SavedComparison& comparison, const nlohmann::json& context, const nlohmann::json& identity,
+HealthRow health_row(const SavedComparison& comparison, const nlohmann::json& context,
+                     const std::optional<cache_parts::SavedIdentity>& identity,
                      const LoadedComparison& loaded, const std::string& range, const AuditOptions& options,
                      SavedScoreReads& reads) {
     HealthRow health;
@@ -195,8 +193,11 @@ HealthRow health_row(const SavedComparison& comparison, const nlohmann::json& co
     health.saved = comparison.saved;
     health.bytes = comparison.bytes;
     health.format_version = static_cast<int>(number_at(context, "format_version"));
-    health.reference_file = file_state(comparison.source, identity, "source");
-    health.test_file = file_state(comparison.distorted, identity, "distorted");
+    const auto recorded = [&identity](cache_parts::VideoSide side) {
+        return identity ? identity->video(side) : cache_parts::SavedVideo();
+    };
+    health.reference_file = file_state(comparison.source, recorded(cache_parts::VideoSide::reference));
+    health.test_file = file_state(comparison.distorted, recorded(cache_parts::VideoSide::test));
     if (context.is_object() && context.value("saved_by", nlohmann::json()).is_string()) {
         add_once(health.builds, context["saved_by"].get<std::string>());
     }
@@ -348,8 +349,9 @@ SavedAudit audit_saved(const std::vector<SavedComparison>& list, const AuditOpti
         }
         const nlohmann::json context =
             cache_parts::read_json(comparison.folder / "context.json").value_or(nlohmann::json());
-        const nlohmann::json identity =
-            cache_parts::read_json(comparison.folder / "identity.json").value_or(nlohmann::json());
+        bool unread = false;  // as one not recorded
+        const std::optional<cache_parts::SavedIdentity> identity =
+            cache_parts::SavedIdentity::read_file(comparison.folder, unread);
         LoadedComparison loaded = saved_comparison(context);
         const std::string range =
             range_text(context.is_object() ? context.value("recipe", nlohmann::json()) : nlohmann::json());

@@ -103,6 +103,7 @@ add_library(vml_core
     src/metric_cache.cpp
     src/metric_cache_load.cpp
     src/metric_cache_lookup.cpp
+    src/folder_edit.cpp
     src/recorded_comparisons.cpp
     src/known_files.cpp
     src/saved_identity.cpp

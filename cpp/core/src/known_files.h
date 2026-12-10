@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "recorded_comparisons.h"
+#include "saved_identity.h"
 #include "vml/metric_cache.h"
 
 namespace vml::cache_parts {
@@ -43,10 +44,10 @@ struct KnownFiles {
     // The files taken for those saved by their samples, size and time
     // (same_by_samples), by identity: said in the log once.
     std::set<std::string> taken_by_samples;
-    // The files found by their streams to be a comparison's reference (true)
-    // or test video at another path or time, by the comparison's folder, by
-    // identity (note_confirmed), until its identity.json records them.
-    std::map<std::filesystem::path, std::set<std::pair<bool, std::string>>> confirmed;
+    // The files found by their streams to be a comparison's reference or test
+    // video at another path or time, by the comparison's folder, by identity
+    // (note_confirmed), until its identity.json records them.
+    std::map<std::filesystem::path, std::set<std::pair<VideoSide, std::string>>> confirmed;
     // By base. A Listing's folders and list are changed only by the thread
     // that holds `listing` as well as `mutex`: that thread reads them with
     // `listing` alone.
@@ -88,7 +89,7 @@ std::optional<bool> stream_is(const std::filesystem::path& file, const std::stri
 
 // A file found by its stream to be a comparison's reference or test video, kept
 // until its identity.json records it; and those kept, taken to be recorded.
-void note_confirmed(const std::filesystem::path& folder, bool reference, const std::string& identity);
-std::vector<std::string> take_confirmed(const std::filesystem::path& folder, bool reference);
+void note_confirmed(const std::filesystem::path& folder, VideoSide side, const std::string& identity);
+std::vector<std::string> take_confirmed(const std::filesystem::path& folder, VideoSide side);
 
 }  // namespace vml::cache_parts

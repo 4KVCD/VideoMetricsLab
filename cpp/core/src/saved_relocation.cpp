@@ -6,12 +6,13 @@
 #include <system_error>
 #include <utility>
 
+#include "folder_edit.h"
+#include "metric_cache_parts.h"
 #include "vml/analysis_request.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/file_fingerprint.h"
 #include "vml/metric_cache.h"
 #include "vml/platform/system.h"
-#include "vml/saved_index.h"
 #include "vml/text_case.h"
 
 namespace vml {
@@ -297,7 +298,7 @@ std::vector<RelocationResult> relocate_saved(const std::vector<PlannedRelocation
     if (folders.empty()) {
         return done;
     }
-    const saved_index::Change change(folders);
+    cache_parts::FolderEdit edit(folders);
     for (std::size_t i = 0; i < chosen.size(); ++i) {
         const PlannedRelocation& planned = chosen[i];
         if (!planned.verified()) {
@@ -313,9 +314,9 @@ std::vector<RelocationResult> relocate_saved(const std::vector<PlannedRelocation
             continue;
         }
         try {
-            rewrite_saved_paths(planned.folder,
-                                planned.reference.moves ? std::optional(planned.reference.to) : std::nullopt,
-                                planned.test.moves ? std::optional(planned.test.to) : std::nullopt);
+            cache_parts::rewrite_saved_paths(
+                edit, planned.folder, planned.reference.moves ? std::optional(planned.reference.to) : std::nullopt,
+                planned.test.moves ? std::optional(planned.test.to) : std::nullopt);
             done[i] = RelocationResult::rewritten;
         } catch (const std::exception&) {
             done[i] = RelocationResult::not_written;

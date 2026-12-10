@@ -261,11 +261,11 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
     if (json && json->is_object()) {
         read.recipe = json->value("recipe", nlohmann::json()).dump();
     }
-    if (const std::optional<nlohmann::json> identity = cache_parts::read_json(folder / "identity.json", unread);
-        identity && identity->is_object()) {
-        comparison.source_identity = cache_parts::text_at(*identity, "source", "path");
-        comparison.source_sampled = cache_parts::text_at(*identity, "source", "sampled");
-        read.identity = identity->dump();
+    if (const auto identity = cache_parts::SavedIdentity::read_file(folder, unread)) {
+        const cache_parts::SavedVideo reference = identity->video(cache_parts::VideoSide::reference);
+        comparison.source_identity = reference.path;
+        comparison.source_sampled = reference.sampled;
+        read.identity = identity->index_text();
     }
     read.complete = !unread;
     return read;

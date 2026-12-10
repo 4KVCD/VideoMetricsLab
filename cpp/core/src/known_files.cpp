@@ -53,9 +53,9 @@ std::optional<std::optional<std::string>> known_video_locked(KnownFiles& known, 
     }
     for (const auto& [base, listing] : known.recorded) {
         for (const auto& [folder, read] : listing.folders) {
-            if (read.recorded && read.recorded->source_path == identity && !read.recorded->source_video.empty()) {
-                known.video[identity] = read.recorded->source_video;
-                return read.recorded->source_video;
+            if (read.recorded && read.recorded->reference.path == identity && !read.recorded->reference.video.empty()) {
+                known.video[identity] = read.recorded->reference.video;
+                return read.recorded->reference.video;
             }
         }
     }
@@ -133,17 +133,15 @@ namespace {
 // for none.
 std::optional<std::string> recorded_stream(const RecordedComparison& recorded, const std::string& identity,
                                            int packets) {
-    if (packets == 0 && recorded.source_stream_recorded &&
-        known_as(identity, recorded.source_path, recorded.source_confirmed)) {
-        return recorded.source_stream;
+    if (packets == 0 && recorded.reference.stream && recorded.reference.is_file(identity)) {
+        return recorded.reference.stream;
     }
-    if (recorded.distorted_stream_recorded &&
-        known_as(identity, recorded.distorted_path, recorded.distorted_confirmed)) {
+    if (recorded.test.stream && recorded.test.is_file(identity)) {
         if (packets == 0) {
-            return recorded.distorted_stream;
+            return recorded.test.stream;
         }
         if (packets == head_packets) {
-            return recorded.distorted_head;
+            return recorded.test.stream_head;
         }
     }
     return std::nullopt;
@@ -312,19 +310,19 @@ std::optional<bool> stream_is(const std::filesystem::path& file, const std::stri
 }
 
 // This process found by its whole stream that the file of identity
-// `identity` is the reference (`reference`) or test video of the comparison
+// `identity` is the video of that side of the comparison
 // in `folder`, though at another path or time: kept until the comparison's
 // identity.json records it (record_confirmed), so that another process
 // finds it by its path without reading it again.
-void note_confirmed(const std::filesystem::path& folder, bool reference, const std::string& identity) {
+void note_confirmed(const std::filesystem::path& folder, VideoSide side, const std::string& identity) {
     KnownFiles& known = known_files();
     const std::lock_guard lock(known.mutex);
-    known.confirmed[folder].insert({reference, identity});
+    known.confirmed[folder].insert({side, identity});
 }
 
-// The files this process noted for the reference (`reference`) or test
-// video of the comparison in `folder` (note_confirmed), taken: recorded now.
-std::vector<std::string> take_confirmed(const std::filesystem::path& folder, bool reference) {
+// The files this process noted for that side's video of the comparison in
+// `folder` (note_confirmed), taken: recorded now.
+std::vector<std::string> take_confirmed(const std::filesystem::path& folder, VideoSide side) {
     KnownFiles& known = known_files();
     const std::lock_guard lock(known.mutex);
     std::vector<std::string> taken;
@@ -333,7 +331,7 @@ std::vector<std::string> take_confirmed(const std::filesystem::path& folder, boo
         return taken;
     }
     for (auto it = found->second.begin(); it != found->second.end();) {
-        if (it->first == reference) {
+        if (it->first == side) {
             taken.push_back(it->second);
             it = found->second.erase(it);
         } else {

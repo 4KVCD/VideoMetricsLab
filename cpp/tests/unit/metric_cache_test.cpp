@@ -40,9 +40,12 @@
 #include <utility>
 #include <vector>
 
+#include "folder_edit.h"
 #include "known_files.h"
 #include "metric_cache_parts.h"
+#include "recorded_comparisons.h"
 #include "reference.h"
+#include "saved_identity.h"
 #include "saved_scores.h"
 #include "test_scopes.h"
 #include "vml/build_info.h"
@@ -2336,7 +2339,7 @@ TEST(MetricCache, ARemuxedReferenceIsKnownByItsWholeStream) {
     test::edit_json(saved / "identity.json", [&folder](nlohmann::json& identity) {
         identity["source"]["confirmed"] = nlohmann::json::array({file_identity(folder / "remux moved.mp4")});
     });
-    saved_comparison_deleted(saved);  // its identity.json read again
+    cache_parts::recorded_changed(saved);  // its identity.json read again
     const std::filesystem::path other = scores.save("u.mkv", "remux moved.mp4");
     EXPECT_EQ(test::read_json(other / "identity.json")["source"]["stream"],
               "the reference's stream");
@@ -3283,7 +3286,7 @@ TEST(MetricCache, ConfirmationsGoWithTheStreamTheyWereMadeAgainst) {
                 identity["distorted"]["stream_format"] = stream_fingerprint_format;
             }
         });
-        saved_comparison_deleted(folder);  // read again
+        cache_parts::recorded_changed(folder);  // read again
     };
     confirm(std::nullopt);
     ASSERT_TRUE(record_streams(saved.cache, saved.folder / "t.mkv"));
@@ -3317,7 +3320,7 @@ TEST(MetricCache, AStreamThatMayBeACoversIsNotTrusted) {
                                           {"stream_format", stream_fingerprint_format},
                                           {"confirmed", {file_identity(other)}}});
         });
-        saved_comparison_deleted(folder);  // read again
+        cache_parts::recorded_changed(folder);  // read again
         return recipe_directory(saved.cache, saved.folder / "s.mkv", other, saved.request.recipe) == folder;
     };
     VideoInfo info = video_info_from_dict(test::read_json(folder / "context.json")["distorted_info"]);
@@ -3348,14 +3351,40 @@ TEST(MetricCache, AStreamIsKeptWhileItsContextCannotBeRead) {
     const nlohmann::json identity = StreamsSaved::identity_of(folder);
     int held = -1;
     ASSERT_EQ(_wsopen_s(&held, (folder / "context.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
-    cache_parts::record_identity(folder, saved.folder / "s.mkv", saved.folder / "a.mp4", saved.request.recipe, false);
-    cache_parts::note_confirmed(folder, false, "another path");
+    cache_parts::FolderEdit edit(folder);
+    cache_parts::record_identity(edit, folder, saved.folder / "s.mkv", saved.folder / "a.mp4", saved.request.recipe,
+                                 false);
+    cache_parts::note_confirmed(folder, cache_parts::VideoSide::test, "another path");
     EXPECT_FALSE(cache_parts::record_confirmed(folder));
-    EXPECT_THROW(rewrite_saved_paths(folder, saved.folder / "s.mkv", std::nullopt), std::runtime_error);
+    EXPECT_THROW(cache_parts::rewrite_saved_paths(edit, folder, saved.folder / "s.mkv", std::nullopt),
+                 std::runtime_error);
     _close(held);
     EXPECT_EQ(StreamsSaved::identity_of(folder), identity);
 }
 #endif
+
+// A comparison whose files moved is rewritten as another version may have saved
+// it: what this one does not know of it stays.
+TEST(MetricCache, MovedPathsKeepWhatThisVersionDoesNotKnow) {
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
+    for (const char* file : {"identity.json", "context.json"}) {
+        test::edit_json(saved / file, [](nlohmann::json& data) { data["later"] = {1, nullptr}; });
+    }
+    test::edit_json(saved / "identity.json", [](nlohmann::json& identity) { identity["source"]["later"] = "kept"; });
+    nlohmann::json identity = test::read_json(saved / "identity.json");
+    nlohmann::json context = test::read_json(saved / "context.json");
+    const std::filesystem::path moved = folder.write("moved.mkv", "s.mkv");
+
+    cache_parts::FolderEdit edit(saved);
+    cache_parts::rewrite_saved_paths(edit, saved, moved, std::nullopt);
+
+    identity["source"]["path"] = file_identity(moved);
+    context["source"] = context["source_info"]["path"] = platform::path_text(moved);
+    EXPECT_EQ(test::read_json(saved / "identity.json"), identity);
+    EXPECT_EQ(test::read_json(saved / "context.json"), context);
+}
 
 // An MP4 cut with an edit list keeps the packets before its first picture
 // shown, which its remux to MKV or a raw stream shows: the stream hashed

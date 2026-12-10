@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "folder_edit.h"
 #include "saved_score_files.h"
 #include "vml/analysis_request.h"
 #include "vml/device.h"
@@ -69,7 +70,7 @@ nlohmann::json older_identity(const ComparisonRecipe& recipe);
 void loaded_model(const MetricResultSet& results, const std::vector<MetricRequestSpec>& specs, const std::string& key,
                   std::string& model, std::optional<std::string>& choice);
 
-// Writes a comparison folder's identity.json: each file's path identity and
+// saved_video_records.cpp: writes a comparison folder's identity.json: each file's path identity and
 // sampled_file_hash, the reference's video_fingerprint (where a
 // fingerprinter is set) and its whole stream_fingerprint, the frame rate the
 // test video was read at (`recipe`'s) and its stream_fingerprint, of its
@@ -77,6 +78,10 @@ void loaded_model(const MetricResultSet& results, const std::vector<MetricReques
 // (record_streams reads them), for recipe_directory to recognise them by
 // when their paths change or they are remuxed. With `only_if_missing`, a folder that has one
 // keeps it.
+void record_identity(FolderEdit& edit, const std::filesystem::path& directory, const std::filesystem::path& source,
+                     const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
+                     bool only_if_missing);
+
 // Records in the identity.json of the comparison in `directory` the files
 // this process found by their streams to be its reference or test video at
 // other paths or times (identity.json's "confirmed"), so that the next
@@ -84,9 +89,20 @@ void loaded_model(const MetricResultSet& results, const std::vector<MetricReques
 // Whether any was recorded.
 bool record_confirmed(const std::filesystem::path& directory);
 
-void record_identity(const std::filesystem::path& directory, const std::filesystem::path& source,
-                     const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
-                     bool only_if_missing);
+// metric_cache_maintenance.cpp: records that the reference (`source`) and/or the test video (`distorted`)
+// of the comparison saved in `folder` are now at another path, the same
+// files (saved_relocation.h checks that first): its context.json's paths and
+// its identity.json's path identities are rewritten, nothing else of what
+// they recorded (sampled hashes, fingerprints). context.json keeps its time,
+// so the comparison keeps its saved date. Throws std::runtime_error (or a
+// filesystem_error) where a file cannot be read or written; a comparison
+// without an identity.json cannot be told to be the same files, and throws.
+// A resolution test (its context.json's resample_target) is written as a new
+// one's save writes it: `distorted` is the made-up path, its info and
+// identity the reference's file (`source`, which must then be given too).
+void rewrite_saved_paths(FolderEdit& edit, const std::filesystem::path& folder,
+                         const std::optional<std::filesystem::path>& source,
+                         const std::optional<std::filesystem::path>& distorted);
 
 // metric_cache_load.cpp: whether `context`, of the folder of `recipe`'s
 // comparison, is of one scaled with another algorithm. v2.4 to v3.1.1 renamed

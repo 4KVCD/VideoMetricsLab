@@ -8,6 +8,7 @@
 #include <tuple>
 #include <variant>
 
+#include "folder_edit.h"
 #include "metric_cache_parts.h"
 #include "vml/joining_thread.h"
 #include "vml/analysis_request.h"
@@ -540,7 +541,7 @@ std::optional<std::filesystem::path> emptied_aside(const std::filesystem::path& 
     return error ? std::nullopt : std::optional(aside);
 }
 
-// delete_saved_comparison's work, the index left to the caller, with `v2`'s
+// delete_saved_comparison's work, within the caller's `edit`, with `v2`'s
 // canonical path and its `aside` (emptied_aside): whether it deleted it.
 //
 // Moved aside first, whole or not at all, then deleted: deleted where it is,
@@ -549,7 +550,7 @@ std::optional<std::filesystem::path> emptied_aside(const std::filesystem::path& 
 // and what was left was listed by nothing and deletable by nothing. Moved, it
 // is no comparison of v2's any more (none is listed two folders down);
 // whatever of it cannot be deleted now is at the next delete.
-bool delete_one(const std::filesystem::path& v2, const std::filesystem::path& aside,
+bool delete_one(cache_parts::FolderEdit& edit, const std::filesystem::path& v2, const std::filesystem::path& aside,
                 const SavedComparison& comparison) {
     // Only a comparison's own folder, directly under v2: never more.
     std::error_code error;
@@ -564,7 +565,7 @@ bool delete_one(const std::filesystem::path& v2, const std::filesystem::path& as
     if (error) {
         return false;  // refused (one of its files in use): nothing of it deleted
     }
-    saved_comparison_deleted(folder);  // gone from v2: the kept listing reads it again
+    edit.changed(folder);  // gone from v2
     std::filesystem::remove_all(moved, error);
     return true;
 }
@@ -597,7 +598,7 @@ std::vector<bool> delete_saved_comparisons(const std::filesystem::path& base,
             folders.push_back(folder);
         }
     }
-    const saved_index::Change change(std::move(folders));
+    cache_parts::FolderEdit edit(std::move(folders));
     std::vector<bool> gone(comparisons.size(), false);
     // Those refused tried once more after the rest: Windows moves no folder
     // while any file in it is open, even for the moment an antivirus or the
@@ -610,7 +611,7 @@ std::vector<bool> delete_saved_comparisons(const std::filesystem::path& base,
             continue;
         }
         for (std::size_t i = 0; i < comparisons.size(); ++i) {
-            gone[i] = gone[i] || delete_one(v2, *aside, comparisons[i]);
+            gone[i] = gone[i] || delete_one(edit, v2, *aside, comparisons[i]);
         }
     }
     return gone;

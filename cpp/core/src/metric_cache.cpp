@@ -18,8 +18,8 @@
 #include <variant>
 #include <vector>
 
+#include "folder_edit.h"
 #include "metric_cache_parts.h"
-#include "recorded_comparisons.h"
 #include "saved_context.h"
 #include "saved_identity.h"
 #include "saved_score_files.h"
@@ -36,7 +36,6 @@
 #include "vml/python_json.h"
 #include "vml/python_text.h"
 #include "vml/results.h"
-#include "vml/saved_index.h"
 #include "vml/settings.h"
 #include "vml/temp_files.h"
 
@@ -475,7 +474,7 @@ std::error_code give_back_another_scalers_scores(const std::filesystem::path& ba
             give_back_another_scalers_scores(base, source, distorted, own_recipe, further - 1)) {
         return error;
     }
-    const saved_index::Change change(std::vector{directory, own});
+    FolderEdit edit(std::vector{directory, own});
     std::error_code error;
     if (std::filesystem::exists(own, error)) {
         error = set_aside(base, own);
@@ -483,8 +482,8 @@ std::error_code give_back_another_scalers_scores(const std::filesystem::path& ba
     if (!error) {
         error = rename_when_closed(directory, own);
     }
-    recorded_changed(directory);
-    recorded_changed(own);
+    edit.changed(directory);
+    edit.changed(own);
     if (!error) {
         app_log::write(app_log::Level::info, "vml.metric_cache",
                        "The scores of " + platform::path_text(distorted.filename()) + " made with " +
@@ -576,13 +575,12 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
         throw not_given_back(error, directory);  // nothing written: two algorithms' scores could be one comparison's
     }
     // Should this end half-way, the index reads the folder as it is: at once
-    // where a file cannot be written (the exception ends `change`), at its
+    // where a file cannot be written (the exception ends `edit`), at its
     // next listing after a crash.
-    const saved_index::Change change(directory);
+    FolderEdit edit(directory);
     const std::string context = python_json_compact(context_json(result, label, recipe));
     forget_scores_of_another_picture(directory, nlohmann::json::parse(context));
-    write_atomically(directory / "context.json", context);
-    recorded_changed(directory);
+    edit.write_context(directory, context);
     // A score saved under a request it does not answer would answer it from
     // then on: loading checks the saved request, not the score. A perceptual
     // score is saved under its own implementation's id (stored_spec), which
@@ -656,7 +654,7 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
         }
     }
     // What the files are, to know them by when their paths change.
-    record_identity(directory, source, distorted, recipe, false);
+    record_identity(edit, directory, source, distorted, recipe, false);
     return directory;
 }
 
@@ -671,7 +669,7 @@ int clear_metrics(const std::filesystem::path& base, const std::filesystem::path
     if (error) {
         return 0;  // not moved now: another algorithm's scores, none of this comparison's to clear
     }
-    const saved_index::Change change(directory);
+    FolderEdit edit(directory);
     int removed = 0;
     const auto remove = [&removed](const std::filesystem::path& path) {
         std::error_code error;
@@ -713,7 +711,7 @@ int clear_metrics(const std::filesystem::path& base, const std::filesystem::path
     }
     if (!error && !scores_left) {
         std::filesystem::remove_all(directory, error);
-        recorded_changed(directory);
+        edit.changed(directory);
     }
     return removed;
 }
