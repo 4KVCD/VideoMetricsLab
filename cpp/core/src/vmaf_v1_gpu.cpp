@@ -21,6 +21,7 @@
 #include "vmaf_v1_parts.h"
 #include "vml/app_log.h"
 #include "vml/geometry.h"
+#include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/libvmaf.h"
 #include "vml/libvmaf_cpu.h"
@@ -127,7 +128,7 @@ struct V1Scorer::State {
     // them, or nullptr for those it could not lock.
     std::map<void*, GpuFrameStream*> pinned;
     // Mixed pairs (start_mixed): the engine's chroma staging of each slot,
-    // page-locked for the decoder that downloads into it, or nullptr where it
+    // page-locked for NVIDIA's decoder, which downloads into it, or nullptr where it
     // could not lock it (a download into memory CUDA has not locked is copied
     // a second time by its driver, on the CPU: VMAF v1 of a 1080p film scored
     // 8 % slower on an RTX 5090 that way); and the thread that waits
@@ -681,7 +682,11 @@ void V1Scorer::add_decoded_mixed(VulkanScorer::HostSide host, const FramePlanes&
     std::uint32_t chroma_stride = 0;
     if (chroma) {
         s.check(s.engine.chroma_staging(s.gpu, staging.data(), &chroma_stride), what);
-        s.pin_staging(staging, chroma_stride, chroma_rows, gpu);
+        // CUDA may lock memory that Vulkan mapped. A decoder that copies with Vulkan (AMD's) would import it into
+        // its own device, which Vulkan does not allow (VkImportMemoryHostPointerInfoEXT): its copies then failed.
+        if (gpu_decoder(gpu.backend()).cuda_copies) {
+            s.pin_staging(staging, chroma_stride, chroma_rows, gpu);
+        }
     }
     const std::size_t cpu_u = host_test ? 2 : 0;
     const std::size_t gpu_u = 2 - cpu_u;
