@@ -252,7 +252,6 @@ std::error_code write_and_flush(const std::filesystem::path& path, const std::fu
 // `flush`, as write_file_durably.
 void write_and_rename(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
                       const std::function<void(int attempt)>& wait, const FlushFile& flush) {
-    make_parent_folders(path);
     if (in_place(path)) {
         if (const std::error_code unwritten = write_and_flush(path, write, flush)) {
             throw std::runtime_error(python_os_error(unwritten, path));
@@ -268,7 +267,13 @@ void write_and_rename(const std::filesystem::path& path, const std::function<voi
         std::filesystem::remove(temp, ignored);
         return std::runtime_error(python_os_error(why, path));
     };
-    if (const std::error_code unwritten = write_and_flush(temp, write, flush)) {
+    std::error_code unwritten = write_and_flush(temp, write, flush);
+    if (unwritten == std::errc::no_such_file_or_directory || unwritten == std::errc::not_a_directory) {
+        // Made only now: they are mostly there, and looking costs 1 to 2 ms a file on Windows.
+        make_parent_folders(path);
+        unwritten = write_and_flush(temp, write, flush);
+    }
+    if (unwritten) {
         throw failed(unwritten);
     }
     if (const std::error_code refused = rename_again_while_open(temp, path, path, wait)) {

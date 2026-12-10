@@ -199,8 +199,22 @@ TEST(TempFiles, AFileIsReplacedByARenameOnlyWhereThatKeepsWhatItIs) {
     const test::Folder folder;
     const std::filesystem::path deep = folder / "new" / "folders" / "a.json";
     write_file_whole(deep, std::string_view("{}\n"));
-    std::ifstream file(deep, std::ios::binary);
-    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(file), {}), "{}\n");
+    EXPECT_EQ(platform::read_file(deep).value(), "{}\n");
+    std::filesystem::remove_all(folder / "new");  // gone since: made again
+    write_file_whole(deep, std::string_view("[]\n"));
+    EXPECT_EQ(platform::read_file(deep).value(), "[]\n");
+
+    // One that cannot be made, a file having its name, is what the failure names.
+    const std::filesystem::path taken = folder.write("taken", "x");
+    std::error_code why;
+    std::filesystem::create_directories(taken / "folder", why);
+    ASSERT_TRUE(why);
+    try {
+        write_file_whole(taken / "folder" / "a.json", std::string_view("{}\n"));
+        FAIL() << "written where no folder can be";
+    } catch (const std::runtime_error& error) {
+        EXPECT_EQ(std::string(error.what()), python_os_error(why, taken / "folder"));
+    }
 }
 
 // A saved score's file (write_file_durably) keeps what it held where the disk
