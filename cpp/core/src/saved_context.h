@@ -31,8 +31,8 @@ std::optional<nlohmann::json> read_json(const std::filesystem::path& path, bool&
 // guarded read of the saved files' JSON.
 const nlohmann::json& field_of(const nlohmann::json& object, const char* name);
 
-// Writes `bytes` to `path` through a temporary file renamed over it, so that a
-// crash never leaves half a file.
+// Writes a saved comparison's file (write_file_durably): neither a crash nor a
+// power cut leaves half a file, or none, in place of the one before.
 void write_atomically(const std::filesystem::path& path, const std::string& bytes);
 
 // The comparison's context.json: its files, crops, frame rate and recipe.

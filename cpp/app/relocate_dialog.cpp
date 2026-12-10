@@ -213,10 +213,12 @@ RelocateDialog::RelocateDialog(QWidget* parent, std::filesystem::path base, cons
     auto* ticker = new QTimer(this);
     ticker->setInterval(100);
     connect(ticker, &QTimer::timeout, this, [this] {
-        if (planning_->isRunning() && to_check_->load() > 0) {
-            const int count = to_check_->load();
-            status_->setText(app::tr("Checking file {done} of {count}...",
-                                     {{"done", std::min(checked_->load() + 1, count)}, {"count", count}}));
+        const int count = total_->load();
+        const int now = std::min(done_->load() + 1, count);  // the one being done
+        if (planning_->isRunning() && count > 0) {
+            status_->setText(app::tr("Checking file {done} of {count}...", {{"done", now}, {"count", count}}));
+        } else if (writing_->isRunning() && count > 0) {
+            status_->setText(QStringLiteral("%1 %2 / %3").arg(app::tr("Rewriting...")).arg(now).arg(count));
         }
     });
     ticker->start();
@@ -243,14 +245,14 @@ void RelocateDialog::stop_preview() { preview_cancel_.cancel(); }
 void RelocateDialog::preview() {
     stop_preview();
     preview_cancel_ = CancelToken();
-    *checked_ = 0;
-    *to_check_ = 0;
+    *done_ = 0;
+    *total_ = 0;
     plan_.clear();
     table_->setRowCount(0);
     status_->setText(app::tr("Reading the saved results..."));
     const std::filesystem::path from = platform::path_from_text(from_->currentText().trimmed().toStdString());
     const std::filesystem::path to = platform::path_from_text(to_->text().trimmed().toStdString());
-    planning_->setFuture(QtConcurrent::run([base = base_, from, to, checked = checked_, to_check = to_check_,
+    planning_->setFuture(QtConcurrent::run([base = base_, from, to, checked = done_, to_check = total_,
                                             cancel = preview_cancel_] {
         const auto stop = [&cancel] { return cancel.cancelled(); };
         const std::vector<SavedComparison> saved = list_saved_comparisons(base, stop, ReferenceCheck::later);
@@ -340,7 +342,14 @@ void RelocateDialog::rewrite() {
         chosen.push_back(std::move(planned));
     }
     status_->setText(app::tr("Rewriting..."));
-    writing_->setFuture(QtConcurrent::run([chosen = std::move(chosen)] { return relocate_saved(chosen); }));
+    *done_ = 0;
+    *total_ = 0;
+    writing_->setFuture(QtConcurrent::run([chosen = std::move(chosen), done = done_, total = total_] {
+        return relocate_saved(chosen, [&](int tried, int count) {
+            *done = tried;
+            *total = count;
+        });
+    }));
     update_buttons();
 }
 

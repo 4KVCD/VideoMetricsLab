@@ -287,7 +287,8 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
     return plan;
 }
 
-std::vector<RelocationResult> relocate_saved(const std::vector<PlannedRelocation>& chosen) {
+std::vector<RelocationResult> relocate_saved(const std::vector<PlannedRelocation>& chosen,
+                                             const std::function<void(int, int)>& progress) {
     std::vector<RelocationResult> done(chosen.size(), RelocationResult::not_verified);
     std::vector<std::filesystem::path> folders;
     for (const PlannedRelocation& planned : chosen) {
@@ -299,10 +300,14 @@ std::vector<RelocationResult> relocate_saved(const std::vector<PlannedRelocation
         return done;
     }
     cache_parts::FolderEdit edit(folders);
+    int tried = 0;
     for (std::size_t i = 0; i < chosen.size(); ++i) {
         const PlannedRelocation& planned = chosen[i];
         if (!planned.verified()) {
             continue;
+        }
+        if (progress) {
+            progress(tried++, static_cast<int>(folders.size()));
         }
         // Still the files the preview read: one replaced since is not vouched for.
         const auto unchanged = [](const RelocationSide& side) {

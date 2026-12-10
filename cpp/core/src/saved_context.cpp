@@ -36,13 +36,9 @@ const nlohmann::json& field_of(const nlohmann::json& object, const char* name) {
     return found != object.end() ? *found : none;
 }
 
-// Writes `bytes` to `path` through a temporary file that is then renamed
-// over it, so that a crash never leaves half a file.
 void write_atomically(const std::filesystem::path& path, const std::string& bytes) {
     std::filesystem::create_directories(path.parent_path());
-    write_file_whole(path, [&bytes](std::ostream& file) {
-        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    });
+    write_file_durably(path, bytes);
 }
 
 ScaleDirection saved_scale_direction(const nlohmann::json& context, std::optional<ScaleDirection> unsaved) {

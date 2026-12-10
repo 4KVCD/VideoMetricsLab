@@ -1,11 +1,12 @@
 #pragma once
-// The parts of write_file_whole, rename_when_closed and wait_until_closed, for
-// their tests.
+// The parts of write_file_whole, write_file_durably, rename_when_closed and
+// wait_until_closed, for their tests.
 
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <ostream>
+#include <string_view>
 #include <system_error>
 
 namespace vml {
@@ -23,6 +24,10 @@ bool written_in_place(std::filesystem::file_type type, const std::error_code& er
 // refused while the file is open elsewhere (`attempt` from 0): it sleeps.
 void write_file_whole(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
                       const std::function<void(int attempt)>& wait);
+
+// write_file_durably, with `flush` in place of platform::flush_to_disk.
+using FlushFile = std::function<std::error_code(const std::filesystem::path&)>;
+void write_file_durably(const std::filesystem::path& path, std::string_view bytes, const FlushFile& flush);
 
 // rename_when_closed, with `wait` called before each new try.
 std::error_code rename_when_closed(const std::filesystem::path& from, const std::filesystem::path& to,

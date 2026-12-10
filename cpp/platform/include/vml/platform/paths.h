@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace vml::platform {
 
@@ -23,6 +24,17 @@ std::filesystem::path home_directory();
 // file read-only, one not the user's to change, or none there; and on other
 // systems, which replace a file open elsewhere.
 bool open_elsewhere(const std::filesystem::path& path);
+
+// Waits until what was written to `file` is on the disk itself, where a power
+// cut leaves it, not only in the system's memory. Why it may not be there
+// (disk_failed says which kind of reason); none once it is.
+std::error_code flush_to_disk(const std::filesystem::path& file);
+
+// Whether `error`, flush_to_disk's, says that the disk could not take the
+// file: it is full or over the user's quota, writing to it failed, or it is
+// gone. Any other is a system or a drive (a network's, a virtual one) that
+// does not flush when asked: the file is written as well as it can be there.
+bool disk_failed(const std::error_code& error);
 
 // A program's file name on this system: "ffmpeg.exe" on Windows, "ffmpeg"
 // elsewhere.

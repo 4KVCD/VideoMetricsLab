@@ -67,6 +67,16 @@ bool wait_until_closed(const std::filesystem::path& path);
 // write_file_whole of `bytes` as they are.
 void write_file_whole(const std::filesystem::path& path, std::string_view bytes);
 
+// The same for what cannot be had again (a saved score): `bytes` are on the
+// disk before they take `path`'s name, so that a power cut too leaves the old
+// file or the new one. Without it the name can reach the disk first, and the
+// file is then empty. A link, written in place, is on the disk once this
+// returns, but a power cut before then can leave part of it. Throws where the
+// disk could not take them (platform::disk_failed); a drive that does not
+// flush when asked is written to as write_file_whole does, which the log says
+// once. Waits for the disk: not where the window waits.
+void write_file_durably(const std::filesystem::path& path, std::string_view bytes);
+
 // `name`, one of temp_prefixes, followed by this process's id and a dash:
 // the start of a temporary file or folder name whose owner remove_leftovers
 // can find.

@@ -2,6 +2,7 @@
 #include "temp_files_parts.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
@@ -12,6 +13,7 @@
 #include <system_error>
 #include <thread>
 
+#include "vml/app_log.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 
@@ -165,13 +167,21 @@ bool written_in_place(std::filesystem::file_type type, const std::error_code& er
     return true;
 }
 
+namespace {
+
+// Writes `bytes` as they are.
+std::function<void(std::ostream&)> writer_of(std::string_view bytes) {
+    return [bytes](std::ostream& out) { out.write(bytes.data(), static_cast<std::streamsize>(bytes.size())); };
+}
+
+}  // namespace
+
 void write_file_whole(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write) {
     write_file_whole(path, write, sleep_to_replace);
 }
 
 void write_file_whole(const std::filesystem::path& path, std::string_view bytes) {
-    write_file_whole(
-        path, [bytes](std::ostream& out) { out.write(bytes.data(), static_cast<std::streamsize>(bytes.size())); });
+    write_file_whole(path, writer_of(bytes));
 }
 
 namespace {
@@ -216,13 +226,35 @@ std::error_code write_to(const std::filesystem::path& path, const std::function<
     return {opened != 0 ? opened : (errno != 0 ? errno : EIO), std::generic_category()};
 }
 
-}  // namespace
+// write_to, then has the disk take the bytes with `flush` (none: not asked).
+// One that does not flush when asked is said in the log, once while the
+// program runs, and is no failure.
+std::error_code write_and_flush(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
+                                const FlushFile& flush) {
+    if (const std::error_code unwritten = write_to(path, write)) {
+        return unwritten;
+    }
+    const std::error_code unflushed = flush ? flush(path) : std::error_code();
+    if (!unflushed || platform::disk_failed(unflushed)) {
+        return unflushed;
+    }
+    static std::atomic_flag said;
+    if (!said.test_and_set()) {
+        app_log::write(app_log::Level::warning, "vml.temp_files",
+                       "The drive could not be asked to write a saved file out at once, so a power cut just after a "
+                       "save may lose it: " +
+                           python_os_error(unflushed, path));
+    }
+    return {};
+}
 
-void write_file_whole(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
-                      const std::function<void(int attempt)>& wait) {
+// write_file_whole, with `wait` called before each new try of the rename; with
+// `flush`, as write_file_durably.
+void write_and_rename(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
+                      const std::function<void(int attempt)>& wait, const FlushFile& flush) {
     make_parent_folders(path);
     if (in_place(path)) {
-        if (const std::error_code unwritten = write_to(path, write)) {
+        if (const std::error_code unwritten = write_and_flush(path, write, flush)) {
             throw std::runtime_error(python_os_error(unwritten, path));
         }
         return;
@@ -236,12 +268,27 @@ void write_file_whole(const std::filesystem::path& path, const std::function<voi
         std::filesystem::remove(temp, ignored);
         return std::runtime_error(python_os_error(why, path));
     };
-    if (const std::error_code unwritten = write_to(temp, write)) {
+    if (const std::error_code unwritten = write_and_flush(temp, write, flush)) {
         throw failed(unwritten);
     }
     if (const std::error_code refused = rename_again_while_open(temp, path, path, wait)) {
         throw failed(refused);
     }
+}
+
+}  // namespace
+
+void write_file_whole(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
+                      const std::function<void(int attempt)>& wait) {
+    write_and_rename(path, write, wait, {});
+}
+
+void write_file_durably(const std::filesystem::path& path, std::string_view bytes) {
+    write_file_durably(path, bytes, platform::flush_to_disk);
+}
+
+void write_file_durably(const std::filesystem::path& path, std::string_view bytes, const FlushFile& flush) {
+    write_and_rename(path, writer_of(bytes), sleep_to_replace, flush);
 }
 
 std::error_code rename_when_closed(const std::filesystem::path& from, const std::filesystem::path& to,

@@ -123,6 +123,41 @@ bool open_elsewhere(const std::filesystem::path& path) {
     return GetLastError() == ERROR_SHARING_VIOLATION;
 }
 
+std::error_code flush_to_disk(const std::filesystem::path& file) {
+    const HANDLE handle =
+        CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD error = ERROR_SUCCESS;
+    if (handle == INVALID_HANDLE_VALUE) {
+        error = GetLastError();
+    } else {
+        // All the file's bytes, whichever handle wrote them, and the drive's own cache.
+        error = FlushFileBuffers(handle) ? ERROR_SUCCESS : GetLastError();
+        CloseHandle(handle);
+    }
+    return {static_cast<int>(error), std::system_category()};
+}
+
+bool disk_failed(const std::error_code& error) {
+    switch (error.value()) {
+        case ERROR_DISK_FULL:
+        case ERROR_HANDLE_DISK_FULL:
+        case ERROR_DISK_QUOTA_EXCEEDED:
+        case ERROR_WRITE_FAULT:
+        case ERROR_IO_DEVICE:
+        case ERROR_CRC:
+        case ERROR_DISK_OPERATION_FAILED:
+        case ERROR_LOST_WRITEBEHIND_DATA:
+        case ERROR_DEV_NOT_EXIST:
+        case ERROR_NO_SUCH_DEVICE:
+        case ERROR_DEVICE_NOT_CONNECTED:
+        case ERROR_DEVICE_REMOVED:
+            return true;
+        default:
+            return false;
+    }
+}
+
 std::string path_text(const std::filesystem::path& path) { return narrow(path.native()); }
 
 std::string composed_as_typed(std::string_view name) { return std::string(name); }

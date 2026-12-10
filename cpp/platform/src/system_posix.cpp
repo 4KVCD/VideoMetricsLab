@@ -359,6 +359,42 @@ bool process_running(int pid) {
 
 bool open_elsewhere(const std::filesystem::path& /*path*/) { return false; }
 
+std::error_code flush_to_disk(const std::filesystem::path& file) {
+    const auto why = [](int returned) {
+        return returned == -1 ? std::error_code(errno, std::generic_category()) : std::error_code();
+    };
+    const int descriptor = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+    if (descriptor == -1) {
+        return why(descriptor);
+    }
+#ifdef __APPLE__
+    // macOS's fsync leaves the bytes in the drive's own cache, which a power
+    // cut empties; F_FULLFSYNC has the drive write them too. Some network and
+    // USB volumes refuse it: fsync then, but not after a write that failed,
+    // which a second call may no longer tell.
+    std::error_code error = why(fcntl(descriptor, F_FULLFSYNC));
+    if (error && !disk_failed(error)) {
+        error = why(fsync(descriptor));
+    }
+#else
+    const std::error_code error = why(fsync(descriptor));
+#endif
+    close(descriptor);
+    return error;
+}
+
+bool disk_failed(const std::error_code& error) {
+    switch (error.value()) {
+        case ENOSPC:
+        case EDQUOT:
+        case EIO:
+        case ENXIO:  // the device is gone (ENODEV is macOS's "not supported by this device")
+            return true;
+        default:
+            return false;
+    }
+}
+
 void close_native_handle(void* handle) { close(static_cast<int>(reinterpret_cast<std::intptr_t>(handle))); }
 
 std::filesystem::path executable_path() {

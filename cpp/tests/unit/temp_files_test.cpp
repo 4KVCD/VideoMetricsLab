@@ -5,11 +5,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -17,6 +19,7 @@
 
 #include "test_scopes.h"
 #include "vml/platform/system.h"
+#include "vml/python_text.h"
 
 namespace vml {
 namespace {
@@ -198,6 +201,44 @@ TEST(TempFiles, AFileIsReplacedByARenameOnlyWhereThatKeepsWhatItIs) {
     write_file_whole(deep, std::string_view("{}\n"));
     std::ifstream file(deep, std::ios::binary);
     EXPECT_EQ(std::string(std::istreambuf_iterator<char>(file), {}), "{}\n");
+}
+
+// A saved score's file (write_file_durably) keeps what it held where the disk
+// could not take the new bytes, and why is said; a drive that does not flush
+// when asked is written to all the same, as before it was asked.
+TEST(TempFiles, AFullDiskKeepsTheOldFileADriveThatDoesNotFlushIsWrittenTo) {
+#ifdef _WIN32
+    const std::error_code full(112, std::system_category());    // ERROR_DISK_FULL
+    const std::error_code refused(5, std::system_category());  // ERROR_ACCESS_DENIED
+#else
+    const std::error_code full(ENOSPC, std::generic_category());
+    const std::error_code refused(EINVAL, std::generic_category());
+#endif
+    const test::Folder folder;
+    const std::filesystem::path path = folder.write("context.json", "good");
+    const auto held = [](const std::filesystem::path& file) { return platform::read_file(file).value(); };
+    try {
+        write_file_durably(path, "lost", [&](const std::filesystem::path&) { return full; });
+        FAIL() << "a full disk was not said";
+    } catch (const std::runtime_error& error) {
+        EXPECT_EQ(std::string(error.what()), python_os_error(full, path));
+    }
+    EXPECT_EQ(held(path), "good");
+    EXPECT_EQ(std::distance(std::filesystem::directory_iterator(folder.path()), {}), 1);  // no temporary file left
+
+    write_file_durably(path, "new", [&](const std::filesystem::path&) { return refused; });
+    EXPECT_EQ(held(path), "new");
+
+    // Written in place, a file of two names is flushed itself.
+    const std::filesystem::path link = folder / "link.json";
+    std::filesystem::create_hard_link(path, link);
+    std::filesystem::path flushed;
+    write_file_durably(link, "both", [&](const std::filesystem::path& file) {
+        flushed = file;
+        return std::error_code();
+    });
+    EXPECT_EQ(flushed, link);
+    EXPECT_EQ(held(path), "both");
 }
 
 }  // namespace

@@ -92,7 +92,10 @@ enum class RelocationResult {
 
 // Rewrites the paths of each verified one of `chosen` (rewrite_saved_paths),
 // the index told once for them all: what became of each, in the list's order.
-std::vector<RelocationResult> relocate_saved(const std::vector<PlannedRelocation>& chosen);
+// `progress` is told as each verified one is begun (how many are done, of how
+// many): each waits for the disk twice, seconds for hundreds on a hard disk.
+std::vector<RelocationResult> relocate_saved(const std::vector<PlannedRelocation>& chosen,
+                                             const std::function<void(int, int)>& progress = {});
 
 // A check said in a few words, for the command line's lines and JSON:
 // "same file", "not found", "another file", "not recorded", "written since",
