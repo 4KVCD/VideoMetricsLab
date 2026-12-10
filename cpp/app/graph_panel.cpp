@@ -254,6 +254,29 @@ protected:
     }
 };
 
+// The statistics table's columns kept as wide as they are while it is
+// filled, then made as wide as their contents once: each cell set measured
+// them all again. Inside another, the outer one's end does it.
+class WidthsHeld {
+public:
+    explicit WidthsHeld(QHeaderView& columns)
+        : columns_(columns),
+          outermost_(columns.count() == 0 || columns.sectionResizeMode(0) == QHeaderView::ResizeToContents) {
+        columns_.setSectionResizeMode(QHeaderView::Fixed);
+    }
+    ~WidthsHeld() {
+        if (outermost_) {
+            columns_.setSectionResizeMode(QHeaderView::ResizeToContents);
+        }
+    }
+    WidthsHeld(const WidthsHeld&) = delete;
+    WidthsHeld& operator=(const WidthsHeld&) = delete;
+
+private:
+    QHeaderView& columns_;
+    bool outermost_;
+};
+
 }  // namespace
 
 ReadoutStyle readout_style(const std::string& readout, const std::string& corner, bool flip) {
@@ -1675,6 +1698,7 @@ const MetricDefinition& GraphPanel::current_metric() const {
 }
 
 void GraphPanel::setup_stats_table() {
+    const WidthsHeld held(*stats_table_->horizontalHeader());
     // The columns: the series, the mean of every metric with a tab (the
     // comparison being made, so always there), then the selected metric's
     // statistics in full.
@@ -1716,7 +1740,6 @@ void GraphPanel::setup_stats_table() {
     for (int column = 0; column < remove_column; ++column) {
         columns->moveSection(columns->visualIndex(column), column + 1);  // the rest in their own order after it
     }
-    stats_table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     stats_table_->verticalHeader()->setVisible(false);
     // A plane's column (MetricDefinition::plane_of) too only where a line
     // has its scores, as every metric's: shown_metrics_ holds no other.
@@ -2157,6 +2180,7 @@ void GraphPanel::set_visible(int series_id, bool visible) {
 void GraphPanel::refresh_theme() { view_changed(); }
 
 void GraphPanel::refresh_stats_table() {
+    const WidthsHeld held(*stats_table_->horizontalHeader());
     // A row per line (shown or not: the table is the list of lines, and a
     // hidden one needs its row to be ticked again), the mean of every metric
     // with a tab, and the selected metric's statistics.
