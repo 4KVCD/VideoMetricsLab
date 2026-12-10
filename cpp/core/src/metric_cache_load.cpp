@@ -82,16 +82,33 @@ bool fit_seconds(SequenceMetricResult& metric, long long end, long long video_fr
     return true;
 }
 
+// Whether a score is of the whole videos from `recipe`'s leads on: with no
+// range_frames, or, with a lead on the reference, marked from where a whole
+// run of it starts (with_leads; at the metric's own step) to the end: such a
+// run's frame scores are marked, its CVVDP is not.
+bool of_whole_videos(const LoadedMetric& metric, const ComparisonRecipe& recipe) {
+    if (!provenance_of(metric).parameters.contains("range_frames")) {
+        return true;
+    }
+    const FrameMetricResult* frames = std::get_if<FrameMetricResult>(&metric);
+    if (frames == nullptr || recipe.source_lead <= 0) {
+        return false;
+    }
+    const int step = frames->frame.size() > 1 ? frames->frame[1] - frames->frame[0] : 1;
+    const long long start = with_leads(FrameRange{}, recipe.source_lead, recipe.test_lead, step).start;
+    return parameter(frames->provenance, "range_frames") == nlohmann::json::array({start, nullptr});
+}
+
 // A saved score as the score of `recipe`'s range (frame_range.h). A ranged
 // run's (range_frames) is the range's already, and never the whole videos'. A
 // duration limit's, saved before ranges, under the same name (the range from
 // 0 to the limit), had the frames up to the limit and for VMAF one more:
 // fit_frames, fit_seconds.
 bool fit_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nlohmann::json& context) {
-    const bool marked = provenance_of(metric).parameters.contains("range_frames");
     if (recipe.range_start <= 0 && recipe.range_end <= 0) {
-        return !marked;
+        return of_whole_videos(metric, recipe);
     }
+    const bool marked = provenance_of(metric).parameters.contains("range_frames");
     if (recipe.range_unit != RangeUnit::seconds) {
         return marked;  // no score saved before ranges is of a range of frames or milliseconds
     }
@@ -225,7 +242,7 @@ std::optional<long long> cut_seconds(SequenceMetricResult& metric, long long sta
 // False where it cannot stand for the range: not a whole run's, no frame
 // rate to count the range's frames by, or nothing to cut (see above).
 bool cut_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nlohmann::json& whole_context) {
-    if (provenance_of(metric).parameters.contains("range_frames")) {
+    if (!of_whole_videos(metric, recipe)) {
         return false;
     }
     try {

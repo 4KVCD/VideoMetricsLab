@@ -702,6 +702,80 @@ TEST(MetricCache, ADurationLimitsScoresAnswerTheRangeFromZeroWhenTheyReachItsEnd
     EXPECT_FALSE(loaded_later->first.metric_results.has("psnr"));
 }
 
+// `scores`, a run over 8 frames at 2 fps whose reference has a lead of 3, with its frame metrics' scores of the frames
+// `step` apart from there on (each its frame's number), marked as `marks` says, and its CVVDP, if it has any, not marked.
+void make_run_with_lead(test::SavedScores& scores, const std::map<std::string, std::string>& marks, int step) {
+    scores.request.recipe.source_lead = 3;
+    for (VideoInfo* info : {&scores.result.source_info, &scores.result.distorted_info}) {
+        info->fps = 2.0;
+        info->nb_frames = 8;
+    }
+    const MetricResultSet stored = std::exchange(scores.result.metric_results, {});
+    for (const auto& [key, mark] : marks) {
+        FrameMetricResult metric = *stored.frame(key);
+        metric.frame.clear();
+        metric.values.clear();
+        for (int frame = (3 + step - 1) / step * step; frame < 8; frame += step) {
+            metric.frame.push_back(frame);
+            metric.values.push_back(static_cast<float>(frame));
+        }
+        metric.time.assign(metric.frame.size(), 0.0);
+        metric.exact.clear();
+        metric.provenance.parameters["range_frames"] = mark;
+        scores.result.metric_results.add(metric);
+    }
+    if (const SequenceMetricResult* saved = stored.sequence("cvvdp")) {
+        SequenceMetricResult cvvdp = *saved;
+        cvvdp.frame = {3, 4, 6};
+        cvvdp.time = {1.5, 2.0, 3.0};
+        cvvdp.values = {7.0F, 8.0F, 9.0F};
+        cvvdp.provenance.parameters["cvvdp_frames_reached"] = "8";
+        scores.result.metric_results.add(cvvdp);
+    }
+}
+
+// RB80: a whole run with a lead on the reference marks its frame scores from the lead to the end. They are the whole
+// comparison's all the same: found again, beside its CVVDP, which has no mark, and cut to a range. Another start or an
+// end is a part's mark, and refused.
+TEST(MetricCache, AWholeRunWithALeadOnTheReferenceIsFoundAndCut) {
+    test::SavedScores scores({"psnr", "vmaf", "ssimulacra2", "cvvdp"});
+    make_run_with_lead(scores, {{"psnr", "[3,null]"}, {"vmaf", "[4,null]"}, {"ssimulacra2", "[3,8]"}}, 1);
+    scores.save("t.mp4");
+    const auto expect_found = [&scores](long long start, long long end, const std::vector<int>& frames,
+                                        const std::string& mark) {
+        scores.request.recipe.range_start = start;
+        scores.request.recipe.range_end = end;
+        scores.request.recipe.range_unit = end > 0 ? RangeUnit::frames : RangeUnit::seconds;
+        const auto loaded = scores.load("t.mp4");
+        ASSERT_TRUE(loaded);
+        const MetricResultSet& found = loaded->first.metric_results;
+        ASSERT_TRUE(found.has("psnr") && found.has("cvvdp"));
+        EXPECT_EQ(found.keys().size(), 2U) << mark;
+        EXPECT_EQ(found.frame("psnr")->frame, frames);
+        EXPECT_EQ(found.frame("psnr")->values.size(), frames.size());
+        EXPECT_EQ(found.frame("psnr")->values.front(), static_cast<float>(frames.front()));
+        EXPECT_EQ(found.frame("psnr")->provenance.parameters.at("range_frames"), mark);
+    };
+    expect_found(0, 0, {3, 4, 5, 6, 7}, "[3,null]");
+    expect_found(6, 8, {6, 7}, "[6,8]");
+    expect_found(2, 6, {3, 4, 5}, "[3,6]");  // from before the lead
+}
+
+// The same where every other frame is scored, the first of them after the lead, and the test video has a lead too.
+TEST(MetricCache, ASampledWholeRunWithLeadsIsFound) {
+    test::SavedScores scores({"psnr", "ssimulacra2"});
+    make_run_with_lead(scores, {{"psnr", "[4,null]"}, {"ssimulacra2", "[3,null]"}}, 2);
+    scores.request.recipe.test_lead = 2;
+    for (MetricRequestSpec& spec : scores.request.metrics) {
+        spec.coverage = FrameCoverage{"sampled", 2};
+    }
+    scores.save("t.mp4");
+    const auto loaded = scores.load("t.mp4");
+    ASSERT_TRUE(loaded);
+    EXPECT_EQ(loaded->first.metric_results.keys(), (std::vector<std::string>{"psnr"}));
+}
+
+// A range takes the whole videos' saved scores, cut to it, where it has none
 // A range takes the whole videos' saved scores, cut to it, where it has none
 // of its own: the frames in it, CVVDP's seconds in it pooled again (the last
 // second of the whole run only where its run saved how far it reached),
