@@ -414,24 +414,26 @@ public:
 
     // The last keyframe from which decoding gives frame `frame`, reading the
     // file's packets further as needed. Nothing when they cannot be read or
-    // counted, or `stop` says to stop (asked between packets).
+    // counted, or `stop` says to stop (asked between packets, and by FFmpeg
+    // between its reads of the file).
     std::optional<Start> start_for(std::int64_t frame, const std::function<bool()>& stop) {
         const std::lock_guard lock(mutex_);
+        stop_ = &stop;
         const auto known = [&] {
             const std::vector<RawKeyframe>& keys = found_keys();
             return !keys.empty() && keys.back().first_output > frame;
         };
         bool stopped = false;
         while (!failed_ && !ended_ && usable() && !known()) {
-            if (stop()) {
+            if (stop() || !read_packet()) {
                 stopped = true;
                 break;
             }
-            read_packet();
         }
         // Open only while read: an open file could not be deleted or
         // written again on Windows.
         close();
+        stop_ = nullptr;
         if (stopped || failed_ || !usable()) {
             return std::nullopt;
         }
@@ -506,6 +508,7 @@ private:
         if (format_ == nullptr || !restrict_probe_decoders(*format_)) {
             return false;
         }
+        format_->interrupt_callback = AVIOInterruptCB{&ContainerKeyframes::interrupted, this};
         const std::string name = platform::path_text(path_);
         if (avformat_open_input(&format_, name.c_str(), nullptr, nullptr) < 0 ||
             avformat_find_stream_info(format_, nullptr) < 0) {
@@ -549,13 +552,21 @@ private:
         return packet_ != nullptr;
     }
 
-    // Reads the next packet of the video and counts its pictures.
-    void read_packet() {
-        if (format_ == nullptr && !open()) {
-            failed_ = true;
-            return;
+    // FFmpeg's reading asks it whether to stop: the opening of a file on a
+    // slow share would otherwise hold up Cancel and the next seek.
+    static int interrupted(void* self) { return (*static_cast<ContainerKeyframes*>(self)->stop_)() ? 1 : 0; }
+
+    // Reads the next packet of the video and counts its pictures. False when
+    // told to stop, with no conclusion drawn from what it read: a read cut
+    // short looks like a file that failed or ended, or gives half a packet,
+    // and the map is kept for the life of the process. The next seek reads
+    // on from the last packet counted (open).
+    bool read_packet() {
+        const bool opened = format_ != nullptr || open();
+        const int result = opened ? av_read_frame(format_, packet_) : AVERROR_UNKNOWN;
+        if ((*stop_)()) {
+            return false;
         }
-        const int result = av_read_frame(format_, packet_);
         if (result == AVERROR_EOF) {
             ended_ = true;
             if (codec_ == CountedCodec::h264) {
@@ -563,11 +574,11 @@ private:
             } else {
                 counting_.finish();
             }
-            return;
+            return true;
         }
         if (result < 0) {
             failed_ = true;
-            return;
+            return true;
         }
         if (packet_->stream_index == stream_) {
             if (packet_->pos < 0) {
@@ -587,6 +598,7 @@ private:
             }
         }
         av_packet_unref(packet_);
+        return true;
     }
 
     // An H.264 packet: its NAL units after start codes, as H264Keyframes
@@ -619,6 +631,7 @@ private:
 
     std::filesystem::path path_;
     std::mutex mutex_;
+    const std::function<bool()>* stop_ = nullptr;  // the caller's, while start_for runs
     RawKeyframes counting_;
     H264Keyframes h264_;
     CountedCodec codec_;
