@@ -22,8 +22,6 @@
 // of those is copied by Direct3D 11 into its slot's own texture instead.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <d3d11_4.h>
-#include <dxgi1_2.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
@@ -39,7 +37,8 @@
 #include <thread>
 #include <vector>
 
-#include "amd/slots.h"
+#include "amd/d3d11_hand_over.h"
+#include "amd/exports.h"
 #include "amd_device.h"
 #include "frame_queue.h"
 #include "gpu_frames.h"
@@ -93,32 +92,14 @@ struct Decoder : FrameQueue {
     IMFTransform *mft = nullptr;
     bool streaming = false;
 
-    // The hand-over's (as amf_frames.cpp's): the fence a picture's 2 x 2 copy
-    // into `touch` is signalled with.
-    ID3D11DeviceContext4 *signals = nullptr;
-    ID3D11Fence *fence = nullptr;
-    UINT64 fence_value = 0;
-    HANDLE fence_event = nullptr;
-    ID3D11Texture2D *touch = nullptr;
-    struct Unconfirmed {
-        int slot;
-        long long pts;
-        UINT64 fence;
-    };
-    std::deque<Unconfirmed> unconfirmed;
-    // The samples of slots given back while a copy out of them, not waited
-    // for, may still be reading them. `sweeper` gives them back to the
-    // decoder once the timeline passes `copied`. Don't leave that to the
+    std::optional<handover::D3d11HandOver> hand_over;  // once the decoder is open (start_handover)
+    // `sweeper` gives these back to the decoder. Don't leave that to the
     // decoding thread, which may be the one waiting for them: the decoder's
     // ProcessOutput waits for a free picture of its pool, and while ten of
     // its 4K HEVC pictures were held it never returned (a Radeon 780M;
     // asking for a larger pool, MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT, did not
     // change that).
-    struct Deferred {
-        IMFSample *sample;
-        uint64_t copied;
-    };
-    std::vector<Deferred> deferred;
+    handover::DeferredPictures<IMFSample> deferred;
     // At most this many of the decoder's samples kept (in slots or deferred):
     // a picture beyond them is copied into its slot's own texture (`own`)
     // instead, so that the decoder never runs out (it let 9 of its 4K HEVC
@@ -129,22 +110,14 @@ struct Decoder : FrameQueue {
     // A picture that is a layer of a texture array (Media Foundation's H.264
     // decoder's), which Vulkan does not read a layer of, or one beyond
     // kMostHeld: its crop copied by Direct3D 11 into its slot's own shared
-    // texture (made the first time; Vulkan's source `own_source`), once the
-    // copies out of the slot's last picture are done (`own_busy`, the
-    // timeline's value); its sample given back at once.
-    std::vector<ID3D11Texture2D *> own;
-    std::vector<int> own_source;
-    std::vector<uint64_t> own_busy;
-    std::vector<HANDLE> own_handle;  // (its KMT handle, for nvf_slot_texture)
-    // Each slot's picture's texture as nvf_slot_texture gives it: its KMT
-    // handle, size and the picture's first sample in it.
-    struct Texture {
-        HANDLE handle = nullptr;
-        UINT width = 0, height = 0;
-        int x = 0, y = 0;
+    // texture, once the copies out of the slot's last picture are done; its
+    // sample given back at once.
+    struct Own {
+        ID3D11Texture2D *texture = nullptr;  // made the first time
+        int source = -1;                     // Vulkan's (Slots::source_of)
+        uint64_t busy = 0;                   // the timeline's value once the last picture's copies are done
     };
-    std::vector<Texture> textures;
-    std::optional<handover::Slots> vk;  // once the process has its Vulkan device (start_handover)
+    std::vector<Own> own;  // per slot
 
     // The part of the decoder's pictures it shows (shown_area), as the
     // output type set says: kept as the decoder sets its type until the first
@@ -160,7 +133,7 @@ struct Decoder : FrameQueue {
     Shown shown;
     bool delivered = false;
 
-    std::vector<IMFSample *> slots;
+    std::vector<IMFSample *> slots;  // slot -> the decoder's picture it holds, or null
     std::deque<int> free_slots;
 };
 
@@ -169,14 +142,7 @@ void sweep(Decoder *d) {
     std::vector<IMFSample *> back;
     {
         std::lock_guard<std::mutex> guard(d->mutex);
-        for (size_t i = 0; i < d->deferred.size();) {
-            if (handover::timeline_reached(d->deferred[i].copied)) {
-                back.push_back(d->deferred[i].sample);
-                d->deferred.erase(d->deferred.begin() + static_cast<std::ptrdiff_t>(i));
-            } else {
-                ++i;
-            }
-        }
+        back = d->deferred.take_done();
     }
     for (IMFSample *sample : back) sample->Release();
 }
@@ -189,8 +155,7 @@ void sweep_thread(Decoder *d) {
             std::unique_lock<std::mutex> guard(d->mutex);
             d->changed.wait(guard, [d] { return d->sweeper_stops || !d->deferred.empty(); });
             if (d->sweeper_stops) return;
-            first = d->deferred.front().copied;
-            for (const Decoder::Deferred &later : d->deferred) first = std::min(first, later.copied);
+            first = d->deferred.first();
         }
         handover::timeline_wait(first, 50000000ull);  // (50 ms at most: to see sweeper_stops)
         sweep(d);
@@ -206,34 +171,6 @@ int take_slot(Decoder *d) {
     return slot;
 }
 
-bool fence_done(Decoder *d, UINT64 value) {
-    if (FAILED(d->fence->SetEventOnCompletion(value, d->fence_event))) return false;
-    while (WaitForSingleObject(d->fence_event, 100) == WAIT_TIMEOUT) {
-        if (d->stopped()) return false;
-    }
-    return true;
-}
-
-// The held pictures whose decoding is done, queued for nvf_pop in order;
-// `all`: every one, waiting for them.
-bool confirm(Decoder *d, bool all) {
-    while (!d->unconfirmed.empty()) {
-        const Decoder::Unconfirmed picture = d->unconfirmed.front();
-        if (d->fence->GetCompletedValue() < picture.fence) {
-            if (!all) return true;
-            if (!fence_done(d, picture.fence)) {
-                if (!d->stopped()) d->fail("the decoder did not finish a picture");
-                return false;
-            }
-        }
-        d->unconfirmed.pop_front();
-        std::lock_guard<std::mutex> guard(d->mutex);
-        d->ready.push_back({picture.slot, picture.pts});
-        d->changed.notify_all();
-    }
-    return true;
-}
-
 // Waits for the hand-over's timeline to reach `value`; false when decoding
 // stops first.
 bool wait_timeline(Decoder *d, uint64_t value) {
@@ -247,36 +184,31 @@ bool wait_timeline(Decoder *d, uint64_t value) {
 // its slot's own texture (Decoder::own), and held there.
 bool deliver_copied(Decoder *d, IMFSample *sample, ID3D11Texture2D *texture, UINT subresource, long long pts,
                     int slot) {
-    if (!d->own[slot]) {
-        D3D11_TEXTURE2D_DESC own{};
-        own.Width = static_cast<UINT>(d->params.crop_w);
-        own.Height = static_cast<UINT>(d->params.crop_h);
-        own.MipLevels = own.ArraySize = 1;
-        own.Format = d->params.bit_depth > 8 ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
-        own.SampleDesc.Count = 1;
-        own.Usage = D3D11_USAGE_DEFAULT;
-        own.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        own.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
-        IDXGIResource *resource = nullptr;
-        HANDLE handle = nullptr;
+    Decoder::Own &own = d->own[static_cast<size_t>(slot)];
+    const UINT width = static_cast<UINT>(d->params.crop_w), height = static_cast<UINT>(d->params.crop_h);
+    handover::Slots &slots = d->hand_over->slots;
+    if (!own.texture) {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = width;
+        desc.Height = height;
+        desc.MipLevels = desc.ArraySize = 1;
+        desc.Format = handover::d3d11_format(d->params);
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
         std::string why;
-        const VkFormat format = d->params.bit_depth > 8 ? VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16
-                                                        : VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
-        if (FAILED(d->device->CreateTexture2D(&own, nullptr, &d->own[slot]))
-            || FAILED(d->own[slot]->QueryInterface(__uuidof(IDXGIResource), reinterpret_cast<void **>(&resource)))
-            || FAILED(resource->GetSharedHandle(&handle)) || !handle
-            || (d->own_source[slot] = d->vk->source_of(handle, own.Width, own.Height, format, why)) < 0) {
-            d->own_handle[slot] = nullptr;
-            release(resource);
+        HANDLE handle = nullptr;
+        if (FAILED(d->device->CreateTexture2D(&desc, nullptr, &own.texture))
+            || !(handle = handover::shared_handle(own.texture))
+            || (own.source = slots.source_of(handle, width, height, why)) < 0) {
             texture->Release();
             sample->Release();
             d->fail("the decoder's pictures cannot be handed over" + (why.empty() ? std::string() : ": " + why));
             return false;
         }
-        release(resource);
-        d->own_handle[slot] = handle;
     }
-    if (!wait_timeline(d, d->own_busy[slot])) {  // its last picture's copies
+    if (!wait_timeline(d, own.busy)) {
         texture->Release();
         sample->Release();
         return false;
@@ -285,16 +217,14 @@ bool deliver_copied(Decoder *d, IMFSample *sample, ID3D11Texture2D *texture, UIN
                         static_cast<UINT>(d->params.crop_x + d->params.crop_w),
                         static_cast<UINT>(d->params.crop_y + d->params.crop_h), 1};
     d->multithread->Enter();
-    d->immediate->CopySubresourceRegion(d->own[slot], 0, 0, 0, 0, texture, subresource, &box);
-    d->signals->Signal(d->fence, ++d->fence_value);
-    d->immediate->Flush();
+    d->immediate->CopySubresourceRegion(own.texture, 0, 0, 0, 0, texture, subresource, &box);
+    const UINT64 copied = d->hand_over->signal();
     d->multithread->Leave();
     texture->Release();
     sample->Release();
-    d->vk->hold(slot, d->own_source[slot], 0, 0);
-    d->textures[slot] = {d->own_handle[slot], static_cast<UINT>(d->params.crop_w), static_cast<UINT>(d->params.crop_h), 0, 0};
-    d->unconfirmed.push_back({slot, pts, d->fence_value});
-    return confirm(d, false);
+    slots.hold(slot, own.source, 0, 0);
+    d->hand_over->expect(slot, pts, copied);
+    return d->hand_over->confirm(false);
 }
 
 // A decoded picture (the decoder's sample, now ours), held in a slot.
@@ -320,15 +250,10 @@ bool deliver(Decoder *d, IMFSample *sample) {
     release(buffer);
     D3D11_TEXTURE2D_DESC desc{};
     texture->GetDesc(&desc);
-    const DXGI_FORMAT expected = d->params.bit_depth > 8 ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
-    IDXGIResource *resource = nullptr;
-    HANDLE handle = nullptr;
-    const bool shared = desc.MipLevels == 1 && subresource < desc.ArraySize
-                        && SUCCEEDED(texture->QueryInterface(__uuidof(IDXGIResource), reinterpret_cast<void **>(&resource)))
-                        && SUCCEEDED(resource->GetSharedHandle(&handle)) && handle;
-    release(resource);
-    if (desc.Format != expected || static_cast<int>(desc.Width) < d->params.width
-        || static_cast<int>(desc.Height) < d->params.height || !shared) {
+    const HANDLE handle =
+        desc.MipLevels == 1 && subresource < desc.ArraySize ? handover::shared_handle(texture) : nullptr;
+    if (desc.Format != handover::d3d11_format(d->params) || static_cast<int>(desc.Width) < d->params.width
+        || static_cast<int>(desc.Height) < d->params.height || !handle) {
         char text[200];
         snprintf(text, sizeof text, "the decoder's picture cannot be handed over (%ux%u format %d, array %u, misc 0x%x)",
                  desc.Width, desc.Height, static_cast<int>(desc.Format), desc.ArraySize, desc.MiscFlags);
@@ -337,9 +262,6 @@ bool deliver(Decoder *d, IMFSample *sample) {
         d->fail(text);
         return false;
     }
-    std::string why;
-    const VkFormat format = d->params.bit_depth > 8 ? VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16
-                                                    : VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
     // Its slot first, and the samples kept counted once a slot is free.
     // Don't count them before: a picture that waited for a slot is then
     // copied though a slot's sample went back meanwhile, which at 4K made
@@ -349,7 +271,7 @@ bool deliver(Decoder *d, IMFSample *sample) {
         std::lock_guard<std::mutex> guard(d->mutex);
         full = d->free_slots.empty();
     }
-    const int slot = confirm(d, full) ? take_slot(d) : -1;
+    const int slot = d->hand_over->confirm(full) ? take_slot(d) : -1;
     if (slot < 0) {
         texture->Release();
         sample->Release();
@@ -363,7 +285,8 @@ bool deliver(Decoder *d, IMFSample *sample) {
     }
     if (desc.ArraySize > 1 || held >= Decoder::kMostHeld)
         return deliver_copied(d, sample, texture, subresource, pts, slot);
-    const int source = d->vk->source_of(handle, desc.Width, desc.Height, format, why);
+    std::string why;
+    const int source = d->hand_over->slots.source_of(handle, desc.Width, desc.Height, why);
     if (source < 0) {
         texture->Release();
         sample->Release();
@@ -371,22 +294,17 @@ bool deliver(Decoder *d, IMFSample *sample) {
         return false;
     }
     const int left = d->params.crop_x, top = d->params.crop_y;
-    const D3D11_BOX box{static_cast<UINT>(left), static_cast<UINT>(top), 0, static_cast<UINT>(left + 2),
-                        static_cast<UINT>(top + 2), 1};
     d->multithread->Enter();
-    d->immediate->CopySubresourceRegion(d->touch, 0, 0, 0, 0, texture, subresource, &box);
-    d->signals->Signal(d->fence, ++d->fence_value);
-    d->immediate->Flush();
+    const UINT64 decoded = d->hand_over->touch(texture, subresource, left, top);
     d->multithread->Leave();
     texture->Release();
-    d->vk->hold(slot, source, left, top);
-    d->textures[slot] = {handle, desc.Width, desc.Height, left, top};
+    d->hand_over->slots.hold(slot, source, left, top);
     {
         std::lock_guard<std::mutex> guard(d->mutex);
         d->slots[slot] = sample;
     }
-    d->unconfirmed.push_back({slot, pts, d->fence_value});
-    return confirm(d, false);
+    d->hand_over->expect(slot, pts, decoded);
+    return d->hand_over->confirm(false);
 }
 
 // The part of an output type's pictures that is shown: its minimum display
@@ -493,53 +411,20 @@ bool pull(Decoder *d) {
     return false;
 }
 
+// Everything a held picture takes, or why not: this decoder holds them all.
 bool start_handover(Decoder *d, std::string &why) {
-    IDXGIDevice *dxgi = nullptr;
-    IDXGIAdapter *adapter = nullptr;
-    DXGI_ADAPTER_DESC desc{};
-    const bool listed = SUCCEEDED(d->device->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void **>(&dxgi)))
-                        && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&desc));
-    release(adapter);
-    release(dxgi);
-    if (!listed) {
-        why = "DirectX did not say which GPU decodes";
-        return false;
-    }
-    uint8_t luid[VK_LUID_SIZE];
-    memcpy(luid, &desc.AdapterLuid, VK_LUID_SIZE);
-    if (!handover::shared(luid)) {
-        why = handover::g_device.error;
-        return false;
-    }
-    d->vk.emplace();
-    const bool wide = d->params.bit_depth > 8;
-    ID3D11Device5 *device5 = nullptr;
-    const bool fenced = SUCCEEDED(d->device->QueryInterface(__uuidof(ID3D11Device5), reinterpret_cast<void **>(&device5)))
-                        && SUCCEEDED(device5->CreateFence(0, D3D11_FENCE_FLAG_NONE, __uuidof(ID3D11Fence),
-                                                          reinterpret_cast<void **>(&d->fence)))
-                        && SUCCEEDED(d->immediate->QueryInterface(__uuidof(ID3D11DeviceContext4),
-                                                                  reinterpret_cast<void **>(&d->signals)))
-                        && (d->fence_event = CreateEventW(nullptr, FALSE, FALSE, nullptr)) != nullptr;
-    release(device5);
-    if (!fenced) {
+    handover::D3d11HandOver &h = d->hand_over.emplace(*d, "the decoder did not finish a picture");
+    if (!h.start(d->device, d->params, why)) return false;
+    if (!h.has_fence()) {
         why = "Direct3D 11 has no fences";
         return false;
     }
-    // Every picture held (no textures for amf_frames.cpp's copies).
-    if (!d->vk->make(d->params, nullptr,
-                    wide ? VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16 : VK_FORMAT_G8_B8R8_2PLANE_420_UNORM, why))
-        return false;
-    if (!d->vk->can_hold()) {  // (reading the decoder's own textures: amf_direct.slang)
+    if (!h.slots.make(d->params, nullptr, why)) return false;
+    if (!h.slots.can_hold()) {  // (reading the decoder's own textures: amf_direct.slang)
         why = "Vulkan cannot read the decoder's pictures where they are";
         return false;
     }
-    D3D11_TEXTURE2D_DESC touch{};
-    touch.Width = touch.Height = 2;
-    touch.MipLevels = touch.ArraySize = 1;
-    touch.Format = wide ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
-    touch.SampleDesc.Count = 1;
-    touch.Usage = D3D11_USAGE_DEFAULT;
-    if (FAILED(d->device->CreateTexture2D(&touch, nullptr, &d->touch))) {
+    if (!h.can_touch()) {
         why = "Direct3D 11 could not make a texture";
         return false;
     }
@@ -615,21 +500,17 @@ void destroy(Decoder *d) {
         }
         d->sweeper.join();
     }
-    if (d->vk) d->vk->finish_copies();
+    if (d->hand_over) d->hand_over->slots.finish_copies();
     for (IMFSample *sample : d->slots)
         if (sample) sample->Release();
-    for (const Decoder::Deferred &later : d->deferred) later.sample->Release();
-    d->vk.reset();
-    for (ID3D11Texture2D *&texture : d->own) release(texture);
+    for (IMFSample *sample : d->deferred.take_all()) sample->Release();
+    d->hand_over.reset();  // (Vulkan's imports of the textures) before the textures
+    for (Decoder::Own &own : d->own) release(own.texture);
     if (d->mft) {
         if (d->streaming) d->mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
         d->mft->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, 0);
     }
     release(d->mft);
-    release(d->fence);
-    release(d->signals);
-    if (d->fence_event) CloseHandle(d->fence_event);
-    release(d->touch);
     release(d->manager);
     release(d->multithread);
     release(d->immediate);
@@ -637,15 +518,12 @@ void destroy(Decoder *d) {
     delete d;
 }
 
-int download_result(Decoder *d, bool copied) {
-    if (copied) return 0;
-    d->fail(d->vk->error);
-    return NVF_ERROR;
-}
-
 }  // namespace
 
 // --------------------------------------------------------------------- API
+
+// Every decoder of this library hands its pictures over.
+handover::D3d11HandOver *hand_over_of(void *decoder) { return &*static_cast<Decoder *>(decoder)->hand_over; }
 
 NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     std::string text;
@@ -724,11 +602,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
         return nullptr;
     }
     d->slots.assign(params->pool, nullptr);
-    d->own.assign(params->pool, nullptr);
-    d->own_source.assign(params->pool, -1);
-    d->own_busy.assign(params->pool, 0);
-    d->own_handle.assign(params->pool, nullptr);
-    d->textures.assign(params->pool, Decoder::Texture{});
+    d->own.resize(static_cast<size_t>(params->pool));
     for (int slot = 0; slot < params->pool; slot++) d->free_slots.push_back(slot);
     try {
         d->sweeper = std::thread(sweep_thread, d);
@@ -790,7 +664,7 @@ NVF_API int nvf_finish(void *handle) {
         if (FAILED(hr))
             d->fail(hr_text("finishing the video failed", hr));
         else if (pull(d))
-            confirm(d, true);
+            d->hand_over->confirm(true);
     }
     std::lock_guard<std::mutex> guard(d->mutex);
     d->ended = true;
@@ -803,68 +677,8 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
 }
 
 NVF_API int nvf_download(void *handle, int slot, void *host) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    return download_result(d, d->vk->download(slot, host));
-}
-
-NVF_API int nvf_copy_luma(void *handle, int slot, unsigned long long dst, long long dst_pitch) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    return download_result(d, d->vk->copy_luma(slot, dst, dst_pitch));
-}
-
-NVF_API int nvf_copy_luma_async(void *handle, int slot, unsigned long long dst, long long dst_pitch,
-                                unsigned long long *value) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    uint64_t signalled = 0;
-    const int result = download_result(d, d->vk->copy_luma(slot, dst, dst_pitch, &signalled));
-    *value = signalled;
-    return result;
-}
-
-NVF_API int nvf_copy_planes_async(void *handle, int slot, const unsigned long long *addresses, const long long *pitches,
-                                  unsigned long long *value) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    uint64_t signalled = 0;
-    const int result = download_result(d, d->vk->copy_planes(slot, addresses, pitches, &signalled));
-    *value = signalled;
-    return result;
-}
-
-// The hand-over's timeline semaphore as a Win32 handle the caller imports and
-// closes (handover::export_timeline). 0, or -1 if the GPU has none.
-NVF_API int nvf_timeline(void *, void **win32) {
-    handover::Device &g = handover::g_device;
-    *win32 = nullptr;
-    if (!g.timeline || !g.direct_pipelines[0]) return -1;
-    return handover::export_timeline(win32);
-}
-
-NVF_API int nvf_pin(void *, void *host, unsigned long long bytes) {
-    return handover::pin(host, bytes);
-}
-
-NVF_API int nvf_unpin(void *, void *host) {
-    return handover::unpin(host);
-}
-
-NVF_API int nvf_copy_planes(void *handle, int slot, const unsigned long long *addresses, const long long *pitches) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    return download_result(d, d->vk->copy_planes(slot, addresses, pitches));
-}
-
-NVF_API int nvf_download_planes(void *handle, int slot, void *const *planes, const long long *pitches) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    return download_result(d, d->vk->download_planes(slot, planes, pitches));
-}
-
-NVF_API int nvf_import_vulkan(void *, void *win32_handle, unsigned long long bytes, unsigned memory_type,
-                              const unsigned char *device_uuid, const unsigned char *driver_uuid,
-                              unsigned long long *address, void **memory) {
-    return handover::import_memory(win32_handle, bytes, memory_type, device_uuid, driver_uuid, address, memory);
-}
-
-NVF_API void nvf_unimport(void *, void *memory) {
-    if (memory) handover::unimport(memory);
+    handover::D3d11HandOver &h = *static_cast<Decoder *>(handle)->hand_over;
+    return h.result(h.slots.download(slot, host));
 }
 
 // The slot's picture where it is, for Vulkan VMAF to read it there
@@ -874,14 +688,15 @@ NVF_API void nvf_unimport(void *, void *memory) {
 NVF_API int nvf_slot_texture(void *handle, int slot, void **texture, unsigned *width, unsigned *height, int *x,
                              int *y) {
     Decoder *d = static_cast<Decoder *>(handle);
-    if (slot < 0 || static_cast<size_t>(slot) >= d->textures.size() || !d->textures[static_cast<size_t>(slot)].handle)
-        return NVF_ERROR;
-    const Decoder::Texture &t = d->textures[static_cast<size_t>(slot)];
-    *texture = t.handle;
-    *width = t.width;
-    *height = t.height;
-    *x = t.x;
-    *y = t.y;
+    const handover::Slots &slots = d->hand_over->slots;
+    if (!slots.holds(slot)) return NVF_ERROR;
+    const handover::Slots::Held &held = slots.held[static_cast<size_t>(slot)];
+    const handover::Source &source = slots.sources[static_cast<size_t>(held.source)];
+    *texture = source.handle;
+    *width = source.width;
+    *height = source.height;
+    *x = held.x;
+    *y = held.y;
     return 0;
 }
 
@@ -892,16 +707,16 @@ NVF_API void nvf_release(void *handle, int slot) {
     IMFSample *sample;
     {
         std::lock_guard<std::mutex> guard(d->mutex);
-        const uint64_t copied = d->vk->copy_pending(slot);
+        const uint64_t copied = d->hand_over->slots.copy_pending(slot);
         sample = d->slots[slot];
         d->slots[slot] = nullptr;
         if (!sample) {
-            d->own_busy[slot] = copied;  // (its own texture's)
+            d->own[static_cast<size_t>(slot)].busy = copied;  // (its own texture's)
         } else if (copied && !handover::timeline_reached(copied)) {
-            d->deferred.push_back({sample, copied});
+            d->deferred.add(sample, copied);
             sample = nullptr;
         }
-        d->vk->unhold(slot);
+        d->hand_over->slots.unhold(slot);
         d->free_slots.push_back(slot);
         d->changed.notify_all();
     }

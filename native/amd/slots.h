@@ -65,10 +65,11 @@ struct Plane {
     size_t row_bytes, rows;
 };
 
-// One of AMF's own pictures (a texture of its pool, shared by Direct3D 11 as
-// a KMT handle), imported by Vulkan, with views of its two planes.
+// One of the decoder's own pictures (a texture of its pool, shared by
+// Direct3D 11 as a KMT handle), imported by Vulkan, with views of its two planes.
 struct Source {
     HANDLE handle = nullptr;  // its KMT handle: which texture it is
+    uint32_t width = 0, height = 0;
     Image texture;
     VkDescriptorSet set = VK_NULL_HANDLE;  // the views', of Slots::direct_descriptors
 };
@@ -139,6 +140,11 @@ struct Slots {
     Commands copying;  // nvf_copy_luma / nvf_download*'s (one caller at a time: `copy_lock`)
     Commands converting[2];  // a picture of `pictures` on into its slot (the decoding thread's)
 
+    // The decoder's and Direct3D 11's pictures, as Vulkan names their format.
+    VkFormat picture_format() const {
+        return sample == 2 ? VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16 : VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
+    }
+
     Plane plane(int index) const {
         const size_t w = static_cast<size_t>(params.crop_w), h = static_cast<size_t>(params.crop_h);
         const size_t cw = (w + 1) / 2, ch = (h + 1) / 2;
@@ -146,9 +152,9 @@ struct Slots {
         return {static_cast<VkDeviceSize>(w * h * sample + (index - 1) * cw * ch * sample), cw * sample, ch};
     }
 
-    // Direct3D 11's shared texture `texture` (an NT handle), in `format` and of
-    // the crop's size, as pictures[index]; in the general layout from then on.
-    bool import_picture(int index, HANDLE texture, VkFormat format, std::string &why) {
+    // Direct3D 11's shared texture `texture` (an NT handle), of the crop's
+    // size, as pictures[index]; in the general layout from then on.
+    bool import_picture(int index, HANDLE texture, std::string &why) {
         Commands &c = converting[index];
         if (!c.make()) {
             why = "making the hand-over's commands failed";
@@ -156,8 +162,8 @@ struct Slots {
         }
         why = "Vulkan cannot take Direct3D 11's pictures";
         if (!import_texture(pictures[index], texture, VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT,
-                            static_cast<uint32_t>(params.crop_w), static_cast<uint32_t>(params.crop_h), format, 0,
-                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+                            static_cast<uint32_t>(params.crop_w), static_cast<uint32_t>(params.crop_h),
+                            picture_format(), 0, VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
             return false;
         // Into the general layout once, before Direct3D 11 writes into it.
         c.begin();
@@ -184,14 +190,13 @@ struct Slots {
                                       VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     }
 
-    // The slots and buffers, and `textures` (Direct3D 11's two shared textures
-    // of the crop, in `format`) imported: amf_frames.cpp's, which the crop is copied into by Direct3D
-    // 11 where a picture is not held, imported, with a buffer for each slot
-    // that picture goes on into. When null, every picture is held
-    // (mf_frames.cpp's) and there are no slot buffers, which saves 6 x 25 MB
-    // of GPU memory a decoder at 4K: a held picture is copied from its texture
-    // straight where it goes (direct_copy).
-    bool make(const Params &p, const HANDLE textures[2], VkFormat format, std::string &why) {
+    // The slots and commands. `textures`: the two shared textures of the crop
+    // that Direct3D 11 copies a picture not held into (amf_frames.cpp's),
+    // imported here, with a buffer for each slot such a picture goes on into.
+    // When null, every picture is held (mf_frames.cpp's) and there are no slot
+    // buffers, which saves 6 x 25 MB of GPU memory a decoder at 4K: a held
+    // picture is copied from its texture straight where it goes (direct_copy).
+    bool make(const Params &p, const HANDLE textures[2], std::string &why) {
         Device &g = g_device;
         params = p;
         sample = p.bit_depth > 8 ? 2 : 1;
@@ -212,7 +217,7 @@ struct Slots {
             why = "making the hand-over's buffers failed";
             return false;
         }
-        if (!import_picture(0, textures[0], format, why) || !import_picture(1, textures[1], format, why)) return false;
+        if (!import_picture(0, textures[0], why) || !import_picture(1, textures[1], why)) return false;
         VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, static_cast<uint32_t>(2 * p.pool)};
         VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         pool_info.maxSets = static_cast<uint32_t>(p.pool);
@@ -320,9 +325,9 @@ struct Slots {
         return true;
     }
 
-    // AMF's texture `handle` (KMT), `width` x `height` in `format`, as one of
+    // The decoder's texture `handle` (KMT), `width` x `height`, as one of
     // `sources`: its index (imported the first time), or -1 and why not.
-    int source_of(HANDLE handle, uint32_t width, uint32_t height, VkFormat format, std::string &why) {
+    int source_of(HANDLE handle, uint32_t width, uint32_t height, std::string &why) {
         const size_t count = source_count.load(std::memory_order_relaxed);  // (this thread's own)
         for (size_t i = 0; i < count; ++i)
             if (sources[i].handle == handle) return static_cast<int>(i);
@@ -333,8 +338,10 @@ struct Slots {
         Device &g = g_device;
         Source source;
         source.handle = handle;
+        source.width = width;
+        source.height = height;
         if (!import_texture(source.texture, handle, VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT, width, height,
-                            format, VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,  // its planes viewed as UINT
+                            picture_format(), VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,  // its planes viewed as UINT
                             VK_IMAGE_USAGE_SAMPLED_BIT)) {
             why = "Vulkan cannot take AMD's decoded pictures";
             return -1;
@@ -379,7 +386,7 @@ struct Slots {
         return static_cast<int>(count);
     }
 
-    // `slot` holds AMF's picture in sources[source], the crop's first luma
+    // `slot` holds the decoder's picture in sources[source], the crop's first luma
     // sample at (x, y) (the decoding thread, before the slot is queued).
     void hold(int slot, int source, int x, int y) { held[static_cast<size_t>(slot)] = {source, x, y}; }
 

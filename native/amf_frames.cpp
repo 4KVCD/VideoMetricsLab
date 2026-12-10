@@ -50,8 +50,6 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <d3d11_4.h>
-#include <dxgi1_2.h>
 
 #include <chrono>
 #include <condition_variable>
@@ -67,7 +65,8 @@
 #include <string>
 #include <vector>
 
-#include "amd/slots.h"
+#include "amd/d3d11_hand_over.h"
+#include "amd/exports.h"
 #include "amd_device.h"
 #include "d3d11_scale.h"
 #include "frame_queue.h"
@@ -266,12 +265,14 @@ struct Decoder : FrameQueue {
     std::vector<std::vector<uint8_t>> buffers;  // slot -> scaled picture
     std::vector<uint8_t> check;
     std::string scale_note;  // why the CPU scales, when the GPU was meant to
-    // The hand-over (Params.handover): each picture's crop copied into
-    // shared[0] or shared[1] in turn (the collecting thread only), which
-    // Vulkan imported into `vk`, and from there into a slot buffer. While one
-    // picture is copied into one, the one before goes on from the other
-    // (`pending`, its decoder surface held until its copy is done).
-    bool handing_over = false;
+    // The hand-over (Params.handover; start_handover); none: the pictures go through system memory.
+    std::optional<handover::D3d11HandOver> hand_over;
+    ID3D11DeviceContext *immediate = nullptr;  // AMF's device's, used under its LockDX11
+    // Whether AMF's own textures are read where they are (handover::Slots::hold): decided at the first picture.
+    bool holding = false, holding_decided = false;
+    // Else each picture's crop is copied into shared[0] or shared[1] in turn (the collecting thread only), which Vulkan
+    // imported, and from there into a slot buffer. While one picture is copied into one, the one before goes on from
+    // the other (`pending`, its decoder surface held until its copy is done).
     ID3D11Texture2D *shared[2] = {nullptr, nullptr};
     int next_shared = 0;
     struct Pending {
@@ -281,36 +282,9 @@ struct Decoder : FrameQueue {
         UINT64 fence = 0;
         amf::AMFSurface *surface = nullptr;
     } pending;
-    ID3D11DeviceContext *immediate = nullptr;  // AMF's device's, used under its LockDX11
-    // The copy into `shared` done: a fence waited for (Windows 10 1703 and
-    // later), or else an event query asked until it is.
-    ID3D11DeviceContext4 *signals = nullptr;
-    ID3D11Fence *fence = nullptr;
-    UINT64 fence_value = 0;
-    HANDLE fence_event = nullptr;
+    // Where Direct3D 11 has no fence (before Windows 10 1703): asked until a copy into `shared` is done.
     ID3D11Query *copied = nullptr;
-    // Reading AMF's own textures (amd/slots.h's Slots::hold): decided at the
-    // first picture (`holding`). A picture is queued for nvf_pop once it is
-    // known to be decoded: the fence reached after a copy of 2 x 2 of its
-    // samples into `touch`, which Direct3D 11 makes wait for the decoder.
-    // Until then it is `unconfirmed` (the collecting thread's, in order).
-    bool holding = false, holding_decided = false;
-    ID3D11Texture2D *touch = nullptr;
-    struct Unconfirmed {
-        int slot;
-        long long pts;
-        UINT64 fence;
-    };
-    std::deque<Unconfirmed> unconfirmed;
-    // The surfaces of slots given back while a copy out of them not waited for
-    // (nvf_copy_luma_async) may still be reading them: given back to AMF once
-    // the timeline passes `copied` (the collecting thread's).
-    struct Deferred {
-        amf::AMFSurface *surface;
-        uint64_t copied;
-    };
-    std::vector<Deferred> deferred;
-    std::optional<handover::Slots> vk;  // once the process has its Vulkan device (start_handover)
+    handover::DeferredPictures<amf::AMFSurface> deferred;  // (the collecting thread's)
     Session session;
 
     std::vector<amf::AMFSurface *> slots;  // slot -> picture in host memory, or null
@@ -329,26 +303,20 @@ void recycle(Decoder *d) {
         while (!d->returned.empty()) {
             int slot = d->returned.front();
             d->returned.pop_front();
-            const uint64_t copied = d->handing_over ? d->vk->copy_pending(slot) : 0;
+            const uint64_t copied = d->hand_over ? d->hand_over->slots.copy_pending(slot) : 0;
             if (d->slots[slot]) {  // a scaled picture is its buffer's
                 if (copied && !handover::timeline_reached(copied))
-                    d->deferred.push_back({d->slots[slot], copied});
+                    d->deferred.add(d->slots[slot], copied);
                 else
                     back.push_back(d->slots[slot]);
             }
             d->slots[slot] = nullptr;
-            if (d->handing_over) d->vk->unhold(slot);
+            if (d->hand_over) d->hand_over->slots.unhold(slot);
             d->free_slots.push_back(slot);
             d->changed.notify_all();
         }
-        for (size_t i = 0; i < d->deferred.size();) {  // those whose copies are done
-            if (handover::timeline_reached(d->deferred[i].copied)) {
-                back.push_back(d->deferred[i].surface);
-                d->deferred.erase(d->deferred.begin() + static_cast<std::ptrdiff_t>(i));
-            } else {
-                ++i;
-            }
-        }
+        const std::vector<amf::AMFSurface *> done = d->deferred.take_done();
+        back.insert(back.end(), done.begin(), done.end());
     }
     for (amf::AMFSurface *surface : back) surface->Release();
 }
@@ -476,13 +444,7 @@ bool deliver_scaled(Decoder *d, amf::AMFSurface *surface, long long pts) {
 // Waits for Direct3D 11's copy into the shared texture to be done on the GPU,
 // before Vulkan reads it; false when decoding stops first.
 bool copy_done(Decoder *d, UINT64 value) {
-    if (d->fence) {
-        if (FAILED(d->fence->SetEventOnCompletion(value, d->fence_event))) return false;
-        while (WaitForSingleObject(d->fence_event, 100) == WAIT_TIMEOUT) {
-            if (d->stopped()) return false;
-        }
-        return true;
-    }
+    if (d->hand_over->has_fence()) return d->hand_over->wait_fence(value);
     while (!d->stopped()) {
         d->session.context->LockDX11();
         HRESULT done = d->immediate->GetData(d->copied, nullptr, 0, 0);
@@ -507,33 +469,13 @@ bool finish_pending(Decoder *d) {
         if (!d->stopped()) d->fail("copying a decoded picture on the GPU failed");
         return false;
     }
-    if (!d->vk->convert(p.slot, p.index)) {
+    if (!d->hand_over->slots.convert(p.slot, p.index)) {
         d->fail("copying a decoded picture on the GPU failed");
         return false;
     }
     std::lock_guard<std::mutex> guard(d->mutex);
     d->ready.push_back({p.slot, p.pts});
     d->changed.notify_all();
-    return true;
-}
-
-// The held pictures whose decoding is done, queued for nvf_pop in order;
-// `all`: every one, waiting for them. False when decoding has stopped.
-bool confirm(Decoder *d, bool all) {
-    while (!d->unconfirmed.empty()) {
-        const Decoder::Unconfirmed picture = d->unconfirmed.front();
-        if (d->fence->GetCompletedValue() < picture.fence) {
-            if (!all) return true;
-            if (!copy_done(d, picture.fence)) {
-                if (!d->stopped()) d->fail("AMD's decoder did not finish a picture");
-                return false;
-            }
-        }
-        d->unconfirmed.pop_front();
-        std::lock_guard<std::mutex> guard(d->mutex);
-        d->ready.push_back({picture.slot, picture.pts});
-        d->changed.notify_all();
-    }
     return true;
 }
 
@@ -546,19 +488,10 @@ bool deliver_held(Decoder *d, amf::AMFSurface *surface, long long pts, ID3D11Tex
     stopped = false;
     D3D11_TEXTURE2D_DESC desc{};
     texture->GetDesc(&desc);
-    IDXGIResource *resource = nullptr;
-    HANDLE handle = nullptr;
-    if (desc.ArraySize != 1 || slice != 0
-        || FAILED(texture->QueryInterface(__uuidof(IDXGIResource), reinterpret_cast<void **>(&resource)))) {
-        return false;
-    }
-    const bool shared = SUCCEEDED(resource->GetSharedHandle(&handle)) && handle;
-    resource->Release();
-    if (!shared) return false;
+    const HANDLE handle = desc.ArraySize == 1 && slice == 0 ? handover::shared_handle(texture) : nullptr;
+    if (!handle) return false;
     std::string why;
-    const VkFormat format = d->params.bit_depth > 8 ? VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16
-                                                    : VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
-    const int source = d->vk->source_of(handle, desc.Width, desc.Height, format, why);
+    const int source = d->hand_over->slots.source_of(handle, desc.Width, desc.Height, why);
     if (source < 0) {
         trace(("hand-over: through Direct3D 11's copies from now on: " + why).c_str());
         return false;
@@ -568,7 +501,7 @@ bool deliver_held(Decoder *d, amf::AMFSurface *surface, long long pts, ID3D11Tex
         std::lock_guard<std::mutex> guard(d->mutex);
         full = d->free_slots.empty() && d->returned.empty();
     }
-    const int slot = confirm(d, full) ? take_slot(d) : -1;
+    const int slot = d->hand_over->confirm(full) ? take_slot(d) : -1;
     if (slot < 0) {
         surface->Release();
         stopped = true;
@@ -576,25 +509,16 @@ bool deliver_held(Decoder *d, amf::AMFSurface *surface, long long pts, ID3D11Tex
     }
     amf::AMFPlane *luma = surface->GetPlaneAt(0);
     const int left = luma->GetOffsetX() + d->params.crop_x, top = luma->GetOffsetY() + d->params.crop_y;
-    // The picture decoded: Direct3D 11 makes a copy out of the texture wait
-    // for the decoder, and the fence for the copy. (Waited for by this thread,
-    // which waits on the fence for the copies too: a wait on it from the
-    // thread copying the picture out never returned for the second of two
-    // decoders, on a Radeon 780M.)
-    const D3D11_BOX box{static_cast<UINT>(left & ~1), static_cast<UINT>(top & ~1), 0, static_cast<UINT>((left & ~1) + 2),
-                        static_cast<UINT>((top & ~1) + 2), 1};
     d->session.context->LockDX11();
-    d->immediate->CopySubresourceRegion(d->touch, 0, 0, 0, 0, texture, 0, &box);
-    d->signals->Signal(d->fence, ++d->fence_value);
-    d->immediate->Flush();
+    const UINT64 decoded = d->hand_over->touch(texture, 0, left, top);
     d->session.context->UnlockDX11();
-    d->vk->hold(slot, source, left, top);
+    d->hand_over->slots.hold(slot, source, left, top);
     {
         std::lock_guard<std::mutex> guard(d->mutex);
         d->slots[slot] = surface;  // given back to AMF when the slot is (recycle)
     }
-    d->unconfirmed.push_back({slot, pts, d->fence_value});
-    stopped = !confirm(d, false);
+    d->hand_over->expect(slot, pts, decoded);
+    stopped = !d->hand_over->confirm(false);
     return true;
 }
 
@@ -614,13 +538,13 @@ bool deliver_on_gpu(Decoder *d, amf::AMFSurface *surface, long long pts) {
     }
     if (!d->holding_decided) {
         d->holding_decided = true;
-        d->holding = d->touch && d->fence && d->vk->can_hold();
+        d->holding = d->hand_over->can_touch() && d->hand_over->slots.can_hold();
     }
     if (d->holding) {
         bool stopped = false;
         if (deliver_held(d, surface, pts, texture, slice, stopped)) return !stopped;
         d->holding = false;  // through Direct3D 11's copies from now on, after the held ones
-        if (!confirm(d, true)) {
+        if (!d->hand_over->confirm(true)) {
             surface->Release();
             return false;
         }
@@ -648,49 +572,33 @@ bool deliver_through_copies(Decoder *d, amf::AMFSurface *surface, long long pts,
                         top + static_cast<UINT>(d->params.crop_h), 1};
     d->session.context->LockDX11();
     d->immediate->CopySubresourceRegion(d->shared[index], 0, 0, 0, 0, texture, slice, &box);
-    if (d->fence) {
-        d->signals->Signal(d->fence, ++d->fence_value);
+    UINT64 copied = 0;
+    if (d->hand_over->has_fence()) {
+        copied = d->hand_over->signal();
     } else {
         d->immediate->End(d->copied);
+        d->immediate->Flush();
     }
-    d->immediate->Flush();
     d->session.context->UnlockDX11();
     if (!finish_pending(d)) {  // the picture before, from the other texture
         surface->Release();
         return false;
     }
-    d->pending = {true, slot, index, pts, d->fence_value, surface};
-    if (!d->fence) return finish_pending(d);  // an event query: one picture at a time
+    d->pending = {true, slot, index, pts, copied, surface};
+    if (!d->hand_over->has_fence()) return finish_pending(d);  // an event query: one picture at a time
     return true;
 }
 
-// The hand-over's start: the Vulkan device on the decoder's GPU, the shared
-// texture of the crop, and Vulkan's import of it; or why not.
+// The hand-over's start: the Vulkan device on the decoder's GPU, the two
+// shared textures of the crop, and Vulkan's imports of them; or why not.
 bool start_handover(Decoder *d, std::string &why) {
-    IDXGIDevice *dxgi = nullptr;
-    IDXGIAdapter *adapter = nullptr;
-    DXGI_ADAPTER_DESC desc{};
-    bool listed = SUCCEEDED(d->session.device->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void **>(&dxgi)))
-                  && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&desc));
-    if (adapter) adapter->Release();
-    if (dxgi) dxgi->Release();
-    if (!listed) {
-        why = "DirectX did not say which GPU decodes";
-        return false;
-    }
-    uint8_t luid[VK_LUID_SIZE];
-    memcpy(luid, &desc.AdapterLuid, VK_LUID_SIZE);
-    if (!handover::shared(luid)) {
-        why = handover::g_device.error;
-        return false;
-    }
-    d->vk.emplace();
-    const bool wide = d->params.bit_depth > 8;
+    handover::D3d11HandOver &h = d->hand_over.emplace(*d, "AMD's decoder did not finish a picture");
+    if (!h.start(d->session.device, d->params, why)) return false;
     D3D11_TEXTURE2D_DESC shared{};
     shared.Width = static_cast<UINT>(d->params.crop_w);
     shared.Height = static_cast<UINT>(d->params.crop_h);
     shared.MipLevels = shared.ArraySize = 1;
-    shared.Format = wide ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
+    shared.Format = handover::d3d11_format(d->params);
     shared.SampleDesc.Count = 1;
     shared.Usage = D3D11_USAGE_DEFAULT;
     shared.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -713,36 +621,14 @@ bool start_handover(Decoder *d, std::string &why) {
         return false;
     }
     d->session.device->GetImmediateContext(&d->immediate);
-    ID3D11Device5 *device5 = nullptr;
-    if (SUCCEEDED(d->session.device->QueryInterface(__uuidof(ID3D11Device5), reinterpret_cast<void **>(&device5)))) {
-        if (FAILED(device5->CreateFence(0, D3D11_FENCE_FLAG_NONE, __uuidof(ID3D11Fence),
-                                        reinterpret_cast<void **>(&d->fence)))
-            || FAILED(d->immediate->QueryInterface(__uuidof(ID3D11DeviceContext4),
-                                                   reinterpret_cast<void **>(&d->signals)))
-            || !(d->fence_event = CreateEventW(nullptr, FALSE, FALSE, nullptr))) {
-            if (d->fence) d->fence->Release();
-            if (d->signals) d->signals->Release();
-            d->fence = nullptr;
-            d->signals = nullptr;
-        }
-        device5->Release();
-    }
     D3D11_QUERY_DESC query{D3D11_QUERY_EVENT, 0};
-    if (!d->fence && FAILED(d->session.device->CreateQuery(&query, &d->copied))) {
+    if (!h.has_fence() && FAILED(d->session.device->CreateQuery(&query, &d->copied))) {
         for (HANDLE texture : textures) CloseHandle(texture);
         why = "Direct3D 11 cannot share its pictures";
         return false;
     }
-    bool made = d->vk->make(d->params, textures,
-                           wide ? VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16 : VK_FORMAT_G8_B8R8_2PLANE_420_UNORM, why);
+    const bool made = h.slots.make(d->params, textures, why);
     for (HANDLE texture : textures) CloseHandle(texture);  // Vulkan holds the textures' memory now
-    if (made && d->fence) {  // for holding AMF's pictures (deliver_held); without, they are copied
-        D3D11_TEXTURE2D_DESC touch = shared;
-        touch.Width = touch.Height = 2;
-        touch.BindFlags = 0;
-        touch.MiscFlags = 0;
-        if (FAILED(d->session.device->CreateTexture2D(&touch, nullptr, &d->touch))) d->touch = nullptr;
-    }
     return made;
 }
 
@@ -774,7 +660,7 @@ bool deliver(Decoder *d, amf::AMFData *data) {
         return false;
     }
     if (d->buffered) return deliver_scaled(d, surface, pts);
-    if (d->handing_over) return deliver_on_gpu(d, surface, pts);
+    if (d->hand_over) return deliver_on_gpu(d, surface, pts);
     AMF_RESULT result = surface->Convert(amf::AMF_MEMORY_HOST);
     if (result != AMF_OK) {
         surface->Release();
@@ -830,7 +716,7 @@ AMF_RESULT drain(Decoder *d) {
     StuckWatch watch(*d);
     AMF_RESULT result = d->session.decoder->Drain();
     while (result == AMF_INPUT_FULL && !d->stopped() && !watch.gave_up()) {
-        if (!d->handing_over) collect(d, false);
+        if (!d->hand_over) collect(d, false);
         Sleep(1);
         result = d->session.decoder->Drain();
     }
@@ -857,7 +743,7 @@ void collect_thread(Decoder *d) {
         amf::AMFData *data = nullptr;
         AMF_RESULT result = d->session.decoder->QueryOutput(&data);
         if (result == AMF_EOF) {
-            if (!confirm(d, true) || !finish_pending(d)) break;  // the last pictures
+            if (!d->hand_over->confirm(true) || !finish_pending(d)) break;  // the last pictures
             std::lock_guard<std::mutex> guard(d->mutex);
             d->drained = true;
             d->changed.notify_all();
@@ -868,7 +754,7 @@ void collect_thread(Decoder *d) {
             continue;
         }
         if (result == AMF_REPEAT || result == AMF_OK) {
-            if (!confirm(d, false)) break;
+            if (!d->hand_over->confirm(false)) break;
             nap();  // the next picture is still being decoded
             continue;
         }
@@ -891,17 +777,13 @@ void destroy(Decoder *d) {
         d->collector.join();
     }
     trace("close: releasing the pictures held");
-    if (d->vk) d->vk->finish_copies();  // (the copies still reading them)
+    if (d->hand_over) d->hand_over->slots.finish_copies();  // (the copies still reading them)
     for (amf::AMFSurface *surface : d->slots) {
         if (surface) surface->Release();
     }
-    for (const Decoder::Deferred &later : d->deferred) later.surface->Release();
-    d->vk.reset();  // before the texture it imported
+    for (amf::AMFSurface *surface : d->deferred.take_all()) surface->Release();
+    d->hand_over.reset();  // before the textures Vulkan imported
     if (d->copied) d->copied->Release();
-    if (d->fence) d->fence->Release();
-    if (d->signals) d->signals->Release();
-    if (d->fence_event) CloseHandle(d->fence_event);
-    if (d->touch) d->touch->Release();
     if (d->immediate) d->immediate->Release();
     if (d->pending.surface) d->pending.surface->Release();  // decoding stopped with a copy pending
     for (ID3D11Texture2D *texture : d->shared) {
@@ -913,16 +795,14 @@ void destroy(Decoder *d) {
     trace("close: done");
 }
 
-// A hand-over copy's result for the API: a failure ends the decoding, with why.
-int download_result(Decoder *d, bool copied) {
-    if (copied) return 0;
-    d->fail(d->vk->error);
-    return NVF_ERROR;
-}
-
 }  // namespace
 
 // --------------------------------------------------------------------- API
+
+handover::D3d11HandOver *hand_over_of(void *decoder) {
+    Decoder *d = static_cast<Decoder *>(decoder);
+    return d->hand_over ? &*d->hand_over : nullptr;
+}
 
 NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     if (!load_amf()) {
@@ -956,18 +836,17 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
         d->buffers.assign(params->pool, std::vector<uint8_t>(frame_bytes(d->params)));
         d->check.resize(frame_bytes(d->params));
     }
-    d->handing_over = params->handover != 0;
     std::string text;
     if (!open_session(params->device, params->codec, params->bit_depth, params->width, params->height, d->extradata,
-                      !d->buffered && !d->handing_over, d->session, text)
-        || (d->handing_over && !start_handover(d, text))) {
+                      !d->buffered && !params->handover, d->session, text)
+        || (params->handover && !start_handover(d, text))) {
         copy_text(error, error_size, text);
         destroy(d);
         return nullptr;
     }
     d->slots.assign(params->pool, nullptr);
     for (int slot = 0; slot < params->pool; slot++) d->free_slots.push_back(slot);
-    if (d->handing_over) {
+    if (d->hand_over) {
         try {
             d->collector = std::thread(collect_thread, d);
         } catch (...) {
@@ -992,11 +871,11 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
     buffer->SetPts(pts);
     StuckWatch watch(*d);
     while (true) {
-        if (!d->handing_over) recycle(d);
+        if (!d->hand_over) recycle(d);
         result = d->session.decoder->SubmitInput(buffer);
         if (result == AMF_INPUT_FULL || result == AMF_DECODER_NO_FREE_SURFACES) {
             if (watch.gave_up()) break;
-            if (d->handing_over) {
+            if (d->hand_over) {
                 // Its queue is full: once the collecting thread has taken a
                 // picture (or a millisecond on), try again.
                 std::unique_lock<std::mutex> guard(d->mutex);
@@ -1017,7 +896,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
         break;
     }
     buffer->Release();
-    if (!d->handing_over && !d->stopped()) collect(d, false);
+    if (!d->hand_over && !d->stopped()) collect(d, false);
     std::lock_guard<std::mutex> guard(d->mutex);
     return d->aborted ? NVF_ABORTED : d->failed ? NVF_ERROR : 0;
 }
@@ -1028,7 +907,7 @@ NVF_API int nvf_finish(void *handle) {
         AMF_RESULT result = drain(d);
         if (result != AMF_OK && !d->stopped()) {
             d->fail("Finishing the video failed (" + result_text(result) + ")");
-        } else if (d->handing_over) {  // the collecting thread takes the rest, to the end
+        } else if (d->hand_over) {  // the collecting thread takes the rest, to the end
             StuckWatch watch(*d);
             std::unique_lock<std::mutex> guard(d->mutex);
             while (!d->changed.wait_for(guard, std::chrono::milliseconds(50),
@@ -1054,7 +933,7 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
 // Copies the slot's picture, cropped (and scaled) and planes packed, into `host`.
 NVF_API int nvf_download(void *handle, int slot, void *host) {
     Decoder *d = static_cast<Decoder *>(handle);
-    if (d->handing_over) return download_result(d, d->vk->download(slot, host));
+    if (d->hand_over) return d->hand_over->result(d->hand_over->slots.download(slot, host));
     if (d->buffered) {  // scaled when it was decoded
         memcpy(host, d->buffers[slot].data(), d->buffers[slot].size());
         return 0;
@@ -1066,97 +945,6 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
     }
     if (!surface) return NVF_ERROR;
     return host_picture(d, surface, static_cast<uint8_t *>(host)) ? 0 : NVF_ERROR;
-}
-
-// The hand-over's: the slot's luma into memory nvf_import_vulkan imported
-// (`dst`, an address it handed back), rows `dst_pitch` bytes apart, by the GPU.
-NVF_API int nvf_copy_luma(void *handle, int slot, unsigned long long dst, long long dst_pitch) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    if (!d->handing_over) return NVF_ERROR;  // pictures in system memory: there is no GPU copy to make
-    return download_result(d, d->vk->copy_luma(slot, dst, dst_pitch));
-}
-
-// nvf_copy_luma, not waited for where the picture is held and the GPU has a
-// timeline semaphore (nvf_timeline): *value is the semaphore's value once the
-// copy is done, which the caller has the GPU wait for (Vulkan VMAF's
-// vv_commit_after); 0 when the copy was waited for.
-NVF_API int nvf_copy_luma_async(void *handle, int slot, unsigned long long dst, long long dst_pitch,
-                                unsigned long long *value) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    if (!d->handing_over) return NVF_ERROR;
-    uint64_t signalled = 0;
-    const int result = download_result(d, d->vk->copy_luma(slot, dst, dst_pitch, &signalled));
-    *value = signalled;
-    return result;
-}
-
-// nvf_copy_planes, not waited for as nvf_copy_luma_async.
-NVF_API int nvf_copy_planes_async(void *handle, int slot, const unsigned long long *addresses,
-                                  const long long *pitches, unsigned long long *value) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    if (!d->handing_over) return NVF_ERROR;
-    uint64_t signalled = 0;
-    const int result = download_result(d, d->vk->copy_planes(slot, addresses, pitches, &signalled));
-    *value = signalled;
-    return result;
-}
-
-// The hand-over's timeline semaphore, which nvf_copy_luma_async's copies
-// signal, as an opaque Win32 handle (Vulkan's) the caller imports and
-// closes (handover::export_timeline). 0, or -1 if the GPU has none (the
-// copies are then waited for).
-NVF_API int nvf_timeline(void *handle, void **win32) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    handover::Device &g = handover::g_device;
-    *win32 = nullptr;
-    if (!d->handing_over || !g.timeline || !g.direct_pipelines[0]) return -1;
-    return handover::export_timeline(win32);
-}
-
-// For the hand-over: libvmaf's picture memory made known to the GPU, which
-// then writes the planes into it itself (nvf_download_planes), for every
-// decoder of the process that hands over. At 0 or below, the CPU copies into
-// it instead.
-NVF_API int nvf_pin(void *handle, void *host, unsigned long long bytes) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    return d->handing_over ? handover::pin(host, bytes) : -1;
-}
-
-NVF_API int nvf_unpin(void *handle, void *host) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    return d->handing_over ? handover::unpin(host) : -1;
-}
-
-// The hand-over's: the slot's planes into memory nvf_import_vulkan imported,
-// each at its own address (0: not wanted), rows `pitches` apart, by the GPU.
-NVF_API int nvf_copy_planes(void *handle, int slot, const unsigned long long *addresses, const long long *pitches) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    if (!d->handing_over) return NVF_ERROR;
-    return download_result(d, d->vk->copy_planes(slot, addresses, pitches));
-}
-
-// The slot's planes, each to its own address (null: not wanted), rows `pitches` apart.
-NVF_API int nvf_download_planes(void *handle, int slot, void *const *planes, const long long *pitches) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    if (!d->handing_over) return NVF_ERROR;
-    return download_result(d, d->vk->download_planes(slot, planes, pitches));
-}
-
-// The hand-over's: Vulkan VMAF's memory (vv_export's opaque Win32 handle of
-// `bytes`, from `memory_type` of the device vv_shared_device names), for
-// nvf_copy_luma: *address is what it is given, *memory what nvf_unimport
-// frees. 0, or negative (-4: Vulkan VMAF is on another GPU or driver).
-NVF_API int nvf_import_vulkan(void *handle, void *win32_handle, unsigned long long bytes, unsigned memory_type,
-                              const unsigned char *device_uuid, const unsigned char *driver_uuid,
-                              unsigned long long *address, void **memory) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    if (!d->handing_over) return -1;
-    return handover::import_memory(win32_handle, bytes, memory_type, device_uuid, driver_uuid, address, memory);
-}
-
-NVF_API void nvf_unimport(void *handle, void *memory) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    if (d->handing_over && memory) handover::unimport(memory);
 }
 
 NVF_API void nvf_release(void *handle, int slot) {
