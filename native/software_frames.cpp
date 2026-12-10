@@ -226,10 +226,12 @@ NVF_API int nvf_keyframe_luma(const char *path, long long start_us, StopCall sto
         }
     }
     std::string why;
-    int result;
-    {
+    int result = NVF_END;
+    for (const bool alone : {true, false}) {
         KeyframeDecode k;
-        result = decode_keyframe(k, path, start_us, stop, target, context, why);
+        result = decode_keyframe(k, path, start_us, alone, stop, target, context, why);
+        // Its packet alone gave no picture: with those after it
+        if (result == NVF_FRAME || result == NVF_ABORTED || !k.ended_early) break;
     }
     copy_text(error, error_size, why);
     return result;

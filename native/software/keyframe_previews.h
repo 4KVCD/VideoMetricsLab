@@ -202,9 +202,10 @@ int decode_av1_keyframe(KeyframeDecode &k, int index, StopCall stop, LumaTarget 
 
 // nvf_keyframe_luma's work: the first picture the decoder gives from where
 // the seek landed, as `-frames:v 1` takes it; NVF_END when the file ends
-// with none.
-int decode_keyframe(KeyframeDecode &k, const char *path, long long start_us, StopCall stop, LumaTarget target,
-                    void *context, std::string &why) {
+// with none. `alone`: VVdeC is told that the stream ends with the keyframe's
+// packet; without NVF_FRAME, k.ended_early then says that it gave no picture so.
+int decode_keyframe(KeyframeDecode &k, const char *path, long long start_us, bool alone, StopCall stop,
+                    LumaTarget target, void *context, std::string &why) {
     const int index = open_at(k, path, start_us, Probe::keyframes, stop, context, why);
     if (index < 0) return index;
     k.seeked();
@@ -251,6 +252,15 @@ int decode_keyframe(KeyframeDecode &k, const char *path, long long start_us, Sto
         // at most 16 times: a decoder stuck on one error refuses below
         for (int retries = 0; retries < 16 && result < 0 && result != AVERROR(EAGAIN) && result != AVERROR_EOF &&
                               k.past_keyframe && !stop(context); ++retries) {
+            result = g_av.avcodec_receive_frame(k.decoder, k.frame);
+        }
+        // VVdeC holds its keyframe back until it has decoded as many pictures
+        // after it as may have to be shown before it: several times the work
+        // and the memory of the one picture wanted. Told that no more come, it
+        // gives the keyframe, the same samples, at once.
+        if (result == AVERROR(EAGAIN) && k.vvdec && alone && k.at_keyframe) {
+            k.ended_early = true;
+            g_av.avcodec_send_packet(k.decoder, nullptr);
             result = g_av.avcodec_receive_frame(k.decoder, k.frame);
         }
         // VVdeC's leading pictures come out before their key frame: passed over

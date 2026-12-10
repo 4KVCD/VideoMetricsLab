@@ -75,11 +75,12 @@ inline unsigned keyframe_preview_jobs() {
 inline bool is_av2(const VideoInfo& info) { return ascii_lower(info.codec_name) == "av2"; }
 
 // As many for `info`, fewer where its decoder takes much memory: VVdeC keeps
-// about 45 bytes a pixel and 40 MB besides (on this route 145 MB at
-// 1920x1080 and 420 MB at 3840x2160, against 60 MB for FFmpeg's HEVC at
-// 3840x2160), so its keyframes take at most the 1.7 GB a video that one
-// VVdeC feeding all its previews took at 3840x2160: five at 1920x1080, four
-// at 3840x2160, one at 7680x4320. AV2's splot decodes each picture on all
+// about 45 bytes a pixel and 40 MB besides for a keyframe given to it alone
+// (75 MB at 1920x1080 and 360 MB at 3840x2160 on 10 cores, against 60 MB for
+// FFmpeg's HEVC at 3840x2160; twice that where it needs the packets after),
+// so its keyframes take at most the 1.7 GB a video that one VVdeC feeding all
+// its previews took at 3840x2160: five at 1920x1080, four at 3840x2160, one
+// at 7680x4320. AV2's splot decodes each picture on all
 // the CPU's threads, which one keyframe leaves partly idle: two at most, a
 // second filling them, more crowding an 8 to 16 thread PC (and splot's
 // memory is taken as VVdeC's).

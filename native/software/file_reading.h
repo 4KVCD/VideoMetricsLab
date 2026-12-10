@@ -107,6 +107,7 @@ struct KeyframeDecode {
     StreamErrors errors;
     bool at_keyframe = false;  // the first packet flagged as a keyframe has been sent
     bool vvdec = false;        // decoded by VVdeC (open_keyframe_decoder)
+    bool ended_early = false;  // VVdeC was told no packet follows the keyframe's (decode_keyframe)
     // The keyframe's packet was decoded with no error reported: those
     // reported from here on are the packets' after it (decode_keyframe)
     bool past_keyframe = false;
