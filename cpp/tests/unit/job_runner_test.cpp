@@ -8,6 +8,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <future>
@@ -22,6 +24,9 @@
 
 #include "run_fixtures.h"
 #include "test_data.h"
+#include "test_scopes.h"
+#include "vml/append.h"
+#include "vml/decoding_trust.h"
 #include "vml/device.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_detect.h"
@@ -430,6 +435,241 @@ TEST(JobRunner, ACancelledRunKeepsWhatHadFinished) {
                             {"psnr", {metric_cancelled, ""}},
                             {"xpsnr", {metric_cancelled, ""}},
                             {"vmaf", {metric_calculated, ""}}}));
+}
+
+// SSIMULACRA2 and Butteraugli on the CPU are one task of two passes: cancelled in the second, the first's scores stay.
+TEST(JobRunner, ACancelledCpuPassKeepsTheScoresOfTheOneBefore) {
+    VmafJob job = job_of({});
+    job.metric_keys = {"ssimulacra2", "butteraugli"};
+    job.tasks = {{TaskKind::perceptual_cpu, job.metric_keys}};
+    CancelToken cancel;
+    Reported reported;
+    run_jobs(
+        {job}, reported.events(),
+        [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
+            return ComparisonResult();
+        },
+        [&cancel](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks& hooks,
+                  const CancelToken&) -> PerceptualTaskOutput {
+            hooks.on_cpu(keys);
+            hooks.on_pass(1, 2, {"ssimulacra2"});
+            hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
+            hooks.on_pass(2, 2, {"butteraugli"});
+            cancel.cancel();
+            throw Cancelled();
+        },
+        false, gpu_pass_capacity, cancel);
+    EXPECT_EQ(reported.updates, 1);  // shown as it finished
+    ASSERT_EQ(reported.finished.size(), 1u);
+    EXPECT_EQ(reported.finished.at(0).metric_results.keys(), std::vector<std::string>{"ssimulacra2"});
+}
+
+// A task made again, as its videos' pictures may have been wrong: the scores of its finished passes are withdrawn,
+// and a Cancel before it has new ones leaves none, on the GPU and on the CPU.
+TEST(JobRunner, ATaskMadeAgainKeepsNoScoresOfItsPasses) {
+    for (const TaskKind kind : {TaskKind::perceptual, TaskKind::perceptual_cpu}) {
+        VmafJob job = job_of({});
+        job.metric_keys = {"ssimulacra2", "butteraugli"};
+        job.tasks = {{kind, job.metric_keys}};
+        CancelToken cancel;
+        Reported reported;
+        RunEvents events = reported.events();
+        std::vector<std::string> withdrawn;
+        events.scores_withdrawn = [&withdrawn](std::size_t, const MetricResultSet& scores) {
+            withdrawn = scores.keys();
+        };
+        run_jobs(
+            {job}, events,
+            [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
+                return ComparisonResult();
+            },
+            [&cancel](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks& hooks,
+                      const CancelToken&) -> PerceptualTaskOutput {
+                hooks.on_pass(1, 2, {"ssimulacra2"});
+                hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
+                hooks.on_pass(2, 2, {"butteraugli"});
+                hooks.on_scores_dropped();
+                cancel.cancel();
+                throw Cancelled();
+            },
+            true, gpu_pass_capacity, cancel);
+        EXPECT_EQ(withdrawn, std::vector<std::string>{"ssimulacra2"});
+        EXPECT_TRUE(reported.finished.empty());
+        EXPECT_EQ(reported.cancelled, 1);
+    }
+}
+
+// VMAF of a video FFmpeg decoded on the GPU, or with black bars that are not those found since, has ended when the
+// GPU's decoding is found wrong in the video's SSIMULACRA2: VMAF is withdrawn and calculated again, once, or
+// cancelled with the run. VMAF of pictures the app's decoder checked stays.
+TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
+    enum class Case { by_ffmpeg, saved_before, other_bars, checked, cancelled };
+    for (const Case which : {Case::by_ffmpeg, Case::saved_before, Case::other_bars, Case::checked, Case::cancelled}) {
+        const test::DecodingTrusted trusted;
+        VmafJob job = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
+        job.metric_keys.push_back("ssimulacra2");
+        job.tasks.push_back({TaskKind::perceptual_cpu, {"ssimulacra2"}});
+        job.options.crop_mode = CropMode::automatic;
+        if (which == Case::saved_before) {  // its saved score takes the place of the one withdrawn
+            job.cached_result = result_with({{"vmaf", {5, 6}}});
+            job.cached_result->source_crop = output_with({}).source_crop;
+            job.cached_metrics = job.cached_result->metric_results;
+        }
+        CancelToken cancel;
+        Reported reported;
+        RunEvents events = reported.events();
+        std::vector<std::string> withdrawn;
+        events.scores_withdrawn = [&withdrawn](std::size_t, const MetricResultSet& scores) {
+            append(withdrawn, scores.keys());
+            EXPECT_EQ(scores.frame("vmaf")->frame, (std::vector<int>{0, 1}));
+        };
+        std::promise<void> vmaf_shown;
+        events.result_updated = [&vmaf_shown, shown = false](std::size_t, const ComparisonResult&) mutable {
+            if (!std::exchange(shown, true)) {
+                vmaf_shown.set_value();
+            }
+        };
+        const std::optional<CropBox> bars_found_since =
+            which == Case::other_bars ? CropBox{3840, 1600, 0, 280} : output_with({}).source_crop;
+        std::mutex mutex;
+        std::vector<TaskSnapshot> last;
+        events.task_progress = [&mutex, &last](std::size_t, const std::vector<TaskSnapshot>& tasks) {
+            const std::lock_guard lock(mutex);
+            last = tasks;
+        };
+        std::atomic<int> vmaf_runs = 0;
+        run_jobs(
+            {job}, events,
+            [&](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback& on_status,
+                const CancelToken&) {
+                if (++vmaf_runs == 1 && which != Case::other_bars && which != Case::checked) {
+                    note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, on_status);
+                }
+                if (vmaf_runs == 2) {
+                    const std::lock_guard lock(mutex);
+                    EXPECT_EQ(last.at(0).state, TaskStatus::starting);
+                    EXPECT_EQ(last.at(0).restart, Restart::other_decoder);
+                }
+                ComparisonResult result = result_with({{"vmaf", {0, 1}}});
+                result.source_crop = vmaf_runs == 1 ? output_with({}).source_crop : bars_found_since;
+                return result;
+            },
+            [&](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&,
+                const CancelToken&) -> PerceptualTaskOutput {
+                vmaf_shown.get_future().wait();
+                distrust_gpu_decoding("a wrong picture");
+                if (which == Case::cancelled) {
+                    cancel.cancel();
+                    throw Cancelled();
+                }
+                PerceptualTaskOutput output = output_with({{"ssimulacra2", {0, 1}}}, 2);
+                output.source_crop = bars_found_since;
+                return output;
+            },
+            false, gpu_pass_capacity, cancel);
+        const bool again = which != Case::checked && which != Case::cancelled;
+        EXPECT_EQ(vmaf_runs, again ? 2 : 1);
+        EXPECT_EQ(withdrawn, which == Case::checked ? std::vector<std::string>{} : std::vector<std::string>{"vmaf"});
+        EXPECT_EQ(reported.cancelled, which == Case::cancelled ? 1 : 0);
+        EXPECT_EQ(reported.finished.size(), which == Case::cancelled ? 0u : 1u);
+        if (which != Case::cancelled) {
+            EXPECT_EQ(reported.finished.at(0).metric_results.keys(), (std::vector<std::string>{"vmaf", "ssimulacra2"}));
+        }
+    }
+}
+
+// A task that failed after one of its passes, whose pictures FFmpeg decoded on the GPU, is made again too once the
+// GPU's decoding is found wrong in another task: the pass's scores are withdrawn, and the failure is forgotten.
+TEST(JobRunner, AFailedTasksPassOfPicturesFoundWrongIsMadeAgain) {
+    const test::DecodingTrusted trusted;
+    VmafJob job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
+    append(job.metric_keys, std::vector<std::string>{"ssimulacra2", "cvvdp"});
+    job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2", "cvvdp"}});
+    Reported reported;
+    RunEvents events = reported.events();
+    std::vector<std::string> withdrawn;
+    events.scores_withdrawn = [&withdrawn](std::size_t, const MetricResultSet& scores) {
+        append(withdrawn, scores.keys());
+    };
+    std::promise<void> failed;
+    events.task_progress = [&failed, told = false](std::size_t, const std::vector<TaskSnapshot>& tasks) mutable {
+        const bool one_failed = std::any_of(tasks.begin(), tasks.end(),
+                                            [](const TaskSnapshot& task) { return task.state == TaskStatus::failed; });
+        if (one_failed && !std::exchange(told, true)) {
+            failed.set_value();
+        }
+    };
+    std::atomic<int> vship_runs = 0;
+    run_jobs(
+        {job}, events,
+        [&failed](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
+                  const CancelToken&) {
+            EXPECT_EQ(failed.get_future().wait_for(std::chrono::seconds(30)), std::future_status::ready);
+            distrust_gpu_decoding("a wrong picture");
+            return result_with({{"psnr", {0, 1}}});
+        },
+        [&vship_runs](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks& hooks,
+                      const CancelToken&) -> PerceptualTaskOutput {
+            if (++vship_runs == 1) {
+                note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, hooks.on_status);
+                hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
+                throw std::runtime_error("the device was lost");
+            }
+            return output_with({{"ssimulacra2", {0, 1}}, {"cvvdp", {0, 1}}}, 2);
+        },
+        false, gpu_pass_capacity, CancelToken());
+    EXPECT_EQ(vship_runs, 2);
+    EXPECT_EQ(withdrawn, std::vector<std::string>{"ssimulacra2"});
+    ASSERT_EQ(reported.finished.size(), 1u);  // not partly failed
+    EXPECT_EQ(reported.finished.at(0).metric_results.keys(),
+              (std::vector<std::string>{"psnr", "ssimulacra2", "cvvdp"}));
+}
+
+// A task made again starts while the later videos' tasks of the other queue run, though its own queue had run out.
+TEST(JobRunner, ATaskMadeAgainDoesNotWaitForTheVideosAfter) {
+    const test::DecodingTrusted trusted;
+    VmafJob first = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
+    first.metric_keys.push_back("ssimulacra2");
+    first.tasks.push_back({TaskKind::perceptual_cpu, {"ssimulacra2"}});
+    VmafJob after = job_of({});
+    after.metric_keys = {"ssimulacra2"};
+    after.tasks = {{TaskKind::perceptual_cpu, after.metric_keys}};
+    std::array<std::promise<void>, 2> vmaf_made;
+    std::atomic<std::size_t> vmaf_runs = 0;
+    std::atomic<int> ssimulacra2_runs = 0;
+    const auto made = [&vmaf_made](std::size_t run) {
+        return vmaf_made[run].get_future().wait_for(std::chrono::minutes(1)) == std::future_status::ready;
+    };
+    Reported reported;
+    RunEvents events = reported.events();
+    events.result_updated = [&](std::size_t, const ComparisonResult& result) {
+        if (result.has_metric("vmaf") && vmaf_runs == 1) {
+            vmaf_made[0].set_value();
+        }
+    };
+    run_jobs(
+        {first, after}, events,
+        [&](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback& on_status,
+            const CancelToken&) {
+            if (++vmaf_runs == 1) {
+                note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, on_status);
+            } else {
+                vmaf_made[1].set_value();
+            }
+            return result_with({{"vmaf", {0, 1}}});
+        },
+        [&](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
+            if (++ssimulacra2_runs == 1) {
+                EXPECT_TRUE(made(0));
+                distrust_gpu_decoding("a wrong picture");
+            } else {
+                EXPECT_TRUE(made(1));  // while this video's task runs
+            }
+            return output_with({{"ssimulacra2", {0, 1}}}, 2);
+        },
+        false, gpu_pass_capacity, CancelToken());
+    EXPECT_EQ(vmaf_runs, 2u);
+    EXPECT_EQ(reported.finished.size(), 2u);
 }
 
 // A task the run's cancel stopped is cancelled, not failed: its last

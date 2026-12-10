@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -215,17 +216,21 @@ std::vector<std::string> reusable_keys(const ComparisonResult& result, const std
                                        const std::function<bool(const std::string&)>& gpu_can_score,
                                        const std::vector<ColourTags>& infos);
 
+// The score files a run wrote, each with the metric whose score it wrote there: a plain metric's file holds its YUV
+// metric's Y too (saved_as).
+using WrittenScores = std::map<std::filesystem::path, std::string>;
+
 // Saves a run's result in `base`: the comparison's context.json and the
 // score of each request in `specs` the result has. Returns the comparison's
 // folder. Scores made with another scaling algorithm that v2.4 to v3.1.1 left
 // in that folder go to a folder of their own first, as they do before
 // clear_metrics; a folder in their way is set aside in v2/.replaced, never
 // deleted. Throws std::filesystem::filesystem_error (or std::runtime_error)
-// when a file cannot be written, or those not moved.
+// when a file cannot be written, or those not moved. `written` takes the score files it wrote, also where it throws.
 std::filesystem::path store_result(const std::filesystem::path& base, const std::filesystem::path& source,
                                    const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                                    const ComparisonResult& result, const std::string& label,
-                                   const std::vector<MetricRequestSpec>& specs);
+                                   const std::vector<MetricRequestSpec>& specs, WrittenScores* written = nullptr);
 
 // The saved scores of `specs` for a comparison, with the comparison's
 // details and its label; nothing when none are saved. `backends` says where
@@ -299,6 +304,12 @@ std::optional<OtherCvvdpScores> other_cvvdp_scores(const std::filesystem::path& 
 int clear_metrics(const std::filesystem::path& base, const std::filesystem::path& source,
                   const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                   const std::vector<MetricRequestSpec>& specs);
+
+// Deletes the files of `written`, which the run wrote, that hold one of `scores`, which count no more. A file it wrote
+// from another metric's score stays (VMAF's, where only a YUV metric's copy of it is in `scores`), and one another
+// program saved since with other values. Returns those that may hold one still: they could not be deleted, as another
+// program has them open (waited for as a save does), or not be read.
+WrittenScores withdraw_scores(const MetricResultSet& scores, const WrittenScores& written);
 
 // A token for a row's request to the saved scores: of the two files'
 // identities, the recipe, the test video's frame rate (by which a remux of

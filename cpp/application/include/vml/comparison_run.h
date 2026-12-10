@@ -120,6 +120,12 @@ struct JobScores {
     MetricFailures failures;
     bool timed_out = false;  // its run was stopped by --video-timeout (JobTimedOut)
 };
+// Scores of a JobScores(so_far) that count no more, as their task is made again (RunEvents::scores_withdrawn);
+// deleted where they were saved.
+struct ScoresWithdrawn {
+    std::size_t job = 0;
+    std::vector<std::string> metrics;
+};
 struct JobFailed {
     std::size_t job = 0;
     std::string message;
@@ -148,6 +154,9 @@ struct ScoresSaved {
 struct SaveFailed {
     std::size_t job = 0;
     std::string error;
+    // Not a save: scores that count no more (ScoresWithdrawn), which `error` names, are still saved. Told once the
+    // run's saves are written, as one of them may have replaced the file
+    bool deleting = false;
 };
 // The run was cancelled: once, however many videos it stopped.
 struct RunCancelled {};
@@ -169,20 +178,21 @@ struct SavedCounted {
 }  // namespace run_events
 
 using RunEvent =
-    std::variant<run_events::JobStarted, run_events::JobProgress, run_events::JobScores, run_events::JobFailed,
-                 run_events::JobFacts, run_events::JobTimedOut, run_events::ScoresSaved, run_events::SaveFailed,
-                 run_events::RunCancelled, run_events::CountingSaved, run_events::SavedCounted>;
+    std::variant<run_events::JobStarted, run_events::JobProgress, run_events::JobScores, run_events::ScoresWithdrawn,
+                 run_events::JobFailed, run_events::JobFacts, run_events::JobTimedOut, run_events::ScoresSaved,
+                 run_events::SaveFailed, run_events::RunCancelled, run_events::CountingSaved, run_events::SavedCounted>;
 
 // Told each event. Called from several threads at once: the lanes' (one for
 // the CPU's tasks, one for the GPU's), the --video-timeout watch's
 // (JobTimedOut), the write queue's (ScoresSaved, SaveFailed) and the caller's
-// (a JobFailed for every job not ended when the run itself fails).
+// (a JobFailed for every job not ended when the run itself fails, and the
+// SaveFailed of wrong scores still saved).
 using RunEventSink = std::function<void(RunEvent)>;
 
 // Runs `request`'s jobs and returns once they have ended (or the run was
 // cancelled) and the results they saved are written. What each job tells,
-// in order: JobStarted, then JobProgress and JobScores(so_far) as its tasks
-// go, then JobFacts, then one end:
+// in order: JobStarted, then JobProgress, JobScores(so_far) and
+// ScoresWithdrawn as its tasks go, then JobFacts, then one end:
 // - JobScores(finished or partly_failed), followed by its ScoresSaved or
 //   SaveFailed where it is saved (as is every JobScores);
 // - JobFailed: it failed, or --video-timeout stopped it before it had any

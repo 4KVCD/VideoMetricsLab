@@ -100,6 +100,7 @@ public:
         try {
             const PerceptualTaskOutput output = run_pass(started);
             close();
+            note_ffmpeg_gpu_decoding(ffmpeg_gpu_, on_status_);
             return output;
         } catch (const Cancelled&) {
             close();
@@ -365,12 +366,10 @@ private:
                                              plan_.device.gpu_id, std::move(feed));
     }
 
-    // The FFmpeg commands to try for one video, keeping every step-th frame,
-    // cut to the range: with hardware decoding first if it has any,
-    // then in software. The software retry sends the same layout as the
-    // hardware attempt, because Vship's handlers are set up for one layout
-    // per video. A `fed` video has one, its input the feed's (raw pictures:
-    // nothing to decode on the GPU).
+    // The FFmpeg commands to try for one video, keeping every step-th frame, cut to the range: with hardware decoding
+    // first if it has any and the GPU's decoding was not found wrong, then in software. The software retry sends the
+    // same layout as the hardware attempt, because Vship's handlers are set up for one layout per video. A `fed` video
+    // has one, its input the feed's (raw pictures: nothing to decode on the GPU).
     std::vector<std::vector<std::string>> ffmpeg_commands(const VideoPlan& video, const std::string& pixel_format,
                                                           const PictureFeed* fed) {
         const std::optional<RangeSeek> seek =
@@ -378,10 +377,15 @@ private:
                            : ffmpeg_range_seek(video.info, own_range(video).decode_start, request_.environment.ffmpeg,
                                                request_.environment.ffprobe, cancel_);
         read_near_range_ = read_near_range_ || seek.has_value();
-        std::vector<std::optional<std::string>> attempts{fed != nullptr ? std::nullopt : video.hwaccel};
-        if (attempts.front()) {
-            attempts.emplace_back(std::nullopt);
+        std::vector<std::optional<std::string>> attempts{std::nullopt};
+        if (fed == nullptr && video.hwaccel) {
+            if (gpu_decoding_distrusted()) {
+                decoded_in_software(video.side);  // its wrong pictures would not be noticed here
+            } else {
+                attempts.insert(attempts.begin(), video.hwaccel);
+            }
         }
+        (video.side == VideoSide::source ? ffmpeg_gpu_.source : ffmpeg_gpu_.distorted) = attempts.front();
         std::vector<std::vector<std::string>> commands;
         for (const std::optional<std::string>& accel : attempts) {
             std::string chain =
@@ -417,6 +421,7 @@ private:
         const bool source = side == VideoSide::source;
         const std::lock_guard lock(decode_mutex_);
         (source ? decode_.source : decode_.distorted).reset();
+        (source ? ffmpeg_gpu_.source : ffmpeg_gpu_.distorted).reset();
         if (on_status_) {
             on_status_(decoding_status("GPU decode failed for the " + std::string(source ? "source" : "test video") +
                                            ", decoding it in software",
@@ -725,6 +730,7 @@ private:
     bool read_near_range_ = false;  // a video of the pass starts near the range, not at its start
     std::mutex decode_mutex_;
     HardwareDecoding decode_;  // where each video is decoded, as statuses report it
+    HardwareDecoding ffmpeg_gpu_;                      // the videos FFmpeg decodes on the GPU
     std::vector<std::unique_ptr<FrameRing>> streams_;  // the source's, then the test video's
     Planes source_planes_;
     Planes distorted_planes_;

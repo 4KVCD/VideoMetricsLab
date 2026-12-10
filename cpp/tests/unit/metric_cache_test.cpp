@@ -734,6 +734,78 @@ void make_run_with_lead(test::SavedScores& scores, const std::map<std::string, s
     }
 }
 
+// A run's save of `scores` for `specs`, and the files it wrote.
+WrittenScores files_of_a_run(const test::SavedScores& scores, const std::vector<MetricRequestSpec>& specs) {
+    WrittenScores written;
+    store_result(scores.cache, scores.folder / "s.mp4", scores.folder / "t.mp4", scores.request.recipe, scores.result,
+                 "t", specs, &written);
+    return written;
+}
+
+// Scores a run takes back leave the saved ones; the rest stay, as does one saved since with other values (another
+// window's run), and a file that cannot be read, which is told.
+TEST(MetricCache, WithdrawnScoresAreDeletedAlone) {
+    test::SavedScores scores({"psnr", "ssimulacra2"});
+    scores.save("t.mp4");
+    const std::vector<std::string> both{"psnr", "ssimulacra2"};
+    const auto kept = [&scores] { return scores.load("t.mp4")->first.metric_results.keys(); };
+    const FrameMetricResult own = *scores.result.metric_results.frame("ssimulacra2");
+    MetricResultSet withdrawn;
+    withdrawn.add(own);
+    EXPECT_TRUE(withdraw_scores(withdrawn, {}).empty());  // another run's files
+    EXPECT_EQ(kept(), both);
+
+    const WrittenScores written = files_of_a_run(scores, scores.request.metrics);
+    ASSERT_EQ(written.size(), 2u);
+    FrameMetricResult others = own;
+    others.values.front() -= 1.0f;
+    MetricResultSet not_saved;
+    not_saved.add(others);
+    EXPECT_TRUE(withdraw_scores(not_saved, written).empty());
+    EXPECT_EQ(kept(), both);
+    EXPECT_TRUE(withdraw_scores(withdrawn, written).empty());
+    EXPECT_EQ(kept(), std::vector<std::string>{"psnr"});
+
+    const std::filesystem::path unreadable =
+        std::find_if(written.begin(), written.end(), [](const auto& file) { return file.second == "psnr"; })->first;
+    std::ofstream(unreadable, std::ios::binary) << "not a score file";
+    MetricResultSet psnr;
+    psnr.add(*scores.result.metric_results.frame("psnr"));
+    EXPECT_EQ(withdraw_scores(psnr, written), (WrittenScores{{unreadable, "psnr"}}));
+    EXPECT_TRUE(std::filesystem::exists(unreadable));
+}
+
+// A run adds VMAF YUV (or MS-SSIM YUV) to a VMAF saved before, whose Y is a copy of it, in the same file: withdrawn
+// with its U and V, the copy does not take the saved score along, whether the run saved that again or not.
+TEST(MetricCache, AYuvMetricsWithdrawnYLeavesThePlainMetricSavedBefore) {
+    for (const auto& [plain, luma] : {std::pair<std::string, std::string>("vmaf", "vmaf_yuv_y"),
+                                      std::pair<std::string, std::string>("ms_ssim", "ms_ssim_yuv_y")}) {
+        SCOPED_TRACE(luma);
+        test::SavedScores scores({"psnr"});
+        FrameMetricResult own = *scores.result.metric_results.frame("psnr");
+        MetricRequestSpec plain_spec = *scores.request.metric("psnr");
+        own.key = plain_spec.key = plain;
+        FrameMetricResult copy = own;
+        copy.key = luma;
+        MetricRequestSpec luma_spec = plain_spec;
+        luma_spec.key = luma;
+        scores.result.metric_results = MetricResultSet();
+        scores.result.metric_results.add(own);
+        scores.request.metrics = {plain_spec};
+        scores.save("t.mp4");  // the run before
+        const std::filesystem::path file = files_of_a_run(scores, {plain_spec}).begin()->first;
+        scores.result.metric_results.add(copy);
+        MetricResultSet withdrawn;
+        withdrawn.add(copy);
+        for (const std::vector<MetricRequestSpec>& asked : {std::vector{luma_spec}, {plain_spec, luma_spec}}) {
+            const WrittenScores written = files_of_a_run(scores, asked);
+            EXPECT_EQ(written.size(), asked.size() - 1);
+            EXPECT_TRUE(withdraw_scores(withdrawn, written).empty());
+            EXPECT_TRUE(std::filesystem::exists(file));
+        }
+    }
+}
+
 // RB80: a whole run with a lead on the reference marks its frame scores from the lead to the end. They are the whole
 // comparison's all the same: found again, beside its CVVDP, which has no mark, and cut to a range. Another start or an
 // end is a part's mark, and refused.

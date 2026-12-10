@@ -290,6 +290,7 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
             continue;
         }
         if (outcome.exit_code == 0) {
+            note_ffmpeg_gpu_decoding(plan, on_status);
             break;
         }
         log_failed_attempt(outcome, plan, attempt + 1 < ladder.size());

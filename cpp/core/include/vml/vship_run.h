@@ -38,13 +38,15 @@ bool is_perceptual_metric(std::string_view key);
 
 // What a task reports beside its progress and statuses: each GPU pass's
 // scores as soon as the pass finishes (on_pass_done), so that they are
-// shown and kept at once; each pass as it starts, with its number, how
-// many there are and its metrics (on_pass); and the metrics the CPU is
-// about to calculate (on_cpu).
+// shown and kept at once, and that those so far count no more, as the
+// whole task is made again (on_scores_dropped); each pass as it starts,
+// with its number, how many there are and its metrics (on_pass); and the
+// metrics the CPU is about to calculate (on_cpu).
 struct PerceptualHooks {
     ProgressCallback on_progress;
     StatusCallback on_status;
     std::function<void(const PerceptualTaskOutput&)> on_pass_done;
+    std::function<void()> on_scores_dropped;
     std::function<void(int number, int count, const std::vector<std::string>& keys)> on_pass;
     std::function<void(const std::vector<std::string>& keys)> on_cpu;
 };

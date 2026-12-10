@@ -603,6 +603,8 @@ void MainWindow::on_run_event(const RunEvent& event) {
                 on_task_progress(static_cast<int>(told.job), told.tasks);
             } else if constexpr (std::is_same_v<Event, JobScores>) {
                 on_job_scores(told);
+            } else if constexpr (std::is_same_v<Event, ScoresWithdrawn>) {
+                on_scores_withdrawn(told);
             } else if constexpr (std::is_same_v<Event, JobFailed>) {
                 on_job_failed(static_cast<int>(told.job), QString::fromStdString(told.message),
                               QString::fromStdString(told.stderr_tail));
@@ -611,8 +613,8 @@ void MainWindow::on_run_event(const RunEvent& event) {
             } else if constexpr (std::is_same_v<Event, ScoresSaved>) {
                 on_scores_saved(told.job, told.folder);
             } else if constexpr (std::is_same_v<Event, SaveFailed>) {
-                const QString what =
-                    QStringLiteral("cache %1").arg(QString::fromStdString(run_book_.jobs()[told.job].save->label));
+                const QString what = QString(told.deleting ? "delete the wrong scores of %1" : "cache %1")
+                                         .arg(QString::fromStdString(run_book_.jobs()[told.job].save->label));
                 notify_failed(app::tr("Could not {description}: {error}",
                                       {{"description", what}, {"error", QString::fromStdString(told.error)}}),
                               {}, note_from::run);
@@ -642,6 +644,16 @@ void MainWindow::on_job_scores(const run_events::JobScores& scores) {
         on_job_partially_failed(index, *scores.result, QString::fromStdString(scores.message),
                                 QString::fromStdString(scores.stderr_tail), scores.failures);
         break;
+    }
+}
+
+// Scores shown so far that count no more leave the row, unless it shows another result by now or is gone.
+void MainWindow::on_scores_withdrawn(const run_events::ScoresWithdrawn& withdrawn) {
+    const RowData& row_data = *run_book_.jobs()[withdrawn.job].row;
+    const std::optional<int> row = row_index_of(&row_data);
+    if (row && row_data.completed_run && row_data.completed_run->partial) {
+        drop_metric_results(*row, withdrawn.metrics);
+        set_row_status(*row, RowState::calculating);
     }
 }
 
@@ -1168,8 +1180,15 @@ void MainWindow::on_job_partially_failed(int index, const ComparisonResult& resu
     set_row_metrics(*row);
 }
 
+void MainWindow::settle_result(const RowData& row_data) {
+    if (row_data.completed_run) {
+        row_data.completed_run->partial = false;
+    }
+}
+
 void MainWindow::on_job_failed(int index, const QString& message, const QString& stderr_tail) {
     run_book_.job_failed();  // first: mark_job_over shows the counts
+    settle_result(*run_book_.job_row(index));
     mark_job_over(index);
     if (run_book_.job_row(index)->cvvdp_display_of) {
         export_when_whole(*run_book_.job_row(index));  // a display that failed: its video's goes
@@ -1229,6 +1248,7 @@ void MainWindow::on_all_finished() {
     std::set<const RowData*> not_started;  // by a cancelled run: its message says so (notify_run_end)
     for (const WindowRun::Job& job : run_book_.jobs()) {
         const std::shared_ptr<RowData>& row_data = job.row;
+        settle_result(*row_data);
         const std::optional<int> row = row_index_of(row_data.get());
         if (!row || (row_data->analysis_status != RowState::calculating &&
                      row_data->analysis_status != RowState::queued)) {

@@ -84,5 +84,90 @@ TEST(RunAgain, ASizeChangeMakesTheTaskAgainOrEndsItAsItsCallerSays) {
     EXPECT_EQ(attempts, 1);
 }
 
+// A task that knows its scores come from right pictures keeps them, and its end, where the GPU's decoding was found
+// wrong as it ran: not made again.
+TEST(RunAgain, ScoresOfRightPicturesStand) {
+    const test::DecodingTrusted trusted;
+    const DistrustedDecoding task{
+        .from_gpu = [] { return true; },
+        .to_cpu = [](const std::string&, Restart) { FAIL() << "made again"; },
+        .on_size_change = [](const VideoSizeChanged&) {},
+        .may_be_wrong = [] { return false; },
+        .drop_scores = [] { FAIL() << "dropped"; },
+    };
+    const auto another_video = [] { distrust_gpu_decoding("a wrong picture"); };
+    EXPECT_EQ(rescored_on_cpu_if_distrusted(
+                  [&] {
+                      another_video();
+                      return 1;
+                  },
+                  task, CancelToken()),
+              1);
+    trust_gpu_decoding();
+    EXPECT_THROW(rescored_on_cpu_if_distrusted(
+                     [&]() -> int {
+                         another_video();
+                         throw Cancelled();
+                     },
+                     task, CancelToken()),
+                 Cancelled);
+}
+
+// The scores of a task's finished passes are dropped before it is made again, and where a Cancel stops it once the
+// GPU's decoding was found wrong: kept, they would be saved as good. One cancelled while nothing is wrong keeps them.
+TEST(RunAgain, ScoresOfWrongPicturesAreDropped) {
+    const test::DecodingTrusted trusted;
+    std::string told;
+    const DistrustedDecoding task{
+        .from_gpu = [] { return true; },
+        .to_cpu = [&told](const std::string&, Restart) { told += "to the CPU, "; },
+        .on_size_change = [&told](const VideoSizeChanged&) { told += "scaled, "; },
+        .drop_scores = [&told] { told += "dropped, "; },
+    };
+    const auto cancelled = []() -> int { throw Cancelled(); };
+    EXPECT_THROW(rescored_on_cpu_if_distrusted(cancelled, task, CancelToken()), Cancelled);
+    EXPECT_EQ(told, "");
+
+    const auto found_wrong = [] { distrust_gpu_decoding("a wrong picture"); };
+    EXPECT_THROW(rescored_on_cpu_if_distrusted(
+                     [&]() -> int {
+                         found_wrong();
+                         throw Cancelled();
+                     },
+                     task, CancelToken()),
+                 Cancelled);
+    EXPECT_EQ(told, "dropped, ");
+
+    trust_gpu_decoding();
+    told.clear();
+    CancelToken cancel;
+    EXPECT_THROW(rescored_on_cpu_if_distrusted(
+                     [&] {
+                         found_wrong();
+                         cancel.cancel();  // as its last pass ends
+                         return 1;
+                     },
+                     task, cancel),
+                 Cancelled);
+    EXPECT_EQ(told, "dropped, ");
+
+    trust_gpu_decoding();
+    told.clear();
+    int attempts = 0;
+    EXPECT_EQ(rescored_on_cpu_if_distrusted(
+                  [&] {
+                      if (++attempts == 1) {
+                          throw VideoSizeChanged();
+                      }
+                      if (attempts == 2) {
+                          found_wrong();
+                      }
+                      return attempts;
+                  },
+                  task, CancelToken()),
+              3);
+    EXPECT_EQ(told, "dropped, scaled, dropped, to the CPU, ");
+}
+
 }  // namespace
 }  // namespace vml

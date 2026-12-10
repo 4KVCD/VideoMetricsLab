@@ -88,6 +88,8 @@ private:
 
     std::optional<Taken> next_task(Device pool);
     std::optional<Taken> take_next(Device pool);
+    // Whether no task waits in a queue or runs.
+    bool all_done() const;
     // What keeps task `task` of `run`, still in its queue, from starting now.
     TaskWait wait_of(const JobRun& run, std::size_t task) const;
     // What the tasks of the videos in progress wait for, of those where it has changed since it was last asked.

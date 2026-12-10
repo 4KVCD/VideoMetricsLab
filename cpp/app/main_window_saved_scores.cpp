@@ -577,6 +577,7 @@ void MainWindow::drop_metric_results(int row, const std::vector<std::string>& ke
         // The same line, updated: under a new identity it took a new colour
         // and came back even if hidden.
         rest->graph_identity = run->graph_identity;
+        rest->partial = run->partial;
         rest->facts = run->facts;
         rest->record = run->record;
         rest->from_saved_scores = run->from_saved_scores;

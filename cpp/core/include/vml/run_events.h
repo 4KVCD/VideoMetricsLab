@@ -61,6 +61,9 @@ struct RunEvents {
     // The video's result so far, sent when one of its tasks finishes while
     // another still runs, so that it is kept if the rest is lost.
     std::function<void(std::size_t index, const ComparisonResult& result)> result_updated;
+    // Scores a result so far had that count no more: their task is made again, as its videos' pictures may have been
+    // wrong. They come again with its new ones, or never where the run is cancelled first.
+    std::function<void(std::size_t index, const MetricResultSet& scores)> scores_withdrawn;
     // The run was cancelled. Sent once, however many videos it stopped.
     std::function<void()> cancelled;
     // How the video's run went (run_record.h): its settings, how each metric

@@ -143,6 +143,18 @@ public:
         const bool done = whole || !cancel_.cancelled();
         progress_.finished(event.job, target.label() + (done ? ": done" : ": cancelled"), done ? "done" : "cancelled");
     }
+    void operator()(const run_events::ScoresWithdrawn& event) {
+        std::optional<ComparisonResult>& result = video(event.job).result;
+        if (!result) {
+            return;
+        }
+        for (const std::string& key : event.metrics) {
+            result->metric_results.remove(key);
+        }
+        if (result->metric_results.empty()) {
+            result.reset();
+        }
+    }
     void operator()(const run_events::JobFailed& event) {
         TestVideo& target = video(event.job);
         target.error = event.message;
@@ -171,7 +183,17 @@ public:
     void operator()(const run_events::ScoresSaved&) {}
     void operator()(const run_events::SaveFailed& event) {
         // With -q too: the run looks right, and nothing would say they are not kept.
-        progress_.problem(video(event.job).label() + ": the scores could not be saved (" + event.error + ")");
+        TestVideo& target = video(event.job);
+        if (!event.deleting) {
+            progress_.problem(target.label() + ": the scores could not be saved (" + event.error + ")");
+            return;
+        }
+        const std::string note = "Wrong scores could not be deleted from the saved scores (" + event.error + ")";
+        {
+            const std::lock_guard lock(mutex_);
+            target.note(codes::wrong_scores_saved, note);
+        }
+        progress_.problem(target.label() + ": " + note);
     }
     void operator()(const run_events::RunCancelled&) {}  // said as the run ends
     void operator()(const run_events::CountingSaved&) {}

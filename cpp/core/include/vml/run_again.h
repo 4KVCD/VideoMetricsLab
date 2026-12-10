@@ -24,12 +24,25 @@ struct DistrustedDecoding {
     // A size change that stopped it (VideoSizeChanged): throws where it ends the task, else takes it in to be made
     // again
     std::function<void(const VideoSizeChanged&)> on_size_change;
+    // Asked once the GPU's decoding was found wrong as it ran: whether its scores so far may come from wrong
+    // pictures. Where not, they stand, and it is not made again. Empty: they may
+    std::function<bool()> may_be_wrong{};
+    // Its scores so far, of passes that have finished, count no more: it is made again, or cancelled where it would
+    // have been. Empty for a task that reports none before its end
+    std::function<void()> drop_scores{};
+
+    void drop() const {
+        if (drop_scores) {
+            drop_scores();
+        }
+    }
 };
 
 // The task's `attempt()`, with its videos decoded on the CPU (to_cpu) where the GPU's video decoding was found wrong
 // earlier in the run (gpu_decoding_distrusted), and made again so where it is found wrong while the task runs,
 // maybe by another video: its scores, or its failure, may come from wrong pictures (FFmpeg's -hwaccel does not
-// notice them). A size change makes it again as on_size_change says; a Cancel and its other failures end it.
+// notice them), unless it knows better (may_be_wrong). A size change makes it again as on_size_change says; a Cancel
+// and its other failures end it.
 template <class Attempt>
 auto rescored_on_cpu_if_distrusted(const Attempt& attempt, const DistrustedDecoding& task, const CancelToken& cancel) {
     bool off = false;  // decoding on the CPU already, the GPU's having been found wrong
@@ -39,22 +52,30 @@ auto rescored_on_cpu_if_distrusted(const Attempt& attempt, const DistrustedDecod
             task.to_cpu(*distrusted, Restart::none);
             off = true;
         }
-        const bool watched = !off && task.from_gpu();  // made again if the GPU's decoding is found wrong as it runs
+        // Made again if the GPU's decoding is found wrong as it runs
+        const auto found_wrong = [&task, watched = !off && task.from_gpu()] {
+            return watched && gpu_decoding_distrusted() && (!task.may_be_wrong || task.may_be_wrong());
+        };
         try {
             auto result = attempt();
-            if (!watched || !gpu_decoding_distrusted()) {
+            if (!found_wrong()) {
                 return result;
             }
         } catch (const VideoSizeChanged& changed) {
+            task.drop();
             task.on_size_change(changed);
             continue;
         } catch (const Cancelled&) {
+            if (found_wrong()) {
+                task.drop();
+            }
             throw;
         } catch (const std::exception&) {
-            if (!watched || !gpu_decoding_distrusted()) {
+            if (!found_wrong()) {
                 throw;
             }
         }
+        task.drop();  // before the cancel is looked at, which keeps the scores there are
         cancel.throw_if_cancelled();
         task.to_cpu(*gpu_decoding_distrusted(), Restart::other_decoder);
         off = true;

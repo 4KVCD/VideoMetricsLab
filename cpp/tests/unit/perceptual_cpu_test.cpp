@@ -784,7 +784,9 @@ TEST(PerceptualRouting, EachDecodingFailureOfAVshipPassHasItsStatusesAndSwitches
 }
 
 // A task whose GPU video decoding is found wrong while it runs (maybe by another video) is scored again with its
-// videos decoded on the CPU, said once; one that starts after it was found wrong decodes on the CPU at once.
+// videos decoded on the CPU, said once, where FFmpeg decoded them on the GPU, which checks no picture, or where its
+// black bars are others found from the CPU's pictures; one that starts after it was found wrong decodes on the CPU at
+// once. What the app's decoders gave it to the end stands.
 TEST(PerceptualRouting, ATaskWhoseGpuDecodingIsFoundWrongIsScoredAgainOnTheCpu) {
     const test::DecodingTrusted trusted;
     Routed routed;
@@ -792,10 +794,13 @@ TEST(PerceptualRouting, ATaskWhoseGpuDecodingIsFoundWrongIsScoredAgainOnTheCpu) 
         routed, test_gpu, [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "gpu"); },
         [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); });
     std::vector<bool> gpu_decoded;  // whether each run's request decoded on the GPU
-    routes.run_gpu = [&gpu_decoded](const PerceptualRequest& request, const std::vector<std::string>&,
-                                    const VshipDevice&, const CropPair&, bool, const PerceptualHooks&,
-                                    const CancelToken&) {
+    bool by_ffmpeg = true;
+    routes.run_gpu = [&](const PerceptualRequest& request, const std::vector<std::string>&, const VshipDevice&,
+                         const CropPair&, bool, const PerceptualHooks& hooks, const CancelToken&) {
         gpu_decoded.push_back(request.options.gpu_decode);
+        if (by_ffmpeg && request.options.gpu_decode) {
+            note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, hooks.on_status);
+        }
         distrust_gpu_decoding("NVIDIA's decoder gave a wrong picture.");
         return scored("ssimulacra2", 80.0f, "gpu");
     };
@@ -808,8 +813,12 @@ TEST(PerceptualRouting, ATaskWhoseGpuDecodingIsFoundWrongIsScoredAgainOnTheCpu) 
     const auto said_off = [&routed] {
         return std::count(routed.kinds.begin(), routed.kinds.end(), StatusKind::gpu_decoding_off);
     };
-    EXPECT_TRUE(run_perceptual_task(request, {"ssimulacra2"}, false, recording_hooks(routed), CancelToken(), routes)
-                    .metrics.has("ssimulacra2"));
+    PerceptualHooks hooks = recording_hooks(routed);
+    int dropped = 0;  // its passes' scores so far, before it is made again
+    hooks.on_scores_dropped = [&] { dropped += gpu_decoded.size() == 1 ? 1 : 0; };
+    const auto run = [&] { return run_perceptual_task(request, {"ssimulacra2"}, false, hooks, CancelToken(), routes); };
+    EXPECT_TRUE(run().metrics.has("ssimulacra2"));
+    EXPECT_EQ(dropped, 1);
     EXPECT_EQ(gpu_decoded, (std::vector<bool>{true, false}));
     EXPECT_EQ(said_off(), 1);
     EXPECT_NE(std::find(routed.statuses.begin(), routed.statuses.end(), off), routed.statuses.end());
@@ -820,6 +829,20 @@ TEST(PerceptualRouting, ATaskWhoseGpuDecodingIsFoundWrongIsScoredAgainOnTheCpu) 
         run_perceptual_task(request, {"ssimulacra2"}, false, recording_hooks(routed), CancelToken(), routes));
     EXPECT_EQ(gpu_decoded, (std::vector<bool>{false}));
     EXPECT_EQ(said_off(), 1);
+
+    by_ffmpeg = false;
+    for (const std::optional<CropBox>& found_again :
+         {std::optional<CropBox>(), std::optional(CropBox{1920, 800, 0, 140})}) {
+        trust_gpu_decoding();
+        gpu_decoded.clear();
+        dropped = 0;
+        routes.find_crops = [&gpu_decoded, &found_again](const auto&, const auto&, const auto&) {
+            return gpu_decoded.empty() ? CropPair{} : CropPair{found_again, std::nullopt};
+        };
+        static_cast<void>(run());
+        EXPECT_EQ(dropped, found_again ? 1 : 0);
+        EXPECT_EQ(gpu_decoded.size(), found_again ? 2u : 1u);
+    }
 }
 
 // A task that FFmpeg's rebuilt filters stop (a video's picture size changes

@@ -551,6 +551,67 @@ private:
     bool gpu_started_ = false;            // whether Vship's GPU passes began (the window was told of them)
 };
 
+// Where a task's scores so far come from, for the case that the GPU's video decoding is found wrong as it runs. The
+// app's own decoders check each picture: a pass of theirs that came to its end is right. FFmpeg's decoding on the GPU
+// checks nothing, neither for a pass nor for the black bars' previews (another task's: one answer serves them all).
+class ScoresOrigin {
+public:
+    ScoresOrigin(const PerceptualRequest& request, const PerceptualRoutes& routes, const StatusCallback& on_status)
+        : request_(request), routes_(routes), on_status_(on_status) {}
+
+    // `hooks`, with what they are told noted.
+    PerceptualHooks watching(const PerceptualHooks& hooks) {
+        PerceptualHooks watched = hooks;
+        watched.on_status = [this, tell = hooks.on_status](const RunStatus& status) {
+            if (status.kind == StatusKind::ffmpeg_gpu_decoding) {
+                ffmpeg_on_gpu_ = ffmpeg_on_gpu_ || (status.decoding && status.decoding->uses_gpu());
+            }
+            if (tell) {
+                tell(status);
+            }
+        };
+        watched.on_pass_done = [this, tell = hooks.on_pass_done](const PerceptualTaskOutput& output) {
+            take(output);
+            if (tell) {
+                tell(output);
+            }
+        };
+        return watched;
+    }
+
+    void take(const PerceptualTaskOutput& output) { crops_ = CropPair{output.source_crop, output.distorted_crop}; }
+
+    // The task begins again.
+    void forget() {
+        ffmpeg_on_gpu_ = false;
+        crops_.reset();
+    }
+
+    // Whether the scores may come from wrong pictures. With none yet, what stopped the task may.
+    bool may_be_wrong() const {
+        return ffmpeg_on_gpu_ || !crops_ || (detects_black_bars(request_.options.crop_mode) && !crops_found_again());
+    }
+
+private:
+    // Whether the black bars are the same found from pictures decoded on the CPU. Some seconds, also after a Cancel:
+    // the scores they decide about can be hours of work.
+    bool crops_found_again() const {
+        forget_crop_answer(request_.source);
+        forget_crop_answer(request_.distorted);
+        try {
+            return routes_.find_crops(request_, on_status_, CancelToken()) == crops_;
+        } catch (const std::exception&) {
+            return false;  // said when the task, made again, looks for them
+        }
+    }
+
+    const PerceptualRequest& request_;
+    const PerceptualRoutes& routes_;
+    const StatusCallback& on_status_;
+    bool ffmpeg_on_gpu_ = false;     // it decoded a video on the GPU for a pass that gave scores
+    std::optional<CropPair> crops_;  // of the scores so far
+};
+
 }  // namespace
 
 PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const std::vector<std::string>& keys,
@@ -568,12 +629,14 @@ PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const
     // The task's scores may come from the GPU's pictures: its Vship passes decode where run_pass plans it, and its
     // black bars may be a box found from them (another task's)
     const auto from_gpu = [&scored] {
-        return detects_black_bars(scored.options.crop_mode) ||
-               (scored.options.gpu_decode && plan_hardware_decoding(scored.environment.decoding,
-                                                                    scored.options.gpu_vendor, scored.source,
-                                                                    scored.distorted, MacGpuDecoding::on)
-                                                 .uses_gpu());
+        return scored.options.gpu_decode &&
+               (detects_black_bars(scored.options.crop_mode) ||
+                plan_hardware_decoding(scored.environment.decoding, scored.options.gpu_vendor, scored.source,
+                                       scored.distorted, MacGpuDecoding::on)
+                    .uses_gpu());
     };
+    ScoresOrigin origin(scored, routes, hooks.on_status);
+    const PerceptualHooks watched = origin.watching(hooks);
     const DistrustedDecoding task{
         .from_gpu = from_gpu,
         // Where the GPU's video decoding was found wrong (as ffmpeg_run.cpp's run_vmaf): the task decodes on the CPU,
@@ -600,9 +663,17 @@ PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const
                     hooks.on_status(decoding_again_status(size_change_found));
                 }
             },
+        .may_be_wrong = [&origin] { return origin.may_be_wrong(); },
+        .drop_scores = hooks.on_scores_dropped,
     };
     PerceptualTaskOutput output = rescored_on_cpu_if_distrusted(
-        [&] { return MetricRouting(scored, keys, together, hooks, cancel, routes).run(); }, task, cancel);
+        [&] {
+            origin.forget();
+            PerceptualTaskOutput scores = MetricRouting(scored, keys, together, watched, cancel, routes).run();
+            origin.take(scores);
+            return scores;
+        },
+        task, cancel);
     marks.finished();
     return output;
 }

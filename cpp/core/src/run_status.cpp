@@ -101,6 +101,12 @@ void distrust_failed_decoder(const GpuDecodeFailedError& error, const StatusCall
     }
 }
 
+void note_ffmpeg_gpu_decoding(const HardwareDecoding& decoding, const StatusCallback& on_status) {
+    if (on_status) {
+        on_status({.text = "FFmpeg's decoding", .kind = StatusKind::ffmpeg_gpu_decoding, .decoding = decoding});
+    }
+}
+
 void turn_off_vvdec(const std::string& reason, const StatusCallback& on_status) {
     turn_off_vvdec_vulkan(reason);
     if (on_status) {

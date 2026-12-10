@@ -144,6 +144,7 @@ ParsedScores execute_gpu_run(const RunFrames& run, const VmafOptions& options, c
     const VmafOptions seeking = reading_near_range(options, environment, source, distorted, cancel);
     const std::vector<HardwareDecoding> ladder = fallback_ladder(run.decoding);
     std::optional<PairScores> scored;
+    HardwareDecoding scored_from;  // FFmpeg's decoding in the attempt that gave the scores
     FfmpegOutcome outcome;
     std::size_t attempt_number = 0;
     // A write into the app's pipe that Windows refused is made again once a
@@ -212,6 +213,7 @@ ParsedScores execute_gpu_run(const RunFrames& run, const VmafOptions& options, c
         // by it, and no other decode plan would help.
         scored = attempt.finish(outcome.exit_code == 0);
         if (outcome.exit_code == 0) {
+            scored_from = decode;
             break;
         }
         if (!refusal_retried && refused_frame_write(outcome.exit_code, outcome.errors)) {
@@ -230,7 +232,9 @@ ParsedScores execute_gpu_run(const RunFrames& run, const VmafOptions& options, c
     if (!scored) {
         throw LibvmafError("GPU VMAF scored no frames");
     }
-    return gpu_scores(*scored, distorted.fps, options, run_range(options, source));
+    ParsedScores scores = gpu_scores(*scored, distorted.fps, options, run_range(options, source));
+    note_ffmpeg_gpu_decoding(scored_from, on_status);
+    return scores;
 }
 
 }  // namespace

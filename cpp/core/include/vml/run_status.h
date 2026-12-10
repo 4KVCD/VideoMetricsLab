@@ -112,6 +112,10 @@ enum class StatusKind {
     // is the source's path and the test video's, a line each): sent from a process of its own so that the run's
     // process, and its later passes, decode the pair through FFmpeg at once. Not shown as a step.
     app_decoding_refused,
+    // Which videos FFmpeg decoded on the GPU for the scores just made (note_ffmpeg_gpu_decoding): unlike the app's own
+    // decoders it does not notice wrong pictures, so that the scores count no more once the GPU's decoding is found
+    // wrong. Neither logged nor shown.
+    ffmpeg_gpu_decoding,
 };
 
 // StatusKind::metrics_on_gpu's text, for a CPU scorer of `metrics` that
@@ -227,6 +231,10 @@ HardwareDecoding decoding_from(const nlohmann::json& text);
 // gpu_decoder_failed status says so, which trips the run's process too where
 // this runs in a process of its own.
 void distrust_failed_decoder(const GpuDecodeFailedError& error, const StatusCallback& on_status);
+
+// Says which videos FFmpeg decoded on the GPU (StatusKind::ffmpeg_gpu_decoding), once an attempt has given its scores:
+// one that failed and was made again in software leaves none.
+void note_ffmpeg_gpu_decoding(const HardwareDecoding& decoding, const StatusCallback& on_status);
 
 // vvdec-vulkan refused, failed or crashed (`reason`): it is turned off for the rest of the run
 // (turn_off_vvdec_vulkan), and a vvdec_off status says so, which turns it off in the run's process too where this

@@ -783,6 +783,7 @@ private:
     // Each event of the run, on the window's thread, to its handler.
     void on_run_event(const RunEvent& event);
     void on_job_scores(const run_events::JobScores& scores);
+    void on_scores_withdrawn(const run_events::ScoresWithdrawn& withdrawn);
     void on_scores_saved(std::size_t job, const std::filesystem::path& folder);
     void on_saved_counted(const run_events::SavedCounted& counted);
     bool confirm_skipping(const std::vector<std::pair<std::shared_ptr<RowData>, QString>>& skipped, bool others);
@@ -838,6 +839,9 @@ private:
                                  const QString& stderr_tail, const MetricFailures& failures);
     void on_job_failed(int index, const QString& message, const QString& stderr_tail);
     void on_all_finished();
+    // Once its video's run has ended: what `row_data`'s result holds is all there is, also where the scores that
+    // came during the run were withdrawn and none came in their place.
+    static void settle_result(const RowData& row_data);
     // Settings > Storage > After each run (WindowExports::export_automatically)
     // once `row_data`'s entry is whole: a video's own row, or the
     // row a CVVDP display row scores for (its entry lists the display's

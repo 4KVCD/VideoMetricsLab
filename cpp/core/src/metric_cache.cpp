@@ -513,7 +513,7 @@ bool run_takes(const std::filesystem::path& folder, const MetricRequestSpec& spe
 std::filesystem::path store_result(const std::filesystem::path& base, const std::filesystem::path& source,
                                    const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                                    const ComparisonResult& result, const std::string& label,
-                                   const std::vector<MetricRequestSpec>& specs) {
+                                   const std::vector<MetricRequestSpec>& specs, WrittenScores* written) {
     std::error_code error;
     const std::filesystem::path directory = own_directory(base, source, distorted, recipe, error);
     if (error) {
@@ -570,7 +570,12 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
         const FrameMetricResult* metric = result.metric_results.frame(spec->key);
         return metric != nullptr && !metric->exact.empty();
     });
-    std::set<std::filesystem::path> written;
+    std::set<std::filesystem::path> done;
+    const auto wrote = [written](const std::filesystem::path& path, const std::string& key) {
+        if (written != nullptr) {
+            written->insert_or_assign(path, key);
+        }
+    };
     for (const MetricRequestSpec* spec_of : ordered) {
         const MetricRequestSpec& spec = *spec_of;
         if (const FrameMetricResult* metric = result.metric_results.frame(spec.key)) {
@@ -584,8 +589,9 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
             const std::filesystem::path path = metric_path(directory, stored_spec(spec, metric->provenance));
             const bool alias = saved_as(spec.key) != spec.key;
             const bool keep_saved = alias && metric->exact.empty() && std::filesystem::exists(path);
-            if (!keep_saved && written.insert(path).second) {
+            if (!keep_saved && done.insert(path).second) {
                 store_metric(directory, *metric, spec, marks);
+                wrote(path, spec.key);
             }
             if (alias) {
                 std::error_code ignored;
@@ -595,12 +601,89 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
             if (answers_request(spec, sequence->provenance) &&
                 !overwrites_marks(spec, sequence->provenance, sequence->av1_grain_dav1d)) {
                 store_metric(directory, *sequence, spec, marks);
+                wrote(metric_path(directory, stored_spec(spec, sequence->provenance)), spec.key);
             }
         }
     }
     // What the files are, to know them by when their paths change.
     record_identity(edit, directory, source, distorted, recipe, false);
     return directory;
+}
+
+namespace {
+
+bool same_array(const SavedScoreRecord& saved, const char* name, const NpyArray& own) {
+    const auto found = saved.arrays.find(name);
+    return found != saved.arrays.end() && found->second.data == own.data;
+}
+
+// Whether `saved` holds these very scores, as store_metric writes them.
+bool holds(const SavedScoreRecord& saved, const FrameMetricResult& scores) {
+    return same_array(saved, "frame", npy_int32(scores.frame)) &&
+           same_array(saved, "values", npy_float32(scores.values));
+}
+bool holds(const SavedScoreRecord& saved, const SequenceMetricResult& scores) {
+    return same_array(saved, "score", npy_float64_scalar(scores.score));
+}
+
+// Deletes the score file `path` if it holds `scores`, once no other program has it open. False where it may hold them
+// still: it cannot be read, or not be deleted.
+template <class Scores>
+bool delete_if_it_holds(const std::filesystem::path& path, const Scores& scores) {
+    std::error_code error;
+    if (!std::filesystem::exists(path, error) && !error) {
+        return true;
+    }
+    wait_until_closed(path);  // and tried all the same: some readers let it go
+    try {
+        const std::optional<SavedScoreRecord> saved = read_score(path);
+        if (!saved) {
+            return false;  // whose scores it holds is not known
+        }
+        if (!holds(*saved, scores)) {
+            return true;  // another run's, saved since
+        }
+    } catch (const std::exception&) {
+        return false;
+    }
+    std::filesystem::remove(path, error);
+    return !error;
+}
+
+// Deletes a comparison's folder once its last score is gone.
+void drop_empty_folder(const std::filesystem::path& directory, FolderEdit& edit) {
+    std::error_code error;
+    for (std::filesystem::directory_iterator entry(directory, error);
+         !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+        // Not a save that a crash cut short (write_file_whole's ".name.N.npz" of old).
+        if (entry->path().extension() == ".npz" && !platform::path_text(entry->path().filename()).starts_with('.')) {
+            return;
+        }
+    }
+    if (!error) {
+        std::filesystem::remove_all(directory, error);
+        edit.changed(directory);
+    }
+}
+
+}  // namespace
+
+WrittenScores withdraw_scores(const MetricResultSet& scores, const WrittenScores& written) {
+    WrittenScores left;
+    for (const auto& [file, key] : written) {
+        const FrameMetricResult* frames = scores.frame(key);
+        const SequenceMetricResult* sequence = scores.sequence(key);
+        if (frames == nullptr && sequence == nullptr) {
+            continue;
+        }
+        const std::filesystem::path directory = file.parent_path();
+        FolderEdit edit(directory);
+        if (!(frames != nullptr ? delete_if_it_holds(file, *frames) : delete_if_it_holds(file, *sequence))) {
+            left.emplace(file, key);
+        }
+        drop_empty_folder(directory, edit);
+    }
+    return left;
 }
 
 int clear_metrics(const std::filesystem::path& base, const std::filesystem::path& source,
@@ -649,18 +732,7 @@ int clear_metrics(const std::filesystem::path& base, const std::filesystem::path
             remove(own_metric_path(directory, spec));
         }
     }
-    // The folder goes with its last score.
-    bool scores_left = false;
-    for (std::filesystem::directory_iterator entry(directory, error);
-         !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
-        // Not a save that a crash cut short (write_file_whole's ".name.N.npz" of old).
-        scores_left = scores_left || (entry->path().extension() == ".npz" &&
-                                      !platform::path_text(entry->path().filename()).starts_with('.'));
-    }
-    if (!error && !scores_left) {
-        std::filesystem::remove_all(directory, error);
-        edit.changed(directory);
-    }
+    drop_empty_folder(directory, edit);
     return removed;
 }
 

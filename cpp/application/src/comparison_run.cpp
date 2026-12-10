@@ -26,6 +26,7 @@
 #include "vml/hardware_decoding.h"
 #include "vml/isolated.h"
 #include "vml/metric_cache.h"
+#include "vml/metrics.h"
 #include "vml/number_format.h"
 #include "vml/perceptual.h"
 #include "vml/platform/blocking_calls.h"
@@ -186,19 +187,20 @@ void tell_safely(const RunEventSink& on_event, RunEvent event) {
 // A run's saves, on the Session's write queue one at a time (a video's CVVDP
 // on further displays shares its comparison folder's context.json), so that
 // a video's next task does not wait for its save. Counted, so that the run
-// ends once its own saves are written, whatever else is queued.
+// ends once its own saves are written, whatever else is queued. It knows which
+// score files it wrote: scores that count no more are deleted from those alone.
 class RunSaves {
 public:
     RunSaves(WriteQueue& writes, const RunEventSink& on_event) : writes_(writes), on_event_(on_event) {}
     RunSaves(const RunSaves&) = delete;
     RunSaves& operator=(const RunSaves&) = delete;
-    ~RunSaves() { wait(); }
+    ~RunSaves() { end(); }
 
     // Saves `result`, job `job`'s, as `target` says, then tells ScoresSaved or
     // SaveFailed. The write shares the result: nothing is copied.
     void save(std::size_t job, const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
         auto folder = std::make_shared<std::filesystem::path>();
-        write([target, result = std::move(result), folder] { *folder = store(target, *result); },
+        write([this, job, target, result = std::move(result), folder] { *folder = store(job, target, *result); },
               [this, job, folder](const std::string& error) {
                   if (error.empty()) {
                       tell_safely(on_event_, ScoresSaved{job, *folder});
@@ -210,7 +212,7 @@ public:
 
     // Saves `result` as `target` says, telling nothing: a failure is logged.
     void save_quietly(const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
-        write([target, result = std::move(result)] { store(target, *result); },
+        write([target, result = std::move(result)] { store(target, *result, nullptr); },
               [label = target.label](const std::string& error) {
                   if (!error.empty()) {
                       logger.warning("Could not save the frame counts of " + label + ": " + error);
@@ -218,16 +220,66 @@ public:
               });
     }
 
+    // Deletes `scores`, job `job`'s, which count no more, from the files it saved them in.
+    void take_back(std::size_t job, const MetricResultSet& scores) {
+        write([this, job, scores] { files_[job].wrong.merge(withdraw_scores(scores, files_[job].written)); },
+              [job](const std::string& error) {
+                  if (!error.empty()) {
+                      logger.warning("Could not delete withdrawn scores of video " + std::to_string(job + 1) + ": " +
+                                     error);
+                  }
+              });
+    }
+
+    // Waits until every save asked for has been written and told, then tells (SaveFailed) of the withdrawn scores
+    // whose files are still there: not before, as a later save of the metric made again replaces its file.
+    void end() {
+        wait();
+        for (const auto& [job, files] : std::exchange(files_, {})) {
+            std::vector<std::string> metrics;
+            for (const auto& [file, key] : files.wrong) {
+                metrics.push_back(key);
+            }
+            if (!metrics.empty()) {
+                const std::string why =
+                    metric_labels(metrics, " and ") + ": another program may have the file open. Calculate it again";
+                logger.warning("Video " + std::to_string(job + 1) + ": wrong scores are still saved: " + why);
+                tell_safely(on_event_, SaveFailed{job, why, true});
+            }
+        }
+    }
+
+private:
+    // A job's score files: those the run wrote, and those of them that may still hold withdrawn scores.
+    struct JobFiles {
+        WrittenScores written;
+        WrittenScores wrong;
+    };
+
+    static std::filesystem::path store(const SaveTarget& target, const ComparisonResult& result,
+                                       WrittenScores* written) {
+        return store_result(target.folder, result.source, target.test, target.recipe, result, target.label,
+                            target.metrics, written);
+    }
+    // The same for job `job`, its files noted, also those written before a failure.
+    std::filesystem::path store(std::size_t job, const SaveTarget& target, const ComparisonResult& result) {
+        struct Noted {
+            JobFiles& files;
+            WrittenScores now{};
+            ~Noted() {
+                for (const auto& [file, key] : now) {
+                    files.written.insert_or_assign(file, key);
+                    files.wrong.erase(file);
+                }
+            }
+        } noted{files_[job]};
+        return store(target, result, &noted.now);
+    }
+
     // Waits until every save asked for has been written and told.
     void wait() {
         std::unique_lock lock(mutex_);
         written_.wait(lock, [this] { return pending_ == 0; });
-    }
-
-private:
-    static std::filesystem::path store(const SaveTarget& target, const ComparisonResult& result) {
-        return store_result(target.folder, result.source, target.test, target.recipe, result, target.label,
-                            target.metrics);
     }
 
     // Queues `work`, then `told` with why it failed (empty: it did not). Every write goes through here: it is counted
@@ -260,6 +312,7 @@ private:
     std::mutex mutex_;
     std::condition_variable written_;
     std::size_t pending_ = 0;
+    std::map<std::size_t, JobFiles> files_;  // the write queue's, until wait() has returned
 };
 
 // One run of run_comparisons: the jobs' scheduler, their events turned into
@@ -321,12 +374,12 @@ public:
     }
 
     // Waits for the run's saves (also done as it goes).
-    void wait_for_saves() { saving_.wait(); }
+    void end_saves() { saving_.end(); }
 
 private:
     struct SavesWritten {
         RunSaves& saves;
-        ~SavesWritten() { saves.wait(); }
+        ~SavesWritten() { saves.end(); }
     };
 
     void run_the_jobs() {
@@ -657,6 +710,12 @@ private:
         events.result_updated = [this](std::size_t job, const ComparisonResult& result) {
             tell_scores(job, JobScores::Kind::so_far, result);
         };
+        events.scores_withdrawn = [this](std::size_t job, const MetricResultSet& scores) {
+            on_event_(ScoresWithdrawn{job, scores.keys()});
+            if (saves_[job]) {
+                saving_.take_back(job, scores);
+            }
+        };
         events.job_finished = [this](std::size_t job, const ComparisonResult& result) {
             end(job);
             tell_scores(job, JobScores::Kind::finished, result);
@@ -802,7 +861,7 @@ void run_jobs(Session& session, RunRequest request, const RunEventSink& on_event
         logger.error(std::string("The run failed: ") + error.what());
         run.fail_the_rest(error.what());
     }
-    run.wait_for_saves();
+    run.end_saves();
 }
 
 }  // namespace

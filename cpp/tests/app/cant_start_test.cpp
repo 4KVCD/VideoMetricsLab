@@ -276,6 +276,21 @@ protected:
         window_->settings_.use_cache = false;
     }
     static bool run_started() { return window_->run_ != nullptr; }
+    // Row `row` shows PSNR from before and SSIMULACRA2 of the run under way, which is withdrawn.
+    static void withdraw_the_runs_score(int row) {
+        auto shown = std::make_shared<CompletedRun>();
+        for (const char* key : {"psnr", "ssimulacra2"}) {
+            shown->result.metric_results.add(FrameMetricResult{key, {0, 1}, {0.0, 0.1}, {40.0f, 41.0f}, {}});
+        }
+        shown->partial = true;
+        window_->rows_[static_cast<std::size_t>(row)]->completed_run = shown;
+        window_->on_run_event(run_events::ScoresWithdrawn{0, {"ssimulacra2"}});
+    }
+    static void fail_the_first_video() { window_->on_job_failed(0, "the redo failed", {}); }
+    static void end_the_run_cancelled() {
+        window_->run_book_.note_cancelled();
+        window_->on_all_finished();
+    }
     static std::size_t run_videos() { return window_->run_book_.jobs().size(); }
     static int shown_tab() { return window_->tabs_->currentIndex(); }
 
@@ -595,6 +610,25 @@ TEST_F(CantStartTest, AClickWhileVideosAreReadStartsTheRunOnceTheyAre) {
     EXPECT_TRUE(run_started());
     EXPECT_EQ(run_videos(), 2U);
     EXPECT_FALSE(reads_note()->isVisible());
+}
+
+// Scores of the run under way are withdrawn and none come in their place, as it is cancelled or fails: the score the
+// row had before is its whole result again, which the exports take.
+TEST_F(CantStartTest, AScoreFromBeforeIsWholeAgainAfterTheRunsWereWithdrawn) {
+    set_reference(640, 360);
+    const int row = add_psnr_row("C:/clips/crf20.mkv");
+    fake_the_run();
+    run_button()->click();
+    settle();
+    ASSERT_TRUE(run_started());
+    for (const auto& ends : {&fail_the_first_video, &end_the_run_cancelled}) {
+        withdraw_the_runs_score(row);
+        ASSERT_NE(review_run(row), nullptr);
+        EXPECT_EQ(review_run(row)->result.metric_results.keys(), std::vector<std::string>{"psnr"});
+        EXPECT_TRUE(review_run(row)->partial);
+        ends();
+        EXPECT_FALSE(review_run(row)->partial);
+    }
 }
 
 // Cancel while it waits: the run asked for is dropped, and the videos read

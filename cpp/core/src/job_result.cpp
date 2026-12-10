@@ -63,14 +63,14 @@ void conform(ComparisonResult& result, const VmafJob& job) {
 }
 
 // The scores of SSIMULACRA2, Butteraugli and CVVDP so far: the output of each
-// of Vship's tasks (or, until one has it, of its finished passes), with that
-// of the CPU's perceptual task. Nothing until one has scores.
+// of Vship's tasks and of the CPU's perceptual task (or, until one has it, of
+// its finished passes). Nothing until one has scores.
 std::optional<PerceptualTaskOutput> JobRun::perceptual_so_far() const {
     std::vector<const PerceptualTaskOutput*> parts;
     for (std::size_t task = 0; task < tasks_.size(); ++task) {
         if (tasks_[task].perceptual) {
             parts.push_back(&*tasks_[task].perceptual);
-        } else if (plan_[task].kind == TaskKind::perceptual) {
+        } else if (plan_[task].perceptual()) {
             for (const auto& [pass_task, output] : pass_outputs_) {
                 if (pass_task == task) {
                     parts.push_back(&output);

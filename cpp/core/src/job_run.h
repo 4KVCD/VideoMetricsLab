@@ -81,6 +81,10 @@ public:
     // Runs one task. True when it was the video's last task to end.
     bool run_task(std::size_t task);
 
+    // The finished tasks that are to be made again since it was last asked (make_wrong_tasks_again): they go back to
+    // their queues.
+    std::vector<std::size_t> take_again();
+
     // Reports the video's result once all of its tasks have ended, or why it
     // failed. In a cancelled run, the tasks that had finished are still its
     // result: a video's GPU metrics are often done long before its CPU
@@ -135,6 +139,10 @@ private:
         std::optional<HardwareDecoding> decode;  // the last decode plan a status named
         SoftwareDecodingWhy plan_why;            // why the run's last plan left videos in software (decoding_why)
         bool on_vvdec_vulkan = false;            // its VVC videos are decoded on the GPU (a vvdec_used status)
+        bool ffmpeg_gpu_decoding = false;        // FFmpeg decoded a video on the GPU, unchecked, for scores it has
+        // Known to come from right pictures though the GPU's decoding was found wrong: decoded on the CPU
+        // (gpu_decoding_off), or it has ended since
+        bool right_pictures = false;
         // Its passes' times: those that ended, and the one under way.
         std::vector<PassTiming> timings;
         PassClock pass_clock;
@@ -166,6 +174,24 @@ private:
     // Keeps the scores of a GPU pass that finished while its task still runs,
     // and sends the video's result so far.
     void report_pass(std::size_t task, const PerceptualTaskOutput& output);
+    // Forgets them, and withdraws them from the result so far: the task is made again from its start.
+    void drop_pass_scores(std::size_t task);
+    // With mutex_ held, once the GPU's video decoding was found wrong: the tasks that have ended, also those that
+    // failed after a pass, whose scores may come from wrong pictures, as FFmpeg decoded them on the GPU, or whose black bars are not those of `ended`, found since
+    // from the CPU's.
+    std::vector<std::size_t> made_from_wrong_pictures(std::optional<std::size_t> ended) const;
+    // With mutex_ held, as task `ended` ends: has those made again (take_again), their videos decoded on the CPU.
+    // Whether there are any.
+    bool make_wrong_tasks_again(std::size_t ended);
+    // With mutex_ held: task `task`, which has ended, as if it had not begun, its scores withdrawn.
+    void forget_task(std::size_t task);
+    // With mutex_ held: the scores `own`, forgotten just now, are withdrawn (RunEvents::scores_withdrawn), with those
+    // made from them, which `before`, the result so far with them, had.
+    void withdraw(MetricResultSet own, const std::optional<ComparisonResult>& before);
+    // With mutex_ held: what task `task`, or its finished passes, scored.
+    MetricResultSet scores_of(std::size_t task) const;
+    // The state of a task that has not begun.
+    TaskState fresh_state(std::size_t task) const;
     // Records a GPU pass as it starts: the metrics it scores, and the task's
     // progress count then, from which the pass's own is counted.
     void report_pass_start(std::size_t task, int number, int count, const std::vector<std::string>& keys);
@@ -255,6 +281,7 @@ private:
     std::vector<std::pair<std::size_t, PerceptualTaskOutput>> pass_outputs_;
     std::vector<std::size_t> failed_;  // the tasks that failed, in the order they did
     std::size_t finished_tasks_ = 0;
+    std::vector<std::size_t> again_;  // take_again's
     bool begun_ = false;
     bool claimed_ = false;    // begin's answer
     bool finalized_ = false;  // whether its result or failure has been sent

@@ -112,12 +112,13 @@ void Scheduler::run() {
 }
 
 // The next task this queue may run, in list order, waiting until there is
-// room for it; nothing once the queue is empty, the run is cancelled or a
-// lane has ended with an error.
+// room for it; nothing once no task is left or runs in either queue (one that ends
+// can have others made again, JobRun::take_again), the run is cancelled or a lane
+// has ended with an error.
 std::optional<Scheduler::Taken> Scheduler::next_task(Device pool) {
     std::unique_lock lock(mutex_);
     while (true) {
-        if (cancel.cancelled() || lane_error_ || queues_[slot_of(pool)].empty()) {
+        if (cancel.cancelled() || lane_error_ || all_done()) {
             return std::nullopt;
         }
         std::optional<Taken> taken = take_next(pool);
@@ -149,6 +150,12 @@ std::optional<Scheduler::Taken> Scheduler::next_task(Device pool) {
         // does not: the wait's end looks again); it also checks for a Cancel.
         room_.wait_for(lock, std::chrono::milliseconds(100));
     }
+}
+
+// Called with mutex_ held.
+bool Scheduler::all_done() const {
+    return running_.empty() &&
+           std::all_of(queues_.begin(), queues_.end(), [](const std::deque<Picked>& queue) { return queue.empty(); });
 }
 
 // Takes the task this queue may start now off it, or nothing when there is
@@ -313,6 +320,7 @@ bool Scheduler::run_taken(Device pool, Taken taken) {
     JobRun* run = taken.run;
     const std::size_t task = taken.task;
     bool complete = false;
+    std::vector<std::size_t> again;
     std::exception_ptr error;
     {
         // The task's thread is its share's, for a retry alone (gpu_retry_alone).
@@ -324,6 +332,8 @@ bool Scheduler::run_taken(Device pool, Taken taken) {
             complete = run->begin() && run->run_task(task);
             if (complete) {
                 run->finish();
+            } else {
+                again = run->take_again();
             }
         } catch (...) {  // only from an event's receiver: run_task keeps the task's own errors
             error = std::current_exception();
@@ -337,6 +347,10 @@ bool Scheduler::run_taken(Device pool, Taken taken) {
     std::erase(running_, Picked(run, task));
     if (complete) {
         in_flight_.erase(run->index());
+    }
+    for (const std::size_t wrong : again) {
+        queues_[slot_of(run->pool_of(wrong))].emplace_front(run, wrong);  // before the videos after this one
+        admission_[run->index()].taken[wrong] = false;
     }
     room_.notify_all();
     if (error) {
