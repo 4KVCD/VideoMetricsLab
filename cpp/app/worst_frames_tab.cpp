@@ -1561,8 +1561,14 @@ void WorstFramesTab::open_legend() {
     const WeakFramesVideo* video = chosen_video();
     const std::optional<ScoreSamples> samples =
         video != nullptr ? score_samples(video->result->metric_results, std::string(metric_->key)) : std::nullopt;
-    auto* legend = new GraphLegend(qt_text(metric_->label), metric_->direction == MetricDirection::lower_is_better,
-                                   samples && samples->per_second, this);
+    refresh_mark_colors();  // none yet where nothing has been drawn
+    auto* legend = new GraphLegend({.metric = qt_text(metric_->label),
+                                    .lower_is_better = metric_->direction == MetricDirection::lower_is_better,
+                                    .per_second = samples && samples->per_second,
+                                    .line = line_look(),
+                                    .dot = mark_colors_[1],
+                                    .selected_dot = mark_colors_[2]},
+                                   this);
     legend->open_under(legend_button_);
 }
 

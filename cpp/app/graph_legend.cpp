@@ -3,13 +3,13 @@
 #include <QGridLayout>
 #include <QLabel>
 #include <QPainter>
-#include <QPalette>
 #include <QPixmap>
 #include <QScreen>
 #include <QVBoxLayout>
 
 #include <algorithm>
 #include <functional>
+#include <vector>
 
 #include "i18n.h"
 #include "theme.h"
@@ -31,17 +31,30 @@ QPixmap swatch(qreal ratio, const QColor& background, const std::function<void(Q
     return pixmap;
 }
 
-// The scores' line, as the graph draws a stretch of it.
-void draw_line(QPainter& painter, const QColor& colour) {
-    painter.setPen(QPen(colour, 1.5));
+// The scores' line, as the graph draws a stretch of it, its dashes too
+// (ChartWidget::draw_series).
+void draw_line(QPainter& painter, const VideoLook& look) {
+    QPen pen(look.color, 1.5);
+    const std::vector<double> dashes = dash_pattern(look.dash);
+    if (!dashes.empty()) {
+        pen.setCapStyle(Qt::FlatCap);
+        pen.setDashPattern(QList<qreal>(dashes.begin(), dashes.end()));
+    }
+    painter.setPen(pen);
     const QPointF points[] = {{2, 11}, {9, 5}, {15, 9}, {22, 4}, {30, 7}};
     painter.drawPolyline(points, static_cast<int>(std::size(points)));
 }
 
+// A worst frame's dot on it.
+void draw_dot(QPainter& painter, const QColor& colour, QPointF at) {
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(colour);
+    painter.drawEllipse(at, 3.0, 3.0);
+}
+
 }  // namespace
 
-GraphLegend::GraphLegend(const QString& metric, bool lower_is_better, bool per_second, QWidget* parent)
-    : PopupPanel(parent) {
+GraphLegend::GraphLegend(const LegendGraph& graph, QWidget* parent) : PopupPanel(parent) {
     setObjectName(QStringLiteral("graphLegend"));
     setAttribute(Qt::WA_DeleteOnClose);
     setAccessibleName(app::tr("Graph legend"));
@@ -54,12 +67,8 @@ GraphLegend::GraphLegend(const QString& metric, bool lower_is_better, bool per_s
     rows->setVerticalSpacing(6);
     layout->addLayout(rows);
 
-    // The graph's own colours (ChartWidget::draw): its background, the
-    // line's link colour, the dots' highlight, the shading's and the
-    // cursor's.
+    // The graph's background, shading and cursor, as ChartWidget draws them.
     const theme::ChartColours colours = theme::chart_colours();
-    const QColor line = palette().color(QPalette::Link);
-    const QColor dot = palette().color(QPalette::Highlight);
     const qreal ratio = devicePixelRatioF();
     const auto add = [&](const QPixmap& pixmap, const QString& text) {
         auto* picture = new QLabel;
@@ -71,41 +80,41 @@ GraphLegend::GraphLegend(const QString& metric, bool lower_is_better, bool per_s
         rows->addWidget(picture, row, 0, Qt::AlignTop);
         rows->addWidget(words, row, 1);
     };
-    add(swatch(ratio, colours.background, [&](QPainter& p) { draw_line(p, line); }),
-        per_second ? app::tr("{metric} of each second of the video.", {{"metric", metric}})
-                   : app::tr("{metric} of each frame of the video.", {{"metric", metric}}));
+    add(swatch(ratio, colours.background, [&](QPainter& p) { draw_line(p, graph.line); }),
+        graph.per_second ? app::tr("{metric} of each second of the video.", {{"metric", graph.metric}})
+                         : app::tr("{metric} of each frame of the video.", {{"metric", graph.metric}}));
     add(swatch(ratio, colours.background,
                [&](QPainter& p) {
-                   draw_line(p, line);
-                   p.setPen(Qt::NoPen);
-                   p.setBrush(dot);
-                   p.drawEllipse(QPointF(22, 4), 3.0, 3.0);
+                   draw_line(p, graph.line);
+                   draw_dot(p, graph.dot, {22, 4});
                }),
         app::tr("A dot: the worst frame of a dip, as Worst frames lists them."));
     add(swatch(ratio, colours.background,
                [&](QPainter& p) {
                    p.fillRect(QRectF(8, 0, 16, swatch_height), colours.highlight);
-                   draw_line(p, line);
+                   draw_line(p, graph.line);
                }),
         app::tr("Shaded: a weak segment, where the conditions hold."));
     add(swatch(ratio, colours.background,
                [&](QPainter& p) {
                    p.fillRect(QRectF(8, 0, 16, swatch_height), colours.highlight);
                    p.fillRect(QRectF(8, 0, 16, swatch_height), colours.highlight);  // shaded twice, as the graph does
-                   draw_line(p, line);
+                   draw_line(p, graph.line);
                }),
         app::tr("Shaded twice: the weak segment selected in Weak segments."));
     add(swatch(ratio, colours.background,
                [&](QPainter& p) {
-                   draw_line(p, line);
+                   // A frame selected has its dot on the line across.
+                   draw_line(p, graph.line);
+                   draw_dot(p, graph.selected_dot, {16.5, 8});
                    p.setPen(QPen(colours.crosshair, 1));
                    p.drawLine(QPointF(16.5, 0), QPointF(16.5, swatch_height));
                }),
         app::tr("A line across: the frame selected in Worst frames, or the one under the pointer."));
-    if (lower_is_better) {
+    if (graph.lower_is_better) {
         auto* note = new QLabel(
             app::tr("Lower is better for {metric}: its graph is drawn upside down, so worse is still lower.",
-                    {{"metric", metric}}));
+                    {{"metric", graph.metric}}));
         note->setWordWrap(true);
         note->setObjectName(QStringLiteral("legendText"));
         theme::style(note, "color: {muted};");

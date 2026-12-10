@@ -34,6 +34,7 @@
 #include "in_place_name.h"
 #include "keyboard.h"
 #include "test_names.h"
+#include "theme.h"
 #include "worst_frames_tab.h"
 
 #include "quick_save.h"
@@ -532,14 +533,17 @@ TEST(WorstFramesTab, ListsACustomNumberOfDips) {
 
 // The graph's ⓘ opens what it shows: the metric's line, a worst frame's
 // dot, a weak segment's shading, the segment selected, the frame selected;
-// for a metric where lower is better, that its graph is upside down.
+// for a metric where lower is better, that its graph is upside down. Its
+// swatches have the graph's own colours: the video's line with its dashes,
+// the worst frames' dots and the selected one's.
 TEST(WorstFramesTab, TheGraphsLegendSaysWhatItShows) {
     std::vector<float> values(90, 95.0F);
     values[10] = 40.0F;
     Settings settings;
     Bench bench(settings);
     WorstFramesTab& tab = bench.tab;
-    tab.set_videos({{"row:a", "a", vmaf_result("a.mkv", values)}});
+    const QColor orange("#DD8452");
+    tab.set_videos({{"row:a", "a", vmaf_result("a.mkv", values), {}, {.color = orange, .dash = LineDash::long_dash}}});
     ASSERT_NE(tab.legend_button(), nullptr);
     EXPECT_FALSE(tab.legend_button()->icon().isNull());
     tab.legend_button()->click();  // opened on its press, as a button's menu is
@@ -550,12 +554,49 @@ TEST(WorstFramesTab, TheGraphsLegendSaysWhatItShows) {
     ASSERT_EQ(texts.size(), 5);
     EXPECT_EQ(texts[0], "VMAF v0.6.1 of each frame of the video.");
     EXPECT_TRUE(texts[1].startsWith("A dot"));
+    const auto swatches_of = [](const GraphLegend& shown) {
+        std::vector<QImage> swatches;
+        for (const QLabel* label : shown.findChildren<QLabel*>()) {
+            if (!label->pixmap().isNull()) {
+                swatches.push_back(label->pixmap().toImage());
+            }
+        }
+        return swatches;
+    };
+    const std::vector<QImage> swatches = swatches_of(*legend);
+    ASSERT_EQ(swatches.size(), 5U);
+    const auto color_at = [](const QImage& swatch, double x, double y) {
+        const double ratio = swatch.devicePixelRatio();
+        return swatch.pixelColor(static_cast<int>(x * ratio), static_cast<int>(y * ratio));
+    };
+    // How much of the line is drawn: the columns with a pixel near its colour.
+    const auto columns_of_the_line = [&orange](const QImage& swatch) {
+        int columns = 0;
+        for (int x = 0; x < swatch.width(); ++x) {
+            bool found = false;
+            for (int y = 0; y < swatch.height() && !found; ++y) {
+                const QColor color = swatch.pixelColor(x, y);
+                found = std::abs(color.red() - orange.red()) + std::abs(color.green() - orange.green()) +
+                            std::abs(color.blue() - orange.blue()) < 60;
+            }
+            columns += found ? 1 : 0;
+        }
+        return columns;
+    };
+    const GraphLegend solid({"VMAF", false, false, {.color = orange, .dash = LineDash::solid}, Qt::black, Qt::blue});
+    const int whole_line = columns_of_the_line(swatches_of(solid).front());
+    const int dashed_line = columns_of_the_line(swatches.front());
+    EXPECT_GT(dashed_line, 0);
+    EXPECT_LT(dashed_line, whole_line);
+    EXPECT_EQ(color_at(swatches[1], 22, 4).name(), theme::chart_colours().text.name());
+    EXPECT_EQ(color_at(swatches[4], 14.5, 8).name(), theme::accent_shown().name());  // beside the line across
     legend->close();
 
-    const GraphLegend upside_down("Butteraugli", true, false);
+    const GraphLegend upside_down({"Butteraugli", true, false, {}, Qt::black, Qt::blue});
     ASSERT_EQ(upside_down.texts().size(), 6);
     EXPECT_TRUE(upside_down.texts().back().startsWith("Lower is better for Butteraugli"));
-    EXPECT_EQ(GraphLegend("CVVDP", false, true).texts().front(), "CVVDP of each second of the video.");
+    EXPECT_EQ(GraphLegend({"CVVDP", false, true, {}, Qt::black, Qt::blue}).texts().front(),
+              "CVVDP of each second of the video.");
 }
 
 TEST(WorstFramesTab, DetailsTellsTheFrameUnderThePointerElseTheRowSelected) {
