@@ -4,8 +4,9 @@
 add_library(vml_platform src/blocking_calls.cpp src/http.cpp src/pipe.cpp src/process.cpp src/system.cpp)
 if(WIN32)
     target_sources(vml_platform PRIVATE
-        src/console_windows.cpp src/library_windows.cpp src/pipe_windows.cpp src/process_windows.cpp
-        src/system_windows.cpp src/http_windows.cpp)
+        src/console_windows.cpp src/display_windows.cpp src/gpus_windows.cpp src/http_windows.cpp
+        src/library_windows.cpp src/machine_windows.cpp src/paths_windows.cpp src/pipe_windows.cpp
+        src/process_windows.cpp src/secrets_windows.cpp src/this_process_windows.cpp)
     # The GPUs' vendor IDs; the codecs D3D11VA decodes on the GPU; the wide
     # command line; the displays' HDR state; DPAPI, for secrets; WinHTTP, for
     # the command line's notifications.

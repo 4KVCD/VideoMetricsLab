@@ -1,4 +1,4 @@
-// What every system's part of system.h shares.
+// What the systems share of paths.h, machine.h and display.h.
 #include "vml/platform/system.h"
 
 #include <cmath>
