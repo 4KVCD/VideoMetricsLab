@@ -406,29 +406,9 @@ void CudaScorer::close() {
 }
 
 void CudaScorer::add_pictures(const std::function<void(VmafPicture&, VmafPicture&)>& fill) {
-    VmafPicture reference{};
-    VmafPicture distorted{};
-    check_libvmaf(library_.cuda_fetch_preallocated_picture(context_, &reference), "Taking a picture");
-    try {
-        check_libvmaf(library_.cuda_fetch_preallocated_picture(context_, &distorted), "Taking a picture");
-    } catch (...) {
-        library_.picture_unref(&reference);
-        throw;
-    }
-    try {
-        fill(reference, distorted);
-    } catch (...) {
-        // Pictures taken from the pool must be given back: vmaf_close would
-        // wait for them forever.
-        library_.picture_unref(&reference);
-        library_.picture_unref(&distorted);
-        throw;
-    }
-    // libvmaf takes both pictures, even when it fails (pull request 1652).
-    const int error = library_.read_pictures(context_, &reference, &distorted, count_);
-    if (error != 0) {
-        check_libvmaf(error, "Scoring frame " + std::to_string(count_));
-    }
+    PooledPair pair(library_, context_, library_.cuda_fetch_preallocated_picture);
+    fill(pair.reference, pair.distorted);
+    pair.score(count_);
     ++count_;
 }
 

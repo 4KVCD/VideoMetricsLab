@@ -65,25 +65,12 @@ struct ChromaVmaf::Plane {
             from_distorted[0] = {static_cast<const std::uint8_t*>(distorted.data[index]), distorted.stride[index]};
             gpu->add_planes(from_reference, from_distorted);  // copies them before it returns
         } else {
-            VmafPicture to_reference = take();
-            VmafPicture to_distorted{};
-            if (const int error = library.fetch_preallocated_picture(cpu->context, &to_distorted); error != 0) {
-                library.picture_unref(&to_reference);  // one never given back would keep vmaf_close waiting
-                check_libvmaf(error, "Taking a picture");
-            }
-            copy(reference, to_reference);
-            copy(distorted, to_distorted);
-            // libvmaf takes both pictures, even when it fails.
-            check_libvmaf(library.read_pictures(cpu->context, &to_reference, &to_distorted, count),
-                          "Scoring frame " + std::to_string(count));
+            PooledPair pair(library, cpu->context);
+            copy(reference, pair.reference);
+            copy(distorted, pair.distorted);
+            pair.score(count);
         }
         ++count;
-    }
-
-    VmafPicture take() const {
-        VmafPicture picture{};
-        check_libvmaf(library.fetch_preallocated_picture(cpu->context, &picture), "Taking a picture");
-        return picture;
     }
 
     // This plane of `from` into the luma of `to`, a picture of its size.

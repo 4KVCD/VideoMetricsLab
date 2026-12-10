@@ -262,26 +262,10 @@ V1Reference v1_cpu_reference(const std::filesystem::path& model, int width, int 
     const PackedFrame packed(width, height, bit_depth);
     const std::size_t sample = bytes_per_sample(bit_depth);
     for (std::size_t index = 0; index < reference.size(); ++index) {
-        std::array<VmafPicture, 2> pictures{};
-        const std::array<const std::vector<std::uint8_t>*, 2> frames{&reference[index], &distorted[index]};
-        std::size_t taken = 0;
-        try {
-            for (; taken < 2; ++taken) {
-                check_libvmaf(library.fetch_preallocated_picture(handles.context, &pictures[taken]),
-                              "Taking a picture");
-            }
-            for (std::size_t i = 0; i < 2; ++i) {
-                fill_picture(pictures[i], packed.planes(frames[i]->data()), sample, {0, 1, 2});
-            }
-        } catch (...) {
-            // A picture taken and never handed over keeps vmaf_close waiting for it.
-            for (std::size_t given = 0; given < taken; ++given) {
-                library.picture_unref(&pictures[given]);
-            }
-            throw;
-        }
-        check_libvmaf(library.read_pictures(handles.context, &pictures[0], &pictures[1], static_cast<unsigned>(index)),
-                      "Scoring frame " + std::to_string(index));
+        PooledPair pair(library, handles.context);
+        fill_picture(pair.reference, packed.planes(reference[index].data()), sample, {0, 1, 2});
+        fill_picture(pair.distorted, packed.planes(distorted[index].data()), sample, {0, 1, 2});
+        pair.score(static_cast<unsigned>(index));
     }
     check_libvmaf(library.read_pictures(handles.context, nullptr, nullptr, 0), "Finishing");
     V1Reference result;

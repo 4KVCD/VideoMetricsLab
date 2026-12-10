@@ -293,23 +293,9 @@ struct V1Scorer::State {
     // Takes two pictures from libvmaf's pool, fills them with `fill` and
     // gives them to libvmaf as frame `index`.
     void to_libvmaf(const std::function<void(VmafPicture&, VmafPicture&)>& fill, unsigned index) {
-        VmafPicture reference{};
-        VmafPicture distorted{};
-        check_libvmaf(library.fetch_preallocated_picture(cpu, &reference), "Taking a picture");
-        if (const int error = library.fetch_preallocated_picture(cpu, &distorted); error != 0) {
-            library.picture_unref(&reference);  // a picture never given back would keep vmaf_close waiting
-            check_libvmaf(error, "Taking a picture");
-        }
-        try {
-            fill(reference, distorted);
-        } catch (...) {
-            library.picture_unref(&reference);
-            library.picture_unref(&distorted);
-            throw;
-        }
-        // libvmaf takes both pictures, even when it fails.
-        check_libvmaf(library.read_pictures(cpu, &reference, &distorted, index),
-                      "Scoring frame " + std::to_string(index));
+        PooledPair pair(library, cpu);
+        fill(pair.reference, pair.distorted);
+        pair.score(index);
     }
 
     // Page-locks a picture from libvmaf's pool the first time it is used, so

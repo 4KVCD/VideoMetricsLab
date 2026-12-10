@@ -109,6 +109,34 @@ struct LibvmafHandles {
     void load(std::string_view model);
 };
 
+// Two pictures taken from a context's pool, the source's and the test video's, for the caller to fill. They are given
+// back however the work ends, scored or not: vmaf_close waits for ever for one that never is.
+class PooledPair {
+public:
+    using Fetch = decltype(Libvmaf::fetch_preallocated_picture);  // the CUDA pool's is called the same way
+    // Throws LibvmafError, holding nothing, where the pool gives none. `fetch`: the pool's (the CPU's without it).
+    PooledPair(const Libvmaf& library, VmafContext* context)
+        : PooledPair(library, context, library.fetch_preallocated_picture) {}
+    PooledPair(const Libvmaf& library, VmafContext* context, Fetch fetch);
+    ~PooledPair();
+    PooledPair(const PooledPair&) = delete;
+    PooledPair& operator=(const PooledPair&) = delete;
+    PooledPair(PooledPair&&) = delete;
+    PooledPair& operator=(PooledPair&&) = delete;
+
+    // Gives both to libvmaf as frame `index`, once: libvmaf owns them from then on, even where it fails (its pull
+    // request 1652) and this throws LibvmafError.
+    void score(unsigned index);
+
+    VmafPicture reference{};
+    VmafPicture distorted{};
+
+private:
+    const Libvmaf& library_;
+    VmafContext* context_;
+    bool held_ = true;  // by this pair, until score()
+};
+
 // Loads `model`, a model= value: "version=vmaf_v0.6.1" for one libvmaf has
 // built in, "path=<file>" for a file. libvmaf keeps each model's scores under
 // its `name`, so each model of one context needs a name of its own. The

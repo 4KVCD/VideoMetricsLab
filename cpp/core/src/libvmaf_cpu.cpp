@@ -286,15 +286,7 @@ bool scores_xpsnr_and_psnr() {
     }
     check_libvmaf(library.preallocate_pictures(context, VmafPictureConfiguration{{64, 64, 8, VMAF_PIX_FMT_YUV400P}, 2}),
                   "Allocating pictures");
-    VmafPicture reference{};
-    VmafPicture distorted{};
-    check_libvmaf(library.fetch_preallocated_picture(context, &reference), "Taking a picture");
-    if (const int error = library.fetch_preallocated_picture(context, &distorted); error != 0) {
-        library.picture_unref(&reference);  // a picture never given back would keep vmaf_close waiting for it
-        check_libvmaf(error, "Taking a picture");
-    }
-    // libvmaf takes both pictures, even when it fails.
-    check_libvmaf(library.read_pictures(context, &reference, &distorted, 0), "Scoring");
+    PooledPair(library, context).score(0);
     check_libvmaf(library.read_pictures(context, nullptr, nullptr, 0), "Finishing");
     double value = 0;
     return library.feature_score_at_index(context, "xpsnr_y", &value, 0) == 0 &&
@@ -551,52 +543,27 @@ void CpuScorer::release() {
     library_.set_helper_threads(0);
 }
 
-VmafPicture CpuScorer::take_picture() {
-    VmafPicture picture{};
-    check_libvmaf(library_.fetch_preallocated_picture(context_, &picture), "Taking a picture");
-    return picture;
-}
-
-void CpuScorer::give_back(VmafPicture& reference, VmafPicture& distorted) {
-    // Pictures taken from the pool must be given back: vmaf_close would wait
-    // for them.
-    library_.picture_unref(&reference);
-    library_.picture_unref(&distorted);
-}
-
-void CpuScorer::score(VmafPicture& reference, VmafPicture& distorted) {
+void CpuScorer::score(PooledPair& pair) {
     // Every pair: VMAF's motion reads the frame before. From the decoders' memory, add_decoded gave them.
     if (chroma_vmaf_ && !chroma_vmaf_->takes_decoded()) {
         try {
-            chroma_vmaf_->add(reference, distorted);  // copies the planes before it returns
+            chroma_vmaf_->add(pair.reference, pair.distorted);  // copies the planes before it returns
         } catch (const std::exception& error) {
-            give_back(reference, distorted);
             if (const std::vector<std::string> on_gpu = chroma_vmaf_->keys_on_gpu(); !on_gpu.empty()) {
                 throw GpuMetricsFailed(metric_labels(on_gpu, " and ") + " on the GPU failed: " + error.what());
             }
-            throw;
-        } catch (...) {
-            give_back(reference, distorted);
             throw;
         }
     }
     if (gpu_ && count_ % step_ == 0) {  // only the pairs scored go to the GPU
         try {
-            gpu_->add(reference, distorted);  // copies the planes before it returns
+            gpu_->add(pair.reference, pair.distorted);  // copies the planes before it returns
         } catch (const std::exception& error) {
-            give_back(reference, distorted);
             throw gpu_failed(*gpu_, error);
-        } catch (...) {
-            give_back(reference, distorted);
-            throw;
         }
     }
-    if (libvmaf_metrics_.empty()) {
-        give_back(reference, distorted);
-    } else {
-        // libvmaf takes both pictures, even when it fails (pull request 1652).
-        check_libvmaf(library_.read_pictures(context_, &reference, &distorted, count_),
-                      "Scoring frame " + std::to_string(count_));
+    if (!libvmaf_metrics_.empty()) {
+        pair.score(count_);
     }
     ++count_;
 }
@@ -649,22 +616,10 @@ void CpuScorer::add_planes(const FramePlanes& reference, const FramePlanes& dist
         ++count_;
         return;
     }
-    VmafPicture reference_picture = take_picture();
-    VmafPicture distorted_picture{};
-    try {
-        distorted_picture = take_picture();
-    } catch (...) {
-        library_.picture_unref(&reference_picture);
-        throw;
-    }
-    try {
-        // The two at the same time, the source's on the side thread.
-        side_.both([&] { fill(reference_picture, reference); }, [&] { fill(distorted_picture, distorted); });
-    } catch (...) {
-        give_back(reference_picture, distorted_picture);
-        throw;
-    }
-    score(reference_picture, distorted_picture);
+    PooledPair pair(library_, context_);
+    // The two at the same time, the source's on the side thread.
+    side_.both([&] { fill(pair.reference, reference); }, [&] { fill(pair.distorted, distorted); });
+    score(pair);
 }
 
 void CpuScorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot) {
@@ -699,34 +654,22 @@ void CpuScorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFr
         add_decoded_luma(reference, reference_slot, test, test_slot);
         return;
     }
-    VmafPicture reference_picture = take_picture();
-    VmafPicture distorted_picture{};
-    try {
-        distorted_picture = take_picture();
-    } catch (...) {
-        library_.picture_unref(&reference_picture);
-        throw;
+    PooledPair pair(library_, context_);
+    if (!also && reads_only_test_picture()) {
+        // At 4K the source's download was about half of the time this
+        // thread spent on a pair, for a picture nothing reads.
+        download(pair.distorted, test, test_slot, 1);
+    } else {
+        download_both(pair.reference, reference, reference_slot, pair.distorted, test, test_slot);
     }
-    try {
-        if (!also && reads_only_test_picture()) {
-            // At 4K the source's download was about half of the time this
-            // thread spent on a pair, for a picture nothing reads.
-            download(distorted_picture, test, test_slot, 1);
-        } else {
-            download_both(reference_picture, reference, reference_slot, distorted_picture, test, test_slot);
-        }
-        if (also) {
-            const auto plane = [](const VmafPicture& picture) {
-                return Plane{static_cast<const std::uint8_t*>(picture.data[0]),
-                             static_cast<std::ptrdiff_t>(picture.stride[0])};
-            };
-            also(plane(reference_picture), plane(distorted_picture));
-        }
-    } catch (...) {
-        give_back(reference_picture, distorted_picture);
-        throw;
+    if (also) {
+        const auto plane = [](const VmafPicture& picture) {
+            return Plane{static_cast<const std::uint8_t*>(picture.data[0]),
+                         static_cast<std::ptrdiff_t>(picture.stride[0])};
+        };
+        also(plane(pair.reference), plane(pair.distorted));
     }
-    score(reference_picture, distorted_picture);
+    score(pair);
 }
 
 bool CpuScorer::luma_to_gpu_alone() const {

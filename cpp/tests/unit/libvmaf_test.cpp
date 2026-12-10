@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -424,6 +425,38 @@ TEST(Libvmaf, MsSsimSharesEachPairWithTwoHelpers) {
     EXPECT_EQ(split(7680, 4320, {"psnr", "ms_ssim_yuv_u"}), (std::array<int, 3>{6, 6, 18}));
     EXPECT_EQ(split(7680, 4320, {"cambi"}), (std::array<int, 3>{6, 6, 0}));
     EXPECT_EQ(split(3840, 2160, {}), (std::array<int, 3>{2, 2, 0}));
+}
+
+// Two pictures taken from libvmaf's pool go back to it when the work on them fails, and once scored are libvmaf's. This
+// pool holds two pairs, as libvmaf keeps the last source picture scored until the next: one pair never given back would
+// leave a later one, and libvmaf's end, waiting for ever (the test then runs into its time limit).
+TEST(Libvmaf, APairOfThePoolGoesBackWhenItsWorkFails) {
+    if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
+        GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
+    }
+    const Libvmaf& library = libvmaf();
+    LibvmafHandles handles(library);
+    handles.start(0, 1);
+    check_libvmaf(library.use_feature(handles.context, "psnr", nullptr), "Starting psnr");
+    check_libvmaf(library.preallocate_pictures(handles.context, {{64, 64, 8, VMAF_PIX_FMT_YUV400P}, 4}), "The pool");
+    for (int failure = 0; failure < 3; ++failure) {
+        EXPECT_THROW(
+            {
+                const PooledPair pair(library, handles.context);
+                throw LibvmafError("its pictures could not be filled");
+            },
+            LibvmafError);
+    }
+    for (unsigned frame = 0; frame < 3; ++frame) {
+        PooledPair pair(library, handles.context);
+        std::memset(pair.reference.data[0], 100, static_cast<std::size_t>(pair.reference.stride[0]) * 64);
+        std::memset(pair.distorted.data[0], 110, static_cast<std::size_t>(pair.distorted.stride[0]) * 64);
+        pair.score(frame);
+    }
+    check_libvmaf(library.read_pictures(handles.context, nullptr, nullptr, 0), "Finishing");
+    double psnr = 0;
+    check_libvmaf(library.feature_score_at_index(handles.context, "psnr_y", &psnr, 2), "Reading psnr");
+    EXPECT_NEAR(psnr, 20 * std::log10(255.0 / 10), 1e-6);  // every sample 10 apart
 }
 
 // A model libvmaf does not have is an error that says what failed.

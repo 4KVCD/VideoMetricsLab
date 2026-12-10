@@ -239,9 +239,7 @@ private:
     void start_gpu(int width, int height, int bit_depth, std::optional<int> gpu,
                    const std::vector<std::pair<std::string, std::string>>& cambi_with, GpuFrameStream* shared_decoder,
                    const std::vector<std::string>& kept_on_cpu);
-    VmafPicture take_picture();
-    void give_back(VmafPicture& reference, VmafPicture& distorted);
-    void score(VmafPicture& reference, VmafPicture& distorted);
+    void score(PooledPair& pair);
     void download(VmafPicture& picture, GpuFrameStream& stream, int slot, std::size_t which);
     // Whether nothing but the GPU's CAMBI reads a pair, which reads only the
     // test picture: add_decoded then downloads the test picture alone.

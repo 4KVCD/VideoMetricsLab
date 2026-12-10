@@ -89,6 +89,29 @@ void check_libvmaf(int error, const std::string& what) {
 
 double to_6_decimals(double value) { return python_round(value, 6); }
 
+PooledPair::PooledPair(const Libvmaf& library, VmafContext* context, Fetch fetch)
+    : library_(library), context_(context) {
+    check_libvmaf(fetch(context_, &reference), "Taking a picture");
+    if (const int error = fetch(context_, &distorted); error != 0) {
+        library_.picture_unref(&reference);  // no destructor runs for a pair that is not made
+        check_libvmaf(error, "Taking a picture");
+    }
+}
+
+PooledPair::~PooledPair() {
+    if (held_) {
+        library_.picture_unref(&reference);
+        library_.picture_unref(&distorted);
+    }
+}
+
+void PooledPair::score(unsigned index) {
+    held_ = false;  // before the call: libvmaf takes both, even when it fails
+    if (const int error = library_.read_pictures(context_, &reference, &distorted, index); error != 0) {
+        check_libvmaf(error, "Scoring frame " + std::to_string(index));  // its words made only here, not for every frame
+    }
+}
+
 LibvmafHandles::~LibvmafHandles() {
     if (model != nullptr) {
         library.model_destroy(model);
