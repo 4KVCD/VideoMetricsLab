@@ -166,7 +166,7 @@ previous build's output undeletable. The package therefore goes to
   fork of libvmaf. The DLLs are committed, so building the app does not
   build them. While the app is developed they are a build of the fork's
   latest commit: `scripts/build_libvmaf_fast_local.ps1` builds the `fast`
-  branch of its local clone (`Documents\libvmaf-fast` by default; it needs
+  branch of its local clone (`C:\w\lvfast` by default; it needs
   the fork's build tools, see its `fast/README.md`) into `resources/tools`.
   A release of the app takes a release of libvmaf-fast, published first:
   `scripts/fetch_libvmaf_fast.ps1` installs its pinned release, checked by

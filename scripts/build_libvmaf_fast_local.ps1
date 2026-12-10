@@ -1,6 +1,6 @@
 # Builds libvmaf-fast (https://github.com/4KVCD/libvmaf-fast) from the latest
 # commit of a branch of its local clone (the fast branch of
-# Documents\libvmaf-fast by default) into resources/tools, where
+# C:\w\lvfast by default) into resources/tools, where
 # fetch_libvmaf_fast.ps1 puts a release:
 #   libvmaf/libvmaf.dll          libvmaf with CUDA
 #   vmaf_vulkan/vmaf_vulkan.dll  VMAF's features with Vulkan
@@ -24,7 +24,7 @@
 # Studio 2022's C++ tools, the CUDA Toolkit, Python with meson and ninja,
 # nasm, cmake and xxd).
 param(
-    [string]$Fork = (Join-Path $env:USERPROFILE 'Documents\libvmaf-fast'),
+    [string]$Fork = 'C:\w\lvfast',
     [string]$Branch = 'fast',
     [string]$Commit = '',        # another commit instead of the branch's latest, e.g. to compare two builds
     [string]$Python = 'python',  # with meson and ninja (pip install meson ninja)
