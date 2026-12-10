@@ -177,10 +177,10 @@ VmafOptions MainWindow::read_panel_options() const {
     return options;
 }
 
-void MainWindow::on_panel_field_edited(PanelField field) {
-    // Applies one edited control to the selected rows (apply_field: only that
-    // field). Nothing during a run, which owns these settings: a box being
-    // typed in commits its value when the panel is disabled.
+void MainWindow::on_panel_field_edited(PanelField field, const std::optional<std::vector<int>>& rows) {
+    // Applies one edited control to the selected rows, or `rows` (apply_field:
+    // only that field). Nothing during a run, which owns these settings: a box
+    // being typed in commits its value when the panel is disabled.
     if (syncing_panel_ || run_active_) {
         return;
     }
@@ -199,9 +199,10 @@ void MainWindow::on_panel_field_edited(PanelField field) {
         (void)QtConcurrent::run([build = panel.vship_build] { detect_vship_device(build, gpu_probes_token()); });
     }
     const bool unit_switched = field == PanelField::range_in_frames;
+    const std::vector<int>& edited = rows ? *rows : panel_target_rows_;
     const std::vector<int> applied =
-        unit_switched ? switch_range_unit_of_rows(panel.range_unit == RangeUnit::frames, reference_fps)
-                      : apply_field_to_rows(field, panel, reference_fps);
+        unit_switched ? switch_range_unit_of_rows(panel.range_unit == RangeUnit::frames, reference_fps, edited)
+                      : apply_field_to_rows(field, panel, reference_fps, edited);
     bool filled = false;
     if (field == PanelField::crop_mode) {
         // Manual chosen: the boxes each row's last run cut, to start from.
@@ -241,10 +242,11 @@ void MainWindow::remember_panel_choice(PanelField field, const VmafOptions& pane
     }
 }
 
-std::vector<int> MainWindow::apply_field_to_rows(PanelField field, const VmafOptions& panel, double reference_fps) {
-    // The selected rows `field` changed, where a row can change it.
+std::vector<int> MainWindow::apply_field_to_rows(PanelField field, const VmafOptions& panel, double reference_fps,
+                                                 const std::vector<int>& rows) {
+    // Those of `rows` that `field` changed, where a row can change it.
     std::vector<int> applied;
-    for (const int row : panel_target_rows_) {
+    for (const int row : rows) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         if (!field_is_fixed_for(row_data, field) && apply_field(field, panel, row_data.options, reference_fps)) {
             applied.push_back(row);
@@ -253,13 +255,14 @@ std::vector<int> MainWindow::apply_field_to_rows(PanelField field, const VmafOpt
     return applied;
 }
 
-std::vector<int> MainWindow::switch_range_unit_of_rows(bool to_frames, double reference_fps) {
-    // Another unit for the selected rows' ranges: the same part of the videos
+std::vector<int> MainWindow::switch_range_unit_of_rows(bool to_frames, double reference_fps,
+                                                       const std::vector<int>& rows) {
+    // Another unit for the ranges of `rows`: the same part of the videos
     // in it, at the reference's frame rate, or the range as it was typed
     // where it is switched back with no edit; the panel then shows it.
     // Returns the rows whose range changed.
     std::vector<int> applied;
-    for (const int row : panel_target_rows_) {
+    for (const int row : rows) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         const ComparedRange current = row_data.options.compared_range();
         if (field_is_fixed_for(row_data, PanelField::range_in_frames) || current.in_frames() == to_frames) {
@@ -300,27 +303,37 @@ void MainWindow::on_model_changed(int index) {
     if (syncing_panel_) {
         return;
     }
-    if (vmaf_model_choices()[static_cast<std::size_t>(index)].choice == custom_model_choice) {
-        const QString path = dialogs_.open_file(app::tr("Select VMAF model file (.json)"), QString());
-        if (path.isEmpty()) {
-            // Cancelled: the model stays the one the rows have, and so do
-            // their scores.
-            const VmafOptions& current = panel_target_rows_.empty()
-                                             ? default_options_
-                                             : rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options;
-            const std::vector<ModelChoice>& choices = vmaf_model_choices();
-            const auto found = std::find_if(choices.begin(), choices.end(), [&current](const ModelChoice& item) {
-                return item.choice == current.model_choice;
-            });
-            syncing_panel_ = true;
-            options_panel_->model_combo->setCurrentIndex(
-                found == choices.end() ? 0 : static_cast<int>(found - choices.begin()));
-            syncing_panel_ = false;
-            return;
-        }
-        options_panel_->custom_model_path = path.toStdString();
+    if (vmaf_model_choices()[static_cast<std::size_t>(index)].choice != custom_model_choice) {
+        on_panel_field_edited(PanelField::model);
+        return;
     }
-    on_panel_field_edited(PanelField::model);
+    const RowsModel::Held selected = rows_.hold(panel_target_rows_);
+    const QString path = dialogs_.open_file(app::tr("Select VMAF model file (.json)"), QString());
+    const std::vector<int> rows = path.isEmpty() ? std::vector<int>() : rows_to_change(selected);
+    if (rows.empty()) {
+        // Cancelled, or the rows gone or a run's: the model stays the one the
+        // selected rows have, and so do their scores.
+        show_model_in_list(panel_target_rows_.empty()
+                               ? default_options_.model_choice
+                               : rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options.model_choice);
+        return;
+    }
+    // Chosen again: a video read meanwhile has the panel show the rows' own.
+    show_model_in_list(custom_model_choice);
+    options_panel_->custom_model_path = path.toStdString();
+    on_panel_field_edited(PanelField::model, rows);
+    on_table_selection_changed();  // the rows selected now may be others
+}
+
+void MainWindow::show_model_in_list(std::string_view choice) {
+    // Not read back as the user's choice.
+    const std::vector<ModelChoice>& choices = vmaf_model_choices();
+    const auto found = std::find_if(choices.begin(), choices.end(),
+                                    [&choice](const ModelChoice& item) { return item.choice == choice; });
+    syncing_panel_ = true;
+    options_panel_->model_combo->setCurrentIndex(
+        found == choices.end() ? 0 : static_cast<int>(found - choices.begin()));
+    syncing_panel_ = false;
 }
 
 void MainWindow::on_scale_direction_combo_changed(int index) {
@@ -583,7 +596,7 @@ void MainWindow::on_cvvdp_add_preset() {
     if (run_cvvdp_dialog_(dialog) != QDialog::Accepted) {
         return;
     }
-    save_cvvdp_preset(dialog, settings, std::nullopt, false);
+    save_cvvdp_preset(dialog, settings, std::nullopt, {});
 }
 
 void MainWindow::on_cvvdp_edit_display() {
@@ -598,11 +611,16 @@ void MainWindow::on_cvvdp_edit_display() {
     const std::optional<CvvdpPreset> match =
         matching_cvvdp_preset(settings, settings_.cvvdp_presets_json, first.cvvdp_preset);
     const std::optional<std::string> own = match && !match->builtin ? std::optional(match->name) : std::nullopt;
+    const RowsModel::Held selected = rows_.hold(panel_target_rows_);
     CvvdpDisplayDialog dialog(settings.display, this, own, false, cvvdp_preset_names());
     if (run_cvvdp_dialog_(dialog) != QDialog::Accepted) {
         return;
     }
     if (dialog.action == "apply") {
+        const std::vector<int> rows = rows_to_change(selected);
+        if (rows.empty()) {
+            return;
+        }
         const CvvdpDisplay display = dialog.display();
         apply_cvvdp(
             [&display](const CvvdpSettings& old) {
@@ -610,36 +628,40 @@ void MainWindow::on_cvvdp_edit_display() {
                 changed.display = display;
                 return changed;
             },
-            std::nullopt, std::nullopt, false);
+            rows, std::nullopt, false);
         return;
     }
-    save_cvvdp_preset(dialog, settings, dialog.action == "save" ? own : std::nullopt);
+    // Once a run has started, only saved, so that what was typed is kept.
+    save_cvvdp_preset(dialog, settings, dialog.action == "save" ? own : std::nullopt,
+                      run_active_ ? std::vector<int>() : rows_.still_listed(selected));
 }
 
 void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const CvvdpSettings& settings,
-                                   const std::optional<std::string>& replacing, bool apply_to_rows) {
+                                   const std::optional<std::string>& replacing, const std::vector<int>& rows) {
     // Saves the dialog's display as a user preset, and from the display
-    // editor gives it to the selected rows. With `replacing`, the new preset
-    // takes its place, and so renames it. A new preset becomes the default for
-    // new videos, and a renamed default stays the default under its new name.
+    // editor gives it to `rows`, those selected as it opened. With
+    // `replacing`, the new preset takes its place, and so renames it. A new
+    // preset becomes the default for new videos, and a renamed default stays
+    // the default under its new name.
     //
-    // "Add preset..." does not change the rows (apply_to_rows false): making
+    // "Add preset..." does not change the rows (`rows` empty): making
     // a preset is not choosing it, and applying it would drop the selected
     // video's CVVDP score.
     const std::string name = dialog.preset_name();
     const CvvdpDisplay saved = dialog.display();  // a preset is a display, not the resize choice
+    const bool same_display = saved.identity() == settings.display.identity();
+    const bool in_run = run_active_;  // as it is saved: one can still start under the question below
     std::string presets = settings_.cvvdp_presets_json;
     // The other videos using the preset being replaced, found before it
     // changes. Don't update only the selected ones: the rest would keep the
     // old values and show as "Custom", unasked.
     std::vector<int> others;
-    if (replacing && apply_to_rows) {
+    if (replacing && !in_run) {
         for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
             const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
             const std::optional<CvvdpPreset> match =
                 matching_cvvdp_preset(row_data.cvvdp, presets, row_data.cvvdp_preset);
-            if (std::find(panel_target_rows_.begin(), panel_target_rows_.end(), row) == panel_target_rows_.end() &&
-                match && match->name == *replacing) {
+            if (std::find(rows.begin(), rows.end(), row) == rows.end() && match && match->name == *replacing) {
                 others.push_back(row);
             }
         }
@@ -664,11 +686,13 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
         changed.display = saved;
         return changed;
     };
-    if (apply_to_rows) {
-        apply_cvvdp(with_saved_display, std::nullopt, name, false);
+    if (!rows.empty()) {
+        apply_cvvdp(with_saved_display, rows, name, false);
     }
+    bool refused = false;  // the other videos' change: said then, and not replaced by "Saved" below
     if (!others.empty()) {
-        if (saved.identity() == settings.display.identity()) {
+        const RowsModel::Held held = rows_.hold(others);
+        if (same_display) {
             // Renamed only: the videos keep their values, and the name.
             apply_cvvdp([](const CvvdpSettings& old) { return old; }, others, name);
         } else if (dialogs_.ask(
@@ -680,7 +704,10 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
                            "A CVVDP score made for the old values is cleared; one already saved for the new values "
                            "is shown instead. Choose No to keep the old values (shown as Custom).",
                            static_cast<long long>(others.size()), {{"name", QString::fromStdString(*replacing)}}))) {
-            apply_cvvdp(with_saved_display, others, name);
+            refused = too_late_to_change();
+            if (!refused) {
+                apply_cvvdp(with_saved_display, rows_.still_listed(held), name);
+            }
         }
     }
     // apply_cvvdp shows the panel again only when a row changed; a rename
@@ -690,11 +717,15 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
     }
     const QString quoted = QString::fromStdString(name);
     QString done;
-    if (replacing) {
+    if (replacing && in_run && !same_display) {
+        // The videos keep the display they had, shown as Custom from now on.
+        done = app::tr("Saved your CVVDP preset \"{name}\". To use it for these videos, choose it after the run.",
+                       {{"name", quoted}});
+    } else if (replacing) {
         done = name == *replacing ? app::tr("Saved your CVVDP preset \"{name}\".", {{"name", quoted}})
                                   : app::tr("Renamed your CVVDP preset \"{old}\" to \"{name}\" and saved it.",
                                             {{"old", QString::fromStdString(*replacing)}, {"name", quoted}});
-    } else if (apply_to_rows) {
+    } else if (!rows.empty()) {
         done = app::tr("Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings).",
                        {{"name", quoted}});
     } else {
@@ -702,7 +733,7 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
                        "Settings); choose it in the CVVDP display list to use it for the selected videos.",
                        {{"name", quoted}});
     }
-    if (!error) {  // a failure is said already
+    if (!error && !refused) {  // a failure is said already
         notify_done(done);
     }
 }
@@ -741,6 +772,7 @@ void MainWindow::on_cvvdp_other_display_requested() {
     // disabled, with why beside it. The menu opens with every display so,
     // too: it says why there is nothing to add.
     QMenu menu(this);
+    const RowsModel::Held selected = rows_.hold(panel_target_rows_);
     const InList in_list = rows_in_list();
     for (const CvvdpPreset& preset : cvvdp_presets(settings_.cvvdp_presets_json)) {
         std::vector<RowAddition> additions;
@@ -757,12 +789,13 @@ void MainWindow::on_cvvdp_other_display_requested() {
     }
     const QPushButton* button = options_panel_->cvvdp_other_button;
     const QAction* chosen = menu.exec(button->mapToGlobal(QPoint(0, button->height())));
-    if (chosen == nullptr || run_active_) {
+    const std::vector<int> rows = chosen != nullptr ? rows_to_change(selected) : std::vector<int>();
+    if (rows.empty()) {
         return;
     }
     if (const std::optional<CvvdpPreset> preset =
             cvvdp_preset_named(chosen->data().toString().toStdString(), settings_.cvvdp_presets_json)) {
-        add_cvvdp_display_rows(panel_target_rows_, *preset);
+        add_cvvdp_display_rows(rows, *preset);
     }
 }
 
@@ -906,7 +939,10 @@ void MainWindow::offer_film_grain_twins(const std::vector<std::filesystem::path>
                  : app::tr("{name} is already in the list. Add it again, scored with its film grain, to compare the "
                            "two?",
                            {{"name", name_of(path)}});
-        if (!dialogs_.ask(app::tr("Already added"), question) || run_active_) {
+        if (!ask_to_change(app::tr("Already added"), question)) {
+            if (run_active_) {
+                return;
+            }
             continue;
         }
         if (const std::optional<int> row = row_index_of_path(path); twinnable(row)) {

@@ -31,6 +31,20 @@ TEST(RowsModel, AReorderMovesEveryRowOnceOrNothing) {
     EXPECT_EQ(rows[1].get(), a);
 }
 
+// Rows held while an action waits for its answer: found where they are by
+// then, in the order held, without those gone.
+TEST(RowsModel, HeldRowsAreFoundWhereTheyAreNow) {
+    RowsModel rows;
+    for (const char* path : {"a.mkv", "b.mkv", "c.mkv", "d.mkv"}) {
+        rows.append(row_of(path));
+    }
+    const RowsModel::Held held = rows.hold({3, 0, 1});
+    EXPECT_EQ(rows.still_listed(held), (std::vector<int>{3, 0, 1}));
+    ASSERT_TRUE(rows.reorder({1, 3, 2, 0}));  // b, d, c, a
+    rows.remove(0);
+    EXPECT_EQ(rows.still_listed(held), (std::vector<int>{0, 2}));  // d, a
+}
+
 // Film grain twins share a file, a reference can be a test video too, and a
 // row's results carry their own copies: each takes a rate sampled for its
 // file, and the window is told which of those it shows changed.

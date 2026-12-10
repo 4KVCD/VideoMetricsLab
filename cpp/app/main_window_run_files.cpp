@@ -157,7 +157,7 @@ void MainWindow::remove_replaced_row(const std::filesystem::path& path) {
 void MainWindow::on_load_saved_run() {
     // Asks for a saved run and loads it into the table.
     const QString chosen = dialogs_.open_file(app::tr("Import run file"), run_file_filter());
-    if (!chosen.isEmpty()) {
+    if (!chosen.isEmpty() && !too_late_to_change()) {
         load_saved_run(path_of(chosen));
     }
 }
@@ -181,9 +181,9 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     // video: with two rows for a path, every lookup by path (saved scores,
     // reads, a run's result) finds only the first.
     if (row_index_of_path(result.distorted) &&
-        !dialogs_.ask(app::tr("Already added"),
-                      app::tr("{name} is already in the list. Show the saved run's scores in its place?",
-                              {{"name", name_of(result.distorted)}}))) {
+        !ask_to_change(app::tr("Already added"),
+                       app::tr("{name} is already in the list. Show the saved run's scores in its place?",
+                               {{"name", name_of(result.distorted)}}))) {
         return;
     }
     if (!rows_.reference()) {
@@ -301,13 +301,13 @@ bool MainWindow::offer_to_take_reference_film_grain(const ComparisonResult& resu
         return true;
     }
     const bool run_without = effective_film_grain(result.source_info).scoring == GrainScoring::without;
-    if (!dialogs_.ask(app::tr("Reference scored otherwise"),
-                      run_without ? app::tr("This saved run scored the reference without its film grain, and it is "
-                                            "now scored with it. Scores made the two ways cannot be compared. Score "
-                                            "the reference as this run did?")
-                                  : app::tr("This saved run scored the reference with its film grain, and it is now "
-                                            "scored without it. Scores made the two ways cannot be compared. Score "
-                                            "the reference as this run did?"))) {
+    if (!ask_to_change(app::tr("Reference scored otherwise"),
+                       run_without ? app::tr("This saved run scored the reference without its film grain, and it is "
+                                             "now scored with it. Scores made the two ways cannot be compared. Score "
+                                             "the reference as this run did?")
+                                   : app::tr("This saved run scored the reference with its film grain, and it is now "
+                                             "scored without it. Scores made the two ways cannot be compared. Score "
+                                             "the reference as this run did?"))) {
         return false;
     }
     adopt_source_from_run(result);
@@ -318,7 +318,7 @@ bool MainWindow::offer_to_switch_source(const ComparisonResult& result) {
     // Asks before showing a run measured against another reference, and
     // whether to go ahead: yes makes the run's reference the window's, the
     // only way the table and the result mean the same thing.
-    if (!dialogs_.ask(
+    if (!ask_to_change(
             app::tr("Different reference video"),
             app::tr("This saved run was measured against:\n    {source}\n\nbut the selected reference is:\n    "
                     "{path}\n\nScores from two different references cannot be compared. Switch the reference to "

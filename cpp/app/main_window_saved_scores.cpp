@@ -407,6 +407,11 @@ void MainWindow::show_table_menu(const QPoint& position) {
     // calculate, which would fight the run using them); and the exports, at
     // any time.
     const std::set<int> selected = videos_->selected_rows();
+    // Held over the menu, as is whose scores Recalculate is asked of: against this reference, and from before any
+    // run that starts and ends meanwhile.
+    const RowsModel::Held selected_rows = rows_.hold({selected.begin(), selected.end()});
+    const QString reference = shown_source_path();
+    const int runs_before = run_number_;
     QMenu menu(this);
     const QAction* recalculate = nullptr;
     if (!run_active_ && !selected.empty()) {
@@ -418,8 +423,9 @@ void MainWindow::show_table_menu(const QPoint& position) {
     // Settings' Exports include. Every video's is the tab bar's Export
     // panel's.
     const int clicked = videos_->table().rowAt(position.y());
-    const bool scored =
-        clicked >= 0 && window_exports_->scored_video(*rows_[static_cast<std::size_t>(clicked)]).has_value();
+    const std::shared_ptr<RowData> clicked_row =
+        clicked >= 0 ? rows_[static_cast<std::size_t>(clicked)] : std::shared_ptr<RowData>();
+    const bool scored = clicked_row && window_exports_->scored_video(*clicked_row).has_value();
     const bool in_selection = selected.size() > 1 && selected.contains(clicked);
     const std::vector<std::string> items = exported_items(settings_);
     const bool anything = !export_contents(items).isEmpty();
@@ -444,9 +450,14 @@ void MainWindow::show_table_menu(const QPoint& position) {
         [this](SavedResultsPanel::Export kind) { window_exports_->export_rows_as(kind); });
     const QAction* chosen = menu.exec(videos_->table().viewport()->mapToGlobal(position));
     if (chosen != nullptr && chosen == recalculate) {
-        recompute_rows(std::vector<int>(selected.begin(), selected.end()));
+        const std::vector<int> rows = rows_to_change(selected_rows);
+        if (!rows.empty() && shown_source_path() == reference && run_number_ == runs_before) {
+            recompute_rows(rows);
+        }
     } else if (chosen != nullptr && chosen == this_video) {
-        window_exports_->export_this_video(clicked);
+        if (const std::optional<int> row = row_index_of(clicked_row.get())) {
+            window_exports_->export_this_video(*row);
+        }
     } else if (chosen != nullptr && chosen == selected_videos) {
         window_exports_->export_rows();
     }

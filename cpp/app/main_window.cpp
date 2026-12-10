@@ -657,6 +657,22 @@ void MainWindow::notify_info(const QString& text, const QString& from) {
     export_indicator_->show_note(text, ExportIndicator::Note::info, {}, from);
 }
 
+bool MainWindow::too_late_to_change() {
+    // On the indicator: the run rewrites the status line every second.
+    if (run_active_) {
+        notify_info(not_during_a_run_text());
+    }
+    return run_active_ || closing_;
+}
+
+std::vector<int> MainWindow::rows_to_change(const RowsModel::Held& held) {
+    return too_late_to_change() ? std::vector<int>() : rows_.still_listed(held);
+}
+
+bool MainWindow::ask_to_change(const QString& title, const QString& text) {
+    return dialogs_.ask(title, text) && !too_late_to_change();
+}
+
 void MainWindow::notify_failed(const QString& text, const QString& details, const QString& from) {
     export_indicator_->show_note(text, ExportIndicator::Note::failed, details, from);
 }

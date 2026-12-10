@@ -190,6 +190,7 @@ if(TARGET vml_app)
         app/progress_panel_test.cpp
         app/run_badge_test.cpp
         app/saved_lookups_test.cpp
+        app/window_asking_test.cpp
         app/window_close_test.cpp
         app/window_run_test.cpp
         app/run_notifications_test.cpp

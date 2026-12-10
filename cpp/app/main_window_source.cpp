@@ -38,7 +38,7 @@ const app_log::Logger logger("vml.main_window");
 void MainWindow::on_browse_source() {
     const QString path =
         dialogs_.open_file_at(app::tr("Select reference video"), video_dialog_dir("reference"), QString());
-    if (path.isEmpty()) {
+    if (path.isEmpty() || too_late_to_change()) {
         return;
     }
     remember_video_dir("reference", path_of(path));

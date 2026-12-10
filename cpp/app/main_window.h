@@ -218,6 +218,7 @@ public:
 
 private:
     friend class CantStartTest;      // the "Can't start yet" tests (tests/app)
+    friend class WindowAskingTest;   // what is asked while the window's work goes on (tests/app)
     friend class WindowCloseUnseen;  // a close with no run, held by slow work (tests/app)
     friend class WindowCloseRemembered;  // a close as the remembered videos are reopened (tests/app)
 
@@ -288,6 +289,17 @@ private:
     // Why an action did nothing, plain and fading ("...nothing to run.");
     // `from`, its sender (note_from), replaces that sender's own failure.
     void notify_info(const QString& text, const QString& from = {});
+    // A menu, a dialog or a file picker waits for its answer in an event loop of its own, in which videos are
+    // read, rows come, go and change places, and a run that waited starts. What an action checked before it is
+    // checked again once the answer is in, through these (its rows held by RowsModel::hold).
+    //
+    // Whether it is too late to change the videos, the reference or their saved scores: a run is on (said), or the
+    // window is closing.
+    bool too_late_to_change();
+    // Where the rows held are now, those gone left out; none when it is too late to change them.
+    std::vector<int> rows_to_change(const RowsModel::Held& held);
+    // A question whose Yes changes them: whether Yes, in time.
+    bool ask_to_change(const QString& title, const QString& text);
     // Offers to restart the app for a setting that shows only then (`what`
     // says which); during a run, a note kept in the title bar instead.
     void offer_restart(const QString& what);
@@ -589,13 +601,16 @@ private:
     // ------------------------------------- the Options panel (main_window_options.cpp)
     void write_panel_options(const VmafOptions& options);
     VmafOptions read_panel_options() const;
-    void on_panel_field_edited(PanelField field);
+    // For the selected rows, or `rows`.
+    void on_panel_field_edited(PanelField field, const std::optional<std::vector<int>>& rows = std::nullopt);
     // on_panel_field_edited's steps.
     void remember_panel_choice(PanelField field, const VmafOptions& panel);
-    std::vector<int> apply_field_to_rows(PanelField field, const VmafOptions& panel, double reference_fps);
-    std::vector<int> switch_range_unit_of_rows(bool to_frames, double reference_fps);
+    std::vector<int> apply_field_to_rows(PanelField field, const VmafOptions& panel, double reference_fps,
+                                         const std::vector<int>& rows);
+    std::vector<int> switch_range_unit_of_rows(bool to_frames, double reference_fps, const std::vector<int>& rows);
     void forget_scores_decided_by(PanelField field, const std::vector<int>& changed);
     void on_model_changed(int index);
+    void show_model_in_list(std::string_view choice);
     void on_scale_direction_combo_changed(int index);
     // `row_data` as a comparison list entry, for the variant builders
     // (comparison_list.h), which the command line's test videos follow too.
@@ -621,8 +636,10 @@ private:
     std::set<std::string> cvvdp_preset_names() const;
     void on_cvvdp_add_preset();
     void on_cvvdp_edit_display();
+    // Saves the dialog's display as a preset, `replacing` one of the user's, and gives it to `rows` (none: only
+    // saved).
     void save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const CvvdpSettings& settings,
-                           const std::optional<std::string>& replacing, bool apply_to_rows = true);
+                           const std::optional<std::string>& replacing, const std::vector<int>& rows);
     void on_cvvdp_delete_preset();
     // "Also score CVVDP on...": offers the presets, and for the one chosen
     // adds a row to each of `rows` scoring CVVDP alone on it.
@@ -693,7 +710,7 @@ private:
     // waited and now starts by itself (the reference box is not read then).
     void on_run_clicked(bool asked);
     // on_run_clicked's parts.
-    bool ready_to_run(const std::vector<int>& checked);
+    bool ready_to_run(const RowsModel::Held& ticked);
     void show_already_scored(const std::vector<int>& checked, long long count);
     // What stops a click, said over the control clicked (`anchor`), with
     // its fix (Callout): from the Videos tab, which a shortcut from another
@@ -844,7 +861,9 @@ private:
     QStringList reference_drop_;  // the files a drag over the reference box carries
     QString reading_text_;        // the status line's "Reading..." while it shows
     bool run_active_ = false;
-    int run_number_ = 0;  // counts runs: a run's saved-scores folders, told later, are its own (set_run_ui_active)
+    // Counts runs: a run's saved-scores folders, told later, are its own (set_run_ui_active), and a menu open
+    // before a run and answered after it is told (show_table_menu).
+    int run_number_ = 0;
     bool defaults_changed_in_run_ = false;  // Settings' defaults changed during a run: applied as it ends
     // A place or size remembered on its own was fitted inside the screen
     // before the window had its frame: fitted again, by its frame, once it

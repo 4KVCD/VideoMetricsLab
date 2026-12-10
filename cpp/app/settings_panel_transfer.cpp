@@ -227,6 +227,11 @@ void SettingsPanel::import_file(bool profiles_only) {
         return chosen;
     };
     const SettingsImported imported = apply_settings_import(settings_, incoming, ask);
+    if (whole && run_active_) {
+        // A run started while a question waited: Import is locked for it (the run's folders, the restart).
+        say(not_during_a_run_text(), ExportIndicator::Note::info);
+        return;
+    }
     // What it did, said before a restart takes the window away.
     QStringList said;
     if (whole) {

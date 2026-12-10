@@ -123,10 +123,13 @@ void MainWindow::on_run_clicked(bool asked) {
         refused_note_tip_.clear();
         show_footer_note();
     }
-    const std::vector<int> checked = videos_->checked_rows();
-    if (!ready_to_run(checked)) {
+    // Held over the questions asked before the run, in whose event loops an unchecked video still read can come in
+    // and put the rows in another order (add_listed_variants).
+    const RowsModel::Held ticked = rows_.hold(videos_->checked_rows());
+    if (!ready_to_run(ticked)) {
         return;
     }
+    const std::vector<int> checked = rows_.still_listed(ticked);
     // A ticked row that already has a score (say it was ticked before more
     // files were added) is not calculated again: rows with every requested
     // metric are skipped, and only their frames counted where their saved
@@ -159,8 +162,8 @@ void MainWindow::on_run_clicked(bool asked) {
     }
     // Asked again: the checks above can wait in a dialog of their own (a
     // video's frame rate, a long CPU run), during which the window may have
-    // begun to close.
-    if (closing_) {
+    // begun to close, or a run that waited started.
+    if (run_ != nullptr || closing_) {
         return;
     }
     std::vector<WindowRun::SavedRow> saved;
@@ -169,25 +172,26 @@ void MainWindow::on_run_clicked(bool asked) {
     }
     run_book_.set_saved_rows(std::move(saved));
     if (!jobs) {
-        start_count_run(checked);
+        start_count_run(rows_.still_listed(ticked));
         return;
     }
-    begin_run(checked, std::move(job_rows), already_scored);
+    begin_run(rows_.still_listed(ticked), std::move(job_rows), already_scored);
     start_run(std::move(*jobs));
 }
 
-// Whether a run of the `checked` rows can start: the reference and the
+// Whether a run of the `ticked` rows can start: the reference and the
 // checked videos read, a row checked, a metric chosen for each, and the GPU
 // checks the run needs done (the reads and the checks are waited for, and
 // the run starts by itself once they are done). Says why not, where it
 // cannot: over Calculate metrics, with the fix (issue #239).
-bool MainWindow::ready_to_run(const std::vector<int>& checked) {
+bool MainWindow::ready_to_run(const RowsModel::Held& ticked) {
     // FFmpeg checked again a moment ago (Settings' folder, Locate): the run
     // uses the tools that check finds, not those before it.
     if (ffmpeg_->checking()) {
         waits_->wait_for_ffmpeg_check();
         return false;
     }
+    const std::vector<int> checked = rows_.still_listed(ticked);
     if (wait_for_reads(checked)) {
         return false;
     }
@@ -210,8 +214,8 @@ bool MainWindow::ready_to_run(const std::vector<int>& checked) {
         return false;
     }
     // Asked at the click, not seconds later once the GPU checks are done.
-    return settle_frame_rates(checked) && settle_film_grain(checked) &&
-           !waits_->wait_for_saved_scores(lookups_.looking_up()) && !wait_for_gpu_checks(checked);
+    return settle_frame_rates(checked) && settle_film_grain(rows_.still_listed(ticked)) &&
+           !waits_->wait_for_saved_scores(lookups_.looking_up()) && !wait_for_gpu_checks(rows_.still_listed(ticked));
 }
 
 bool MainWindow::being_read(const RowData& row_data) const {
@@ -298,11 +302,13 @@ bool MainWindow::settle_film_grain(const std::vector<int>& checked) {
         }
     }
     if (!names.isEmpty()) {
+        const RowsModel::Held asked = rows_.hold(rows);
         const std::optional<FilmGrainAnswer> answer = dialogs_.ask_film_grain(names);
         if (!answer) {
             return false;
         }
-        const std::vector<std::filesystem::path> chosen = choose_film_grain(rows, reference, answer->with);
+        const std::vector<std::filesystem::path> chosen =
+            choose_film_grain(rows_.still_listed(asked), reference, answer->with);
         append(changed, chosen);
         if (answer->dont_ask_again) {
             // The other videos without a choice take it too, unchecked ones included.

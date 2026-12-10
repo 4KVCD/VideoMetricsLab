@@ -181,6 +181,9 @@ std::vector<std::filesystem::path> MainWindow::videos_of_drop(const QStringList&
     } else if (!comparisons.empty()) {
         dialogs_.inform(app::tr("Comparison files not opened"),
                         app::tr("A comparison file opens when it is dropped alone.") + "\n\n" + names_of(comparisons));
+        if (too_late_to_change()) {
+            return {};
+        }
     }
     return videos;
 }
@@ -189,7 +192,7 @@ void MainWindow::on_open_comparison() {
     // All files too: the command line's --save-list writes any name.
     const QString chosen =
         dialogs_.open_file(app::tr("Open comparison"), comparison_file_filter() + ";;" + app::tr("All files (*)"));
-    if (!chosen.isEmpty()) {
+    if (!chosen.isEmpty() && !too_late_to_change()) {
         open_comparison(path_of(chosen));
     }
 }
@@ -207,7 +210,7 @@ void MainWindow::open_comparison(const std::filesystem::path& file) {
     }
     if (const QString replaced =
             replace_question(rows_.reference().has_value() || source_reading_, static_cast<long long>(rows_.size()));
-        !replaced.isEmpty() && !dialogs_.ask(app::tr("Open comparison"), replaced)) {
+        !replaced.isEmpty() && !ask_to_change(app::tr("Open comparison"), replaced)) {
         return;
     }
     remove_all_rows();

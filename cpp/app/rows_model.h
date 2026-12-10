@@ -197,6 +197,13 @@ public:
     // `order` names every row once and moves at least one.
     bool reorder(const std::vector<int>& order);
 
+    // Rows an action is about, held while it waits for an answer: by the rows themselves, as their numbers may
+    // name others by the time it comes.
+    using Held = std::vector<std::weak_ptr<RowData>>;
+    Held hold(const std::vector<int>& rows) const;
+    // Where the rows held are now, in the order held; those gone left out.
+    std::vector<int> still_listed(const Held& held) const;
+
     // The reference: none until one is read, and again when it is cleared.
     const std::optional<VideoInfo>& reference() const { return reference_; }
     void set_reference(VideoInfo info) { reference_ = std::move(info); }

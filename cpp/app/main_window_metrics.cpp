@@ -46,16 +46,32 @@ void MainWindow::show_metrics_panel(const QPoint& top_left, std::optional<QPoint
     auto* panel = new MetricsPanel(this);
     panel->set_anchor(anchor);
     MetricList* list = panel->list();
-    std::set<std::string> shown;
-    for (const MetricColumn& item : metric_columns()) {
-        if (!metric_definition(item.key).is_plane() && !hidden_metrics_.contains(item.key)) {
-            shown.insert(item.key);
+    const auto show_choices = [this, list] {
+        std::set<std::string> shown;
+        for (const MetricColumn& item : metric_columns()) {
+            if (!metric_definition(item.key).is_plane() && !hidden_metrics_.contains(item.key)) {
+                shown.insert(item.key);
+            }
         }
-    }
-    list->set_ticked(shown);
-    list->set_planes_shown(settings_.show_yuv_planes);
-    connect(list, &MetricList::ticks_changed, this, [this, list] { on_metrics_shown_changed(list->ticked()); });
-    connect(list, &MetricList::planes_toggled, this, [this](bool shown_planes) { on_yuv_planes_toggled(shown_planes); });
+        list->set_ticked(shown);
+        list->set_planes_shown(settings_.show_yuv_planes);
+    };
+    show_choices();
+    // The panel stays open as a run that waited starts: a tick then goes back.
+    connect(list, &MetricList::ticks_changed, this, [this, list, show_choices] {
+        if (too_late_to_change()) {
+            show_choices();
+        } else {
+            on_metrics_shown_changed(list->ticked());
+        }
+    });
+    connect(list, &MetricList::planes_toggled, this, [this, show_choices](bool shown_planes) {
+        if (too_late_to_change()) {
+            show_choices();
+        } else {
+            on_yuv_planes_toggled(shown_planes);
+        }
+    });
     QPushButton* default_order = panel->default_order_button();
     default_order->setEnabled(!settings_.metric_order.empty());
     // A column dragged while the panel is open

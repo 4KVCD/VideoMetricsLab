@@ -37,6 +37,25 @@ bool RowsModel::reorder(const std::vector<int>& order) {
     return true;
 }
 
+RowsModel::Held RowsModel::hold(const std::vector<int>& rows) const {
+    Held held;
+    for (const int row : rows) {
+        held.push_back(rows_[static_cast<std::size_t>(row)]);
+    }
+    return held;
+}
+
+std::vector<int> RowsModel::still_listed(const Held& held) const {
+    std::vector<int> listed;
+    for (const std::weak_ptr<RowData>& each : held) {
+        const std::shared_ptr<RowData> row = each.lock();
+        if (const auto found = std::find(rows_.begin(), rows_.end(), row); row && found != rows_.end()) {
+            listed.push_back(static_cast<int>(found - rows_.begin()));
+        }
+    }
+    return listed;
+}
+
 void RowsModel::set_reference_film_grain(bool with) {
     if (reference_) {
         reference_->with_film_grain = with;

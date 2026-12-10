@@ -83,6 +83,9 @@ struct Dialogs {
     std::function<std::optional<QString>(const QString& title, const QString& label, const QString& text)> ask_text;
 };
 
+// Why an action whose answer came once a run had started did nothing.
+QString not_during_a_run_text();
+
 // Where a save dialog for `suggested` starts: a bare name (or relative path)
 // in `folder`, a full path as it is. Qt would start a bare name in the
 // working folder: the program's own (issue #19).

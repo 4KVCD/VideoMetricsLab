@@ -58,6 +58,7 @@
 #include "vml/segment_profiles.h"
 #include "vml/notifications.h"
 #include "vml/settings.h"
+#include "vml/settings_transfer.h"
 #include "widgets.h"
 #include "window_helpers.h"
 #include "test_session.h"
@@ -920,6 +921,38 @@ TEST(SettingsPanel, ImportSettingsIsRefusedWhenSettingsWereNotOpened) {
 
     panel.import_file(true);
     EXPECT_EQ(files_asked, 1);
+}
+
+// Import settings, locked during a run, whose question was answered once one
+// had started: nothing replaced, and said. Profiles alone are still taken.
+TEST(SettingsPanel, SettingsAreNotImportedUnderARunThatStartedMeanwhile) {
+    const test::Folder folder;
+    Settings incoming;
+    incoming.theme = "dark";
+    std::ofstream(folder / "settings.json", std::ios::binary) << export_settings(incoming, SettingsExport::complete);
+    Settings settings;
+    settings.theme = "light";
+    FileWrites writes(test_session().writes());
+    Dialogs dialogs = standard_dialogs(nullptr);
+    dialogs.open_file = [&folder](const QString&, const QString&) {
+        return QString::fromStdString((folder / "settings.json").string());
+    };
+    SettingsPanel* asking = nullptr;
+    int asked = 0;
+    dialogs.message = [&](const Message&) {
+        ++asked;
+        asking->set_run_active(true);
+        return MessageAnswer{0, false};  // Import and restart
+    };
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
+    asking = &panel;
+    QSignalSpy restarted(&panel, &SettingsPanel::import_restart_requested);
+    panel.import_file(false);
+    EXPECT_EQ(asked, 1);
+    EXPECT_EQ(settings.theme, "light");
+    EXPECT_EQ(restarted.count(), 0);
+    EXPECT_EQ(host.said.back(), not_during_a_run_text());
 }
 
 // Building the editor shows no window: its "No condition yet" label was

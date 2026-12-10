@@ -123,6 +123,10 @@ QFileDialog::Options keeping_links() {
 
 }  // namespace
 
+QString not_during_a_run_text() {
+    return tr("Not done: metrics are being calculated. Try again once the run ends.");
+}
+
 QString save_dialog_start(const QString& suggested, const QString& folder) {
     const std::filesystem::path name = path_of(suggested);
     return name.is_relative() ? text_of(path_of(folder) / name) : suggested;
