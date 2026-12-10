@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -49,10 +50,24 @@ void store_metric(const std::filesystem::path& directory, const FrameMetricResul
 void store_metric(const std::filesystem::path& directory, const SequenceMetricResult& result,
                   const MetricRequestSpec& spec, const DecodingMarks& marks);
 
-// A saved score's metadata and arrays, or nothing if the file cannot be read.
-std::optional<std::pair<nlohmann::json, std::map<std::string, NpyArray>>> read_score(const std::filesystem::path& path);
+// A score's file as read: its metadata, a JSON object, and its arrays.
+struct SavedScoreRecord {
+    nlohmann::json metadata;
+    std::map<std::string, NpyArray> arrays;
+};
 
-// The score in `path` if it was saved for exactly `spec` and still holds.
+// The score file `path` read, or nothing if it cannot be.
+std::optional<SavedScoreRecord> read_score(const std::filesystem::path& path);
+
+// The one score of a whole video that `record` holds (its "score" array),
+// whatever its timeline is; nothing where it holds none.
+std::optional<double> single_score(const SavedScoreRecord& record);
+
+// The score of `record` if it was saved for exactly `spec`, from the pictures the
+// pair is decoded to now (`marks`); nothing otherwise.
+std::optional<LoadedMetric> answer_of(const SavedScoreRecord& record, const MetricRequestSpec& spec,
+                                      const DecodingMarks& marks);
+// The same of the file `path`, nothing too where it cannot be read.
 std::optional<LoadedMetric> load_metric_file(const std::filesystem::path& path, const MetricRequestSpec& spec,
                                              const DecodingMarks& marks);
 
@@ -68,5 +83,23 @@ SavedScoreFileRead read_saved_score_file(const std::filesystem::path& file, cons
 
 // The comparison's score files of one metric, by name.
 std::vector<std::filesystem::path> score_files(const std::filesystem::path& directory, const std::string& key);
+
+// A score file that answers a request made another way: its file, the request
+// its score was saved for, and what it holds.
+struct FoundScore {
+    std::filesystem::path file;
+    MetricRequestSpec request;
+    SavedScoreRecord record;
+};
+// What a scan takes a score as: its rank, the lower the better, and the request
+// it was saved for; nothing for one it passes over.
+using ScoreMatch = std::optional<std::pair<int, MetricRequestSpec>>;
+
+// The comparison's scores of the metric `key`, of the format written now, that
+// `match` takes, the best first and else by name. A file that cannot be read, or
+// whose fields throw as `match` reads them, is passed over; so is `but`.
+std::vector<FoundScore> matching_scores(const std::filesystem::path& directory, const std::string& key,
+                                        const std::function<ScoreMatch(const SavedScoreRecord&)>& match,
+                                        const std::filesystem::path& but = {});
 
 }  // namespace vml::cache_parts

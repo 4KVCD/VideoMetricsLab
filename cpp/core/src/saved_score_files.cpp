@@ -143,8 +143,7 @@ void store_metric(const std::filesystem::path& directory, const SequenceMetricRe
     write_atomically(metric_path(directory, stored), npz_bytes(arrays));
 }
 
-// A saved score's metadata, or nothing if the file cannot be read.
-std::optional<std::pair<nlohmann::json, std::map<std::string, NpyArray>>> read_score(const std::filesystem::path& path) {
+std::optional<SavedScoreRecord> read_score(const std::filesystem::path& path) {
     std::optional<std::map<std::string, NpyArray>> arrays = read_npz(path);
     if (!arrays || !arrays->contains("metadata")) {
         return std::nullopt;
@@ -157,7 +156,7 @@ std::optional<std::pair<nlohmann::json, std::map<std::string, NpyArray>>> read_s
     if (!metadata.is_object()) {
         return std::nullopt;
     }
-    return std::pair{std::move(metadata), std::move(*arrays)};
+    return SavedScoreRecord{std::move(metadata), std::move(*arrays)};
 }
 
 namespace {
@@ -186,73 +185,88 @@ std::optional<std::tuple<std::vector<int>, std::vector<double>, std::vector<floa
     return converted;
 }
 
+// The score `record` holds, whatever request it answers, under the key
+// `key`. `with_exact`: a frame score with its scores as calculated too, where it
+// was saved with them. Nothing where its arrays are not those of its kind;
+// throws nlohmann::json::exception where its metadata has no kind or provenance.
+std::optional<LoadedMetric> decoded_score(const SavedScoreRecord& record, const std::string& key, bool with_exact) {
+    const auto& [metadata, arrays] = record;
+    const std::optional<MetricProvenance> provenance = provenance_from(metadata.at("provenance"));
+    const nlohmann::json& kind = metadata.at("kind");
+    if (!provenance) {
+        return std::nullopt;
+    }
+    const bool marked = metadata.value(av1_grain_dav1d, nlohmann::json()) == av1_grain_dav1d_version;
+    if (kind == "frame") {
+        auto frames = timeline(arrays);
+        if (!frames) {
+            return std::nullopt;
+        }
+        auto& [frame, time, values] = *frames;
+        FrameMetricResult result{key, std::move(frame), std::move(time), std::move(values), *provenance, marked};
+        if (with_exact && arrays.contains("exact")) {
+            // A score saved before it had them, or cut short: none, the rounded scores stand alone.
+            if (std::optional<std::vector<double>> exact = npy_numbers(arrays.at("exact"));
+                exact && exact->size() == result.values.size()) {
+                result.exact = std::move(*exact);
+            }
+        }
+        return result;
+    }
+    if (kind == "sequence") {
+        const std::optional<double> score = single_score(record);
+        if (!score) {
+            return std::nullopt;
+        }
+        SequenceMetricResult result{key, *score, *provenance, {}, {}, {}, marked};
+        if (arrays.contains("values")) {
+            auto frames = timeline(arrays);
+            if (!frames) {
+                return std::nullopt;
+            }
+            std::tie(result.frame, result.time, result.values) = std::move(*frames);
+        }
+        return result;
+    }
+    return std::nullopt;
+}
+
 }  // namespace
 
-// The score saved in `path` if it was saved for exactly `spec`
-// (_load_metric_file), from the pictures the pair is decoded to now
-// (the pair's decoding marks); nothing otherwise, or if the file cannot be
-// read.
+std::optional<double> single_score(const SavedScoreRecord& record) {
+    const auto found = record.arrays.find("score");
+    const std::optional<std::vector<double>> value =
+        found != record.arrays.end() ? npy_numbers(found->second) : std::nullopt;
+    return value && value->size() == 1 ? std::optional(value->front()) : std::nullopt;
+}
+
+std::optional<LoadedMetric> answer_of(const SavedScoreRecord& record, const MetricRequestSpec& spec,
+                                      const DecodingMarks& marks) {
+    const nlohmann::json& metadata = record.metadata;
+    try {
+        if (!current_format(metadata) || !decoded_as_now(metadata, marks) ||
+            metadata.value("key", nlohmann::json()) != spec.key ||
+            metadata.value("request", nlohmann::json()) != spec.identity()) {
+            return std::nullopt;
+        }
+        std::optional<LoadedMetric> score = decoded_score(record, spec.key, true);
+        if (auto* frames = score ? std::get_if<FrameMetricResult>(&*score) : nullptr) {
+            *frames = sampled_every(std::move(*frames), spec.coverage ? spec.coverage->step : 1);
+        }
+        return score;
+    } catch (const nlohmann::json::exception&) {
+        return std::nullopt;
+    }
+}
+
 std::optional<LoadedMetric> load_metric_file(const std::filesystem::path& path, const MetricRequestSpec& spec,
                                              const DecodingMarks& marks) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error)) {
         return std::nullopt;
     }
-    try {
-        const auto score = read_score(path);
-        if (!score) {
-            return std::nullopt;
-        }
-        const auto& [metadata, arrays] = *score;
-        if (!current_format(metadata) || !decoded_as_now(metadata, marks) ||
-            metadata.value("key", nlohmann::json()) != spec.key ||
-            metadata.value("request", nlohmann::json()) != spec.identity()) {
-            return std::nullopt;
-        }
-        const std::optional<MetricProvenance> provenance = provenance_from(metadata.at("provenance"));
-        if (!provenance) {
-            return std::nullopt;
-        }
-        const nlohmann::json kind = metadata.at("kind");
-        const bool marked = metadata.value(av1_grain_dav1d, nlohmann::json()) == av1_grain_dav1d_version;
-        if (kind == "frame") {
-            auto frames = timeline(arrays);
-            if (!frames) {
-                return std::nullopt;
-            }
-            auto& [frame, time, values] = *frames;
-            FrameMetricResult result{spec.key, std::move(frame), std::move(time), std::move(values), *provenance, marked};
-            if (arrays.contains("exact")) {
-                // A score saved before it had them, or cut short: none, the rounded scores stand alone.
-                if (std::optional<std::vector<double>> exact = npy_numbers(arrays.at("exact"));
-                    exact && exact->size() == result.values.size()) {
-                    result.exact = std::move(*exact);
-                }
-            }
-            return sampled_every(std::move(result), spec.coverage ? spec.coverage->step : 1);
-        }
-        if (kind == "sequence") {
-            std::optional<std::vector<double>> score_value;
-            if (arrays.contains("score")) {
-                score_value = npy_numbers(arrays.at("score"));
-            }
-            if (!score_value || score_value->size() != 1) {
-                return std::nullopt;
-            }
-            SequenceMetricResult result{spec.key, score_value->front(), *provenance, {}, {}, {}, marked};
-            if (arrays.contains("values")) {
-                auto frames = timeline(arrays);
-                if (!frames) {
-                    return std::nullopt;
-                }
-                std::tie(result.frame, result.time, result.values) = std::move(*frames);
-            }
-            return result;
-        }
-    } catch (const nlohmann::json::exception&) {
-        return std::nullopt;
-    }
-    return std::nullopt;
+    const std::optional<SavedScoreRecord> record = read_score(path);
+    return record ? answer_of(*record, spec, marks) : std::nullopt;
 }
 
 // The comparison's score files of one metric, by name: <key>_<hash>.npz.
@@ -270,56 +284,60 @@ std::vector<std::filesystem::path> score_files(const std::filesystem::path& dire
     return paths;
 }
 
+std::vector<FoundScore> matching_scores(const std::filesystem::path& directory, const std::string& key,
+                                        const std::function<ScoreMatch(const SavedScoreRecord&)>& match,
+                                        const std::filesystem::path& but) {
+    std::vector<std::pair<int, FoundScore>> ranked;
+    for (const std::filesystem::path& path : score_files(directory, key)) {
+        if (path == but) {
+            continue;
+        }
+        try {
+            std::optional<SavedScoreRecord> record = read_score(path);
+            if (!record || !current_format(record->metadata) ||
+                record->metadata.value("key", nlohmann::json()) != key) {
+                continue;
+            }
+            if (ScoreMatch taken = match(*record)) {
+                ranked.emplace_back(taken->first, FoundScore{path, std::move(taken->second), std::move(*record)});
+            }
+        } catch (const nlohmann::json::exception&) {
+            continue;
+        }
+    }
+    std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<FoundScore> found;
+    found.reserve(ranked.size());
+    for (auto& [rank, score] : ranked) {
+        found.push_back(std::move(score));
+    }
+    return found;
+}
+
 namespace {
 
-// A score file's score as read_saved_score gives it, from its metadata and
-// arrays read, and what its comparison's context.json says of the pair.
-std::optional<SavedScore> saved_score_of(const nlohmann::json& metadata, const std::map<std::string, NpyArray>& arrays,
-                                         const PairFacts& pair) {
+// A score file's score as read_saved_score gives it, of a comparison whose
+// context.json says `pair`.
+std::optional<SavedScore> saved_score_of(const SavedScoreRecord& record, const PairFacts& pair) {
     try {
-        const nlohmann::json key = metadata.value("key", nlohmann::json());
-        if (!current_format(metadata) || !key.is_string()) {
+        const nlohmann::json key = record.metadata.value("key", nlohmann::json());
+        if (!current_format(record.metadata) || !key.is_string()) {
             return std::nullopt;
         }
-        const std::optional<MetricProvenance> provenance = provenance_from(metadata.at("provenance"));
-        if (!provenance) {
+        // Without its scores as calculated: 8 bytes a frame that browsing uses nowhere.
+        std::optional<LoadedMetric> score = decoded_score(record, key.get<std::string>(), false);
+        if (!score) {
             return std::nullopt;
         }
         // The checks load_metric makes of any score, whatever is asked.
         // Issue #133: without them, the tab showed, opened and exported
         // scores the Videos tab calculates again.
-        const bool outdated = !decoded_as_now(metadata, pair.marks) || stale_score(*provenance, pair);
-        const bool marked = metadata.value(av1_grain_dav1d, nlohmann::json()) == av1_grain_dav1d_version;
-        const nlohmann::json kind = metadata.at("kind");
-        if (kind == "frame") {
-            auto frames = timeline(arrays);
-            if (!frames) {
-                return std::nullopt;
-            }
-            auto& [frame, time, values] = *frames;
-            return SavedScore{FrameMetricResult{key.get<std::string>(), std::move(frame), std::move(time),
-                                                std::move(values), *provenance, marked},
-                              outdated};
-        }
-        if (kind == "sequence" && arrays.contains("score")) {
-            const std::optional<std::vector<double>> value = npy_numbers(arrays.at("score"));
-            if (!value || value->size() != 1) {
-                return std::nullopt;
-            }
-            SequenceMetricResult result{key.get<std::string>(), value->front(), *provenance, {}, {}, {}, marked};
-            if (arrays.contains("values")) {
-                auto frames = timeline(arrays);
-                if (!frames) {
-                    return std::nullopt;
-                }
-                std::tie(result.frame, result.time, result.values) = std::move(*frames);
-            }
-            return SavedScore{std::move(result), outdated};
-        }
-    } catch (const nlohmann::json::exception&) {
+        const bool outdated =
+            !decoded_as_now(record.metadata, pair.marks) || stale_score(provenance_of(*score), pair);
+        return SavedScore{std::move(*score), outdated};
     } catch (const std::exception&) {
+        return std::nullopt;
     }
-    return std::nullopt;
 }
 
 }  // namespace
@@ -339,25 +357,25 @@ using namespace cache_parts;
 
 std::optional<SavedScore> read_saved_score(const std::filesystem::path& file) {
     try {
-        const auto score = read_score(file);
-        if (!score || !current_format(score->first)) {
-            return std::nullopt;
+        const std::optional<SavedScoreRecord> record = read_score(file);
+        if (!record || !current_format(record->metadata)) {
+            return std::nullopt;  // its context.json not read for it
         }
         const nlohmann::json context = read_json(file.parent_path() / "context.json").value_or(nlohmann::json());
-        return saved_score_of(score->first, score->second, pair_facts(context));
+        return saved_score_of(*record, pair_facts(context));
     } catch (const std::exception&) {
+        return std::nullopt;
     }
-    return std::nullopt;
 }
 
 SavedScoreFileRead cache_parts::read_saved_score_file(const std::filesystem::path& file, const PairFacts& pair) {
     SavedScoreFileRead read;
     try {
-        if (const auto score = read_score(file)) {
-            read.metadata = score->first;
-            read.score = saved_score_of(score->first, score->second, pair);
+        if (std::optional<SavedScoreRecord> record = read_score(file)) {
+            read.score = saved_score_of(*record, pair);
+            read.metadata = std::move(record->metadata);
         }
-    } catch (const std::exception&) {
+    } catch (const std::exception&) {  // none of it
     }
     return read;
 }
