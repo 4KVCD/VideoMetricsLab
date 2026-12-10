@@ -188,12 +188,7 @@ std::optional<ComparedRange> common_length_range(const Alignment& alignment, con
 // first `offset` frames passed over where it is above 0 (it starts later),
 // else the reference's first -offset; both 0 where they line up from the
 // start. Nothing for a drift, no match or not sure.
-struct AlignmentLeads {
-    long long source = 0;
-    long long test = 0;
-    bool operator==(const AlignmentLeads&) const = default;
-};
-std::optional<AlignmentLeads> alignment_leads(const Alignment& alignment);
+std::optional<Leads> alignment_leads(const Alignment& alignment);
 
 // The range that scores the frames both have after the leads (alignment_leads),
 // in the reference's frames as a range counts them (frame_range.h): from the

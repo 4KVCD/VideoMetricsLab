@@ -34,7 +34,7 @@ long long whole_video_frames(const FrameComparison& comparison, VmafOptions opti
     const bool resample = comparison.resample_target.has_value();
     // The reference first: each video's lead is taken from its own frames. Frames are the reference's
     // (frame_range.h): the pairs start at its lead, so the last is that many past their count.
-    const long long lead = resample ? 0 : std::max(0LL, options.source_lead_frames);
+    const long long lead = resample ? 0 : options.leads.source;
     return lead +
            estimate_total_frames(comparison.source_info, options, resample ? nullptr : &comparison.distorted_info);
 }

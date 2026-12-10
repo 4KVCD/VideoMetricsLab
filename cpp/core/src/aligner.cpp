@@ -861,7 +861,7 @@ void Aligner::trim_opening_ending(const Ends& ends, const Drift& drift, const Bo
 }
 
 void Aligner::count_common_frames() {
-    if (const std::optional<AlignmentLeads> leads = alignment_leads(alignment_)) {
+    if (const std::optional<Leads> leads = alignment_leads(alignment_)) {
         // The test frames scored: after its lead and any opening left out, up to the frames both have and
         // any ending left out.
         const long long scored_first = std::max(leads->test, alignment_.head_frames);

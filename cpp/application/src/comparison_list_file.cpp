@@ -89,10 +89,10 @@ void write_measure(Json& json, const ComparisonEntry& entry) {
     json["scale_to"] = word_of(scale_direction_choices, options.scale_direction);
     const ComparedRange range = options.compared_range();
     json["range"] = {{"start", range.start}, {"end", range.end}, {"unit", range_unit_text(range.unit)}};
-    if (options.has_lead() && !options.resample_test) {
+    if (options.pair_leads().any()) {
         // Only with a lead (a pair lined up at an offset, or a lead given), so that every other list stays as
         // it was: without it the entry would be scored out of step.
-        json["lead_frames"] = {{"source", options.source_lead_frames}, {"test", options.test_lead_frames}};
+        json["lead_frames"] = {{"source", options.leads.source}, {"test", options.leads.test}};
     } else if ((options.source_lead_near > 0 || options.test_lead_near > 0) && !options.resample_test &&
                options.compared_range().whole()) {
         // A lead given as a time, not lined up yet: kept as asked (a list holds its entries as asked, lined up
@@ -386,15 +386,14 @@ private:
         options.scale_direction =
             value_of(scale_direction_choices, text(json, "scale_to", where), where + ": scale_to");
         read_range(json, options, where);
-        options.source_lead_frames = 0;
-        options.test_lead_frames = 0;
+        options.leads = {};
         if (const auto leads = json.find("lead_frames"); leads != json.end()) {
             if (!leads->is_object()) {
                 refuse(where + ": \"lead_frames\" must be an object");
             }
             keys_known(*leads, {"source", "test"}, where + ": lead_frames");
-            for (auto [key, lead] : {std::pair{"source", &options.source_lead_frames},
-                                     std::pair{"test", &options.test_lead_frames}}) {
+            for (auto [key, lead] : {std::pair{"source", &options.leads.source},
+                                     std::pair{"test", &options.leads.test}}) {
                 if (leads->contains(key)) {
                     *lead = number(*leads, key, where);
                     if (*lead < 0) {
@@ -417,7 +416,7 @@ private:
             if (!is_scaler(target.scaler)) {
                 refuse(where + ": \"" + target.scaler + "\" is not a scaler");
             }
-            if (options.has_lead() || options.source_lead_near > 0 || options.test_lead_near > 0) {
+            if (options.leads.any() || options.source_lead_near > 0 || options.test_lead_near > 0) {
                 refuse(where + ": a resolution test has no lead");
             }
             options.resample_test = std::move(target);

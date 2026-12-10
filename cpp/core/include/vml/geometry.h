@@ -129,28 +129,23 @@ UnrunSizes unrun_sizes(const VideoInfo& source, const VideoInfo& distorted, cons
 // (range_end 0: to the end; their timelines do not match there), or nothing.
 std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted, long long range_start,
                                         long long range_end);
-// The same for a range of seconds or of frames.
+// The same for a range in its unit, and with each video's lead: the frames
+// after the leads, paired from there, must hold the range, and for no range
+// end last as long (durations_match's tolerance, in frames).
 std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted,
-                                        const ComparedRange& range);
-// The same with each video's lead (VmafOptions::source_lead_frames,
-// test_lead_frames): the frames after the leads, paired from there, must
-// hold the range, and for no range end last as long (durations_match's
-// tolerance, in frames).
-std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted,
-                                        const ComparedRange& range, long long source_lead, long long test_lead);
+                                        const ComparedRange& range, const Leads& leads = {});
 
 // With leads and no range: the frames both videos have after their leads, as a range of the reference's frames
 // (frame_range.h), where what each has left differs (a sample cut from the reference, its lead given by
 // hand). Nothing without leads, with a range, or where what is left lasts as long: those are paired to the end.
 std::optional<ComparedRange> lead_common_range(const VideoInfo& source, const VideoInfo& distorted,
-                                               const ComparedRange& range, long long source_lead,
-                                               long long test_lead);
+                                               const ComparedRange& range, const Leads& leads);
 
 // Whether `range` with each video's lead compares the two to their ends: no
 // range, or with leads only the range lead_common_range gives them (the
 // frames both have after their leads, by their lengths).
 bool compares_to_the_end(const VideoInfo& source, const VideoInfo& distorted, const ComparedRange& range,
-                         long long source_lead, long long test_lead);
+                         const Leads& leads);
 
 // Whether two videos last as long, to within a tenth of a second or two
 // frames: compared to their end, neither has frames the other lacks. A run

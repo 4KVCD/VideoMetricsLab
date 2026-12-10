@@ -57,10 +57,7 @@ std::optional<FrameComparisonEntry> frame_comparison_entry(const RowData& row_da
     comparison.frame_count = whole_video_frames(comparison, options);
     comparison.auto_crop_pending = detects_black_bars(options.crop_mode);
     comparison.test_full_frame = options.crop_mode == CropMode::source_only;
-    if (!resample) {
-        comparison.source_lead = std::max(0LL, options.source_lead_frames);
-        comparison.distorted_lead = std::max(0LL, options.test_lead_frames);
-    }
+    comparison.leads = options.pair_leads();
     if (options.crop_mode == CropMode::manual) {
         try {
             comparison.source_crop = box_from_edges(options.manual_source_crop, comparison.source_info, "the source");

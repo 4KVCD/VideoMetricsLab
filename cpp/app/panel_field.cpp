@@ -67,17 +67,16 @@ void apply_range_edge(PanelField field, const VmafOptions& panel, VmafOptions& t
 // shows is what is scored.
 void apply_lead(PanelField field, const VmafOptions& panel, VmafOptions& target) {
     const bool source = field == PanelField::source_lead_frames;
-    long long& frames = source ? target.source_lead_frames : target.test_lead_frames;
+    long long& frames = source ? target.leads.source : target.leads.test;
     double& near = source ? target.source_lead_near : target.test_lead_near;
-    const long long panel_frames = source ? panel.source_lead_frames : panel.test_lead_frames;
+    const long long panel_frames = source ? panel.leads.source : panel.leads.test;
     const double panel_near = source ? panel.source_lead_near : panel.test_lead_near;
     if (target.resample_test) {
         frames = 0;
         near = 0.0;
     } else if (panel_near > 0) {
         if (panel_near != near) {
-            target.source_lead_frames = 0;
-            target.test_lead_frames = 0;
+            target.leads = {};
         }
         (source ? target.test_lead_near : target.source_lead_near) = 0.0;
         near = panel_near;

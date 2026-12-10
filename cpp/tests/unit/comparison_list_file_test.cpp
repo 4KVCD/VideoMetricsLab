@@ -154,12 +154,12 @@ TEST(ComparisonListFile, Review2AnEntrysLeadReadsBackAsWritten) {
     ComparisonList list{reference.path, std::nullopt, false, {}};
     ComparisonEntry own = entry_for(test, run);
     own.options.set_compared_range(ComparedRange{0, 2160, RangeUnit::frames});
-    own.options.test_lead_frames = 36;
+    own.options.leads.test = 36;
     list.entries.push_back(own);
     const ComparisonList read = round_trip(list, run);
     ASSERT_EQ(read.entries.size(), 1U);
     EXPECT_EQ(read.entries[0].options.compared_range(), (ComparedRange{0, 2160, RangeUnit::frames}));
-    EXPECT_EQ(read.entries[0].options.test_lead_frames, 36) << "the lead is not in the list";
+    EXPECT_EQ(read.entries[0].options.leads.test, 36) << "the lead is not in the list";
 }
 
 // compare --save-list kept a lead given as a time (--test-lead 0:40) out of
@@ -184,7 +184,7 @@ TEST(ComparisonListFile, ALeadGivenAsATimeReadsBackAsWritten) {
 
     // Lined up (the window's row once its frames are found, with the range lining up set): the frames, as before
     ComparisonEntry found = asked;
-    found.options.test_lead_frames = 960;
+    found.options.leads.test = 960;
     found.options.set_compared_range(ComparedRange{0, 1200, RangeUnit::frames});
     list.entries = {found};
     EXPECT_FALSE(comparison_list_json(list)["entries"][0].contains("lead_seconds"));

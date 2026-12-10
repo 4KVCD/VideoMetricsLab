@@ -239,7 +239,7 @@ TEST(MetricCache, EachChoiceNamesItsFolderAsItWasSaved) {
          [](VmafOptions& o, VideoInfo&, VideoInfo&) { o.resample_test = ResampleTarget{1280, "720p", "lanczos"}; },
          R"({"resample_test": {"width": 1280, "label": "720p", "scaler": "lanczos"}})"},
         {"a lead: the frames both videos have after it",
-         [](VmafOptions& o, VideoInfo&, VideoInfo&) { o.test_lead_frames = 36; },
+         [](VmafOptions& o, VideoInfo&, VideoInfo&) { o.leads.test = 36; },
          R"({"duration_limit": 204.0, "range_unit": "frames", "lead_frames": {"source": 0, "distorted": 36}})"},
         {"film grain added",
          [](VmafOptions&, VideoInfo&, VideoInfo& test) {
@@ -705,7 +705,7 @@ TEST(MetricCache, ADurationLimitsScoresAnswerTheRangeFromZeroWhenTheyReachItsEnd
 // `scores`, a run over 8 frames at 2 fps whose reference has a lead of 3, with its frame metrics' scores of the frames
 // `step` apart from there on (each its frame's number), marked as `marks` says, and its CVVDP, if it has any, not marked.
 void make_run_with_lead(test::SavedScores& scores, const std::map<std::string, std::string>& marks, int step) {
-    scores.request.recipe.source_lead = 3;
+    scores.request.recipe.leads.source = 3;
     for (VideoInfo* info : {&scores.result.source_info, &scores.result.distorted_info}) {
         info->fps = 2.0;
         info->nb_frames = 8;
@@ -765,7 +765,7 @@ TEST(MetricCache, AWholeRunWithALeadOnTheReferenceIsFoundAndCut) {
 TEST(MetricCache, ASampledWholeRunWithLeadsIsFound) {
     test::SavedScores scores({"psnr", "ssimulacra2"});
     make_run_with_lead(scores, {{"psnr", "[4,null]"}, {"ssimulacra2", "[3,null]"}}, 2);
-    scores.request.recipe.test_lead = 2;
+    scores.request.recipe.leads.test = 2;
     for (MetricRequestSpec& spec : scores.request.metrics) {
         spec.coverage = FrameCoverage{"sampled", 2};
     }
@@ -841,7 +841,7 @@ TEST(MetricCache, ARangeTakesTheWholeVideosScoresCutToIt) {
     ComparisonResult tail = whole;
     tail.source_info.nb_frames = 8;
     tail.distorted_info.nb_frames = 5;
-    tail.source_lead_frames = 3;
+    tail.leads.source = 3;
     tail.metric_results = MetricResultSet();
     SequenceMetricResult tail_cvvdp = cvvdp;
     tail_cvvdp.frame = {3, 4, 6};
@@ -852,7 +852,7 @@ TEST(MetricCache, ARangeTakesTheWholeVideosScoresCutToIt) {
     const auto of_tail = [&](long long start, long long end) {
         ComparisonRecipe recipe = ranged(start, end);
         recipe.range_unit = end > 0 ? RangeUnit::frames : RangeUnit::seconds;
-        recipe.source_lead = 3;
+        recipe.leads.source = 3;
         return recipe;
     };
     store_result(folder / "tail", folder / "s.mp4", folder / "t.mp4", of_tail(0, 0), tail, "t", request.metrics);
@@ -2918,9 +2918,9 @@ TEST(MetricCache, AnIdentitySideThatIsNotAnObjectReadsAsNotRecorded) {
 // Its frame count damaged: not read, never 0.
 TEST(MetricCache, ADamagedSavedFieldReadsAsSavedOrNotAtAll) {
     test::SavedScores scores;
-    scores.request.recipe.source_lead = 36;
+    scores.request.recipe.leads.source = 36;
     scores.request.recipe.scale_direction = ScaleDirection::distorted_to_source;
-    scores.result.source_lead_frames = 36;
+    scores.result.leads.source = 36;
     scores.result.scale_direction = ScaleDirection::distorted_to_source;
     set_video_fingerprinter(nullptr);
     const std::filesystem::path saved = scores.save("t.mp4");
@@ -2941,7 +2941,7 @@ TEST(MetricCache, ADamagedSavedFieldReadsAsSavedOrNotAtAll) {
 
     const auto [listed, found] = read_with([](nlohmann::json&) {});
     ASSERT_TRUE(listed && found);
-    EXPECT_EQ(listed->first.source_lead_frames, 36);
+    EXPECT_EQ(listed->first.leads.source, 36);
     EXPECT_EQ(listed->first.scale_direction, ScaleDirection::distorted_to_source);
 
     // (Each way a lead can be damaged: RunFile.ADamagedLeadIsRefusedNotReadAsNone, the same reader.)

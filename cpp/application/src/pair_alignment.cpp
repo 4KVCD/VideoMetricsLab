@@ -47,7 +47,7 @@ PairAlignment taken(const Alignment& alignment, const PairAlignmentRequest& requ
     pair.message = alignment_message(alignment);
     pair.searched_whole = alignment.searched_whole && (alignment.outcome == Alignment::Outcome::aligned ||
                                                        alignment.outcome == Alignment::Outcome::offset);
-    if (const std::optional<AlignmentLeads> leads = alignment_leads(alignment)) {
+    if (const std::optional<Leads> leads = alignment_leads(alignment)) {
         pair.common = aligned_range(alignment, request.reference, request.test);
         if (pair.common) {
             pair.leads = *leads;

@@ -3,6 +3,7 @@
 // comparison's recipe).
 #pragma once
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -61,6 +62,26 @@ struct ComparedRange {
     bool operator==(const ComparedRange&) const = default;
 };
 
+// Each video's lead: the frames at its start passed over before the two are paired (a test video that starts 36 frames
+// later: test 36), never below 0. Every other frame number of a comparison is the reference's.
+struct Leads {
+    Leads() = default;
+    Leads(long long source_frames, long long test_frames)
+        : source(std::max(0LL, source_frames)), test(std::max(0LL, test_frames)) {}
+
+    long long source = 0;
+    long long test = 0;
+
+    bool any() const { return source > 0 || test > 0; }
+    // The reference's frame N pairs with the test video's N + shift().
+    long long shift() const { return test - source; }
+    // The frame past the last pair of videos of that many frames, the reference's: where either video ends.
+    long long pairs_end(long long source_frames, long long test_frames) const {
+        return std::min(source_frames, test_frames - shift());
+    }
+    bool operator==(const Leads&) const = default;
+};
+
 // A range of time from `start_ms` to `end_ms` (an end of 0: to the end):
 // whole seconds where both are, so that such a range keeps the identity
 // it has always had, else milliseconds.
@@ -81,9 +102,9 @@ std::pair<long long, std::optional<long long>> compared_frames(const ComparedRan
 // a range of frames rounded to the nearest seconds (one rounded to none: the
 // second with its middle frame), from the second of the reference's lead at
 // the earliest, and ending no later than the second after the last pair's: the
-// two videos' frames, each with its lead (frame_range.h's with_leads; none in a
-// resolution test). A range of seconds is its own.
+// two videos' frames, each with its lead (VmafOptions::pair_leads). A range of
+// seconds is its own.
 ComparedRange cvvdp_seconds(const ComparedRange& range, double fps, long long source_frames, long long test_frames,
-                            long long source_lead, long long test_lead);
+                            const Leads& leads);
 
 }  // namespace vml

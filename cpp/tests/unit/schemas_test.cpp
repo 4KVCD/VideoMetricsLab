@@ -415,10 +415,10 @@ TEST(Schemas, ComparisonListsHoldToTheirSchema) {
     list.entries.push_back(resolution_test_entry(base, reference, 1280, "lanczos").entry);
     ComparisonEntry led = entry;  // a lead in frames, and one given as a time
     led.path = "b.mkv";
-    led.options.test_lead_frames = 36;
+    led.options.leads.test = 36;
     list.entries.push_back(led);
     led.path = "c.mkv";
-    led.options.test_lead_frames = 0;
+    led.options.leads.test = 0;
     led.options.source_lead_near = 480.5;
     list.entries.push_back(led);
     EXPECT_EQ(schema_errors("comparison-list", comparison_list_json(list)), std::vector<std::string>{});
@@ -690,7 +690,7 @@ TEST(Schemas, AlignmentsHoldToTheirSchemas) {
     test.path = "Y:/vml-test/align-step1/aligned_short_end.mkv";
     test.duration = 77;
     PairAlignment found{alignment, true, ComparedRange{0, 1848, RangeUnit::frames}, alignment_message(alignment),
-                        AlignmentLeads{}};
+                        Leads{}};
     const nlohmann::ordered_json lined_up = align_document(reference, test, "auto", found);
     EXPECT_EQ(lined_up["common_range_frames"], nlohmann::ordered_json::array({0, 1848}));
     EXPECT_EQ(lined_up["alignment"]["from_saved"], true);
@@ -700,7 +700,7 @@ TEST(Schemas, AlignmentsHoldToTheirSchemas) {
     alignment.drift_between = std::pair(672LL, 1272LL);
     alignment.common_frames = 0;
     const nlohmann::ordered_json drift =
-        align_document(reference, test, "none", PairAlignment{alignment, false, std::nullopt, "", AlignmentLeads{}});
+        align_document(reference, test, "none", PairAlignment{alignment, false, std::nullopt, "", Leads{}});
     EXPECT_TRUE(drift["common_range_frames"].is_null());
     EXPECT_EQ(schema_errors("align", drift), std::vector<std::string>{});
 

@@ -184,10 +184,7 @@ std::optional<ComparisonResult> JobRun::merged() const {
             result->scale_direction = options_.scale_direction;
             result->scale_algorithm = options_.scale_algorithm;
             result->compared_frame_count = perceptual->compared_frame_count;
-            if (!options_.resample_test) {
-                result->source_lead_frames = std::max(0LL, options_.source_lead_frames);
-                result->test_lead_frames = std::max(0LL, options_.test_lead_frames);
-            }
+            result->leads = options_.pair_leads();
             if (options_.resample_test) {  // as resample_test_on_gpu's, named by the job where it is
                 result->distorted = job_.result_distorted_path.value_or(
                     synthetic_resample_distorted_path(job_.source_info.path, *options_.resample_test));

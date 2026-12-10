@@ -317,7 +317,7 @@ protected:
         PairAlignment pair;
         pair.alignment = alignment;
         pair.message = alignment_message(alignment);
-        if (const std::optional<AlignmentLeads> leads = alignment_leads(alignment)) {
+        if (const std::optional<Leads> leads = alignment_leads(alignment)) {
             pair.common = ComparedRange{0, alignment.common_frames, RangeUnit::frames};
             pair.leads = *leads;
         }
@@ -757,7 +757,7 @@ TEST_F(CantStartTest, AnUncertainAlignmentIsAskedAboutOverCalculate) {
     remove_all_rows();
     add_other_direction(add_shorter_row("C:/clips/unsure.mkv", 39, RowAlignment::State::done,
                                         found(Alignment::Outcome::uncertain, true)));
-    review_options(1).test_lead_frames = 5;
+    review_options(1).leads.test = 5;
     refresh_length_note();  // as the edit does
     run_button()->click();
     ASSERT_NE(Callout::current(), nullptr);
@@ -765,7 +765,7 @@ TEST_F(CantStartTest, AnUncertainAlignmentIsAskedAboutOverCalculate) {
     settle();
     EXPECT_EQ(range_of(0), (ComparedRange{0, 390, RangeUnit::frames}));
     EXPECT_TRUE(range_of(1).whole());
-    EXPECT_EQ(options_of(1).test_lead_frames, 5);
+    EXPECT_EQ(options_of(1).leads.test, 5);
 
     remove_all_rows();
     add_shorter_row("C:/clips/unsure.mkv", 39, RowAlignment::State::done, found(Alignment::Outcome::uncertain));
@@ -786,8 +786,8 @@ TEST_F(CantStartTest, AnOffsetIsScoredWithItsLeadAndSaidSo) {
     end_alignment(row, offset);
     EXPECT_EQ(range_of(row), (ComparedRange{0, 254, RangeUnit::frames}));
     const VmafOptions& options = options_of(row);
-    EXPECT_EQ(options.source_lead_frames, 0);
-    EXPECT_EQ(options.test_lead_frames, 136);
+    EXPECT_EQ(options.leads.source, 0);
+    EXPECT_EQ(options.leads.test, 136);
     EXPECT_TRUE(media_info(row).endsWith("lined up: offset")) << media_info(row).toStdString();
     EXPECT_TRUE(length_note_plain());
     EXPECT_TRUE(length_note().contains("Starts 13.6 s later than the reference")) << length_note().toStdString();
@@ -795,12 +795,12 @@ TEST_F(CantStartTest, AnOffsetIsScoredWithItsLeadAndSaidSo) {
     const int variant = add_other_direction(row);
     ASSERT_NE(variant, row);
     EXPECT_EQ(range_of(variant), (ComparedRange{0, 254, RangeUnit::frames}));
-    EXPECT_EQ(options_of(variant).test_lead_frames, 136);
+    EXPECT_EQ(options_of(variant).leads.test, 136);
     EXPECT_TRUE(media_info(variant).endsWith("lined up: offset")) << media_info(variant).toStdString();
     another_reference();
     for (const int each : {row, variant}) {
         EXPECT_TRUE(range_of(each).whole());
-        EXPECT_EQ(options_of(each).test_lead_frames, 0);
+        EXPECT_EQ(options_of(each).leads.test, 0);
     }
     EXPECT_EQ(removed_note(), QString()) << "found again against the new reference, so not said";
 }
@@ -874,14 +874,14 @@ TEST_F(CantStartTest, ALinedUpPairOfAnotherReleaseSaysSoInItsRow) {
 // check's own range and lead replace it when it ends.
 TEST_F(CantStartTest, Review2ALeadSetByHandWhileItsCheckRunsIsKept) {
     const int row = add_shorter_row("C:/clips/offset.mkv", 39, RowAlignment::State::checking);
-    review_options(row).test_lead_frames = 5;  // by hand (Options > Lead), the check not yet done
+    review_options(row).leads.test = 5;  // by hand (Options > Lead), the check not yet done
     review_start_alignment_checks();           // as the refresh after an edit makes
     Alignment offset = found(Alignment::Outcome::offset);
     offset.common_frames = 254;
     if (review_has_alignment(row)) {
         end_alignment(row, offset);
     }
-    EXPECT_EQ(options_of(row).test_lead_frames, 5) << "the lead typed was replaced by the check's";
+    EXPECT_EQ(options_of(row).leads.test, 5) << "the lead typed was replaced by the check's";
     EXPECT_TRUE(range_of(row).whole()) << "and its range set";
 }
 
@@ -891,11 +891,11 @@ TEST_F(CantStartTest, Review2ALeadSetByHandWhileItsCheckRunsIsKept) {
 TEST_F(CantStartTest, Review2VideoCompareReachesTheLastFrameWithAReferenceLead) {
     const int row = add_shorter_row("C:/clips/early.mkv", 39, RowAlignment::State::done,
                                     found(Alignment::Outcome::aligned));
-    review_options(row).source_lead_frames = 10;
+    review_options(row).leads.source = 10;
     review_options(row).set_compared_range(ComparedRange{10, 400, RangeUnit::frames});
     const std::optional<FrameComparisonEntry> entry = review_frame_entry(row);
     ASSERT_TRUE(entry.has_value());
-    EXPECT_EQ(entry->comparison.source_lead, 10);
+    EXPECT_EQ(entry->comparison.leads.source, 10);
     EXPECT_GE(entry->comparison.frame_count, 400)
         << "the reference's frames 390 to 399, scored, cannot be reached in Video Compare";
 }
@@ -924,7 +924,7 @@ TEST_F(CantStartTest, Review2AnImportedRunKeepsItsLead) {
     result.distorted_info.duration = 43.6;
     result.fps = 10;
     result.compared_frame_count = 400;
-    result.test_lead_frames = 36;
+    result.leads.test = 36;
     result.scale_algorithm = "bicubic";
     result.model = "version=vmaf_v0.6.1";
     FrameMetricResult psnr;
@@ -945,11 +945,11 @@ TEST_F(CantStartTest, Review2AnImportedRunKeepsItsLead) {
     ASSERT_EQ(review_row_count(), before + 1);
     const int row = before;
     ASSERT_NE(review_run(row), nullptr);
-    EXPECT_EQ(review_run(row)->result.test_lead_frames, 36) << "the run file's own lead, read back";
-    EXPECT_EQ(options_of(row).test_lead_frames, 36) << "the row's options say no lead for scores made with one";
+    EXPECT_EQ(review_run(row)->result.leads.test, 36) << "the run file's own lead, read back";
+    EXPECT_EQ(options_of(row).leads.test, 36) << "the row's options say no lead for scores made with one";
     // Its lead and its range are of its own reference: another one takes both, and says so.
     another_reference();
-    EXPECT_EQ(options_of(row).test_lead_frames, 0);
+    EXPECT_EQ(options_of(row).leads.test, 0);
     EXPECT_TRUE(range_of(row).whole());
     EXPECT_EQ(removed_note(), "1 video's range or lead cleared: it was for the previous reference.");
     EXPECT_TRUE(removed_note_tip().endsWith("late.mkv (Range: 0:00:00.000 - 0:00:40.000, Lead: 0 / 36)"))
@@ -1222,7 +1222,7 @@ TEST(SettleAlignment, AnotherReferenceTakesWhatWasSetAgainstTheOneBefore) {
         row.video_info = alignment_video("C:/clips/longer.mkv", 12);
         row.video_info->fps = row.video_info->nominal_fps = row.video_info->average_fps = 60;
         row.options.set_compared_range(each.range);
-        row.options.test_lead_frames = 48;
+        row.options.leads.test = 48;
         row.options.test_lead_near = each.lead_as_time;
         row.paired_with = {.path = "C:/clips/old.mkv", .fps = 24};
         if (each.given) {
@@ -1233,11 +1233,11 @@ TEST(SettleAlignment, AnotherReferenceTakesWhatWasSetAgainstTheOneBefore) {
             row.alignment->state = RowAlignment::State::done;
             row.alignment->reference = "C:/clips/old.mkv";
             row.alignment->applied = common;
-            row.alignment->applied_leads = {.source = 0, .test = 48};
+            row.alignment->applied_leads = Leads{0, 48};
         }
         const AlignmentStep step = settle_alignment(row, reference, {}, false);
         EXPECT_TRUE(step.cleared);
-        EXPECT_EQ(row.options.test_lead_frames, 0);
+        EXPECT_EQ(row.options.leads.test, 0);
         EXPECT_EQ(row.options.test_lead_near, each.lead_as_time);
         EXPECT_EQ(row.options.compared_range(), each.range_stays ? each.range : ComparedRange{});
         EXPECT_EQ(step.lost.has_value(), each.told);
@@ -1263,15 +1263,15 @@ TEST(SettleAlignment, FramesTypedBesideATimeTakeItsPlace) {
     RowData both = row;
 
     VmafOptions panel = row.options;
-    panel.test_lead_frames = 5;
+    panel.leads.test = 5;
     EXPECT_TRUE(apply_field(PanelField::test_lead_frames, panel, row.options, reference->fps));
     const AlignmentStep typed = settle_alignment(row, reference, {}, false);
     EXPECT_FALSE(typed.start);
     EXPECT_FALSE(row.alignment.has_value());
     EXPECT_EQ(row.options.source_lead_near, 0);
-    EXPECT_EQ(row.options.test_lead_frames, 5);
+    EXPECT_EQ(row.options.leads.test, 5);
 
-    both.options.test_lead_frames = 5;
+    both.options.leads.test = 5;
     EXPECT_FALSE(settle_alignment(both, reference, {}, false).start);
     EXPECT_TRUE(both.alignment.has_value());
 }
@@ -1285,18 +1285,18 @@ TEST(SettleAlignment, TheSameReferenceAgainTakesNothing) {
     row.path = "C:/clips/longer.mkv";
     row.video_info = alignment_video("C:/clips/longer.mkv", 12);
     row.options.set_compared_range(common);
-    row.options.test_lead_frames = 48;
+    row.options.leads.test = 48;
     row.paired_with = {.path = "C:/clips/reference.mkv", .fps = 24};
     row.given_range = common;
     row.alignment.emplace();
     row.alignment->state = RowAlignment::State::done;
     row.alignment->reference = "C:/clips/reference.mkv";
     row.alignment->applied = common;
-    row.alignment->applied_leads = {.source = 0, .test = 48};
+    row.alignment->applied_leads = Leads{0, 48};
     const AlignmentStep step = settle_alignment(row, reference, {}, false);
     EXPECT_FALSE(step.cleared || step.lost || step.start || step.apply);
     EXPECT_EQ(row.options.compared_range(), common);
-    EXPECT_EQ(row.options.test_lead_frames, 48);
+    EXPECT_EQ(row.options.leads.test, 48);
     ASSERT_TRUE(row.alignment.has_value());
     EXPECT_EQ(row.alignment->reference, reference->path);
 }
@@ -1310,23 +1310,23 @@ TEST(SettleAlignment, AVariantTakesItsVideosAnswerToItsOwnQuestion) {
     video.path = "C:/clips/longer.mkv";
     video.video_info = alignment_video("C:/clips/longer.mkv", 12);
     video.options.set_compared_range(common);
-    video.options.test_lead_frames = 48;
+    video.options.leads.test = 48;
     video.alignment.emplace();
     video.alignment->state = RowAlignment::State::done;
     video.alignment->reference = reference->path;
     video.alignment->crops = video.options.crop_choice();
     video.alignment->found.emplace();
     video.alignment->found->common = common;
-    video.alignment->found->leads = {.source = 0, .test = 48};
+    video.alignment->found->leads = Leads{0, 48};
     video.alignment->applied = common;
-    video.alignment->applied_leads = {.source = 0, .test = 48};
+    video.alignment->applied_leads = Leads{0, 48};
     const auto variant_of = [&](const ComparedRange& range, long long lead) {
         RowData variant;
         variant.path = "C:/clips/longer [downscale-source-to-distorted].mkv";
         variant.media_path = video.path;
         variant.video_info = video.video_info;
         variant.options.set_compared_range(range);
-        variant.options.test_lead_frames = lead;
+        variant.options.leads.test = lead;
         return variant;
     };
 

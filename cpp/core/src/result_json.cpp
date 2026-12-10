@@ -212,10 +212,9 @@ void read_lead_frames(const nlohmann::json& parent, ComparisonResult& result) {
         if (found == leads.end() || !found->is_number_integer()) {
             throw std::invalid_argument("lead_frames is not two whole numbers of frames");
         }
-        return std::max(0LL, found->get<long long>());
+        return found->get<long long>();
     };
-    result.source_lead_frames = lead("source");
-    result.test_lead_frames = lead("distorted");
+    result.leads = Leads{lead("source"), lead("distorted")};
 }
 
 }  // namespace vml

@@ -98,7 +98,7 @@ TEST(ComparisonRun, APartWithNoPacketsToRateItIsSavedAsReadNotReadAgain) {
     result->distorted_info.path = file.string();
     result->distorted_info.fps = 10;
     result->distorted_info.duration = 10;
-    result->test_lead_frames = 50;  // no scores: the part is the test's frames after its lead
+    result->leads.test = 50;  // no scores: the part is the test's frames after its lead
     SavedBitrate saved;
     saved.info = result->distorted_info;
     saved.data.path = file;

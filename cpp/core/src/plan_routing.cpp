@@ -820,10 +820,7 @@ ComparisonResult result_of_pair(const VideoInfo& source, const VideoInfo& distor
     result.distorted_info = distorted;
     result.scale_algorithm = options.scale_algorithm;
     result.compared_frame_count = total_frames;
-    if (!options.resample_test) {
-        result.source_lead_frames = std::max(0LL, options.source_lead_frames);
-        result.test_lead_frames = std::max(0LL, options.test_lead_frames);
-    }
+    result.leads = options.pair_leads();
     result.model_choice = options.model_choice;
     result.model_v1 = options.model_v1;
     if (options.switches.on("vmaf_v1")) {

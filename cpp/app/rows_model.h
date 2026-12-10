@@ -92,7 +92,7 @@ struct RowAlignment {
     std::optional<ComparedRange> applied;
     // The leads it set with that range (an offset: one video's first frames
     // passed over), taken back with it.
-    AlignmentLeads applied_leads;
+    Leads applied_leads;
     // Cancels the check once the last row that holds it goes, or lets go of it.
     struct Stopper {
         CancelToken cancel;

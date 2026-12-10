@@ -191,9 +191,9 @@ std::string JobRun::describe() const {
                                              crop_edges_text(options.manual_test_crop) + ")"
                                        : crop_mode_text(options.crop_mode);
     const std::string leads =
-        options.has_lead() && !options.resample_test
-            ? ", lead reference " + std::to_string(options.source_lead_frames) + " frames, test " +
-                  std::to_string(options.test_lead_frames) + " frames"
+        options.pair_leads().any()
+            ? ", lead reference " + std::to_string(options.leads.source) + " frames, test " +
+                  std::to_string(options.leads.test) + " frames"
             : std::string();
     std::string settings =
         "black bars " + black_bars + ", range " + range + leads + ", resolution mismatch " +
@@ -501,7 +501,7 @@ std::optional<FramesShort> JobRun::check_frame_pairing() {
         }
         const std::optional<FramesShort> seen =
             frames_short_of_lengths(*result, compares_to_the_end(options_, job_.source_info, job_.distorted_info),
-                                    options_.n_subsample, options_.source_lead_frames, options_.test_lead_frames);
+                                    options_.n_subsample);
         if (!seen) {
             return std::nullopt;
         }
@@ -524,7 +524,7 @@ std::optional<FramesShort> JobRun::check_frame_pairing() {
                 "lengths hold " + std::to_string(short_of.length_frames) + "; counting each video's frames");
     try {
         return count_frames_short(short_of, job_.source_info, job_.distorted_info, scheduler_.events.count_frames,
-                                  options_.source_lead_frames, options_.test_lead_frames);
+                                  options_.leads);
     } catch (const Cancelled&) {
         return short_of;
     }

@@ -86,7 +86,7 @@ TEST(FrameRange, DecodesTheFramesItsMetricsLookAt) {
 
 // cvvdp_seconds of two videos of `frames` frames, without leads.
 ComparedRange cvvdp_seconds_of(const ComparedRange& range, double fps, long long frames) {
-    return cvvdp_seconds(range, fps, frames, frames, 0, 0);
+    return cvvdp_seconds(range, fps, frames, frames, {});
 }
 
 // A range of frames compares exactly its frames, decoding a second before
@@ -278,7 +278,7 @@ TEST(FrameRange, ARangeWithNoSubsampledFrameIsRefused) {
     EXPECT_FALSE(subsampled_range_problem(frame_range(ComparedRange{101, 111, RangeUnit::frames}, 24.0, 1, false), 1));
     EXPECT_FALSE(subsampled_range_problem(frame_range(ComparedRange{101, 0, RangeUnit::frames}, 24.0, 50, false), 50));
     EXPECT_TRUE(subsampled_range_problem(
-        with_leads(frame_range(ComparedRange{0, 140, RangeUnit::frames}, 24.0, 50, false), 101, 0, 50), 50));
+        with_leads(frame_range(ComparedRange{0, 140, RangeUnit::frames}, 24.0, 50, false), Leads{101, 0}, 50), 50));
 }
 
 // The Range unit switched (Options > Range, Time or Frames): the same frames
@@ -366,12 +366,12 @@ TEST(FrameRange, AScoresFramesSayWhetherItWasARangeOfFrames) {
 // before the reference's lead or decoded before the test video's first.
 TEST(FrameRange, LeadsKeepTheReferencesNumbers) {
     // The test starts 36 frames later: its frame N + 36 pairs with the reference's N.
-    const FrameRange later = with_leads(frame_range(ComparedRange{}, 24.0, 1, true), 0, 36, 1);
+    const FrameRange later = with_leads(frame_range(ComparedRange{}, 24.0, 1, true), Leads{0, 36}, 1);
     EXPECT_EQ(later.start, 0);
     EXPECT_EQ(test_frames(later).decode_start, 36);
     EXPECT_EQ(source_frames(later).decode_start, 0);
     // The test cut 48 frames into the reference: the reference's frame 48 pairs with its first.
-    const FrameRange earlier = with_leads(frame_range(ComparedRange{}, 24.0, 1, true), 48, 0, 1);
+    const FrameRange earlier = with_leads(frame_range(ComparedRange{}, 24.0, 1, true), Leads{48, 0}, 1);
     EXPECT_EQ(earlier.start, 48);
     EXPECT_EQ(earlier.decode_start, 48);
     EXPECT_EQ(test_frames(earlier).decode_start, 0);
@@ -379,7 +379,7 @@ TEST(FrameRange, LeadsKeepTheReferencesNumbers) {
     // A range of the reference's frames with VMAF's look back, every 5th frame: decoded from the test
     // video's first at the earliest, on a multiple of the step.
     const FrameRange ranged =
-        with_leads(frame_range(ComparedRange{60, 100, RangeUnit::frames}, 24.0, 5, true), 48, 0, 5);
+        with_leads(frame_range(ComparedRange{60, 100, RangeUnit::frames}, 24.0, 5, true), Leads{48, 0}, 5);
     EXPECT_EQ(ranged.start, 60);
     EXPECT_EQ(ranged.decode_start, 50);
     EXPECT_EQ(*ranged.end, 100);
@@ -392,14 +392,26 @@ TEST(FrameRange, CvvdpsSecondsAreOfTheFramesTheLeadsPair) {
     const auto seconds = [](long long start, long long end) { return ComparedRange{start, end, RangeUnit::seconds}; };
     const auto frames = [](long long start, long long end) { return ComparedRange{start, end, RangeUnit::frames}; };
     // The test video is the reference's last 720 frames of 1440, at 24 fps.
-    EXPECT_EQ(cvvdp_seconds(frames(1000, 1400), 24.0, 1440, 720, 720, 0), seconds(42, 58));
-    EXPECT_EQ(cvvdp_seconds(frames(1000, 1500), 24.0, 1440, 720, 720, 0), seconds(42, 60));
-    EXPECT_EQ(cvvdp_seconds(frames(1000, 0), 24.0, 1440, 720, 720, 0), seconds(42, 0));
+    EXPECT_EQ(cvvdp_seconds(frames(1000, 1400), 24.0, 1440, 720, Leads{720, 0}), seconds(42, 58));
+    EXPECT_EQ(cvvdp_seconds(frames(1000, 1500), 24.0, 1440, 720, Leads{720, 0}), seconds(42, 60));
+    EXPECT_EQ(cvvdp_seconds(frames(1000, 0), 24.0, 1440, 720, Leads{720, 0}), seconds(42, 0));
     // From before the lead: from the lead's second, also where the range's nearest seconds end before it.
-    EXPECT_EQ(cvvdp_seconds(frames(500, 1000), 24.0, 1440, 730, 710, 0), seconds(29, 42));
-    EXPECT_EQ(cvvdp_seconds(frames(500, 704), 24.0, 1440, 740, 700, 0), seconds(29, 30));
+    EXPECT_EQ(cvvdp_seconds(frames(500, 1000), 24.0, 1440, 730, Leads{710, 0}), seconds(29, 42));
+    EXPECT_EQ(cvvdp_seconds(frames(500, 704), 24.0, 1440, 740, Leads{700, 0}), seconds(29, 30));
     // The test video's own first 100 frames are passed over: 900 pairs of 1,000 frames each.
-    EXPECT_EQ(cvvdp_seconds(frames(800, 1000), 24.0, 1000, 1000, 0, 100), seconds(33, 38));
+    EXPECT_EQ(cvvdp_seconds(frames(800, 1000), 24.0, 1000, 1000, Leads{0, 100}), seconds(33, 38));
+}
+
+// A lead below 0, as a damaged file can say, is none, and a resolution test, which has one video, has none.
+TEST(FrameRange, LeadsAreFramesFromZeroOfTwoVideos) {
+    EXPECT_EQ((Leads{-5, 3}), (Leads{0, 3}));
+    EXPECT_EQ((Leads{48, 12}).pairs_end(1000, 500), 536);   // the test video ends first: its frame 500 is past it
+    EXPECT_EQ((Leads{48, 12}).pairs_end(1000, 2000), 1000);  // the reference does
+    VmafOptions options;
+    options.leads = Leads{48, 12};
+    EXPECT_EQ(options.pair_leads(), (Leads{48, 12}));
+    options.resample_test = ResampleTarget{1280, "720p"};
+    EXPECT_FALSE(options.pair_leads().any());
 }
 
 // ---------------------------------------------------------------------------
@@ -411,7 +423,7 @@ TEST(FrameRange, CvvdpsSecondsAreOfTheFramesTheLeadsPair) {
 // is, so the 12 pairs before both leads (the frames the test lead passes over)
 // are fed to the metrics that look around (CVVDP, VMAF's motion, XPSNR).
 TEST(FrameRange, Review2NothingBeforeEitherLeadIsDecoded) {
-    const FrameRange range = with_leads(frame_range(ComparedRange{}, 24.0, 1, true), 48, 12, 1);
+    const FrameRange range = with_leads(frame_range(ComparedRange{}, 24.0, 1, true), Leads{48, 12}, 1);
     EXPECT_EQ(range.start, 48);
     EXPECT_EQ(range.decode_start, 48) << "the reference's frames 36-47 are paired with the test's 0-11 as look-back";
     EXPECT_GE(test_frames(range).decode_start, 12) << "the test video's first 12 frames are its lead";
@@ -426,11 +438,11 @@ TEST(FrameRange, Review2ARangeBeforeTheLeadHasNoFrame) {
     reference.duration = 78;
     VideoInfo test = reference;
     test.duration = 76;
-    EXPECT_EQ(pair_problem(reference, test, ComparedRange{0, 40, RangeUnit::frames}, 48, 0),
+    EXPECT_EQ(pair_problem(reference, test, ComparedRange{0, 40, RangeUnit::frames}, Leads{48, 0}),
               "The range contains no frame of the videos.");
-    EXPECT_EQ(pair_problem(reference, test, ComparedRange{0, 1, RangeUnit::seconds}, 48, 0),
+    EXPECT_EQ(pair_problem(reference, test, ComparedRange{0, 1, RangeUnit::seconds}, Leads{48, 0}),
               "The range contains no frame of the videos.");
-    EXPECT_EQ(pair_problem(reference, test, ComparedRange{10, 60, RangeUnit::frames}, 48, 0),
+    EXPECT_EQ(pair_problem(reference, test, ComparedRange{10, 60, RangeUnit::frames}, Leads{48, 0}),
               std::nullopt);  // frames 48-59
 }
 

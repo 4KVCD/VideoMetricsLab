@@ -217,7 +217,7 @@ long long first_compared_frame(const ComparisonResult& result, const ComparedRan
             return *first;
         }
     }
-    return with_leads(frame_range(range, fps, step, false), result.source_lead_frames, result.test_lead_frames, step)
+    return with_leads(frame_range(range, fps, step, false), result.leads, step)
         .start;
 }
 
@@ -264,12 +264,10 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
         {"whole", range.whole()}, {"start", range.start}, {"end", range.end}, {"unit", range_unit_text(range.unit)}};
     if (asks_cvvdp && !range.in_seconds() && !range.whole()) {
         // CVVDP scores whole seconds: those nearest the frames, as the run
-        // scored them (an end of 0: to the videos' end); a resolution test has no leads
-        const bool leads = !options.resample_test;
+        // scored them (an end of 0: to the videos' end)
         const ComparedRange seconds =
             cvvdp_seconds(range, settings.source.fps, settings.source.estimated_frame_count(),
-                          settings.test.estimated_frame_count(), leads ? options.source_lead_frames : 0,
-                          leads ? options.test_lead_frames : 0);
+                          settings.test.estimated_frame_count(), options.pair_leads());
         json["range"]["cvvdp_seconds"] = Json{{"start", seconds.start}, {"end", seconds.end}};
     }
     if (result && result->compared_frame_count > 0) {
@@ -403,11 +401,11 @@ void add_video_record(Json& entry, const RunFacts* facts, const ComparisonResult
             // packets, which BD-rate rates it by; null where they were not read.
             entry["scored_bit_rate"] = result->scored_bit_rate ? Json(*result->scored_bit_rate) : Json(nullptr);
         }
-        if (result->has_lead()) {
+        if (result->leads.any()) {
             // Only with a lead (content alignment's offset, --source-lead,
             // --test-lead): the scores' frame N is the reference's, compared
             // with the test video's N - source + test.
-            entry["lead_frames"] = Json{{"source", result->source_lead_frames}, {"test", result->test_lead_frames}};
+            entry["lead_frames"] = Json{{"source", result->leads.source}, {"test", result->leads.test}};
         }
         entry["resolution_test"] = result->resample_target ? Json{{"label", result->resample_target->label},
                                                                    {"width", result->resample_target->width},

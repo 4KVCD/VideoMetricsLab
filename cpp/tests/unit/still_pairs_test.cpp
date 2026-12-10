@@ -31,8 +31,8 @@ FrameComparison led_pair() {
     comparison.distorted_info.height = 720;
     comparison.fps = 24.0;
     comparison.frame_count = 120;
-    comparison.source_lead = 24;
-    comparison.distorted_lead = 72;
+    comparison.leads.source = 24;
+    comparison.leads.test = 72;
     return comparison;
 }
 
@@ -65,8 +65,8 @@ TEST(StillPairs, ATimeIsTheReferencesFrameAndTheTestsByTheLeads) {
     // A test video that starts later than the reference: before its first frame, no pair (a pair made of
     // its first frame would not be the same picture); from it on, its own frames.
     FrameComparison later = comparison;
-    later.source_lead = 72;
-    later.distorted_lead = 0;
+    later.leads.source = 72;
+    later.leads.test = 0;
     EXPECT_FALSE(still_pair_at(later, 1.0));
     EXPECT_EQ(still_pair_at(later, 4.0)->test_frame, 24);
 }
@@ -129,8 +129,8 @@ TEST(StillPairs, NativeStillsKeepEachVideosOwnSize) {
 // the last half frame is the last frame, as the Timestamp box takes it.
 TEST(StillPairs, ATimeWithNoPairIsRefusedForWhy) {
     FrameComparison later = led_pair();
-    later.source_lead = 72;  // the test video's first frame is the reference's 72nd: 3 s
-    later.distorted_lead = 0;
+    later.leads.source = 72;  // the test video's first frame is the reference's 72nd: 3 s
+    later.leads.test = 0;
     later.frame_count = 120;
     EXPECT_DOUBLE_EQ(test_start_seconds(later), 3.0);
     EXPECT_EQ(pair_time_problem(later, 1.0), PairTimeProblem::before_test);

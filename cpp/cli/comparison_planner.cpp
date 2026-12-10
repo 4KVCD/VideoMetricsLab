@@ -513,8 +513,8 @@ void refuse(TestVideo& video, const ComparisonEntry& entry, const std::string& w
 
 VmafOptions with_queued_part(VmafOptions options, const VmafOptions& asked, const VmafOptions& queued) {
     const auto part = [](const VmafOptions& of) {
-        return std::tuple(of.range_start, of.range_end, of.range_unit, of.source_lead_frames, of.test_lead_frames,
-                          of.source_lead_near, of.test_lead_near);
+        return std::tuple(of.range_start, of.range_end, of.range_unit, of.leads, of.source_lead_near,
+                          of.test_lead_near);
     };
     if (part(options) != part(asked) || !(options.crop_choice() == asked.crop_choice())) {
         if (options.source_lead_near > 0 || options.test_lead_near > 0) {
@@ -525,8 +525,7 @@ VmafOptions with_queued_part(VmafOptions options, const VmafOptions& asked, cons
         return options;
     }
     options.set_compared_range(queued.compared_range());
-    options.source_lead_frames = queued.source_lead_frames;
-    options.test_lead_frames = queued.test_lead_frames;
+    options.leads = queued.leads;
     return options;
 }
 
@@ -576,7 +575,7 @@ std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& 
     const bool near = entry.options.lead_center(source_.fps).has_value();
     if (progress_ != nullptr && !entry.options.resample_test &&
         (near ? entry.options.compared_range().whole()
-              : aligning && !arguments_.source_lead && !arguments_.test_lead && !entry.options.has_lead() &&
+              : aligning && !arguments_.source_lead && !arguments_.test_lead && !entry.options.leads.any() &&
                     needs_alignment_check(source_, *video.info, entry.options.compared_range(),
                                           entry.options.resample_test.has_value()))) {
         aligned = aligned_entry(video, entry, ffmpeg);
@@ -652,8 +651,7 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
         if (found.common) {
             ComparisonEntry common = entry;
             common.options.set_compared_range(*found.common);
-            common.options.source_lead_frames = found.leads.source;
-            common.options.test_lead_frames = found.leads.test;
+            common.options.leads = found.leads;
             video.note(codes::aligned_by_content, found.message);
             return common;
         }

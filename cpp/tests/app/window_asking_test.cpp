@@ -470,14 +470,14 @@ TEST_F(WindowAskingTest, AnImportedRunsReferenceSaysWhatItTook) {
     const std::shared_ptr<RowData> listed = add_row("C:/clips/listed.mkv");
     listed->options.set_compared_range({.start = 0, .end = 48, .unit = RangeUnit::frames});
     listed->given_range = listed->options.compared_range();  // as a comparison file's
-    listed->options.test_lead_frames = 24;
+    listed->options.leads.test = 24;
     refresh_length_note();  // as an edit does
     dialogs().ask = [](const QString&, const QString&) { return true; };
     save_run(result_of("C:/clips/other.mkv", "C:/clips/imported.mkv"), folder / "run.metrics.json", "");
     import_run(folder / "run.metrics.json");
     end_other_reads();
     EXPECT_TRUE(listed_with_scores("imported"));
-    EXPECT_EQ(listed->options.test_lead_frames, 0);
+    EXPECT_EQ(listed->options.leads.test, 0);
     EXPECT_EQ(removed_note(), "1 video's range or lead cleared: it was for the previous reference.");
     EXPECT_TRUE(removed_note_tip().endsWith("listed.mkv (Range: 0 - 47, Lead: 0 / 24)"))
         << removed_note_tip().toStdString();

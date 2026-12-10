@@ -78,7 +78,7 @@ struct CompareArguments {
     std::optional<CropEdges> source_crop;
     std::optional<CropEdges> test_crop;
     // Each video's lead (--source-lead, --test-lead): its first frames passed over before the two are
-    // paired (VmafOptions::source_lead_frames, test_lead_frames). Given, no alignment check is made.
+    // paired (VmafOptions::leads). Given, no alignment check is made.
     std::optional<long long> source_lead;
     std::optional<long long> test_lead;
     // Given as a time (VmafOptions::source_lead_near, test_lead_near): lined up by content around it.

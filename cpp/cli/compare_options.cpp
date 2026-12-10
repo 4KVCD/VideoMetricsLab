@@ -119,8 +119,7 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
             options.crop_mode = mode.value;
         }
     }
-    options.source_lead_frames = arguments.source_lead.value_or(0);
-    options.test_lead_frames = arguments.test_lead.value_or(0);
+    options.leads = Leads{arguments.source_lead.value_or(0), arguments.test_lead.value_or(0)};
     options.source_lead_near = arguments.source_lead_near.value_or(0.0);
     options.test_lead_near = arguments.test_lead_near.value_or(0.0);
     if (arguments.source_crop || arguments.test_crop) {

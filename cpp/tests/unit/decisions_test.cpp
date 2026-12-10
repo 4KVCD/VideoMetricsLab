@@ -1039,7 +1039,7 @@ TEST(LongCpuRun, CountsTheRangeAndTheMetricsCalculated) {
     VideoInfo sample = video;
     sample.duration = 1800;
     VmafOptions led;
-    led.source_lead_frames = 1200 * 24;
+    led.leads.source = 1200 * 24;
     const std::optional<LongCpuRun> whole = long_cpu_run({"ssimulacra2"}, video, sample, led);
     ASSERT_TRUE(whole);
     EXPECT_DOUBLE_EQ(whole->video_seconds, 1800);

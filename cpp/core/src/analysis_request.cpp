@@ -76,9 +76,9 @@ nlohmann::json ComparisonRecipe::identity() const {
     if (monochrome_h264) {
         identity["monochrome_h264"] = true;
     }
-    if ((source_lead > 0 || test_lead > 0) && !resample_test) {
+    if (leads.any() && !resample_test) {
         // Only here: no comparison with a lead was saved before.
-        identity["lead_frames"] = {{"source", source_lead}, {"distorted", test_lead}};
+        identity["lead_frames"] = {{"source", leads.source}, {"distorted", leads.test}};
     }
     if (test_raw) {
         // Only here: no comparison of a raw stream was saved before.
@@ -106,12 +106,10 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
     // Leads by hand and no range: the shared frames after them are what the run scores (pair_setup), so they
     // are what its saved scores are found by.
     VmafOptions ranged;
-    if (!options.resample_test) {
-        if (const std::optional<ComparedRange> common = lead_common_range(
-                source, distorted, options.compared_range(), options.source_lead_frames, options.test_lead_frames)) {
-            ranged = options;
-            ranged.set_compared_range(*common);
-        }
+    if (const std::optional<ComparedRange> common =
+            lead_common_range(source, distorted, options.compared_range(), options.pair_leads())) {
+        ranged = options;
+        ranged.set_compared_range(*common);
     }
     const VmafOptions& used = ranged.range_end > 0 ? ranged : options;
     request.recipe.crop_mode = options.crop_mode;
@@ -122,10 +120,7 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
     request.recipe.resample_test = options.resample_test;
     // The whole videos are one comparison however a range would be counted.
     request.recipe.range_unit = used.compared_range().whole() ? RangeUnit::seconds : used.range_unit;
-    if (!options.resample_test) {
-        request.recipe.source_lead = std::max(0LL, options.source_lead_frames);
-        request.recipe.test_lead = std::max(0LL, options.test_lead_frames);
-    }
+    request.recipe.leads = options.pair_leads();
     if (options.crop_mode == CropMode::manual) {
         request.recipe.manual_source_crop = options.manual_source_crop;
         request.recipe.manual_test_crop = options.manual_test_crop;

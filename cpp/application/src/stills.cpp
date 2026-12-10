@@ -182,8 +182,7 @@ FrameComparison unscored_pair(const UnscoredPairRequest& request,
     comparison.fps = comparison.distorted_info.fps;
     VmafOptions options;
     if (request.source_lead || request.test_lead) {
-        options.source_lead_frames = request.source_lead.value_or(0);
-        options.test_lead_frames = request.test_lead.value_or(0);
+        options.leads = Leads{request.source_lead.value_or(0), request.test_lead.value_or(0)};
     } else if (request.align && needs_alignment_check(reference, test, ComparedRange{}, false)) {
         if (reference.is_raw_stream() || test.is_raw_stream()) {
             throw std::runtime_error("Not lined up: a raw stream's frames cannot be lined up by content yet.");
@@ -220,15 +219,13 @@ FrameComparison unscored_pair(const UnscoredPairRequest& request,
         if (!found.common) {
             throw std::runtime_error("Not lined up: " + found.message);
         }
-        options.source_lead_frames = found.leads.source;
-        options.test_lead_frames = found.leads.test;
+        options.leads = found.leads;
     }
-    comparison.source_lead = std::max(0LL, options.source_lead_frames);
-    comparison.distorted_lead = std::max(0LL, options.test_lead_frames);
+    comparison.leads = options.leads;
     comparison.frame_count = whole_video_frames(comparison, options);
     // Leads past a video's end leave nothing to pair: said now, not as a
     // frame that can't be made, or a pair made of the test's first frame.
-    if (comparison.frame_count <= comparison.source_lead) {
+    if (comparison.frame_count <= comparison.leads.source) {
         throw std::invalid_argument("The leads leave no frames to pair: the reference has " +
                                     std::to_string(estimate_total_frames(reference, VmafOptions{}, nullptr)) +
                                     " frames, the test video " +

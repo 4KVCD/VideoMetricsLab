@@ -280,9 +280,9 @@ std::string run_file_text(const ComparisonResult& result, const std::string& lab
         payload["bitrate"] = {{"source", bitrate_stats_json(result.source_bitrate)},
                               {"distorted", bitrate_stats_json(result.distorted_bitrate)}};
     }
-    if (result.has_lead()) {
+    if (result.leads.any()) {
         // Only with a lead, so every other run file stays as it was.
-        payload["lead_frames"] = {{"source", result.source_lead_frames}, {"distorted", result.test_lead_frames}};
+        payload["lead_frames"] = {{"source", result.leads.source}, {"distorted", result.leads.test}};
     }
     payload["metric_results"] = std::move(metrics);
     // The build that saved the file (its scores say which made them)

@@ -18,25 +18,12 @@ namespace vml {
 
 using namespace vship_parts;
 
-namespace {
-
-// The source's and the test video's leads (frame_range.h's with_leads); none where the test video is resampled.
-std::pair<long long, long long> leads(const VmafOptions& options) {
-    if (options.resample_test) {
-        return {0, 0};
-    }
-    return {std::max(0LL, options.source_lead_frames), std::max(0LL, options.test_lead_frames)};
-}
-
-}  // namespace
-
 namespace vship_parts {
 
 // Where the pairs end in the reference's frames: the test video's end moved by the leads.
 long long pair_frames(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted) {
-    const auto [source_lead, test_lead] = leads(options);
-    return std::max(0LL, std::min(source.estimated_frame_count(),
-                                  distorted.estimated_frame_count() - test_lead + source_lead));
+    return std::max(0LL, options.pair_leads().pairs_end(source.estimated_frame_count(),
+                                                        distorted.estimated_frame_count()));
 }
 
 // ------------------------------------------------------------------- a task
@@ -320,7 +307,7 @@ VshipRanges vship_ranges(const VmafOptions& options, const VideoInfo& source, co
                          bool with_cvvdp) {
     // Each video's lead (frame_range.h's with_leads): the frames stay the reference's, the test video's moved by the
     // leads.
-    const auto [source_lead, test_lead] = leads(options);
+    const Leads leads = options.pair_leads();
     const ComparedRange compared = options.compared_range();
     // CVVDP looks at the frames before the one it scores.
     FrameRange pass = frame_range(compared, source.fps, step, with_cvvdp);
@@ -328,11 +315,11 @@ VshipRanges vship_ranges(const VmafOptions& options, const VideoInfo& source, co
     if (with_cvvdp && !compared.in_seconds()) {
         // CVVDP scores whole seconds: those nearest a range of frames, decoded with the frames the others compare.
         cvvdp = frame_range(cvvdp_seconds(compared, source.fps, source.estimated_frame_count(),
-                                          distorted.estimated_frame_count(), source_lead, test_lead),
+                                          distorted.estimated_frame_count(), leads),
                             source.fps, step, true);
         pass = union_of(pass, cvvdp);
     }
-    return {with_leads(pass, source_lead, test_lead, step), with_leads(cvvdp, source_lead, test_lead, step)};
+    return {with_leads(pass, leads, step), with_leads(cvvdp, leads, step)};
 }
 
 std::vector<std::vector<std::string>> vship_passes(const std::vector<std::string>& keys, int n_subsample,

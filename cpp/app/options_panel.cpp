@@ -796,10 +796,10 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
         return near > 0 ? FrameControls::time_text(near) : QString::number(std::max(0LL, frames));
     };
     if (!keep_typing || !source_lead_spin->hasFocus()) {
-        source_lead_spin->setText(lead_text(options.source_lead_near, options.source_lead_frames));
+        source_lead_spin->setText(lead_text(options.source_lead_near, options.leads.source));
     }
     if (!keep_typing || !test_lead_spin->hasFocus()) {
-        test_lead_spin->setText(lead_text(options.test_lead_near, options.test_lead_frames));
+        test_lead_spin->setText(lead_text(options.test_lead_near, options.leads.test));
     }
 
     const auto any = [&selected](auto&& predicate) { return std::any_of(selected.begin(), selected.end(), predicate); };
@@ -976,8 +976,8 @@ VmafOptions OptionsPanel::read_options() const {
             frames = std::max(0LL, text.toLongLong());
         }
     };
-    read_lead(source_lead_spin, options.source_lead_frames, options.source_lead_near);
-    read_lead(test_lead_spin, options.test_lead_frames, options.test_lead_near);
+    read_lead(source_lead_spin, options.leads.source, options.source_lead_near);
+    read_lead(test_lead_spin, options.leads.test, options.test_lead_near);
     options.gpu_decode = gpu_checkbox->isChecked();
     options.gpu_vendor = gpu_vendor_for(gpu_checkbox->isChecked(),
                                         gpu_vendor_entries[static_cast<std::size_t>(gpu_vendor_combo->currentIndex())]);

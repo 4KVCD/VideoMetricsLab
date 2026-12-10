@@ -120,9 +120,9 @@ TEST(RunFile, KeepsTheFilesBitrateStatistics) {
 TEST(RunFile, ADamagedLeadIsRefusedNotReadAsNone) {
     const nlohmann::json reference = test::load_reference("run_files.json");
     ComparisonResult result = test::result_from(reference.at("saved").at(0).at("result"));
-    result.source_lead_frames = 36;
+    result.leads.source = 36;
     const nlohmann::json saved = nlohmann::json::parse(run_file_text(result, ""));
-    EXPECT_EQ(run_from_json(saved).first.source_lead_frames, 36);
+    EXPECT_EQ(run_from_json(saved).first.leads.source, 36);
     for (const nlohmann::json& damaged :
          {nlohmann::json("36"), nlohmann::json(), nlohmann::json::object(),
           nlohmann::json{{"source", "36"}, {"distorted", 0}}, nlohmann::json{{"source", 36}}}) {

@@ -344,15 +344,15 @@ TEST(FfmpegRun, AVideoThatRunsToItsEndIsNotCutShort) {
     // compared: a decoder gave no picture for some (a damaged MP4, 187 of its
     // 240 decoded): refused. Gaps the counts share stand, as does a count not
     // stated; the test video's frames are moved by its lead.
-    EXPECT_TRUE(short_of_its_frames(187, 0, 24.0, 1, 0, 240, 240, true));
-    EXPECT_FALSE(short_of_its_frames(200, 0, 24.0, 1, 0, 200, 200, true));
-    EXPECT_FALSE(short_of_its_frames(200, 0, 24.0, 1, 0, 200, 240, true));  // ends with the reference's 200
-    EXPECT_FALSE(short_of_its_frames(187, 0, 24.0, 1, 0, std::nullopt, 240, true));
-    EXPECT_FALSE(short_of_its_frames(187, 0, 24.0, 1, 0, 240, std::nullopt, true));
-    EXPECT_FALSE(short_of_its_frames(180, 20, 24.0, 1, -20, 200, 180, true));  // a reference lead of 20
-    EXPECT_TRUE(short_of_its_frames(150, 20, 24.0, 1, -20, 200, 180, true));
-    EXPECT_FALSE(short_of_its_frames(200, 0, 24.0, 50, 0, 240, 240, true));          // within a step of subsampling
-    EXPECT_TRUE(short_of_its_frames(187, 0, 24.0, 1, 0, 240, std::nullopt, false));  // a resolution test
+    EXPECT_TRUE(short_of_its_frames(187, 0, 24.0, 1, {}, 240, 240, true));
+    EXPECT_FALSE(short_of_its_frames(200, 0, 24.0, 1, {}, 200, 200, true));
+    EXPECT_FALSE(short_of_its_frames(200, 0, 24.0, 1, {}, 200, 240, true));  // ends with the reference's 200
+    EXPECT_FALSE(short_of_its_frames(187, 0, 24.0, 1, {}, std::nullopt, 240, true));
+    EXPECT_FALSE(short_of_its_frames(187, 0, 24.0, 1, {}, 240, std::nullopt, true));
+    EXPECT_FALSE(short_of_its_frames(180, 20, 24.0, 1, Leads{20, 0}, 200, 180, true));  // a reference lead of 20
+    EXPECT_TRUE(short_of_its_frames(150, 20, 24.0, 1, Leads{20, 0}, 200, 180, true));
+    EXPECT_FALSE(short_of_its_frames(200, 0, 24.0, 50, {}, 240, 240, true));          // within a step of subsampling
+    EXPECT_TRUE(short_of_its_frames(187, 0, 24.0, 1, {}, 240, std::nullopt, false));  // a resolution test
 
     // The decision as a whole: a shortfall against counts both files state is
     // the damaged-file refusal whatever the probe of the videos' ends says (on
@@ -395,7 +395,7 @@ TEST(FfmpegRun, AVideoThatRunsToItsEndIsNotCutShort) {
     cut.duration = 9.0;
     VmafOptions options;
     EXPECT_TRUE(compares_to_the_end(options, reference, cut));
-    options.source_lead_frames = 20;
+    options.leads.source = 20;
     EXPECT_TRUE(compares_to_the_end(options, reference, cut));
     options.set_compared_range(ComparedRange{20, 236, RangeUnit::frames});
     EXPECT_TRUE(compares_to_the_end(options, reference, cut));

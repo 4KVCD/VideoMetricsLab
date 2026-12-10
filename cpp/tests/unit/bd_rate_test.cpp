@@ -248,13 +248,13 @@ TEST(BdRate, RatesAPartByItsOwnBitrate) {
     EXPECT_DOUBLE_EQ(rate_encode(ranged)->kbps, 1500.0);
     // The test video's lead: its frames from there, a part even with no range.
     ComparisonResult led = result;
-    led.test_lead_frames = 36;
+    led.leads.test = 36;
     EXPECT_EQ(scored_test_frames(led), (std::pair(36LL, 390LL)));
-    ranged.test_lead_frames = 36;
+    ranged.leads.test = 36;
     EXPECT_EQ(scored_test_frames(ranged), (std::pair(136LL, 236LL)));
     // The reference's lead alone leaves the test video whole: its file's bitrate.
     ComparisonResult reference_led = result;
-    reference_led.source_lead_frames = 48;
+    reference_led.leads.source = 48;
     EXPECT_FALSE(scored_test_frames(reference_led));
     EXPECT_EQ(rate_of_scores(reference_led), 2000000);
 
@@ -505,7 +505,7 @@ TEST(BdRate, AnAlignedPairWithCvvdpIsStillTheWholeTestVideo) {
     result.metric_results.add(psnr);
     EXPECT_EQ(rate_refusal(result), RateRefusal::none);
     // CVVDP's part of that range, as a run marks it.
-    const ComparedRange seconds = cvvdp_seconds(common, 24.0, 2400, 1930, 0, 0);
+    const ComparedRange seconds = cvvdp_seconds(common, 24.0, 2400, 1930, {});
     const auto [first, end] = compared_frames(seconds, 24.0);
     SequenceMetricResult cvvdp;
     cvvdp.key = "cvvdp";
@@ -538,8 +538,8 @@ TEST(BdRate, AWholeSampleWithCvvdpIsTheWholeTestVideo) {
         result.source_info.fps = result.distorted_info.fps = 24;
         result.source_info.nb_frames = source_frames;
         result.distorted_info.nb_frames = test_frames;
-        result.source_lead_frames = lead;
-        result.test_lead_frames = test_lead;
+        result.leads.source = lead;
+        result.leads.test = test_lead;
         SequenceMetricResult cvvdp;
         cvvdp.key = "cvvdp";
         cvvdp.provenance.parameters["range_frames"] = range;

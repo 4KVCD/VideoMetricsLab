@@ -283,7 +283,7 @@ const std::vector<Case>& cases() {
         {"a range and a lead", {"vmaf", "psnr", "ssim"},
          [](VmafOptions& options, VideoInfo&, VideoInfo&) {
              options.set_compared_range({48, 144, RangeUnit::frames});
-             options.test_lead_frames = 36;
+             options.leads.test = 36;
          }},
         {"VVC's film grain, added and left out", {"vmaf", "psnr"},
          [](VmafOptions& options, VideoInfo& source, VideoInfo& test) {
@@ -364,7 +364,7 @@ void note_result(const ComparisonResult& result) {
                                       {"model HDR", result.model_hdr},
                                       {"crops", {crop_json(result.source_crop), crop_json(result.distorted_crop)}},
                                       {"frames", result.compared_frame_count},
-                                      {"leads", {result.source_lead_frames, result.test_lead_frames}}}
+                                      {"leads", {result.leads.source, result.leads.test}}}
                                      .dump());
     for (const std::string& key : result.metric_results.keys()) {
         // Not made_by and implementation_build, which name this build and this FFmpeg.

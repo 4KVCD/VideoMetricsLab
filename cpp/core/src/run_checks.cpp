@@ -25,9 +25,7 @@ const app_log::Logger logger("vml.vmaf_runner");
 }  // namespace
 
 void validate_video_pair(const VideoInfo& source, const VideoInfo& distorted, const VmafOptions& options) {
-    if (const std::optional<std::string> problem =
-            pair_problem(source, distorted, options.compared_range(), options.source_lead_frames,
-                         options.test_lead_frames)) {
+    if (const auto problem = pair_problem(source, distorted, options.compared_range(), options.pair_leads())) {
         throw VmafRunError(*problem);
     }
 }
@@ -49,11 +47,8 @@ FrameRange run_range(const VmafOptions& options, const VideoInfo& source) {
 }
 
 FrameRange run_range(const VmafOptions& options, const VideoInfo& source, bool looks_around) {
-    const FrameRange range = frame_range(options.compared_range(), source.fps, options.n_subsample, looks_around);
-    if (options.resample_test) {
-        return range;
-    }
-    return with_leads(range, options.source_lead_frames, options.test_lead_frames, options.n_subsample);
+    return with_leads(frame_range(options.compared_range(), source.fps, options.n_subsample, looks_around),
+                      options.pair_leads(), options.n_subsample);
 }
 
 namespace {
@@ -62,13 +57,9 @@ namespace {
 // frames: the shorter video's end, the test video's moved by the leads.
 long long shorter_frame_count(const VideoInfo& reference, const VideoInfo* other, const VmafOptions& options) {
     const long long frames = reference.estimated_frame_count();
-    if (other == nullptr) {
-        return frames;
-    }
-    const long long shift = options.resample_test ? 0
-                                                  : std::max(0LL, options.test_lead_frames) -
-                                                        std::max(0LL, options.source_lead_frames);
-    return std::max(0LL, std::min(frames, other->estimated_frame_count() - shift));
+    return other == nullptr
+               ? frames
+               : std::max(0LL, options.pair_leads().pairs_end(frames, other->estimated_frame_count()));
 }
 
 }  // namespace
@@ -101,13 +92,12 @@ std::optional<std::string> short_comparison(long long expected, long long compar
 }
 
 std::optional<std::string> short_of_its_frames(long long compared, long long first_frame, double fps, int step,
-                                               long long test_shift, std::optional<long long> source_frames,
+                                               const Leads& leads, std::optional<long long> source_frames,
                                                std::optional<long long> test_frames, bool has_test) {
     if (!source_frames || (has_test && !test_frames)) {
         return std::nullopt;
     }
-    // The reference's frame N pairs with the test video's N + test_shift.
-    const long long ends_at = has_test ? std::min(*source_frames, *test_frames - test_shift) : *source_frames;
+    const long long ends_at = has_test ? leads.pairs_end(*source_frames, *test_frames) : *source_frames;
     const long long held = ends_at - first_frame;
     // The same slack as short_comparison: a rounding, a step of subsampling.
     if (held <= 0 || !short_comparison(held, compared, first_frame, fps, step)) {
@@ -119,10 +109,7 @@ std::optional<std::string> short_of_its_frames(long long compared, long long fir
 }
 
 bool compares_to_the_end(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted) {
-    // A resolution test has no lead: its range alone.
-    return options.resample_test ? options.compared_range().whole()
-                                 : compares_to_the_end(source, distorted, options.compared_range(),
-                                                       options.source_lead_frames, options.test_lead_frames);
+    return compares_to_the_end(source, distorted, options.compared_range(), options.pair_leads());
 }
 
 bool runs_to_its_length(std::optional<double> last_end, double stated_end, double fps) {
@@ -210,7 +197,7 @@ std::optional<std::string> short_run_reason(long long expected, long long compar
     // fail where the counts were read).
     const std::optional<long long> source_frames = checks.stated_frames(false);
     const std::optional<long long> test_frames = has_test ? checks.stated_frames(true) : std::nullopt;
-    if (std::optional<std::string> undecoded = short_of_its_frames(compared, first_frame, fps, step, range.test_shift(),
+    if (std::optional<std::string> undecoded = short_of_its_frames(compared, first_frame, fps, step, range.leads,
                                                                    source_frames, test_frames, has_test)) {
         return undecoded;
     }

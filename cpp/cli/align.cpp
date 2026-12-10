@@ -109,7 +109,7 @@ std::string alignment_text(const PairAlignment& found, const std::optional<std::
         // What compare --align on would do with the pair, as options a script can give: the frames are the
         // reference's (frame_range.h).
         // The test video's frame beside the range's first: past its lead, and past any opening left out.
-        const long long test_first = found.common->start - found.leads.source + found.leads.test;
+        const long long test_first = found.common->start + found.leads.shift();
         std::string applied = "compare --align on compares the reference's frames " +
                               std::to_string(found.common->start) + "-" + std::to_string(found.common->end - 1) +
                               " with the test video's from its frame " + std::to_string(test_first);

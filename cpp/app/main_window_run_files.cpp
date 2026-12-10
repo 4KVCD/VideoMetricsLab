@@ -107,8 +107,7 @@ void take_run_options(VmafOptions& options, const ComparisonResult& result) {
     // A saved run's range: its frames, or whole seconds.
     options.range_unit = scored.in_frames() ? RangeUnit::frames : RangeUnit::seconds;
     // And the leads its scores were made with, for the same reason.
-    options.source_lead_frames = result.resample_target ? 0 : result.source_lead_frames;
-    options.test_lead_frames = result.resample_target ? 0 : result.test_lead_frames;
+    options.leads = result.resample_target ? Leads{} : result.leads;
     const auto any = [&ids](bool (*made_by)(std::string_view)) { return std::any_of(ids.begin(), ids.end(), made_by); };
     if (any(score_identity::is_vship_fast_id)) {
         options.vship_build = VshipBuild::fast;

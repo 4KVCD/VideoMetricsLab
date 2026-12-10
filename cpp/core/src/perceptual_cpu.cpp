@@ -435,17 +435,13 @@ double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, st
 }
 
 FrameRange cpu_range(const VmafOptions& options, const VideoInfo& source, int step) {
-    const FrameRange range = frame_range(options.compared_range(), source.fps, step, false);
-    if (options.resample_test) {
-        return range;
-    }
-    return with_leads(range, options.source_lead_frames, options.test_lead_frames, step);
+    return with_leads(frame_range(options.compared_range(), source.fps, step, false), options.pair_leads(), step);
 }
 
 long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, const FrameRange& range) {
     // The test video's end in the reference's frames (its leads: frame_range.h).
     const long long frames =
-        std::min(source.estimated_frame_count(), distorted.estimated_frame_count() - range.test_shift());
+        range.leads.pairs_end(source.estimated_frame_count(), distorted.estimated_frame_count());
     return std::max(1LL, std::min(frames, range.decode_end.value_or(frames)) - range.decode_start);
 }
 

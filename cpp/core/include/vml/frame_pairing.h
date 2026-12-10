@@ -40,13 +40,12 @@ long long scored_frame_pairs(const ComparisonResult& result, int step = 1);
 // frame, or each video's lead, to the end: compares_to_the_end), the
 // shortfall when it scored at least 2 frame pairs fewer than both videos'
 // lengths hold (their durations times the frame rate; one frame is the
-// rounding of a duration). With leads (`source_lead`, `test_lead`: the run's),
+// rounding of a duration). With leads (the result's),
 // each length is less its lead and the pairs are counted from the
 // reference's lead (as the lengths are, whatever the step). Nothing otherwise: a range, a resolution test (whose test
 // video is made from the source, frame for frame), or a video whose length is
 // not known. `step`: the run's subsampling (scored_frame_pairs).
-std::optional<FramesShort> frames_short_of_lengths(const ComparisonResult& result, bool to_the_end, int step,
-                                                   long long source_lead = 0, long long test_lead = 0);
+std::optional<FramesShort> frames_short_of_lengths(const ComparisonResult& result, bool to_the_end, int step);
 
 // Counts a video's frames: nothing where it cannot.
 using FrameCounter = std::function<std::optional<long long>(const VideoInfo& video)>;
@@ -59,9 +58,9 @@ using FrameCounter = std::function<std::optional<long long>(const VideoInfo& vid
 // holds (more than 1% and 10 frames over: a count of something else, such as
 // an interlaced video's fields). A count below the length is what the check
 // is for: gaps in the timestamps, or frames dropped.
-// With leads (frames_short_of_lengths'), each count is less its lead.
+// Each count is less its video's lead (`leads`: the result's).
 FramesShort count_frames_short(const FramesShort& short_of, const VideoInfo& source, const VideoInfo& test,
-                               const FrameCounter& count, long long source_lead = 0, long long test_lead = 0);
+                               const FrameCounter& count, const Leads& leads = {});
 
 // What `short_of` means, in plain sentences: that the frames may be out of
 // step and how to tell (uncounted; with counts_refused, that counting could

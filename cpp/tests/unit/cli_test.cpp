@@ -567,15 +567,15 @@ TEST(CommandLine, AFurtherDisplayIsScoredOverItsVideosPart) {
     VmafOptions asked;
     VmafOptions queued = asked;
     queued.set_compared_range({.start = 0, .end = 98, .unit = RangeUnit::frames});
-    queued.test_lead_frames = 12;
+    queued.leads.test = 12;
     const VmafOptions same = with_queued_part(asked, asked, queued);
     EXPECT_EQ(same.compared_range(), queued.compared_range());
-    EXPECT_EQ(same.test_lead_frames, 12);
+    EXPECT_EQ(same.leads.test, 12);
 
     // Another part, or the same cut otherwise: as asked.
     std::vector<VmafOptions> others(3, asked);
     others[0].set_compared_range({.start = 24, .end = 48, .unit = RangeUnit::frames});
-    others[1].source_lead_frames = 5;
+    others[1].leads.source = 5;
     others[2].crop_mode = CropMode::none;
     for (const VmafOptions& other : others) {
         EXPECT_TRUE(with_queued_part(other, asked, queued) == other);
@@ -1682,14 +1682,14 @@ TEST(Align, APairOfOneLengthWithItsEndingLeftOutIsSaidAsComparedUnchecked) {
     alignment.fps = 24.0;
     alignment.tail_frames = 200;
     PairAlignment found{alignment, false, ComparedRange{0, 800, RangeUnit::frames}, alignment_message(alignment),
-                        AlignmentLeads{}};
+                        Leads{}};
     EXPECT_EQ(unchecked_options(found), "--frames 0-799 scores only the part that lines up");
     EXPECT_FALSE(found.common);
     const std::string text = alignment_text(found, std::string("--frames 0-799 scores only the part that lines up"));
     EXPECT_NE(text.find("unchecked: --frames 0-799 scores only the part that lines up."), std::string::npos);
     EXPECT_EQ(text.find("compare --align on compares the reference's frames"), std::string::npos);
 
-    PairAlignment whole{Alignment{}, false, ComparedRange{0, 1000, RangeUnit::frames}, "", AlignmentLeads{}};
+    PairAlignment whole{Alignment{}, false, ComparedRange{0, 1000, RangeUnit::frames}, "", Leads{}};
     whole.alignment.outcome = Alignment::Outcome::aligned;
     EXPECT_EQ(unchecked_options(whole), "");
     EXPECT_TRUE(whole.common);

@@ -648,7 +648,7 @@ TEST(JobRunner, CvvdpsSecondsInTheResultsFollowTheLeads) {
         return entry["settings"]["range"]["cvvdp_seconds"];
     };
     VmafOptions options;
-    options.source_lead_frames = 720;
+    options.leads.source = 720;
     EXPECT_EQ(seconds(options, 1000), (nlohmann::ordered_json{{"start", 42}, {"end", 58}}));
     EXPECT_EQ(seconds(options, 500), (nlohmann::ordered_json{{"start", 30}, {"end", 58}}));
     options.resample_test = ResampleTarget{1280, "720p"};
@@ -671,7 +671,7 @@ TEST(JobRunner, TheComparedFramesStartAtTheLead) {
         return entry["settings"]["compared_frames"];
     };
     VmafOptions options;
-    options.source_lead_frames = 24;
+    options.leads.source = 24;
     std::vector<int> every;
     std::vector<int> fifth;
     for (int frame = 24; frame < 72; ++frame) {
@@ -681,13 +681,13 @@ TEST(JobRunner, TheComparedFramesStartAtTheLead) {
         }
     }
     ComparisonResult led = result_with({{"psnr", every}});
-    led.source_lead_frames = 24;
+    led.leads.source = 24;
     led.compared_frame_count = 48;
     EXPECT_EQ(compared(options, led), (nlohmann::ordered_json{{"first", 24}, {"last", 71}, {"count", 48}}));
 
     options.n_subsample = 5;
     ComparisonResult subsampled = result_with({{"psnr", fifth}, {"ssimulacra2", every}});
-    subsampled.source_lead_frames = 24;
+    subsampled.leads.source = 24;
     subsampled.compared_frame_count = 48;
     EXPECT_EQ(compared(options, subsampled)["first"], 24);
 
@@ -712,12 +712,12 @@ TEST(JobRunner, TheComparedFramesStartAtTheLead) {
     cvvdp.key = "cvvdp";
     cvvdp.score = 9.5;
     whole_score.metric_results.add(std::move(cvvdp));
-    whole_score.source_lead_frames = 24;
+    whole_score.leads.source = 24;
     whole_score.compared_frame_count = 48;
     EXPECT_EQ(compared(options, whole_score)["first"], 24);
     options.n_subsample = 5;
     EXPECT_EQ(compared(options, whole_score)["first"], 25);
-    whole_score.source_lead_frames = 0;  // a resolution test's result: no lead applied
+    whole_score.leads.source = 0;  // a resolution test's result: no lead applied
     options.n_subsample = 1;
     EXPECT_EQ(compared(options, whole_score)["first"], 10);
 }
@@ -1118,6 +1118,7 @@ TEST(JobRunner, AResultShortOfTheVideosLengthsSaysTheirFramesMayBeOutOfStep) {
                 ComparisonResult result = result_with({{"psnr", run.second}});
                 result.source_info = job.source_info;
                 result.distorted_info = job.distorted_info;
+                result.leads = job.options.pair_leads();
                 return result;
             },
             CancelToken());
@@ -1159,7 +1160,7 @@ TEST(JobRunner, AResultShortOfTheVideosLengthsSaysTheirFramesMayBeOutOfStep) {
     std::vector<int> from_the_lead(180);
     std::iota(from_the_lead.begin(), from_the_lead.end(), 20);
     auto led = job_scoring(from_the_lead);
-    led.first.options.source_lead_frames = 20;
+    led.first.options.leads.source = 20;
     const std::optional<FramesShort> led_short = finished(led, counts(200, 219));
     ASSERT_TRUE(led_short);
     EXPECT_EQ(*led_short, (FramesShort{180, 220, 180, 219, 220, 240}));
@@ -1172,7 +1173,7 @@ TEST(JobRunner, AResultShortOfTheVideosLengthsSaysTheirFramesMayBeOutOfStep) {
         every_fifth.push_back(frame);
     }
     auto stepped = job_scoring(every_fifth);
-    stepped.first.options.source_lead_frames = 22;
+    stepped.first.options.leads.source = 22;
     stepped.first.options.n_subsample = 5;
     EXPECT_EQ(finished(stepped, counts(240, 240)), std::nullopt);
 }

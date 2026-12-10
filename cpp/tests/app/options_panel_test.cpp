@@ -179,15 +179,15 @@ TEST(OptionsPanel, ALeadTypedReplacesTheOtherSidesTime) {
     VmafOptions panel = row;
     EXPECT_FALSE(apply_field(PanelField::test_lead_frames, panel, row, 24.0));  // 0 typed over 0
     EXPECT_EQ(row.source_lead_near, 480);
-    panel.test_lead_frames = 5;
+    panel.leads.test = 5;
     EXPECT_TRUE(apply_field(PanelField::test_lead_frames, panel, row, 24.0));
     EXPECT_EQ(row.source_lead_near, 0);
-    EXPECT_EQ(row.test_lead_frames, 5);
+    EXPECT_EQ(row.leads.test, 5);
     panel = row;
     panel.source_lead_near = 480;
     EXPECT_TRUE(apply_field(PanelField::source_lead_frames, panel, row, 24.0));
     EXPECT_EQ(row.source_lead_near, 480);
-    EXPECT_EQ(row.test_lead_frames, 0);
+    EXPECT_EQ(row.leads.test, 0);
 }
 
 // Manual shows its crop fields with the crops entered and reads them back, an

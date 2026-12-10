@@ -77,12 +77,11 @@ struct FrameComparison {
     // Black bars detected in the source only (CropMode::source_only): the
     // test video's full frame is compared, its own bars not looked for.
     bool test_full_frame = false;
-    // Each video's lead (VmafOptions::source_lead_frames, test_lead_frames):
-    // frames are the reference's (frame_range.h), its frame N shown with the
-    // test video's N - source_lead + distorted_lead (video_frame). Frames
-    // asked for (stills, playback, seeks) are the reference's.
-    long long source_lead = 0;
-    long long distorted_lead = 0;
+    // Each video's lead (VmafOptions::leads): frames are the reference's
+    // (frame_range.h), its frame N shown with the test video's
+    // N + leads.shift() (video_frame). Frames asked for (stills, playback,
+    // seeks) are the reference's.
+    Leads leads{};
 
     // The geometry a finished run used, its videos read as it read them
     // (read_with_shared_colours).

@@ -386,7 +386,7 @@ private:
                 if (result.frames_short && result.frames_short->to_count()) {
                     const FramesShort counts =
                         count_frames_short(*result.frames_short, result.source_info, result.distorted_info,
-                                           count_frames_, result.source_lead_frames, result.test_lead_frames);
+                                           count_frames_, result.leads);
                     // Counted, or refused (kept, so that it is not read again at every run); else its
                     // files could not be read: counted again next time.
                     if (counts.counted() || counts.counts_refused) {

@@ -2,8 +2,8 @@
 // content (KI-28): whether the two show the same pictures at the same frame
 // numbers from their start, or from a constant offset, so that the length they
 // have in common can be scored as a range of frames, the offset passed over as
-// one video's lead (VmafOptions::source_lead_frames, test_lead_frames). Other
-// outcomes (a drift, no match, not sure) are found and said, not scored.
+// one video's lead (VmafOptions::leads). Other outcomes (a drift, no match,
+// not sure) are found and said, not scored.
 //
 // A short window of the test video (20 s) near its start, and another near its
 // end, is looked for in the reference over a generous range of offsets (30 s

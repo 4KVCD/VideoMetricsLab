@@ -19,7 +19,7 @@
 namespace vml {
 
 bool metric_covers_whole_test(const ComparisonResult& result, const std::string& key) {
-    const long long shift = result.test_lead_frames - result.source_lead_frames;
+    const long long shift = result.leads.shift();
     // The metric's frames (range_frames: [start, end], null to the end) from the test video's first to its
     // last within durations_match's tolerance (a tenth of a second or two frames): an aligned pair's common
     // length, where the test is the shorter video, is all of it. CVVDP scores whole seconds, so its part of
@@ -44,13 +44,13 @@ bool metric_covers_whole_test(const ComparisonResult& result, const std::string&
     const long long frames = test.estimated_frame_count();
     long long first = -shift;
     long long end = frames - shift;
-    if (key == "cvvdp" && result.test_lead_frames <= 0) {
+    if (key == "cvvdp" && result.leads.test <= 0) {
         // The seconds are the reference's, which the test video need not start or end on. They go to the test
         // video's end: a reference that ends first leaves a part of it unscored.
         const double source_fps = result.source_info.fps > 0 ? result.source_info.fps : fps;
         const auto [second_start, second_end] =
             compared_frames(cvvdp_seconds(ComparedRange{first, end, RangeUnit::frames}, source_fps, end, frames,
-                                          result.source_lead_frames, 0),
+                                          result.leads),
                             source_fps);
         first = std::max(first, second_start);
         end = std::min(end, second_end.value_or(end));
@@ -95,7 +95,7 @@ std::optional<std::pair<long long, long long>> scored_test_frames(const Comparis
 std::optional<std::pair<long long, long long>> frames_scored_of_test(const ComparisonResult& result) {
     // Each metric judged by its own range, in the test video's frames (scores_cover_whole_test); with no
     // scores, by the leads alone.
-    const long long shift = result.test_lead_frames - result.source_lead_frames;
+    const long long shift = result.leads.shift();
     if (result.metric_results.keys().empty() ? shift <= 0 : scores_cover_whole_test(result)) {
         return std::nullopt;
     }

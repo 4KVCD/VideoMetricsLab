@@ -56,7 +56,7 @@ struct PairAlignment {
     std::optional<ComparedRange> common;
     std::string message;  // alignment_message
     // Each video's lead, with `common`: both 0 for aligned (alignment_leads).
-    AlignmentLeads leads;
+    Leads leads;
     // Found by searching the whole reference (find_in_reference), not near its start or a given place.
     bool searched_whole = false;
     // Not found near the start, and far shorter than the reference: it may be a part of it from further in,

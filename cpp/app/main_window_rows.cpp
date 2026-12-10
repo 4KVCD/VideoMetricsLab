@@ -665,7 +665,7 @@ std::optional<double> MainWindow::length_mismatch(const RowData& row_data) const
     // both directions" companion) is its video's again.
     if (!rows_.reference() || rows_.reference()->frame_rate_unknown() || rows_.reference()->duration <= 0 || row_data.media_path ||
         !row_data.video_info || row_data.video_info->frame_rate_unknown() || row_data.completed_run ||
-        row_data.options.range_end > 0 || row_data.options.has_lead() || row_data.options.source_lead_near > 0 ||
+        row_data.options.range_end > 0 || row_data.options.leads.any() || row_data.options.source_lead_near > 0 ||
         row_data.options.test_lead_near > 0) {
         // (A lead given: the frames both have after it are scored, lead_common_range; one typed as a time is
         // lined up around it, alignment_note.)

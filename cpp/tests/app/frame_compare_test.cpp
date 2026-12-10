@@ -1705,7 +1705,7 @@ TEST_F(FramePanelTest, Review2AFrameKeptIsNotShownOnceTheLeadChanges) {
     cache_frame(*panel, FrameSide::distorted, image);
     ASSERT_EQ(kept(*panel), (Sides{"source", "distorted"}));
     FrameComparisonEntry lined_up = pair;
-    lined_up.comparison.distorted_lead = 36;  // the same pair, now with a test lead
+    lined_up.comparison.leads.test = 36;  // the same pair, now with a test lead
     panel->set_runs({lined_up});
     EXPECT_EQ(kept(*panel), Sides{"source"})
         << "the test video's frame 0 is still shown for the reference's frame 0, which is now its frame 36";
@@ -1719,7 +1719,7 @@ TEST_F(FramePanelTest, Review2AScoredPairWithAReferenceLeadReachesItsLastFrame) 
     result->distorted_info = video("early.mkv", 1920, 1080, 120);
     result->fps = 24.0;
     result->compared_frame_count = 120;
-    result->source_lead_frames = 48;
+    result->leads.source = 48;
     FrameMetricResult vmaf;
     vmaf.key = "vmaf";
     for (int frame = 48; frame < 168; ++frame) {

@@ -52,7 +52,7 @@ bool alignment_due(const RowData& row_data, const std::optional<VideoInfo>& refe
     if (row_data.options.lead_center(reference->fps)) {
         return row_data.options.compared_range().whole() || alignment_range_kept(row_data, reference->fps);
     }
-    return align_by_content && !row_data.options.has_lead() &&
+    return align_by_content && !row_data.options.leads.any() &&
            needs_alignment_check(*reference, *row_data.video_info, row_data.options.compared_range(),
                                  row_data.options.resample_test.has_value());
 }
@@ -78,13 +78,12 @@ void leave_former_reference(RowData& row_data, AlignmentStep& step) {
     VmafOptions& options = row_data.options;
     const bool range_given = row_data.given_range && !options.compared_range().whole() &&
                              same_frames(options.compared_range(), *row_data.given_range, fps);
-    step.cleared = range_given || options.has_lead();
+    step.cleared = range_given || options.leads.any();
     if (step.cleared && !alignment_range_kept(row_data, fps)) {
         step.lost = {.range = range_given ? std::optional(options.compared_range()) : std::nullopt,
-                     .leads = {.source = options.source_lead_frames, .test = options.test_lead_frames}};
+                     .leads = options.leads};
     }
-    options.source_lead_frames = 0;
-    options.test_lead_frames = 0;
+    options.leads = {};
     if (range_given) {
         options.set_compared_range(ComparedRange{});
         row_data.range_before_unit_switch.reset();
@@ -109,7 +108,7 @@ QString lost_text(const AlignmentStep::Lost& lost) {
         parts.append(QString("%1 %2 - %3").arg(app::tr("Range:"), shown(options.range_start),
                                                options.range_end > 0 ? shown(last) : app::tr("End")));
     }
-    if (lost.leads != AlignmentLeads{}) {
+    if (lost.leads.any()) {
         parts.append(QString("%1 %2 / %3").arg(app::tr("Lead:")).arg(lost.leads.source).arg(lost.leads.test));
     }
     return parts.join(", ");
@@ -141,7 +140,7 @@ AlignmentStep settle_alignment(RowData& row_data, const std::optional<VideoInfo>
     // the range it set goes with it, and it is checked again where asked. The leads are the field's as
     // edited (apply_field): a new time clears them for lining up to find; frames typed stay.
     const std::optional<long long> center = row_data.options.lead_center(fps);
-    if (alignment && !alignment->applied && !center && row_data.options.has_lead()) {
+    if (alignment && !alignment->applied && !center && row_data.options.leads.any()) {
         alignment.reset();  // a lead typed in frames says how the two line up: what a check found no longer counts
     }
     if (alignment && alignment->center != center) {
@@ -205,7 +204,7 @@ bool share_alignment(const RowData& from, RowData& row_data, const VideoInfo& re
     if (alignment_range_kept(row_data, reference.fps)) {
         return true;
     }
-    if (!row_data.options.compared_range().whole() || row_data.options.has_lead()) {
+    if (!row_data.options.compared_range().whole() || row_data.options.leads.any()) {
         row_data.alignment.reset();  // a range or a lead of its own
         return false;
     }
@@ -235,7 +234,7 @@ void MainWindow::start_alignment_checks() {
     alignment_setting_ = settings_.align_by_content;
     alignment_whole_setting_ = settings_.align_whole_video;
     std::vector<int> cleared;
-    std::vector<std::tuple<int, ComparedRange, AlignmentLeads>> to_apply;
+    std::vector<std::tuple<int, ComparedRange, Leads>> to_apply;
     const auto checks_under_way = [this] {
         return std::ranges::count_if(rows_, [this](const auto& row_data) { return being_aligned(*row_data); });
     };
@@ -384,11 +383,10 @@ void MainWindow::on_alignment_ended(int id, const std::optional<PairAlignment>& 
     }
 }
 
-void MainWindow::apply_common_length(int row, const ComparedRange& range, const AlignmentLeads& leads) {
+void MainWindow::apply_common_length(int row, const ComparedRange& range, const Leads& leads) {
     RowData& row_data = *rows_[static_cast<std::size_t>(row)];
     row_data.options.set_compared_range(range);
-    row_data.options.source_lead_frames = leads.source;
-    row_data.options.test_lead_frames = leads.test;
+    row_data.options.leads = leads;
     row_data.given_range = range;
     row_data.range_before_unit_switch.reset();
     invalidate_completed_results({row});
@@ -408,8 +406,7 @@ bool alignment_range_set(const RowData& row_data, double fps) {
 bool alignment_range_kept(const RowData& row_data, double fps) {
     // The same frames in either unit: switched to Time, the range is still the one the check set.
     return alignment_range_set(row_data, fps) &&
-           row_data.options.source_lead_frames == row_data.alignment->applied_leads.source &&
-           row_data.options.test_lead_frames == row_data.alignment->applied_leads.test;
+           row_data.options.leads == row_data.alignment->applied_leads;
 }
 
 MainWindow::AlignmentNote MainWindow::alignment_note(const RowData& row_data) const {
@@ -515,8 +512,8 @@ QString MainWindow::alignment_mark(const RowData& row_data) const {
         if (part_of_reference(found)) {
             return app::tr("lined up: part of the reference");
         }
-        return row_data.alignment->found->leads == AlignmentLeads{} ? app::tr("lined up: common length")
-                                                                    : app::tr("lined up: offset");
+        return row_data.alignment->found->leads == Leads{} ? app::tr("lined up: common length")
+                                                           : app::tr("lined up: offset");
     }
     return kept ? app::tr("not sure: common length") : app::tr("not lined up");
 }

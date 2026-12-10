@@ -108,7 +108,7 @@ std::pair<long long, std::optional<long long>> compared_frames(const ComparedRan
 }
 
 ComparedRange cvvdp_seconds(const ComparedRange& given, double fps, long long source_frames, long long test_frames,
-                            long long source_lead, long long test_lead) {
+                            const Leads& leads) {
     const ComparedRange range = fps > 0 ? in_frames_at(given, fps) : given;
     if (!range.in_frames() || range.whole() || fps <= 0) {
         return range.in_seconds() ? range : ComparedRange{};
@@ -127,11 +127,11 @@ ComparedRange cvvdp_seconds(const ComparedRange& given, double fps, long long so
         }
     }
     // The pairs start at the reference's lead, and end where either video does, in the reference's frames.
-    start = std::max(start, second_of_frame(std::max(0LL, source_lead), fps));
+    start = std::max(start, second_of_frame(leads.source, fps));
     if (end > 0) {
         end = std::max(end, start + 1);
     }
-    const long long last_end = end_second_of(std::min(source_frames, test_frames - test_lead + source_lead), fps);
+    const long long last_end = end_second_of(leads.pairs_end(source_frames, test_frames), fps);
     if (last_end > 0) {
         if (end > last_end) {
             end = last_end;
@@ -175,20 +175,18 @@ FrameRange frame_range(long long first_second, long long end_second, double fps,
     return frame_range(ComparedRange{first_second, end_second, RangeUnit::seconds}, fps, step, looks_around);
 }
 
-FrameRange with_leads(FrameRange range, long long source_lead, long long test_lead, int step) {
-    range.source_lead = std::max(0LL, source_lead);
-    range.test_lead = std::max(0LL, test_lead);
-    if (!range.has_lead()) {
+FrameRange with_leads(FrameRange range, const Leads& leads, int step) {
+    range.leads = leads;
+    if (!leads.any()) {
         return range;
     }
     // No pair before the reference's lead; nothing decoded before the test video's first frame.
-    range.start = std::max(range.start, range.source_lead);
+    range.start = std::max(range.start, leads.source);
     const long long every = std::max(1, step);
     // The reference's lead: the frames before it pair with the test video's lead, or come before its first.
-    const long long first_decodable = range.source_lead;
-    if (range.decode_start < first_decodable) {
+    if (range.decode_start < leads.source) {
         // A multiple of the step still, so that every route keeps the same frames.
-        range.decode_start = (first_decodable + every - 1) / every * every;
+        range.decode_start = (leads.source + every - 1) / every * every;
     }
     range.start = std::max(range.start, range.decode_start);
     return range;
@@ -204,8 +202,7 @@ FrameRange video_frames(const FrameRange& range, long long shift) {
     if (own.decode_end) {
         *own.decode_end += shift;
     }
-    own.source_lead = 0;
-    own.test_lead = 0;
+    own.leads = {};
     return own;
 }
 

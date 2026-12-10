@@ -194,17 +194,12 @@ struct VmafOptions {
     std::optional<ResampleTarget> resample_test;
     // Not a choice of the user's: set where a run hands its two videos to FFmpeg.
     RangeSeeks range_seeks;
-    // Each video's lead: the frames at its start passed over before the two
-    // are paired, so that the test video's frame N + test_lead_frames is
-    // compared with the source's N + source_lead_frames (a test video that
-    // starts 36 frames later: test_lead_frames 36). Frames stay the
-    // reference's: the range, the scores, the graphs and the frames shown
-    // (frame_range.h's with_leads, FrameComparison). At most one is above
-    // 0 as content alignment sets them (alignment.h); both 0: frame N
-    // with frame N, as always. Part of the comparison's identity where above 0
-    // (ComparisonRecipe). Not with a resolution test, which has one video.
-    long long source_lead_frames = 0;
-    long long test_lead_frames = 0;
+    // Each video's lead. Frames stay the reference's: the range, the
+    // scores, the graphs and the frames shown (frame_range.h's with_leads,
+    // FrameComparison). At most one is above 0 as content alignment sets
+    // them (alignment.h); both 0: frame N with frame N, as always. Part of
+    // the comparison's identity where above 0 (ComparisonRecipe).
+    Leads leads{};
     // A lead given as a time (seconds, above 0), at most one: where the test starts in the reference (a sample
     // cut from it, the reference's), or how far into the test the reference's start comes, roughly. The pair
     // is lined up by content around it (PairAlignmentRequest::center), which sets the leads above to the
@@ -228,7 +223,8 @@ struct VmafOptions {
         return range_unit == RangeUnit::milliseconds ? value : value * 1000;
     }
     CropChoice crop_choice() const { return CropChoice(crop_mode, manual_source_crop, manual_test_crop); }
-    bool has_lead() const { return source_lead_frames != 0 || test_lead_frames != 0; }
+    // The leads the videos are paired with: none in a resolution test, which has one video.
+    Leads pair_leads() const { return resample_test ? Leads{} : leads; }
     // The offset (test minus reference) a lead given as a time centres lining up on, at `fps`; nothing without.
     std::optional<long long> lead_center(double fps) const {
         if (source_lead_near > 0 && fps > 0) {

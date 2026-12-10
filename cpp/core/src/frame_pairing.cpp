@@ -125,19 +125,16 @@ long long scored_frame_pairs(const ComparisonResult& result, int step) {
     return reach;
 }
 
-std::optional<FramesShort> frames_short_of_lengths(const ComparisonResult& result, bool to_the_end, int step,
-                                                   long long source_lead, long long test_lead) {
+std::optional<FramesShort> frames_short_of_lengths(const ComparisonResult& result, bool to_the_end, int step) {
     if (!to_the_end || result.resample_target) {
         return std::nullopt;
     }
-    source_lead = std::max(0LL, source_lead);
-    test_lead = std::max(0LL, test_lead);
-    const long long source = length_frames(result.source_info) - source_lead;
-    const long long test = length_frames(result.distorted_info) - test_lead;
+    const long long source = length_frames(result.source_info) - result.leads.source;
+    const long long test = length_frames(result.distorted_info) - result.leads.test;
     // The pairs from the reference's lead, its frame numbers kept (with_leads). Counted from the lead
     // itself, as the lengths are: a subsampled run starts at the lead rounded up to its step, and the
     // pairs it passes over before that are the step's, not missing.
-    const long long pairs = scored_frame_pairs(result, step) - source_lead;
+    const long long pairs = scored_frame_pairs(result, step) - result.leads.source;
     if (source <= 0 || test <= 0 || pairs <= 0) {
         return std::nullopt;
     }
@@ -149,7 +146,7 @@ std::optional<FramesShort> frames_short_of_lengths(const ComparisonResult& resul
 }
 
 FramesShort count_frames_short(const FramesShort& short_of, const VideoInfo& source, const VideoInfo& test,
-                               const FrameCounter& count, long long source_lead, long long test_lead) {
+                               const FrameCounter& count, const Leads& leads) {
     // Both at once: on a network drive each count may read a whole film.
     std::future<std::optional<long long>> source_count =
         std::async(std::launch::async, [&count, &source] { return count(source); });
@@ -172,8 +169,8 @@ FramesShort count_frames_short(const FramesShort& short_of, const VideoInfo& sou
         return counted;
     }
     // The frames each has after its lead, as the lengths are
-    counted.source_frames = *source_frames - std::max(0LL, source_lead);
-    counted.test_frames = *test_frames - std::max(0LL, test_lead);
+    counted.source_frames = *source_frames - leads.source;
+    counted.test_frames = *test_frames - leads.test;
     counted.counts_refused = false;
     return counted;
 }

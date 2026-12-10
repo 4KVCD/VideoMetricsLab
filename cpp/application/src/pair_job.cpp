@@ -39,11 +39,9 @@ MetricResultSet kept_scores(const ComparisonResult& saved, const std::vector<Met
 PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions options, const std::string& ffmpeg) {
     // Leads given by hand, no range, and what each has left differs (a sample of the reference): the frames
     // both have after them are scored, as a lead found by lining up already does.
-    if (!options.resample_test) {
-        if (const std::optional<ComparedRange> common = lead_common_range(
-                source, test, options.compared_range(), options.source_lead_frames, options.test_lead_frames)) {
-            options.set_compared_range(*common);
-        }
+    if (const std::optional<ComparedRange> common =
+            lead_common_range(source, test, options.compared_range(), options.pair_leads())) {
+        options.set_compared_range(*common);
     }
     if (!options.resample_test) {  // a resolution test compares the source with itself
         validate_video_pair(source, test, options);

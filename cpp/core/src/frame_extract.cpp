@@ -118,9 +118,8 @@ FrameComparison FrameComparison::from_result(const ComparisonResult& result) {
     // Frames are the reference's (frame_range.h): with its lead, the pairs start there, and the last is that
     // many past their count.
     comparison.frame_count =
-        result.compared_frame_count + (result.resample_target ? 0 : std::max(0LL, result.source_lead_frames));
-    comparison.source_lead = result.source_lead_frames;
-    comparison.distorted_lead = result.test_lead_frames;
+        result.compared_frame_count + (result.resample_target ? 0 : result.leads.source);
+    comparison.leads = result.leads;
     read_with_shared_colours(comparison);
     return comparison;
 }
@@ -155,7 +154,7 @@ long long side_lead(const FrameComparison& comparison, FrameSide side) {
     if (comparison.resample_target || side == FrameSide::source) {
         return 0;
     }
-    return std::max(0LL, comparison.distorted_lead) - std::max(0LL, comparison.source_lead);
+    return comparison.leads.shift();
 }
 
 bool would_distort(const FrameComparison& comparison, const VideoInfo& info, const std::optional<CropBox>& crop,

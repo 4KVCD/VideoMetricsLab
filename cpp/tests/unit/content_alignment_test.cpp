@@ -170,15 +170,15 @@ TEST(ContentAlignment, ASampleFromFarIntoTheReferenceIsFoundAndScored) {
               "A part of the reference, from its 0:03:00.000 (frame 1800): that part is scored: 0:00:30.000.");
 
     const std::optional<ComparedRange> by_hand = lead_common_range(video_of(300.0), video_of(30.0), ComparedRange{},
-                                                                   1800, 0);
+                                                                   Leads{1800, 0});
     ASSERT_TRUE(by_hand);
     EXPECT_EQ(by_hand->start, 1800);
     EXPECT_EQ(by_hand->end, 2100);
     EXPECT_TRUE(by_hand->in_frames());
-    EXPECT_FALSE(lead_common_range(video_of(300.0), video_of(30.0), ComparedRange{}, 0, 0));  // no lead
-    EXPECT_FALSE(
-        lead_common_range(video_of(300.0), video_of(30.0), ComparedRange{1800, 2000, RangeUnit::frames}, 1800, 0));
-    EXPECT_FALSE(lead_common_range(video_of(300.0), video_of(120.0), ComparedRange{}, 1800, 0));  // as long
+    EXPECT_FALSE(lead_common_range(video_of(300.0), video_of(30.0), ComparedRange{}, {}));  // no lead
+    const ComparedRange given{1800, 2000, RangeUnit::frames};
+    EXPECT_FALSE(lead_common_range(video_of(300.0), video_of(30.0), given, Leads{1800, 0}));
+    EXPECT_FALSE(lead_common_range(video_of(300.0), video_of(120.0), ComparedRange{}, Leads{1800, 0}));  // as long
 }
 
 TEST(ContentAlignment, ALongerReferenceIsAlignedAtZeroAndItsCommonLengthScored) {
@@ -218,7 +218,7 @@ TEST(ContentAlignment, FramesAddedOrCutAtTheStartAreAnOffsetScoredWithALead) {
     EXPECT_EQ(delayed.offset, 7);
     EXPECT_EQ(delayed.common_frames, 400);
     EXPECT_FALSE(common_length_range(delayed, video_of(40.0), video_of(40.7)));  // not from the start
-    EXPECT_EQ(alignment_leads(delayed), (AlignmentLeads{0, 7}));
+    EXPECT_EQ(alignment_leads(delayed), (Leads{0, 7}));
     EXPECT_EQ(aligned_range(delayed, video_of(40.0), video_of(40.7)), (ComparedRange{0, 400, RangeUnit::frames}));
     EXPECT_EQ(alignment_message(delayed),
               "Starts 0.700 s later than the reference: its first frames are passed over, and the rest lines up. "
@@ -227,7 +227,7 @@ TEST(ContentAlignment, FramesAddedOrCutAtTheStartAreAnOffsetScoredWithALead) {
     const Alignment trimmed = align(film(0, 400), film(12, 388));
     EXPECT_EQ(trimmed.outcome, Alignment::Outcome::offset) << alignment_message(trimmed);
     EXPECT_EQ(trimmed.offset, -12);
-    EXPECT_EQ(alignment_leads(trimmed), (AlignmentLeads{12, 0}));
+    EXPECT_EQ(alignment_leads(trimmed), (Leads{12, 0}));
     // The reference's frames: from its lead, as many as both have.
     EXPECT_EQ(aligned_range(trimmed, video_of(40.0), video_of(38.8)), (ComparedRange{12, 400, RangeUnit::frames}));
     EXPECT_EQ(alignment_message(trimmed),
@@ -727,7 +727,7 @@ TEST(ContentAlignment, ACardAfterALogoMatchingByChanceIsStillLeftOut) {
 // different pictures, or -1 where it gives no range. Says what it found.
 long long review3_wrong_pairs(const Video& reference, const Video& test, const Alignment& alignment,
                               std::string* said = nullptr) {
-    const std::optional<AlignmentLeads> leads = alignment_leads(alignment);
+    const std::optional<Leads> leads = alignment_leads(alignment);
     const std::optional<ComparedRange> range =
         aligned_range(alignment, video_of(static_cast<double>(reference.size()) / fps),
                       video_of(static_cast<double>(test.size()) / fps));

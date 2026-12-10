@@ -87,9 +87,7 @@ std::pair<long long, std::string_view> rough_time(double seconds) {
 }
 
 void validate_pair(const VideoInfo& source, const VideoInfo& distorted, const VmafOptions& options) {
-    if (const std::optional<std::string> problem =
-            pair_problem(source, distorted, options.compared_range(), options.source_lead_frames,
-                         options.test_lead_frames)) {
+    if (const auto problem = pair_problem(source, distorted, options.compared_range(), options.pair_leads())) {
         throw PerceptualRunError(*problem);
     }
 }

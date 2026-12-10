@@ -233,7 +233,7 @@ private:
         return video.side == VideoSide::source ? source_frames(frames_.range) : test_frames(frames_.range);
     }
     long long own_lead(const VideoPlan& video) const {
-        return video.side == VideoSide::source ? 0 : frames_.range.test_shift();
+        return video.side == VideoSide::source ? 0 : frames_.range.leads.shift();
     }
 
     // `backend`'s decoder for the video, as plan_decode laid its frames out;

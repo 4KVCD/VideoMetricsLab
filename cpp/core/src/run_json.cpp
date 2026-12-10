@@ -277,10 +277,10 @@ nlohmann::json options_json(const VmafOptions& options) {
             text[std::string(metric.ffmpeg_binding->bool_option)] = options.switches.on(metric);
         }
     }
-    if (options.has_lead()) {
+    if (options.leads.any()) {
         // Only with a lead: a run without one is written as before.
-        text["source_lead_frames"] = options.source_lead_frames;
-        text["test_lead_frames"] = options.test_lead_frames;
+        text["source_lead_frames"] = options.leads.source;
+        text["test_lead_frames"] = options.leads.test;
     }
     if (options.source_lead_near > 0 || options.test_lead_near > 0) {
         text["source_lead_near"] = options.source_lead_near;
@@ -337,8 +337,7 @@ VmafOptions options_from(const nlohmann::json& text) {
     // Absent from runs saved before manual crops
     options.manual_source_crop = edges_from(text.value("manual_source_crop", nlohmann::json()));
     options.manual_test_crop = edges_from(text.value("manual_test_crop", nlohmann::json()));
-    options.source_lead_frames = std::max(0LL, text.value("source_lead_frames", 0LL));
-    options.test_lead_frames = std::max(0LL, text.value("test_lead_frames", 0LL));
+    options.leads = Leads{text.value("source_lead_frames", 0LL), text.value("test_lead_frames", 0LL)};
     options.source_lead_near = std::max(0.0, text.value("source_lead_near", 0.0));
     options.test_lead_near = std::max(0.0, text.value("test_lead_near", 0.0));
     if (const auto test = text.find("resample_test"); test != text.end() && !test->is_null()) {

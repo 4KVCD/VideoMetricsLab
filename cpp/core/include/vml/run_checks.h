@@ -56,12 +56,11 @@ bool runs_to_its_length(std::optional<double> last_end, double stated_end, doubl
 // they state them (trusted_frame_count): `source_frames`, and
 // `test_frames` unless `has_test` is false (a resolution test, made from the
 // reference). The pairs, from the first, end with the video that runs out
-// first (the test video's frames moved by `test_shift`, FrameRange::
-// test_shift): fewer than that, and a decoder gave no picture for some
-// frames the file holds, a damaged file. Nothing where they are enough, or
-// a count is not stated.
+// first (Leads::pairs_end): fewer than that, and a decoder gave no picture
+// for some frames the file holds, a damaged file. Nothing where they are
+// enough, or a count is not stated.
 std::optional<std::string> short_of_its_frames(long long compared, long long first_frame, double fps, int step,
-                                               long long test_shift, std::optional<long long> source_frames,
+                                               const Leads& leads, std::optional<long long> source_frames,
                                                std::optional<long long> test_frames, bool has_test);
 
 // Whether a run of `options` compares `source` and `distorted` to their

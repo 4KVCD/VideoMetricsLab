@@ -148,7 +148,7 @@ struct AlignmentStep {
     // the leads together, as it finds both again.
     struct Lost {
         std::optional<ComparedRange> range;
-        AlignmentLeads leads;
+        Leads leads;
     };
     std::optional<Lost> lost;
     bool start = false;  // a check to start
@@ -499,7 +499,7 @@ private:
                             bool whole_read_needed = false);
     std::vector<std::shared_ptr<RowData>> rows_checked_by(int id) const;
     // Its common length set as the row's range, its scores looked up again.
-    void apply_common_length(int row, const ComparedRange& range, const AlignmentLeads& leads);
+    void apply_common_length(int row, const ComparedRange& range, const Leads& leads);
     // "Score the common length anyway" clicked for `asked`: `range` set for it, and for the rows of the
     // same pair (its variants) whose check was as unsure.
     void score_common_length_anyway(const RowData& asked, const ComparedRange& range);

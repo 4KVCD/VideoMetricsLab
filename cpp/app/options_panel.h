@@ -129,7 +129,7 @@ public:
     QSpinBox* range_last_spin = nullptr;  // -1 ("End"): to the videos' end
     QLabel* range_frames_note = nullptr;
     // Each video's lead: the frames passed over at its start before the two
-    // are paired (VmafOptions::source_lead_frames, test_lead_frames).
+    // are paired (VmafOptions::leads).
     QLineEdit* source_lead_spin = nullptr;  // frames, or a time (OptionsPanel's read_options)
     QLineEdit* test_lead_spin = nullptr;
     QComboBox* scale_algo_combo = nullptr;

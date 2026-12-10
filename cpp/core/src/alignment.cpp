@@ -118,25 +118,25 @@ std::optional<ComparedRange> common_length_range(const Alignment& alignment, con
     return ComparedRange{0, end, RangeUnit::frames};
 }
 
-std::optional<AlignmentLeads> alignment_leads(const Alignment& alignment) {
+std::optional<Leads> alignment_leads(const Alignment& alignment) {
     if (alignment.outcome == Alignment::Outcome::aligned) {
-        return AlignmentLeads{};
+        return Leads{};
     }
     if (alignment.outcome != Alignment::Outcome::offset || alignment.offset == 0) {
         return std::nullopt;
     }
-    return AlignmentLeads{std::max(0LL, -alignment.offset), std::max(0LL, alignment.offset)};
+    return Leads{-alignment.offset, alignment.offset};
 }
 
 std::optional<ComparedRange> aligned_range(const Alignment& alignment, const VideoInfo& reference,
                                            const VideoInfo& test) {
-    const std::optional<AlignmentLeads> leads = alignment_leads(alignment);
+    const std::optional<Leads> leads = alignment_leads(alignment);
     if (!leads) {
         return std::nullopt;
     }
     // From the leads, or past an opening left out: the test's frame `first`, the reference's beside it.
     const long long first = std::max(leads->test, alignment.head_frames);
-    const long long reference_first = first - leads->test + leads->source;
+    const long long reference_first = first - leads->shift();
     const long long shorter = std::min(reference.estimated_frame_count() - reference_first,
                                        test.estimated_frame_count() - first - alignment.tail_frames);
     const long long found =
@@ -176,7 +176,7 @@ std::string alignment_message(const Alignment& alignment) {
         alignment.outcome == Alignment::Outcome::aligned || alignment.outcome == Alignment::Outcome::offset;
     const std::string scored = format_hms(fps > 0 ? static_cast<double>(alignment.common_frames) / fps : 0.0, 3);
     // A part left out (another opening or ending): said first, the offset is in the leads.
-    const std::optional<AlignmentLeads> leads = alignment_leads(alignment);
+    const std::optional<Leads> leads = alignment_leads(alignment);
     const long long head_left = leads && alignment.head_frames > leads->test ? alignment.head_frames : 0;
     const long long tail_left = lined_up ? alignment.tail_frames : 0;
     // Another release with a part left out: both said, the part first.

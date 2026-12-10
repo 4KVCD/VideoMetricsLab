@@ -91,11 +91,11 @@ bool of_whole_videos(const LoadedMetric& metric, const ComparisonRecipe& recipe)
         return true;
     }
     const FrameMetricResult* frames = std::get_if<FrameMetricResult>(&metric);
-    if (frames == nullptr || recipe.source_lead <= 0) {
+    if (frames == nullptr || recipe.leads.source <= 0) {
         return false;
     }
     const int step = frames->frame.size() > 1 ? frames->frame[1] - frames->frame[0] : 1;
-    const long long start = with_leads(FrameRange{}, recipe.source_lead, recipe.test_lead, step).start;
+    const long long start = with_leads(FrameRange{}, recipe.leads, step).start;
     return parameter(frames->provenance, "range_frames") == nlohmann::json::array({start, nullptr});
 }
 
@@ -256,11 +256,10 @@ bool cut_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nl
         const ComparedRange compared =
             std::holds_alternative<SequenceMetricResult>(metric)
                 ? cvvdp_seconds(recipe.compared_range(), fps, source.estimated_frame_count(),
-                                test.estimated_frame_count(), recipe.source_lead, recipe.test_lead)
+                                test.estimated_frame_count(), recipe.leads)
                 : recipe.compared_range();
         // From the reference's lead on, as a run of the range is.
-        const FrameRange range =
-            with_leads(frame_range(compared, fps, 1, false), recipe.source_lead, recipe.test_lead, 1);
+        const FrameRange range = with_leads(frame_range(compared, fps, 1, false), recipe.leads, 1);
         if (auto* frames = std::get_if<FrameMetricResult>(&metric)) {
             if (!cut_frames(*frames, range.start, range.end)) {
                 return false;
@@ -565,8 +564,7 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
         // Each video's lead: the recipe's, else as the context recorded it
         // (a saved comparison read without one). A damaged one throws: the
         // comparison is not read, rather than read with no lead.
-        result.source_lead_frames = recipe.source_lead;
-        result.test_lead_frames = recipe.test_lead;
+        result.leads = recipe.leads;
         read_lead_frames(field_of(context, "recipe"), result);
         if (const nlohmann::json target = context.value("resample_target", nlohmann::json()); python_truthy(target)) {
             result.resample_target = resample_target_from_dict(target);
@@ -609,9 +607,8 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
             }
             result.frames_short = frames_short_of_lengths(
                 result,
-                compares_to_the_end(result.source_info, result.distorted_info, recipe.compared_range(),
-                                    result.source_lead_frames, result.test_lead_frames),
-                step, result.source_lead_frames, result.test_lead_frames);
+                compares_to_the_end(result.source_info, result.distorted_info, recipe.compared_range(), result.leads),
+                step);
         }
         loaded_model(result.metric_results, loaded_for, "vmaf", result.model, result.model_choice);
         loaded_model(result.metric_results, loaded_for, "vmaf_v1", result.model_v1, result.model_choice_v1);
@@ -636,10 +633,10 @@ long long range_frame_count(const ComparisonResult& result, const ComparisonReci
     // The reference's frames (frame_range.h): the pairs start at its lead and end where either video does,
     // the test video's end moved by the leads.
     const long long video_frames =
-        std::min(result.source_info.estimated_frame_count(),
-                 result.distorted_info.estimated_frame_count() - recipe.test_lead + recipe.source_lead);
+        recipe.leads.pairs_end(result.source_info.estimated_frame_count(),
+                               result.distorted_info.estimated_frame_count());
     const auto [range_start, end] = compared_frames(recipe.compared_range(), fps);
-    const long long start = std::max(range_start, recipe.source_lead);
+    const long long start = std::max(range_start, recipe.leads.source);
     return std::max(0LL, std::min(end.value_or(video_frames), video_frames) - start);
 }
 
