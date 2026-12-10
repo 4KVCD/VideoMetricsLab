@@ -23,7 +23,7 @@
 #include <optional>
 #include <thread>
 
-#include "native_decoder.h"
+#include "native_frame.h"
 
 #ifdef _WIN32
 struct HWND__;

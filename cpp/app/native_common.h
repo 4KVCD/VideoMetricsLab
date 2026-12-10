@@ -6,8 +6,8 @@
 #include <memory>
 #include <mutex>
 
-#include "native_decoder.h"
 #include "native_device.h"
+#include "native_frame.h"
 
 namespace vml::app {
 

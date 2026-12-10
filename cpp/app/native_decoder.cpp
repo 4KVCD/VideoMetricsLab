@@ -772,94 +772,13 @@ FfmpegNativeVideo::FfmpegNativeVideo(std::shared_ptr<NativeDevice> device, Frame
     // Opened at the video's first frame, which says where frames are counted
     // from, and then sought (also to 0 with a lead).
     if (position_ms > 0 || lead_ns_ != 0) {
-        wanted_ms_ = std::max(0, position_ms);
-        seeks_asked_ = 1;
+        mailbox_.seek(position_ms);
     }
 }
 
 FfmpegNativeVideo::~FfmpegNativeVideo() {
     cancel();
     wait();
-}
-
-void FfmpegNativeVideo::seek(int position_ms) {
-    {
-        const std::lock_guard lock(mutex_);
-        wanted_ms_ = std::max(0, position_ms);
-        ++seeks_asked_;
-        // An end reached before the seek and not yet polled is no longer so:
-        // taken after it, playback ended where it was sought to, and Play was
-        // undone at every tick until the next seek (issue #220).
-        ended_ = false;
-    }
-    changed_.notify_all();
-}
-
-bool FfmpegNativeVideo::seeking() const {
-    const std::lock_guard lock(mutex_);
-    return seeks_made_ < seeks_asked_;
-}
-
-NativeFramePtr FfmpegNativeVideo::try_pull() {
-    NativeFramePtr frame;
-    {
-        const std::lock_guard lock(mutex_);
-        if (frames_.empty()) {
-            return nullptr;
-        }
-        frame = std::move(frames_.front());
-        frames_.pop_front();
-    }
-    changed_.notify_all();
-    return frame;
-}
-
-NativeUpdate FfmpegNativeVideo::poll() {
-    const std::lock_guard lock(mutex_);
-    NativeUpdate update;
-    update.decoding = std::exchange(decoding_, std::nullopt);
-    update.error = std::exchange(error_, std::nullopt);
-    update.ended = std::exchange(ended_, false);
-    return update;
-}
-
-std::optional<int> FfmpegNativeVideo::first_frame_ms() const {
-    const std::lock_guard lock(mutex_);
-    return first_frame_ms_;
-}
-
-void FfmpegNativeVideo::cancel() {
-    {
-        const std::lock_guard lock(mutex_);
-        cancelled_ = true;
-    }
-    changed_.notify_all();
-}
-
-bool FfmpegNativeVideo::wait_for_room() {
-    std::unique_lock lock(mutex_);
-    // A seek is made once the first frame says where the video starts:
-    // until then the first frames are decoded as usual.
-    const auto seek_due = [this] { return wanted_ms_.has_value() && first_frame_ms_.has_value(); };
-    changed_.wait(lock, [&] { return cancelled_ || seek_due() || frames_.size() < decoder_ready_frames; });
-    return !cancelled_ && !seek_due();
-}
-
-bool FfmpegNativeVideo::cancelled() const {
-    const std::lock_guard lock(mutex_);
-    return cancelled_;
-}
-
-int FfmpegNativeVideo::interrupted(void* self) { return static_cast<FfmpegNativeVideo*>(self)->cancelled() ? 1 : 0; }
-
-void FfmpegNativeVideo::deliver(NativeFramePtr frame) {
-    const std::lock_guard lock(mutex_);
-    frames_.push_back(std::move(frame));
-}
-
-void FfmpegNativeVideo::fail(const QString& error) {
-    const std::lock_guard lock(mutex_);
-    error_ = error;
 }
 
 namespace {
@@ -1177,8 +1096,10 @@ class FfmpegNativeVideo::Session {
 public:
     explicit Session(FfmpegNativeVideo& video)
         : video_(video),
+          mailbox_(video.mailbox_),
           path_(frame_input_path(video.comparison_, video.side_)),
-          interrupt_{&FfmpegNativeVideo::interrupted, &video},
+          interrupt_{[](void* mailbox) { return static_cast<DecoderMailbox*>(mailbox)->cancelled() ? 1 : 0; },
+                     &video.mailbox_},
           hdr10_(video.shaded_ == NativeShading::none &&
                  hdr_kind(frame_video_info(video.comparison_, video.side_)) == "HDR10 / PQ"),
           info_(frame_video_info(video.comparison_, video.side_)),
@@ -1209,7 +1130,10 @@ private:
     void report(const NativeFrame& made);
 
     FfmpegNativeVideo& video_;
+    DecoderMailbox& mailbox_;
     const std::filesystem::path path_;
+    // FFmpeg's reading stops once cancelled: a file on a slow disk would
+    // otherwise hold Cancel until its read ends.
     const AVIOInterruptCB interrupt_;
     // Why the video could not be opened, if it could not.
     QString why_;
@@ -1272,15 +1196,14 @@ void FfmpegNativeVideo::Session::run() {
     if (always_counted_) {
         counted_ = 0;
     }
-    while (!video_.cancelled()) {
+    while (!mailbox_.cancelled()) {
         make_seek();
         if (at_end_) {
-            std::unique_lock lock(video_.mutex_);
-            // A seek in a video that gave no picture cannot be made (make_seek): only Cancel ends this.
-            video_.changed_.wait(lock, [this] { return video_.cancelled_ || (video_.wanted_ms_ && origin_ns_); });
+            // A seek in a video that gave no picture cannot be made: only Cancel ends this.
+            mailbox_.wait_for_seek();
             continue;
         }
-        if (!video_.wait_for_room()) {
+        if (!mailbox_.wait_for_room()) {
             continue;
         }
         int result = 0;
@@ -1290,8 +1213,8 @@ void FfmpegNativeVideo::Session::run() {
                 decoding_->draining = true;
                 result = decoding_->send(nullptr);
             } else if (result < 0) {
-                if (!video_.cancelled()) {
-                    video_.fail(QStringLiteral("Could not read the video: %1").arg(error_text(result)));
+                if (!mailbox_.cancelled()) {
+                    mailbox_.fail(QStringLiteral("Could not read the video: %1").arg(error_text(result)));
                 }
                 return;
             } else if (decoding_->packet->stream_index != decoding_->stream) {
@@ -1313,7 +1236,7 @@ void FfmpegNativeVideo::Session::run() {
             continue;
         }
         if (!decoding_->hardware) {
-            video_.fail(failure);
+            mailbox_.fail(failure);
             return;
         }
         if (!decode_on_in_software()) {
@@ -1339,8 +1262,8 @@ bool FfmpegNativeVideo::Session::open() {
     if (!decoding_) {
         decoding_ = open_video(path_, *video_.device_, false, interrupt_, why_, grain_, vvdec_missing_, info_.fps);
     }
-    if (!decoding_ && !video_.cancelled()) {
-        video_.fail(why_);
+    if (!decoding_ && !mailbox_.cancelled()) {
+        mailbox_.fail(why_);
     }
     note_film_grain();
     return decoding_ != nullptr;
@@ -1362,18 +1285,11 @@ void FfmpegNativeVideo::Session::note_film_grain() {
 
 // Makes the seek asked for, if any (once the first frame is known).
 void FfmpegNativeVideo::Session::make_seek() {
-    std::optional<int> wanted;
-    int asked = 0;
-    {
-        const std::lock_guard lock(video_.mutex_);
-        if (!video_.wanted_ms_ || !origin_ns_) {
-            return;
-        }
-        wanted = std::exchange(video_.wanted_ms_, std::nullopt);
-        asked = video_.seeks_asked_;
-        video_.frames_.clear();  // a flushing seek: nothing from before it is given
+    const std::optional<DecoderMailbox::Seek> seek = mailbox_.take_seek();
+    if (!seek) {
+        return;
     }
-    const std::int64_t target_ns = static_cast<std::int64_t>(*wanted) * 1'000'000;
+    const std::int64_t target_ns = static_cast<std::int64_t>(seek->position_ms) * 1'000'000;
     bool sought = true;
     if (!counted_) {
         sought = seek_from(target_ns);
@@ -1395,11 +1311,7 @@ void FfmpegNativeVideo::Session::make_seek() {
         std::optional<RawKeyframe> start;
         std::optional<ContainerKeyframes::Start> placed;
         bool stopped = false;
-        const auto stop = [this, &stopped] {
-            const std::lock_guard lock(video_.mutex_);
-            stopped = video_.cancelled_ || video_.wanted_ms_.has_value();
-            return stopped;
-        };
+        const auto stop = [this, &stopped] { return stopped = mailbox_.overtaken(); };
         if ((behind || far_ahead) && raw_map()) {
             start = raw_map_->start_for(counted_number(stream_ns), stop);
         } else if ((behind || far_ahead) && container_map()) {
@@ -1438,15 +1350,12 @@ void FfmpegNativeVideo::Session::make_seek() {
     // fails before giving another, software goes on from the frame sought
     // (decode_on_in_software), not from before the seek.
     last_given_ns_ = target_ns - frame_ns;
-    const std::lock_guard lock(video_.mutex_);
-    video_.seeks_made_ = std::max(video_.seeks_made_, asked);
     if (!sought) {
-        video_.error_ = QStringLiteral("FFmpeg could not seek to that frame.");
+        mailbox_.fail(QStringLiteral("FFmpeg could not seek to that frame."));
     }
-    if (at_end_ && video_.seeks_made_ == video_.seeks_asked_) {
-        // Sought past the end of a counted stream already decoded to it;
-        // not said for a seek asked since, which is still to be made.
-        video_.ended_ = true;
+    mailbox_.seek_made(*seek);
+    if (at_end_) {
+        mailbox_.say_ended();  // sought past the end of a counted stream already decoded to it
     }
 }
 
@@ -1595,7 +1504,7 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
     while (true) {
         // A frame is taken only when there is room for it: one waiting here
         // would keep a surface the decoder's pool has none for.
-        if (!video_.wait_for_room()) {
+        if (!mailbox_.wait_for_room()) {
             return true;  // cancelled, or a seek asked for: the frames still in the decoder are not wanted
         }
         const int result = decoding_->receive(decoding_->frame);
@@ -1604,12 +1513,7 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
         }
         if (result == AVERROR_EOF) {
             at_end_ = true;
-            const std::lock_guard lock(video_.mutex_);
-            // The end of what was decoded before a seek asked meanwhile is
-            // not said: the seek starts decoding again elsewhere.
-            if (video_.seeks_made_ == video_.seeks_asked_) {
-                video_.ended_ = true;
-            }
+            mailbox_.say_ended();
             return true;
         }
         if (result < 0) {
@@ -1618,7 +1522,7 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
         }
         const std::optional<std::int64_t> time = frame_time();
         if (!time) {
-            video_.fail(QStringLiteral("Video frame has no usable presentation timestamp"));
+            mailbox_.fail(QStringLiteral("Video frame has no usable presentation timestamp"));
             return false;
         }
         if (seek_check_ns_) {
@@ -1674,16 +1578,14 @@ std::optional<std::int64_t> FfmpegNativeVideo::Session::frame_time() {
     // those before it come before 0, never given past the seek made to 0.
     if (!origin_ns_ && counted_) {
         origin_ns_ = video_.lead_ns_;
-        const std::lock_guard lock(video_.mutex_);
-        video_.first_frame_ms_ = static_cast<int>(video_.lead_ns_ / 1'000'000);
+        mailbox_.set_first_frame(static_cast<int>(video_.lead_ns_ / 1'000'000));
     } else if (!origin_ns_) {
         origin_ns_ = *time + video_.lead_ns_;
         const AVFormatContext* format = decoding_->format;  // none for AV2, whose pictures start at 0
         const std::int64_t file_start = format == nullptr || format->start_time == AV_NOPTS_VALUE
                                             ? 0
                                             : av_rescale(format->start_time, 1'000'000'000, AV_TIME_BASE);
-        const std::lock_guard lock(video_.mutex_);
-        video_.first_frame_ms_ = static_cast<int>(std::llround(static_cast<double>(*origin_ns_ - file_start) / 1e6));
+        mailbox_.set_first_frame(static_cast<int>(std::llround(static_cast<double>(*origin_ns_ - file_start) / 1e6)));
     }
     return time;
 }
@@ -1695,8 +1597,8 @@ bool FfmpegNativeVideo::Session::decode_on_in_software() {
     std::unique_ptr<Decoding> software =
         open_video(path_, *video_.device_, false, interrupt_, why_, grain_, vvdec_missing_, info_.fps);
     if (!software) {
-        if (!video_.cancelled()) {
-            video_.fail(why_);
+        if (!mailbox_.cancelled()) {
+            mailbox_.fail(why_);
         }
         return false;
     }
@@ -1767,7 +1669,7 @@ bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns
         scale_down(frame, *made);
     }
     report(*made);
-    video_.deliver(std::move(made));
+    mailbox_.deliver(std::move(made));
     return true;
 }
 
@@ -1913,16 +1815,14 @@ void FfmpegNativeVideo::Session::report(const NativeFrame& made) {
     const QString memory = QStringLiteral("IOSurface");
     const QString gpu_decoder = QStringLiteral("videotoolbox");
 #endif
-    playback::NativeDecoding decoding{.width = made.width,
-                                      .height = made.height,
-                                      .ten_bit = made.ten_bit,
-                                      .memory = memory,
-                                      .gpu = decoding_->hardware ? std::optional(gpu_decoder) : std::nullopt,
-                                      .decoder = QString::fromStdString(decoding_->codec_name),
-                                      .grain = grain_shown_,
-                                      .shading = video_.shaded_};
-    const std::lock_guard lock(video_.mutex_);
-    video_.decoding_ = std::move(decoding);
+    mailbox_.say_decoding({.width = made.width,
+                           .height = made.height,
+                           .ten_bit = made.ten_bit,
+                           .memory = memory,
+                           .gpu = decoding_->hardware ? std::optional(gpu_decoder) : std::nullopt,
+                           .decoder = QString::fromStdString(decoding_->codec_name),
+                           .grain = grain_shown_,
+                           .shading = video_.shaded_});
 }
 
 void fill_odd_edges(std::uint8_t* luma, std::size_t pitch, int width, int height, std::size_t sample) {

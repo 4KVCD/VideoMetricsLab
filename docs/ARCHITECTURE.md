@@ -53,7 +53,7 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
 | The Videos list | `app/rows_model.cpp` (the rows and the reference), `app/videos_table.cpp` (the table, the only code that changes the rows), `app/row_cells.cpp` (what each cell shows), `app/row_metrics.cpp` (the rows' metric rules) |
 | The window's runs | `comparison_run.cpp` (the run, as the command line's), `app/window_run.cpp` (its bookkeeping: jobs, counts, clock, progress), `app/main_window_run.cpp` (its events on the rows, graph and status line), `run_line.cpp` |
 | Still comparison | `frame_extract.cpp`, `seek_timing.cpp` (where a frame is sought), `app/frame_compare_panel.cpp` |
-| Native playback | `native_playback.cpp`, `soundtrack_clock.cpp`; `app/native_pool.cpp`, `native_decoder.cpp`, `native_device.cpp`, `native_presentation.cpp`, `native_soundtrack.cpp`, `native_dav1d.cpp` |
+| Native playback | `native_playback.cpp`, `soundtrack_clock.cpp`; `app/native_pool.cpp`, `native_decoder.cpp`, `decoder_mailbox.cpp` (what passes between a decoder's thread and the window), `native_device.cpp`, `native_presentation.cpp`, `native_soundtrack.cpp`, `native_dav1d.cpp` |
 | FFmpeg playback fallback | `video_playback.cpp`, `app/playback_worker.cpp` |
 | What playback is doing, and its texts | `app/playback_status.cpp` |
 | Bitrate analysis | `bitrate.cpp`, `app/bitrate_panel.cpp` |

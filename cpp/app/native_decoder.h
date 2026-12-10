@@ -9,40 +9,22 @@
 // asked for.
 #pragma once
 
-#include <QString>
 #include <QThread>
 
 #include <array>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <memory>
-#include <mutex>
 #include <optional>
-#include <string>
 
-#include "playback_status.h"
+#include "decoder_mailbox.h"
+#include "native_frame.h"
 #include "vml/frame_extract.h"
 #include "vml/native_playback.h"
-
-#ifdef _WIN32
-struct ID3D11Texture2D;
-#else
-struct __CVBuffer;
-#endif
 
 namespace vml::app {
 
 class NativeDevice;
-
-// The decoded frames of one video each holder keeps at most, which size the
-// GPU decoders' surface pools (native_decoder.cpp): ready in the decoder to
-// be taken; kept by the playback pool (two frames before the one shown, that
-// one and two after it); waiting for the presenter to draw them.
-constexpr std::size_t decoder_ready_frames = 1;
-constexpr std::size_t pool_kept_frames = 5;
-constexpr std::size_t presenter_waiting_frames = 2;
 
 // A software-decoded picture of an odd width or height is written into
 // NV12's or P010's even sizes, one column or row larger: this repeats the
@@ -50,46 +32,6 @@ constexpr std::size_t presenter_waiting_frames = 2;
 // a row) into that one, so that nothing unwritten lies at its edge to be
 // filtered in when it is drawn or scaled. The chroma planes already cover it.
 void fill_odd_edges(std::uint8_t* luma, std::size_t pitch, int width, int height, std::size_t sample);
-
-// A decoded frame on the GPU: a slice of a decoder's texture array, or the
-// upload of a picture decoded in software, in NV12 or P010 (on macOS a
-// VideoToolbox pixel buffer, or one a software picture is written to, in
-// their layouts). It stays valid while anything holds it.
-struct NativeFrame {
-    // From the video's first frame.
-    std::int64_t time_ns = 0;
-#ifdef _WIN32
-    ID3D11Texture2D* texture = nullptr;
-    unsigned subresource = 0;
-#else
-    // A CVPixelBufferRef.
-    __CVBuffer* picture = nullptr;
-#endif
-    // The picture's size; its texture can be larger (a decoder pads it).
-    int width = 0;
-    int height = 0;
-    bool ten_bit = false;
-    // The name of its YUV matrix (yuv_matrix_name), and its range.
-    std::string matrix = "bt709";
-    bool full_range = false;
-    // PQ video shown as it comes, in BT.2020 (on an HDR display): the
-    // swapchain then takes HDR10.
-    bool hdr10 = false;
-    // Already cropped and scaled to the size it is shown at (the source
-    // scaled down to the test video's size): drawn whole.
-    bool prepared = false;
-    // What keeps the texture (the picture): the decoder's frame, or the
-    // uploaded texture.
-    std::shared_ptr<void> keep;
-};
-using NativeFramePtr = std::shared_ptr<const NativeFrame>;
-
-// What changed since the last poll: the way of decoding, an error, the video's end.
-struct NativeUpdate {
-    std::optional<playback::NativeDecoding> decoding;
-    std::optional<QString> error;
-    bool ended = false;
-};
 
 // The decoder as the playback pool uses it.
 class NativeVideo : public QThread {
@@ -123,13 +65,13 @@ public:
                       const PreviewColorSettings& colors, int position_ms, QObject* parent = nullptr);
     ~FfmpegNativeVideo() override;
 
-    void seek(int position_ms) override;
-    bool seeking() const override;
-    NativeFramePtr try_pull() override;
-    NativeUpdate poll() override;
-    std::optional<int> first_frame_ms() const override;
+    void seek(int position_ms) override { mailbox_.seek(position_ms); }
+    bool seeking() const override { return mailbox_.seeking(); }
+    NativeFramePtr try_pull() override { return mailbox_.try_pull(); }
+    NativeUpdate poll() override { return mailbox_.poll(); }
+    std::optional<int> first_frame_ms() const override { return mailbox_.first_frame_ms(); }
     const std::optional<std::array<float, 16>>& shading() const override { return shading_; }
-    void cancel() override;
+    void cancel() override { mailbox_.cancel(); }
 
     // One opening of the video (native_decoder.cpp).
     struct Decoding;
@@ -140,16 +82,6 @@ protected:
 private:
     // One playing of the video on its thread (native_decoder.cpp).
     class Session;
-
-    // Waits while a frame waits to be taken; false once cancelled or a seek
-    // is asked for that can be made (once the first frame is known).
-    bool wait_for_room();
-    bool cancelled() const;
-    // FFmpeg's reading asks it whether to stop: once cancelled (a file on a
-    // slow disk would otherwise hold Cancel until its read ends).
-    static int interrupted(void* self);
-    void deliver(NativeFramePtr frame);
-    void fail(const QString& error);
 
     std::shared_ptr<NativeDevice> device_;
     FrameComparison comparison_;
@@ -162,17 +94,7 @@ private:
     // time: its frames' times are counted on the reference's.
     std::int64_t lead_ns_ = 0;
 
-    mutable std::mutex mutex_;
-    std::condition_variable changed_;
-    std::deque<NativeFramePtr> frames_;
-    bool cancelled_ = false;
-    std::optional<int> wanted_ms_;  // a seek asked for, not yet made
-    int seeks_asked_ = 0;
-    int seeks_made_ = 0;
-    std::optional<int> first_frame_ms_;  // set with the first frame: seeks can then be made
-    std::optional<playback::NativeDecoding> decoding_;  // the way of decoding, new since the last poll
-    std::optional<QString> error_;
-    bool ended_ = false;  // the end, reached since the last poll and the last seek asked
+    DecoderMailbox mailbox_;
 };
 
 }  // namespace vml::app
