@@ -8,6 +8,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "reference.h"
@@ -117,6 +118,27 @@ TEST(Stats, OrderStatisticsDoNotDependOnTheScoresOrder) {
             }
         }
     }
+}
+
+// The names a score summary's columns and a notification's fields give them.
+TEST(Stats, EachStatisticHasItsName) {
+    ScoreStats stats;
+    const std::pair<const char*, double*> named[] = {{"mean", &stats.mean},
+                                                     {"median", &stats.median},
+                                                     {"stdev", &stats.stdev},
+                                                     {"min", &stats.minimum},
+                                                     {"max", &stats.maximum},
+                                                     {"worst_10", &stats.worst_10_percent},
+                                                     {"worst_5", &stats.worst_5_percent},
+                                                     {"worst_1", &stats.worst_1_percent},
+                                                     {"worst_0_1", &stats.worst_0_1_percent}};
+    for (const auto& [name, value] : named) {
+        ASSERT_NE(score_statistic(name), nullptr) << name;
+        EXPECT_EQ(&(stats.*score_statistic(name)), value) << name;
+    }
+    EXPECT_EQ(score_statistic("worst_0.1"), nullptr);
+    EXPECT_EQ(worst_tail_share("worst_0_1"), "0.1%");
+    EXPECT_EQ(worst_tail_share("median"), "");
 }
 
 }  // namespace

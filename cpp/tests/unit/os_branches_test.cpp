@@ -103,7 +103,6 @@ constexpr Branches listed[] = {
     {1, "os", "core/src/model_select.cpp"},
     {1, "os", "core/src/python_text.cpp"},
     {5, "os", "core/src/saved_relocation.cpp"},
-    {1, "os", "core/src/score_summary.cpp"},
     {2, "os", "core/src/score_validity.cpp"},
     {1, "os", "core/src/ssimulacra2.cpp"},
     {1, "os", "core/src/temp_files.cpp"},

@@ -133,6 +133,14 @@ std::string format_general(double value, int digits) {
     return std::string(buffer, end);
 }
 
+std::string with_thousands(long long number) {
+    std::string digits = std::to_string(number < 0 ? -number : number);
+    for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3) {
+        digits.insert(static_cast<std::size_t>(at), ",");
+    }
+    return (number < 0 ? "-" : "") + digits;
+}
+
 ShownSize shown_size(std::uintmax_t bytes) {
     constexpr std::uintmax_t megabyte = 1048576;
     const double size = static_cast<double>(bytes);

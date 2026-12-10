@@ -191,11 +191,7 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
                 }
             }
             if (!params.empty()) {
-                std::string joined;
-                for (const std::string& param : params) {
-                    joined += (joined.empty() ? "" : ":") + param;
-                }
-                ops.push_back("setparams=" + joined);
+                ops.push_back("setparams=" + join(params, ":"));
             }
         }
         if (accel && !(interop && accel == "cuda")) {
@@ -218,11 +214,7 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
             options.insert(options.end(), {"color_primaries=bt709", "color_trc=iec61966-2-1", "tonemapping=bt.2390",
                                            "peak_detect=0"});
         }
-        std::string joined;
-        for (const std::string& option : options) {
-            joined += (joined.empty() ? "" : ":") + option;
-        }
-        ops.insert(ops.end(), {"libplacebo=" + joined, "hwdownload", "format=rgba"});
+        ops.insert(ops.end(), {"libplacebo=" + join(options, ":"), "hwdownload", "format=rgba"});
     } else {
         ops.insert(ops.end(), {frame_filter(comparison, side, colors, size), "format=rgba"});
     }
@@ -233,11 +225,8 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
     } else {
         ops.insert(ops.end(), {"fps=" + rate, "setpts=N/(" + rate + "*TB)", "setsar=1"});
     }
-    std::string chain;
-    for (const std::string& op : ops) {
-        chain += (chain.empty() ? "" : ",") + op;
-    }
-    const std::string graph = "[0:" + std::string(video_stream) + "]split=1[in0];[in0]" + chain + "[tile0];[tile0]null[out]";
+    const std::string graph =
+        "[0:" + std::string(video_stream) + "]split=1[in0];[in0]" + join(ops, ",") + "[tile0];[tile0]null[out]";
     command.insert(command.end(), {"-filter_complex", graph, "-map", "[out]", "-an", "-sn", "-dn", "-pix_fmt", "rgba",
                                    "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"});
     return command;

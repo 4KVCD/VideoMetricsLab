@@ -3,7 +3,6 @@
 #include <exception>
 
 #include "compare.h"
-#include "vml/build_info.h"
 #include "vml/cancel.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
@@ -13,6 +12,7 @@
 #include "vml/pair_alignment.h"
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
+#include "vml/results_summary.h"
 #include "vml/text_table.h"
 #include "vml/time_format.h"
 
@@ -41,18 +41,16 @@ nlohmann::ordered_json align_document(const VideoInfo& reference, const VideoInf
                                       const PairAlignment& found) {
     Json alignment = alignment_json(found.alignment);
     alignment["from_saved"] = found.from_saved;
-    return Json{{"app", "VideoMetricsLab"},
-                {"version", VML_VERSION},
-                {"commit", build_commit()},
-                {"format", align_format},
-                {"reference", video_json(reference.path, reference)},
-                {"test", video_json(test.path, test)},
-                {"black_bars", black_bars},
-                {"common_range_frames",
-                 found.common ? Json::array({found.common->start, found.common->end}) : Json(nullptr)},
-                {"lead_frames", found.common ? Json{{"source", found.leads.source}, {"test", found.leads.test}}
-                                             : Json(nullptr)},
-                {"alignment", alignment}};
+    Json document = document_head(align_format);
+    document.update(Json{{"reference", video_json(reference.path, reference)},
+                         {"test", video_json(test.path, test)},
+                         {"black_bars", black_bars},
+                         {"common_range_frames",
+                          found.common ? Json::array({found.common->start, found.common->end}) : Json(nullptr)},
+                         {"lead_frames", found.common ? Json{{"source", found.leads.source}, {"test", found.leads.test}}
+                                                      : Json(nullptr)},
+                         {"alignment", alignment}});
+    return document;
 }
 
 namespace {

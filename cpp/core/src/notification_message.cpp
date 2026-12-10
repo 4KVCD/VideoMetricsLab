@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <cstdio>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -14,41 +13,15 @@
 #include "vml/metrics.h"
 #include "vml/results.h"
 #include "vml/stats.h"
+#include "vml/time_format.h"
 
 namespace vml {
 
 namespace notification_parts {
 
-// What statistic each field suffix is.
 std::optional<double> statistic(const ScoreStats& stats, std::string_view name) {
-    if (stats.count == 0) {
-        return std::nullopt;
-    }
-    if (name == "mean") {
-        return stats.mean;
-    }
-    if (name == "min") {
-        return stats.minimum;
-    }
-    if (name == "max") {
-        return stats.maximum;
-    }
-    if (name == "median") {
-        return stats.median;
-    }
-    if (name == "worst_10") {
-        return stats.worst_10_percent;
-    }
-    if (name == "worst_5") {
-        return stats.worst_5_percent;
-    }
-    if (name == "worst_1") {
-        return stats.worst_1_percent;
-    }
-    if (name == "worst_0_1") {
-        return stats.worst_0_1_percent;
-    }
-    return std::nullopt;
+    double ScoreStats::*const value = score_statistic(name);
+    return value != nullptr && stats.count > 0 ? std::optional(stats.*value) : std::nullopt;
 }
 
 }  // namespace notification_parts
@@ -85,13 +58,6 @@ std::string scores_line(const NotifiedVideo& video, std::string_view name) {
         line += std::string(metric->short_label) + " " + shown(*metric, statistic(stats, name));
     }
     return line;
-}
-
-std::string duration_text(double seconds) {
-    const long long total = std::max(0LL, std::llround(seconds));
-    char text[32];
-    std::snprintf(text, sizeof text, "%lld:%02lld:%02lld", total / 3600, total / 60 % 60, total % 60);
-    return text;
 }
 
 std::string videos_text(const NotifiedRun& run, std::string_view video_line) {
@@ -182,7 +148,7 @@ std::optional<std::string> notification_field(std::string_view field, const Noti
         return run.outcome_text;
     }
     if (field == "duration") {
-        return duration_text(run.seconds);
+        return format_hms(std::round(run.seconds));
     }
     if (field == "reference") {
         return run.reference;

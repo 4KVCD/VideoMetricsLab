@@ -213,11 +213,7 @@ void add_difference(std::vector<std::string>& lines, const std::vector<TestVideo
         }
     }
     if (!one_only.empty()) {
-        std::string note = "  note: scored for one video only: ";
-        for (std::size_t i = 0; i < one_only.size(); ++i) {
-            note += (i == 0 ? "" : ", ") + one_only[i];
-        }
-        lines.push_back(note);
+        lines.push_back("  note: scored for one video only: " + join(one_only, ", "));
     }
 }
 
@@ -376,11 +372,7 @@ std::string results_table(const VideoInfo& source, const std::vector<TestVideo>&
         lines.emplace_back("");
         lines.emplace_back("Cancelled: the scores finished before that are saved.");
     }
-    std::string text;
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        text += (i == 0 ? "" : "\n") + lines[i];
-    }
-    return text;
+    return join(lines, "\n");
 }
 
 Json error_document(const std::optional<std::string>& reference, const std::string& error, const std::string& code,

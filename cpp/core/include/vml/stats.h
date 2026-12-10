@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "vml/metrics.h"
@@ -42,6 +43,14 @@ struct ScoreStats {
     std::vector<ThresholdCount> thresholds;
     bool worst_is_high = false;
 };
+
+// The statistic that `name` is, as a score summary's columns and a
+// notification's fields name them ("mean", "median", "stdev", "min", "max",
+// "worst_10", "worst_5", "worst_1", "worst_0_1"); nullptr for any other name.
+double ScoreStats::* score_statistic(std::string_view name);
+// The share of the frames in the worst frames' tail that `name` is of ("0.1%"
+// for "worst_0_1"); empty for a name of none.
+std::string_view worst_tail_share(std::string_view name);
 
 // The sum of `values` as numpy's np.sum gives it: pairwise, so the rounding
 // error grows with log2(n) rather than n, in numpy's exact order.

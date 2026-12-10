@@ -9,6 +9,7 @@
 #include "common.h"
 #include "compare.h"
 #include "vml/platform/system.h"
+#include "vml/python_text.h"
 #include "vml/settings_transfer.h"
 
 namespace vml::cli {
@@ -76,12 +77,9 @@ int settings_command(const SettingsArguments& arguments, const ChosenSettings& c
     }
     const std::vector<std::string> conflicts = profile_conflicts(chosen.settings, incoming);
     if (!conflicts.empty() && !arguments.on_conflict) {
-        std::string names;
-        for (const std::string& name : conflicts) {
-            names += (names.empty() ? "" : ", ") + name;
-        }
         throw UsageError("settings import: " +
-                         std::string(conflicts.size() == 1 ? "a profile named " : "profiles named ") + names +
+                         std::string(conflicts.size() == 1 ? "a profile named " : "profiles named ") +
+                         join(conflicts, ", ") +
                          (conflicts.size() == 1 ? " is" : " are") +
                          " here with other rules: say what to do with --on-conflict replace, keep-both or skip "
                          "(nothing was imported)");

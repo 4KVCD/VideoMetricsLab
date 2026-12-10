@@ -14,6 +14,7 @@
 
 #include "vml/app_log.h"
 #include "vml/ffprobe.h"
+#include "vml/number_format.h"
 #include "vml/platform/system.h"
 
 namespace vml {
@@ -21,15 +22,6 @@ namespace vml {
 namespace {
 
 const app_log::Logger logger("vml.frame_pairing");
-
-// 132985 as "132,985".
-std::string with_thousands(long long number) {
-    std::string digits = std::to_string(std::llabs(number));
-    for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3) {
-        digits.insert(static_cast<std::size_t>(at), ",");
-    }
-    return number < 0 ? "-" + digits : digits;
-}
 
 // The frames a video's length holds at its frame rate; 0 when not known.
 long long length_frames(const VideoInfo& video) {

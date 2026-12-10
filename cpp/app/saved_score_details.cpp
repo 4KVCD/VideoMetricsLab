@@ -18,42 +18,11 @@
 #include "vml/metrics.h"
 #include "vml/score_summary.h"
 #include "vml/number_format.h"
+#include "vml/stats.h"
 
 namespace vml::app {
 
 namespace {
-
-// The worst frames' tails, as ScoreStats has them.
-struct Tail {
-    const char* key;
-    const char* share;
-    double ScoreStats::*value;
-};
-constexpr Tail tails[] = {{"worst_10", "10%", &ScoreStats::worst_10_percent},
-                          {"worst_5", "5%", &ScoreStats::worst_5_percent},
-                          {"worst_1", "1%", &ScoreStats::worst_1_percent},
-                          {"worst_0_1", "0.1%", &ScoreStats::worst_0_1_percent}};
-
-std::optional<double ScoreStats::*> stat_of(const std::string& key) {
-    if (key == "median") {
-        return &ScoreStats::median;
-    }
-    if (key == "stdev") {
-        return &ScoreStats::stdev;
-    }
-    if (key == "min") {
-        return &ScoreStats::minimum;
-    }
-    if (key == "max") {
-        return &ScoreStats::maximum;
-    }
-    for (const Tail& tail : tails) {
-        if (key == tail.key) {
-            return tail.value;
-        }
-    }
-    return std::nullopt;
-}
 
 QString metric_name(const std::string& key) {
     const MetricDefinition* metric = find_metric(key);
@@ -67,10 +36,8 @@ const std::vector<std::string>& saved_details_column_keys() {
 }
 
 QString saved_details_heading(const std::string& key) {
-    for (const Tail& tail : tails) {
-        if (key == tail.key) {
-            return app::tr("Worst {share}", {{"share", tail.share}});
-        }
+    if (const std::string_view share = worst_tail_share(key); !share.empty()) {
+        return app::tr("Worst {share}", {{"share", qt_text(share)}});
     }
     return key == "median"   ? app::tr("Median")
            : key == "stdev"  ? app::tr("StDev")
@@ -85,12 +52,10 @@ QString saved_details_heading(const std::string& key) {
 }
 
 QString saved_details_tip(const std::string& key) {
-    for (const Tail& tail : tails) {
-        if (key == tail.key) {
-            return app::tr("The score {share} of the frames are worse than: the low end where a higher score is "
-                           "better, the high end where a lower one is (Metric Graphs' {share} Low or High).",
-                           {{"share", tail.share}});
-        }
+    if (const std::string_view share = worst_tail_share(key); !share.empty()) {
+        return app::tr("The score {share} of the frames are worse than: the low end where a higher score is "
+                       "better, the high end where a lower one is (Metric Graphs' {share} Low or High).",
+                       {{"share", qt_text(share)}});
     }
     return key == "median"   ? app::tr("The middle frame's score.")
            : key == "stdev"  ? app::tr("How far the frames' scores spread from their mean.")
@@ -167,9 +132,9 @@ SavedScoresPanel::SavedScoresPanel(const QString& title, std::vector<SavedScoreR
                     }
                 }
                 cells << (bands.isEmpty() ? QStringLiteral("\u2014") : bands.join(QStringLiteral(" \u00B7 ")));
-            } else if (const std::optional<double ScoreStats::*> stat = stat_of(key)) {
+            } else if (double ScoreStats::*const stat = score_statistic(key); stat != nullptr) {
                 cells << (score.stats && score.stats->count > 0 && metric != nullptr
-                              ? qt_text(metric->format_value((*score.stats).*(*stat)))
+                              ? qt_text(metric->format_value((*score.stats).*stat))
                               : QStringLiteral("—"));
             } else {
                 cells << (key == "saved"    ? score.saved
@@ -187,7 +152,7 @@ SavedScoresPanel::SavedScoresPanel(const QString& title, std::vector<SavedScoreR
         for (int column = 0; column < cells.size(); ++column) {
             auto* item = new QTableWidgetItem(cells[column]);
             if (column == 1 || (column >= 2 && column < 2 + static_cast<int>(shown.size()) &&
-                                stat_of(shown[static_cast<std::size_t>(column - 2)]))) {
+                                score_statistic(shown[static_cast<std::size_t>(column - 2)]) != nullptr)) {
                 item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
             }
             if (column == used_column_) {

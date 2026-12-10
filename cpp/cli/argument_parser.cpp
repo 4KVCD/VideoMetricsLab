@@ -338,11 +338,7 @@ void ArgumentReader::check_required() const {
             return action != nullptr && seen_.contains(action);
         });
         if (!given) {
-            std::string names;
-            for (const std::string& name : set) {
-                names += (names.empty() ? "" : " ") + name;
-            }
-            throw ArgumentError{"one of the arguments " + names + " is required"};
+            throw ArgumentError{"one of the arguments " + join(set, " ") + " is required"};
         }
     }
 }

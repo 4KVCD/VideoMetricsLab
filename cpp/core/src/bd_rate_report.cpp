@@ -13,7 +13,6 @@
 
 #include "vml/append.h"
 #include "vml/bd_rate.h"
-#include "vml/build_info.h"
 #include "vml/csv_rows.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
@@ -211,11 +210,7 @@ void warn_of_references_sharing_a_name(const RateTable& anchor, const RateTable&
     }
     for (const auto& [sequence, paths] : references) {
         if (paths.size() > 1) {
-            std::string listed;
-            for (const std::string& path : paths) {
-                listed += (listed.empty() ? "" : ", ") + path;
-            }
-            warnings.push_back(sequence + ": its encodes have different references, " + listed);
+            warnings.push_back(sequence + ": its encodes have different references, " + join(paths, ", "));
         }
     }
 }
@@ -364,22 +359,20 @@ nlohmann::ordered_json bd_rate_json(const BdRateReport& report, const std::strin
         described["why"] = sequence.why;
         sequences.push_back(described);
     }
-    return Json{{"app", "VideoMetricsLab"},
-                {"version", VML_VERSION},
-                {"commit", build_commit()},
-                {"format", bd_rate_format},
-                {"method", "pchip"},
-                {"anchor", anchor},
-                {"test", test},
-                {"anchor_name", anchor_name},
-                {"test_name", test_name},
-                {"metrics", report.metrics},
-                {"group_by", report.group_by ? Json(*report.group_by) : Json(nullptr)},
-                {"mean", row_json(report.all.mean, report)},
-                {"median", row_json(report.all.median, report)},
-                {"groups", groups},
-                {"sequences", sequences},
-                {"warnings", report.warnings}};
+    Json document = document_head(bd_rate_format);
+    document.update(Json{{"method", "pchip"},
+                         {"anchor", anchor},
+                         {"test", test},
+                         {"anchor_name", anchor_name},
+                         {"test_name", test_name},
+                         {"metrics", report.metrics},
+                         {"group_by", report.group_by ? Json(*report.group_by) : Json(nullptr)},
+                         {"mean", row_json(report.all.mean, report)},
+                         {"median", row_json(report.all.median, report)},
+                         {"groups", groups},
+                         {"sequences", sequences},
+                         {"warnings", report.warnings}});
+    return document;
 }
 
 }  // namespace vml

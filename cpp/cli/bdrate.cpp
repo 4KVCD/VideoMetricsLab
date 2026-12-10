@@ -7,8 +7,8 @@
 #include "codes.h"
 #include "common.h"
 #include "compare.h"
-#include "vml/build_info.h"
 #include "vml/platform/system.h"
+#include "vml/results_summary.h"
 
 namespace vml::cli {
 
@@ -33,9 +33,9 @@ std::optional<RateTable> read_table_file(const std::string& text_path, std::stri
 int refuse_input(const BdrateArguments& arguments, const std::string& why, const char* code) {
     print_error(why);
     if (arguments.json_path) {
-        const Json document{{"app", "VideoMetricsLab"}, {"version", VML_VERSION}, {"commit", build_commit()},
-                            {"format", bd_rate_format}, {"anchor", arguments.anchor}, {"test", arguments.test},
-                            {"error", why},             {"error_code", code}};
+        Json document = document_head(bd_rate_format);
+        document.update(
+            Json{{"anchor", arguments.anchor}, {"test", arguments.test}, {"error", why}, {"error_code", code}});
         write_json_answer(*arguments.json_path, document);
     }
     return exit_input;

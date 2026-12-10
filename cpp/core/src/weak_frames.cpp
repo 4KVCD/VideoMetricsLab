@@ -571,11 +571,7 @@ VideoSegmentsFile video_segments_file(const ComparisonResult& result, const Segm
 }
 
 std::string segments_file_suffix(const SegmentRules& rules) {
-    std::string name;
-    for (const std::string& key : condition_keys(rules)) {
-        name += (name.empty() ? "" : "+") + key;
-    }
-    return name + ".segments";
+    return join(condition_keys(rules), "+") + ".segments";
 }
 
 std::string segments_csv(const std::vector<WeakSegment>& segments, const SegmentRules& rules) {

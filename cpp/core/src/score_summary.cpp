@@ -2,9 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <ctime>
-#include <iomanip>
-#include <sstream>
+#include <stdexcept>
+#include <string_view>
 
 #include "vml/append.h"
 #include "vml/build_info.h"
@@ -15,44 +14,14 @@
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
 #include "vml/results_summary.h"
+#include "vml/stats.h"
+#include "vml/time_format.h"
 
 namespace vml {
 
 namespace {
 
 using Json = nlohmann::ordered_json;
-
-// The worst frames' tails, as ScoreStats has them.
-struct Tail {
-    const char* key;
-    const char* share;
-    double ScoreStats::*value;
-};
-constexpr Tail tails[] = {{"worst_10", "10%", &ScoreStats::worst_10_percent},
-                          {"worst_5", "5%", &ScoreStats::worst_5_percent},
-                          {"worst_1", "1%", &ScoreStats::worst_1_percent},
-                          {"worst_0_1", "0.1%", &ScoreStats::worst_0_1_percent}};
-
-std::optional<double ScoreStats::*> stat_of(const std::string& key) {
-    if (key == "median") {
-        return &ScoreStats::median;
-    }
-    if (key == "stdev") {
-        return &ScoreStats::stdev;
-    }
-    if (key == "min") {
-        return &ScoreStats::minimum;
-    }
-    if (key == "max") {
-        return &ScoreStats::maximum;
-    }
-    for (const Tail& tail : tails) {
-        if (key == tail.key) {
-            return tail.value;
-        }
-    }
-    return std::nullopt;
-}
 
 // The columns asked for, known ones only, in their own order.
 std::vector<std::string> known_columns(const std::vector<std::string>& columns) {
@@ -68,20 +37,6 @@ std::vector<std::string> known_columns(const std::vector<std::string>& columns) 
 // A band as Metric Graphs heads it ("> 90"), and its share as it shows it.
 std::string band_label(const ThresholdCount& band) {
     return std::string(1, band.threshold.comparison) + " " + format_general(band.threshold.value);
-}
-
-// The time, in UTC, as ISO 8601 ("2026-11-25T14:02:11Z").
-std::string iso_time(std::chrono::system_clock::time_point when) {
-    const std::time_t seconds = std::chrono::system_clock::to_time_t(when);
-    std::tm utc{};
-#ifdef _WIN32
-    gmtime_s(&utc, &seconds);
-#else
-    gmtime_r(&seconds, &utc);
-#endif
-    std::ostringstream text;
-    text << std::put_time(&utc, "%Y-%m-%dT%H:%M:%SZ");
-    return text.str();
 }
 
 std::string short_label(const std::string& key) {
@@ -102,7 +57,7 @@ const std::vector<std::string>& score_stat_keys() {
     static const std::vector<std::string> keys = [] {
         std::vector<std::string> stats;
         for (const std::string& key : score_summary_column_keys()) {
-            if (stat_of(key)) {
+            if (score_statistic(key) != nullptr) {
                 stats.push_back(key);
             }
         }
@@ -111,13 +66,17 @@ const std::vector<std::string>& score_stat_keys() {
     return keys;
 }
 
-double score_stat(const ScoreStats& stats, const std::string& key) { return stats.*(stat_of(key).value()); }
+double score_stat(const ScoreStats& stats, const std::string& key) {
+    double ScoreStats::*const statistic = score_statistic(key);
+    if (statistic == nullptr) {
+        throw std::invalid_argument("no statistic is named " + key);
+    }
+    return stats.*statistic;
+}
 
 std::string score_summary_heading(const std::string& key) {
-    for (const Tail& tail : tails) {
-        if (key == tail.key) {
-            return std::string("Worst ") + tail.share;
-        }
+    if (const std::string_view share = worst_tail_share(key); !share.empty()) {
+        return "Worst " + std::string(share);
     }
     return key == "median"   ? "Median"
            : key == "stdev"  ? "StDev"
@@ -182,8 +141,8 @@ nlohmann::ordered_json score_summary_json(const std::vector<ScoreSummaryEntry>& 
         for (const ScoreSummaryRow& detail : entry.scores) {
             Json row{{"metric", detail.key}, {"label", short_label(detail.key)}, {"score", json_number(detail.score)}};
             for (const std::string& key : shown) {
-                if (const std::optional<double ScoreStats::*> stat = stat_of(key)) {
-                    row[key] = detail.stats && detail.stats->count > 0 ? json_number((*detail.stats).*(*stat))
+                if (double ScoreStats::*const stat = score_statistic(key); stat != nullptr) {
+                    row[key] = detail.stats && detail.stats->count > 0 ? json_number((*detail.stats).*stat)
                                                                        : Json(nullptr);
                 } else if (key == "bands") {
                     Json bands = Json::array();
@@ -200,7 +159,7 @@ nlohmann::ordered_json score_summary_json(const std::vector<ScoreSummaryEntry>& 
                 } else if (key == "device") {
                     row[key] = detail.device;
                 } else if (key == "saved") {
-                    row[key] = detail.saved ? Json(iso_time(*detail.saved)) : Json(nullptr);
+                    row[key] = detail.saved ? Json(utc_text(*detail.saved)) : Json(nullptr);
                 }
             }
             scores.push_back(std::move(row));
@@ -243,9 +202,9 @@ std::string score_summary_csv(const std::vector<ScoreSummaryEntry>& entries, con
             };
             std::vector<std::string> cells{entry.label, short_label(detail.key), number(detail.score)};
             for (const std::string& key : shown) {
-                if (const std::optional<double ScoreStats::*> stat = stat_of(key)) {
+                if (double ScoreStats::*const stat = score_statistic(key); stat != nullptr) {
                     cells.push_back(detail.stats && detail.stats->count > 0
-                                        ? number((*detail.stats).*(*stat))
+                                        ? number((*detail.stats).*stat)
                                         : std::string());
                 } else if (key == "bands") {
                     std::string bands;
@@ -263,7 +222,7 @@ std::string score_summary_csv(const std::vector<ScoreSummaryEntry>& entries, con
                 } else if (key == "device") {
                     cells.push_back(detail.device == "gpu" ? "GPU" : "CPU");
                 } else if (key == "saved") {
-                    cells.push_back(detail.saved ? iso_time(*detail.saved) : std::string());
+                    cells.push_back(detail.saved ? utc_text(*detail.saved) : std::string());
                 }
             }
             // The test video's bitrate statistics, rounded as the JSON rounds them (bitrate_stats_json).

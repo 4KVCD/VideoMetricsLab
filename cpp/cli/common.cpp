@@ -177,14 +177,6 @@ std::string read_whole_file(const std::filesystem::path& path) {
     return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
 }
 
-std::string with_thousands(long long number) {
-    std::string digits = std::to_string(number < 0 ? -number : number);
-    for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3) {
-        digits.insert(static_cast<std::size_t>(at), ",");
-    }
-    return (number < 0 ? "-" : "") + digits;
-}
-
 std::optional<std::string> name_taken_note(const std::filesystem::path& written, const std::string& label,
                                            const std::string& suffix) {
     const std::string wanted = output_stem(label) + suffix;

@@ -15,6 +15,7 @@
 #include "notification_parts.h"
 #include "vml/notification_message.h"
 #include "vml/notification_sending.h"
+#include "vml/python_text.h"
 #include "vml/settings.h"
 #include "vml/stored_secrets.h"
 
@@ -83,27 +84,10 @@ std::optional<NotificationSkip> notification_skipped(const Settings& settings, R
 }
 
 std::string cut_to_characters(std::string_view text, std::size_t limit) {
-    // Code points: the bytes that do not continue one (10xxxxxx).
-    std::size_t characters = 0;
-    for (std::size_t at = 0; at < text.size(); ++at) {
-        if ((static_cast<unsigned char>(text[at]) & 0xC0) != 0x80) {
-            ++characters;
-        }
+    if (python_length(text) <= limit) {
+        return std::string(text);
     }
-    if (characters <= limit || limit == 0) {
-        return characters <= limit ? std::string(text) : std::string();
-    }
-    std::size_t kept = 0;
-    std::size_t at = 0;
-    for (; at < text.size(); ++at) {
-        if ((static_cast<unsigned char>(text[at]) & 0xC0) != 0x80) {
-            if (kept == limit - 1) {
-                break;
-            }
-            ++kept;
-        }
-    }
-    return std::string(text.substr(0, at)) + "…";
+    return limit > 0 ? first_characters(text, limit - 1) + "…" : std::string();
 }
 
 NotificationRequest pushover_request(std::string_view user, std::string_view token, int priority,
@@ -207,24 +191,6 @@ std::string html_escaped(std::string_view text) {
     return out;
 }
 
-// The first `count` characters (code points) of `text`.
-std::string first_characters(std::string_view text, std::size_t count) {
-    std::size_t at = 0;
-    for (std::size_t seen = 0; at < text.size(); ++at) {
-        if ((static_cast<unsigned char>(text[at]) & 0xC0) != 0x80 && seen++ == count) {
-            break;
-        }
-    }
-    return std::string(text.substr(0, at));
-}
-
-// The characters (code points) in `text`.
-std::size_t characters_in(std::string_view text) {
-    return static_cast<std::size_t>(std::count_if(text.begin(), text.end(), [](char c) {
-        return (static_cast<unsigned char>(c) & 0xC0) != 0x80;
-    }));
-}
-
 // The mentions a Discord message may make: its mention's role or user, or
 // @here and @everyone; none for anything else.
 nlohmann::json allowed_mentions(std::string_view mention) {
@@ -269,10 +235,10 @@ std::optional<nlohmann::json> video_fields(const DiscordOptions& options, std::s
         if (text_or(line, "").empty()) {
             line = video.result.empty() ? std::string("-") : video.result;
         }
-        if (characters_in(line) > 1024) {
+        if (python_length(line) > 1024) {
             return std::nullopt;
         }
-        total += characters_in(name) + characters_in(line);
+        total += python_length(name) + python_length(line);
         if (total > 6000) {
             return std::nullopt;
         }
@@ -292,13 +258,13 @@ NotificationRequest discord_request(std::string_view url, std::string_view title
     nlohmann::json embed{{"color", colour}};
     const std::string cut_title = cut_to_characters(title, 256);
     const std::string footer = cut_to_characters(app, 2048);
-    std::size_t used = characters_in(cut_title) + characters_in(footer);
+    std::size_t used = python_length(cut_title) + python_length(footer);
     // A field a video, where the message lists them and they fit.
     std::optional<nlohmann::json> fields;
     std::string text(message);
     if (options.run != nullptr && options.message_without_videos != message) {
         const std::string without = cut_to_characters(options.message_without_videos, 4096);
-        if ((fields = video_fields(options, used + characters_in(without)))) {
+        if ((fields = video_fields(options, used + python_length(without)))) {
             text = without;
         }
     }
@@ -411,7 +377,7 @@ NotificationRequest telegram_request(std::string_view token, std::string_view ch
                                      std::string_view title, std::string_view message, std::string_view fallback) {
     // 4096 characters once its HTML is read: the title, a line break, the message.
     const std::string cut_title = cut_to_characters(text_or(title, ""), 256);
-    const std::size_t room = 4096 - characters_in(cut_title) - 1;
+    const std::size_t room = 4096 - python_length(cut_title) - 1;
     const std::string cut_message = cut_to_characters(text_or(message, ""), room);
     std::string text;
     if (!cut_title.empty()) {

@@ -36,19 +36,8 @@ std::string safe_filename_stem(const std::string& label) {
 }
 
 std::string difference_label(const std::string& first, const std::string& second) {
-    // Cut at a character's first byte, never inside a UTF-8 sequence.
-    const auto cut = [](const std::string& name) {
-        constexpr int longest = 60;
-        int characters = 0;
-        for (std::size_t i = 0; i < name.size(); ++i) {
-            const bool continues = (static_cast<unsigned char>(name[i]) & 0xC0) == 0x80;
-            if (!continues && ++characters > longest) {
-                return name.substr(0, i);
-            }
-        }
-        return name;
-    };
-    return cut(first) + "_minus_" + cut(second);
+    constexpr std::size_t longest = 60;  // characters
+    return first_characters(first, longest) + "_minus_" + first_characters(second, longest);
 }
 
 std::string output_stem(const std::string& label) {

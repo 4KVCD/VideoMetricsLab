@@ -101,12 +101,8 @@ std::vector<GateRule> read_gate_rules(const std::string& text) {
         }
         const std::vector<std::string>& statistics = summary_statistics();
         if (std::find(statistics.begin(), statistics.end(), rule.statistic) == statistics.end()) {
-            std::string listed;
-            for (const std::string& name : statistics) {
-                listed += (listed.empty() ? "" : ", ") + name;
-            }
             throw std::invalid_argument("unknown statistic " + rule.statistic + " (" + rule.metric +
-                                        "); choose from: " + listed);
+                                        "); choose from: " + join(statistics, ", "));
         }
         rules.push_back(std::move(rule));
     }

@@ -245,10 +245,7 @@ std::optional<std::string> gpu_name_problem(const std::string& gpu, const std::v
     if (!found.empty()) {
         return "more than one GPU here has that in its name: " + listed + ". Give more of the name.";
     }
-    for (const std::string& name : names) {
-        listed += (listed.empty() ? "" : ", ") + name;
-    }
-    return "no GPU here has that name. The GPUs here: " + listed + "; or auto.";
+    return "no GPU here has that name. The GPUs here: " + join(names, ", ") + "; or auto.";
 }
 
 }  // namespace

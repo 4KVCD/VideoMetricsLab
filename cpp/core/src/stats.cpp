@@ -121,7 +121,39 @@ std::vector<double> without_nan(std::span<const double> values) {
     return kept;
 }
 
+// A statistic's name, and the share of the frames a worst frames' tail is of.
+struct NamedStatistic {
+    std::string_view name;
+    double ScoreStats::*value;
+    std::string_view tail_share = {};
+};
+constexpr NamedStatistic named_statistics[] = {{"mean", &ScoreStats::mean},
+                                               {"median", &ScoreStats::median},
+                                               {"stdev", &ScoreStats::stdev},
+                                               {"min", &ScoreStats::minimum},
+                                               {"max", &ScoreStats::maximum},
+                                               {"worst_10", &ScoreStats::worst_10_percent, "10%"},
+                                               {"worst_5", &ScoreStats::worst_5_percent, "5%"},
+                                               {"worst_1", &ScoreStats::worst_1_percent, "1%"},
+                                               {"worst_0_1", &ScoreStats::worst_0_1_percent, "0.1%"}};
+
+const NamedStatistic* named_statistic(std::string_view name) {
+    const auto* const found = std::find_if(std::begin(named_statistics), std::end(named_statistics),
+                                           [name](const NamedStatistic& statistic) { return statistic.name == name; });
+    return found != std::end(named_statistics) ? found : nullptr;
+}
+
 }  // namespace
+
+double ScoreStats::* score_statistic(std::string_view name) {
+    const NamedStatistic* const statistic = named_statistic(name);
+    return statistic != nullptr ? statistic->value : nullptr;
+}
+
+std::string_view worst_tail_share(std::string_view name) {
+    const NamedStatistic* const statistic = named_statistic(name);
+    return statistic != nullptr ? statistic->tail_share : std::string_view();
+}
 
 double numpy_median(std::span<const double> ordered) {
     const std::size_t middle = ordered.size() / 2;

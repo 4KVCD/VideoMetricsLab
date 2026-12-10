@@ -10,7 +10,6 @@
 #include "compare.h"
 #include "vml/bitrate_stats.h"
 #include "vml/bitrate_store.h"
-#include "vml/build_info.h"
 #include "vml/cancel.h"
 #include "vml/export_csv.h"
 #include "vml/ffmpeg_tools.h"
@@ -21,6 +20,7 @@
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/results_summary.h"
 #include "vml/settings.h"
 #include "vml/temp_files.h"
 #include "vml/text_table.h"
@@ -256,7 +256,8 @@ Json bitrate_json(const std::vector<BitrateVideo>& videos, const std::optional<B
         entry.update(bitrate_stats_json(bitrate_stats(data)));
         entries.push_back(entry);
     }
-    Json document{{"app", "VideoMetricsLab"}, {"version", VML_VERSION}, {"commit", build_commit()}, {"format", bitrate_format}, {"videos", entries}};
+    Json document = document_head(bitrate_format);
+    document["videos"] = entries;
     if (difference) {
         const std::optional<DifferenceSummary>& seconds = difference->seconds;
         const auto per_second = [&seconds](double DifferenceSummary::*field) {

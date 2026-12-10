@@ -64,14 +64,6 @@ void add_worst_table(std::vector<std::string>& lines, const TestVideo& video, co
     add_table(lines, rows, false);
 }
 
-std::string joined(const std::vector<std::string>& lines) {
-    std::string text;
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        text += (i == 0 ? "" : "\n") + lines[i];
-    }
-    return text;
-}
-
 }  // namespace
 
 SegmentRules segment_rules(const CompareArguments& arguments) {
@@ -165,13 +157,8 @@ std::vector<std::string> take_saved_segments(CompareArguments& arguments, const 
                                     "Weak segments, or give them here (such as \"vmaf<90\")");
     }
     if (arguments.segments.empty() && given.empty()) {
-        std::string texts;
-        for (const std::string& text : left_out) {
-            texts += (texts.empty() ? "" : ", ") + text;
-        }
         throw std::invalid_argument(option + ": none of the " + (arguments.segments_preset ? "preset" : "profile") +
-                                    "'s conditions (" + texts +
-                                    ") is on a metric compared (-m)");
+                                    "'s conditions (" + join(left_out, ", ") + ") is on a metric compared (-m)");
     }
     arguments.segments_all = !arguments.segments_any && (arguments.segments_all || saved.all);
     arguments.segment_min_frames = arguments.segment_min_frames.value_or(saved.min_frames);
@@ -202,7 +189,7 @@ std::string worst_text(const std::vector<TestVideo>& videos, std::size_t count) 
             add_worst_table(lines, video, key, count);
         }
     }
-    return joined(lines);
+    return join(lines, "\n");
 }
 
 namespace {
@@ -341,7 +328,7 @@ std::string segments_text(const std::vector<TestVideo>& videos, const SegmentRul
             add_video_segments(lines, video, given, shown);
         }
     }
-    return joined(lines);
+    return join(lines, "\n");
 }
 
 void add_segments_json(Json& document, const std::vector<TestVideo>& videos, const SegmentRules& rules) {

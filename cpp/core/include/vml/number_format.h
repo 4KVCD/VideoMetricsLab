@@ -24,6 +24,9 @@ double python_round(double value, int decimals);
 // `digits`, as "{:.12g}" (12) does, exponent form from 1e12.
 std::string format_general(double value, int digits = 6);
 
+// A whole number with commas between thousands ("28,800").
+std::string with_thousands(long long number);
+
 // A file size as the app shows it, 1,024 bytes to a KB: whole KB, at least
 // 1, under 1 MB ("12 KB"); else MB to one decimal ("3.4 MB").
 struct ShownSize {

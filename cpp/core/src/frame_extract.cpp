@@ -65,11 +65,7 @@ std::vector<std::string> tone_map_filters(const VideoInfo& info, const PreviewCo
     std::vector<std::string> options{"pin=" + primaries, "tin=" + transfer, "min=" + matrix, "rin=" + range,
                                      "p=" + primaries,   "m=" + matrix,     "t=linear"};
     options.push_back("npl=" + format_general(colors.target_nits()));
-    std::string linear;
-    for (const std::string& option : options) {
-        linear += (linear.empty() ? "" : ":") + option;
-    }
-    return {"zscale=" + linear, "format=gbrpf32le", "tonemap=mobius:desat=2",
+    return {"zscale=" + join(options, ":"), "format=gbrpf32le", "tonemap=mobius:desat=2",
             "zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion", "format=rgb24"};
 }
 
@@ -222,11 +218,7 @@ std::string frame_filter(const FrameComparison& comparison, FrameSide side, cons
     for (std::string& filter : tone_map_filters(frame_video_info(comparison, side), colors)) {
         filters.push_back(std::move(filter));
     }
-    std::string chain;
-    for (const std::string& filter : filters) {
-        chain += (chain.empty() ? "" : ",") + filter;
-    }
-    return chain;
+    return join(filters, ",");
 }
 
 namespace {

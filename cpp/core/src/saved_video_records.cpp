@@ -27,6 +27,7 @@
 #include "vml/metric_cache.h"
 #include "vml/number_format.h"
 #include "vml/platform/paths.h"
+#include "vml/python_text.h"
 
 namespace vml {
 
@@ -147,20 +148,13 @@ void log_stream_reads(const std::filesystem::path& distorted, const VideoStreams
     if (streams.read_names.empty() && streams.failed_names.empty() && !cancel.cancelled()) {
         return;
     }
-    const auto joined = [](const std::vector<std::string>& names) {
-        std::string text;
-        for (const std::string& name : names) {
-            text += (text.empty() ? "" : ", ") + name;
-        }
-        return text;
-    };
     app_log::write(
         app_log::Level::info, "vml.metric_cache",
         "Read the streams of the videos of comparisons saved for " + platform::path_text(distorted.filename()) +
             ", for a remux to keep their scores: " +
             format_fixed(std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(), 1) + " s" +
-            (streams.read_names.empty() ? "" : ", read " + joined(streams.read_names)) +
-            (streams.failed_names.empty() ? "" : ", not read " + joined(streams.failed_names)) +
+            (streams.read_names.empty() ? "" : ", read " + join(streams.read_names, ", ")) +
+            (streams.failed_names.empty() ? "" : ", not read " + join(streams.failed_names, ", ")) +
             (cancel.cancelled() ? ", stopped" : ""));
 }
 

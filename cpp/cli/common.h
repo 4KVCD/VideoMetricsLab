@@ -20,6 +20,7 @@
 
 #include "arguments.h"
 #include "progress.h"
+#include "vml/number_format.h"
 #include "vml/platform/console.h"
 #include "vml/python_text.h"
 #include "vml/run_line.h"
@@ -115,9 +116,6 @@ void add_settings_input(std::vector<InputFile>& inputs, const ProfileArguments& 
 // A file's bytes. Throws std::runtime_error saying why it could not be read,
 // as the Python app's OSError says it.
 std::string read_whole_file(const std::filesystem::path& path);
-
-// A whole number with commas between thousands ("28,800").
-std::string with_thousands(long long number);
 
 // Why a raw stream (VideoInfo::is_raw_stream: a .266, .265, .264 or .obu file) that stores no frame rate cannot be
 // read without --fps: FFmpeg and ffprobe would read it at 25 frames a second. `which` names the video, from its first

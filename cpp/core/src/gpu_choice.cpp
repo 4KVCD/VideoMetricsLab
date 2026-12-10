@@ -102,11 +102,7 @@ std::string scoring_gpu(const std::optional<std::string>& chosen, const std::vec
     }
     std::vector<std::string> sorted = names;  // DirectX lists the main display's first
     std::sort(sorted.begin(), sorted.end());
-    std::string joined;
-    for (const std::string& name : sorted) {
-        joined += (joined.empty() ? "" : " + ") + name;
-    }
-    return joined;
+    return join(sorted, " + ");
 }
 
 void resolve_chosen_gpu() {
