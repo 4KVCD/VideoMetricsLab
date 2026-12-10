@@ -21,8 +21,10 @@
 #include "batch_file.h"
 #include "bdrate.h"
 #include "bitrate.h"
+#include "codes.h"
 #include "common.h"
 #include "compare.h"
+#include "compare_parts.h"
 #include "devices.h"
 #include "file_names.h"
 #include "reference.h"
@@ -521,6 +523,57 @@ TEST(CommandLine, PatternsMatchWholeCharacters) {
 #ifdef _WIN32
     EXPECT_EQ(found("\xC3\x89T*"), Names{"\xC3\xA9t\xC3\xA9.mkv"});  // names ignore case in every language
 #endif
+}
+
+// CVVDP on a further display is scored over the part its video is: the range
+// and leads lining up gave the video, where it asks for the same part.
+TEST(CommandLine, AFurtherDisplayIsScoredOverItsVideosPart) {
+    VmafOptions asked;
+    VmafOptions queued = asked;
+    queued.set_compared_range({.start = 0, .end = 98, .unit = RangeUnit::frames});
+    queued.test_lead_frames = 12;
+    const VmafOptions same = with_queued_part(asked, asked, queued);
+    EXPECT_EQ(same.compared_range(), queued.compared_range());
+    EXPECT_EQ(same.test_lead_frames, 12);
+
+    // Another part, or the same cut otherwise: as asked.
+    std::vector<VmafOptions> others(3, asked);
+    others[0].set_compared_range({.start = 24, .end = 48, .unit = RangeUnit::frames});
+    others[1].source_lead_frames = 5;
+    others[2].crop_mode = CropMode::none;
+    for (const VmafOptions& other : others) {
+        EXPECT_TRUE(with_queued_part(other, asked, queued) == other);
+    }
+
+    // A time to look around: its video's is found with it, one of its own is refused.
+    asked.source_lead_near = 8.0;
+    EXPECT_EQ(with_queued_part(asked, asked, queued).compared_range(), queued.compared_range());
+    EXPECT_THROW(with_queued_part(asked, VmafOptions(), queued), std::runtime_error);
+}
+
+// A further display that cannot be compared as asked fails alone: the video
+// keeps its score, the status says some are missing, and --json says why.
+TEST(CommandLine, AFurtherDisplayThatCannotBeComparedSaysWhy) {
+    std::vector<TestVideo> videos(1);
+    TestVideo& video = videos[0];
+    video.path = "a.mkv";
+    video.metrics = {"cvvdp"};
+    video.display = "standard_4k";
+    video.result.emplace().metric_results.add(SequenceMetricResult{"cvvdp", 9.5, {}, {0}, {0.0}, {9.5F}});
+    EXPECT_EQ(video_status(video, false), "ok");
+    TestVideo& other = video.other_displays.emplace_back();
+    other.path = video.path;
+    other.metrics = video.metrics;
+    other.display = "standard_hdr_pq";
+    other.for_display_only = true;
+    other.error = "Durations do not match (10.426 vs 4.170 seconds).";
+    other.error_code = codes::not_comparable;
+    EXPECT_EQ(video_status(video, false), "partial");
+    const nlohmann::ordered_json document = results_document(VideoInfo(), videos, summarize(videos), false);
+    const nlohmann::ordered_json& displays = document["videos"][0]["cvvdp_displays"];
+    EXPECT_EQ(displays[0]["cvvdp"]["score"], 9.5);
+    EXPECT_EQ(displays[1]["error"], other.error);
+    EXPECT_EQ(displays[1]["error_code"], codes::not_comparable);
 }
 
 // --csv: a further display's scores beside the video's; a name taken is kept,

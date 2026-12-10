@@ -170,6 +170,11 @@ void report_plans(const std::vector<TestVideo>& videos, Progress& progress) {
         if (!video.error.empty()) {
             progress.message(video.name() + ": not compared: " + video.error);
         }
+        for (const TestVideo& other : video.other_displays) {
+            if (!other.error.empty()) {
+                progress.message(other.label() + ": not compared: " + other.error);
+            }
+        }
     }
     for (const auto& [text, code] : notes) {
         const std::vector<const TestVideo*>& listed = of[text];

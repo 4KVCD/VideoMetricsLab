@@ -139,8 +139,11 @@ private:
     std::optional<std::string> plan_resolution_test(const ComparisonEntry& entry,
                                                     const std::optional<std::string>& width_note,
                                                     const std::string& ffmpeg);
-    std::optional<std::string> queue_jobs(TestVideo& video, const ComparisonEntry& entry, const std::string& ffmpeg);
-    void plan_other_display(const ComparisonEntry& entry);
+    // Queues `video`'s own job: `entry`'s comparison, or as it was `asked` for where lining up gave it its
+    // range and leads.
+    std::optional<std::string> queue_jobs(TestVideo& video, const ComparisonEntry& asked, const ComparisonEntry& entry,
+                                          const std::string& ffmpeg);
+    void plan_other_display(const ComparisonEntry& entry, const std::string& ffmpeg);
     // Whether `video`'s scores may be read from the saved scores: those it
     // would save (TestVideo::save_scores).
     bool reads_saved(const TestVideo& video) const { return use_saved_ && video.save_scores; }
@@ -171,9 +174,15 @@ private:
     std::shared_ptr<std::atomic<RunStage>> stage_;
     // Each job's video: its index, and for CVVDP on a further display, which.
     std::vector<std::pair<std::size_t, std::optional<std::size_t>>> job_videos_;
-    // The entries whose CVVDP is queued, by path: their videos' indexes, which
-    // CVVDP on a further display is planned with.
-    std::map<std::filesystem::path, std::size_t> cvvdp_queued_;
+    // The entries whose CVVDP is queued, by path, which CVVDP on a further
+    // display is planned with: the video's index, and its options as asked
+    // and as queued (with_queued_part).
+    struct QueuedCvvdp {
+        std::size_t video;
+        VmafOptions asked;
+        VmafOptions queued;
+    };
+    std::map<std::filesystem::path, QueuedCvvdp> cvvdp_queued_;
     // Whether the reference or a test video read so far is a raw stream or
     // raw YUV file (--fps), a raw YUV file (--size, --pix-fmt), or has film
     // grain (--film-grain); and whether any test video was read.
@@ -212,6 +221,13 @@ using Comparisons = std::vector<std::unique_ptr<Comparison>>;
 // them; the note on a video whose name nearly matches another's.
 VideoInfo with_assumed_colour(VideoInfo info, const std::optional<std::string>& colour);
 std::optional<std::string> near_miss_note(const TestVideo& video);
+// `options`, of CVVDP on a further display, over the part its video is
+// scored over: where they ask for the part the video's own were `asked` for
+// (range, leads, black bars), the range and the leads those were `queued`
+// with, which lining up may have set. Another part asked for stays; a lead of
+// its own given as a time is refused (std::runtime_error), as only a video is
+// lined up around one.
+VmafOptions with_queued_part(VmafOptions options, const VmafOptions& asked, const VmafOptions& queued);
 
 // compare_options.cpp: what the command asks for that this version cannot do
 // yet, and why --model's file cannot be VMAF's model.

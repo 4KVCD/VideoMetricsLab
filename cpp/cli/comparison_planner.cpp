@@ -10,7 +10,9 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include "codes.h"
@@ -379,7 +381,7 @@ std::optional<std::string> ComparisonPlanner::add_and_plan(const ComparisonEntry
         if (std::optional<ComparisonEntry> other =
                 cvvdp_display_entry(entry, displays_[display].first, displays_[display].second.display)) {
             list.entries.push_back(*other);
-            plan_other_display(*other);
+            plan_other_display(*other, ffmpeg);
         }
     }
     return std::nullopt;
@@ -391,7 +393,7 @@ std::optional<std::string> ComparisonPlanner::plan_listed(const ComparisonEntry&
     // (a resolution test's CVVDP on another display is still a resolution
     // test: it is the display entry, planned with the test it is for)
     if (entry.cvvdp_display_of) {
-        plan_other_display(entry);
+        plan_other_display(entry, ffmpeg);
         return std::nullopt;
     }
     if (entry.options.resample_test) {
@@ -496,7 +498,35 @@ std::string variant_suffix(const ComparisonEntry& entry) {
     return variant;
 }
 
+// `video` is not compared, `entry`'s comparison being refused with `why`.
+void refuse(TestVideo& video, const ComparisonEntry& entry, const std::string& why) {
+    video.error = why;
+    video.error_code = codes::not_comparable;
+    if (video.error.starts_with("Durations do not match")) {
+        video.error += different_durations_hint(video.source, *video.info, entry.options.compared_range());
+    }
+}
+
 }  // namespace
+
+VmafOptions with_queued_part(VmafOptions options, const VmafOptions& asked, const VmafOptions& queued) {
+    const auto part = [](const VmafOptions& of) {
+        return std::tuple(of.range_start, of.range_end, of.range_unit, of.source_lead_frames, of.test_lead_frames,
+                          of.source_lead_near, of.test_lead_near);
+    };
+    if (part(options) != part(asked) || !(options.crop_choice() == asked.crop_choice())) {
+        if (options.source_lead_near > 0 || options.test_lead_near > 0) {
+            throw std::runtime_error(
+                "a lead given as a time is looked for with its video, which is compared otherwise: give both the same "
+                "lead, range and black bars, or this display its lead in frames");
+        }
+        return options;
+    }
+    options.set_compared_range(queued.compared_range());
+    options.source_lead_frames = queued.source_lead_frames;
+    options.test_lead_frames = queued.test_lead_frames;
+    return options;
+}
 
 // Plans `entry`, its video read as `info`.
 std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& entry, const VideoInfo& info,
@@ -553,13 +583,9 @@ std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& 
         }
     }
     try {
-        return queue_jobs(video, aligned ? *aligned : entry, ffmpeg);
+        return queue_jobs(video, entry, aligned ? *aligned : entry, ffmpeg);
     } catch (const std::exception& error) {
-        video.error = error.what();
-        video.error_code = codes::not_comparable;
-        if (video.error.starts_with("Durations do not match")) {
-            video.error += different_durations_hint(video.source, *video.info, entry.options.compared_range());
-        }
+        refuse(video, entry, error.what());
         return std::nullopt;
     }
 }
@@ -713,7 +739,7 @@ std::optional<std::string> ComparisonPlanner::plan_resolution_test(const Compari
         video.note(codes::sdr_display, *note);
     }
     try {
-        return queue_jobs(video, entry, ffmpeg);
+        return queue_jobs(video, entry, entry, ffmpeg);
     } catch (const std::exception& error) {
         video.error = error.what();
         video.error_code = codes::not_comparable;
@@ -872,13 +898,13 @@ std::vector<std::string> ComparisonPlanner::unused_argument_notes() const {
     return notes;
 }
 
-// Queues the jobs that compare `video`, checked against the reference
-// first: its own, unless everything is saved, and CVVDP on each further
-// display. `ffmpeg` is asked which decoders this PC has, where a video may be
-// decoded on the GPU. Returns what the command line cannot do yet of its own
-// job, or nothing; throws when the two videos cannot be compared as asked.
-std::optional<std::string> ComparisonPlanner::queue_jobs(TestVideo& video, const ComparisonEntry& entry,
-                                                         const std::string& ffmpeg) {
+// Queues the job that compares `video`, checked against the reference first,
+// unless everything is saved. `ffmpeg` is asked which decoders this PC has,
+// where a video may be decoded on the GPU. Returns what the command line
+// cannot do yet of its job, or nothing; throws when the two videos cannot be
+// compared as asked.
+std::optional<std::string> ComparisonPlanner::queue_jobs(TestVideo& video, const ComparisonEntry& asked,
+                                                         const ComparisonEntry& entry, const std::string& ffmpeg) {
     video.options = options_for_metrics(entry.options, video.metrics);
     // Its options with the model resolved go to the job; video.options
     // (none) stay what its saved scores are looked up by.
@@ -901,20 +927,22 @@ std::optional<std::string> ComparisonPlanner::queue_jobs(TestVideo& video, const
         job_videos_.emplace_back(videos.size() - 1, std::nullopt);
     }
     if (cvvdp) {
-        cvvdp_queued_[entry.path] = videos.size() - 1;
+        cvvdp_queued_[entry.path] = {videos.size() - 1, asked.options, entry.options};
     }
     return std::nullopt;
 }
 
 // CVVDP on a further display (cvvdp_display_entry): a comparison of its own,
 // of CVVDP alone, named and saved as the video of the entry it is for, where
-// that one's CVVDP is queued (not where it failed or left CVVDP out).
-void ComparisonPlanner::plan_other_display(const ComparisonEntry& entry) {
+// that one's CVVDP is queued (not where it failed or left CVVDP out), and over
+// the same part of it. One that cannot be compared as asked says so, and fails
+// alone.
+void ComparisonPlanner::plan_other_display(const ComparisonEntry& entry, const std::string& ffmpeg) {
     const auto parent = cvvdp_queued_.find(*entry.cvvdp_display_of);
     if (parent == cvvdp_queued_.end()) {
         return;
     }
-    TestVideo& video = videos[parent->second];
+    TestVideo& video = videos[parent->second.video];
     TestVideo& other = video.other_displays.emplace_back();
     other.path = video.path;
     other.info = video.info;
@@ -927,13 +955,20 @@ void ComparisonPlanner::plan_other_display(const ComparisonEntry& entry) {
     other.variant = video.variant;
     other.resample_test = video.resample_test;
     other.media_path = video.media_path;
-    other.options = options_for_metrics(entry.options, other.metrics);
     const std::size_t before = jobs.size();
-    // CVVDP alone: no model, and nothing decoded for another metric to share.
-    queue(other, other.source, PairSetup{other.options, false}, entry.backends, entry.cvvdp, reads_saved(other), save_,
-          cache_folder_, jobs);
+    try {
+        other.options = options_for_metrics(
+            with_queued_part(entry.options, parent->second.asked, parent->second.queued), other.metrics);
+        PairSetup setup = pair_setup(other.source, *other.info, other.options, ffmpeg);
+        setup.share_decode = false;  // CVVDP alone: nothing decoded for another metric to share
+        queue(other, other.source, std::move(setup), entry.backends, entry.cvvdp, reads_saved(other), save_,
+              cache_folder_, jobs);
+    } catch (const std::exception& error) {
+        refuse(other, entry, error.what());
+        return;
+    }
     if (jobs.size() > before) {
-        job_videos_.emplace_back(parent->second, video.other_displays.size() - 1);
+        job_videos_.emplace_back(parent->second.video, video.other_displays.size() - 1);
     }
 }
 
