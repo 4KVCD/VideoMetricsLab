@@ -51,6 +51,66 @@ constexpr std::array<std::pair<const char*, int>, 2> probe_models{{
     {"vmaf_v1.0.16_hfr/vmaf_v1.0.16_hfr_1d5h_2160.json", 10},
 }};
 
+// SpEED's own check (speed_checked_apart): a model that makes the chroma
+// smaller first (speed_prescale 0.6), with HDR VMAF's 16-bit samples, at a
+// size that leaves both chroma planes uneven before and after that. HDR VMAF's
+// own 5d0h model has the same SpEED, but libvmaf converts its pictures first.
+constexpr const char* speed_probe_model = "vmaf_v1.0.16/vmaf_v1.0.16_5d0h.json";
+constexpr int speed_probe_width = 1010, speed_probe_height = 570, speed_probe_bits = 16;
+
+// SpEED's own check: frames whose planes are noise that differs from sample
+// to sample and frame to frame, the test video's blurred along each row, so
+// that both chroma planes have SpEED to measure (v1_probe_frames' chroma is a
+// ramp without noise).
+VulkanProbeFrames speed_probe_frames() {
+    constexpr int count = 2;
+    VulkanProbeFrames frames;
+    std::uint32_t state = 1;
+    for (int index = 0; index < count; ++index) {
+        std::vector<std::uint8_t> reference, distorted;
+        const auto append = [](std::vector<std::uint8_t>& frame, std::uint32_t sample) {
+            frame.push_back(static_cast<std::uint8_t>(sample & 0xFF));
+            frame.push_back(static_cast<std::uint8_t>(sample >> 8));
+        };
+        for (const int divisor : {1, 2, 2}) {
+            const int width = speed_probe_width / divisor, height = speed_probe_height / divisor;
+            std::vector<std::uint32_t> row(static_cast<std::size_t>(width));
+            for (int y = 0; y < height; ++y) {
+                for (std::uint32_t& sample : row) {
+                    state = state * 1664525U + 1013904223U;
+                    sample = 24576U + (state >> 18);  // 14 bits of noise around the middle
+                }
+                for (std::size_t x = 0; x < row.size(); ++x) {
+                    const std::uint32_t left = row[x == 0 ? 0 : x - 1], right = row[std::min(x + 1, row.size() - 1)];
+                    append(reference, row[x]);
+                    append(distorted, (left + 2 * row[x] + right) / 4);
+                }
+            }
+        }
+        frames.reference.push_back(std::move(reference));
+        frames.distorted.push_back(std::move(distorted));
+    }
+    return frames;
+}
+
+// Whether `device` calculates SpEED as libvmaf does, to the last bit, with
+// speed_probe_model. Frames without any SpEED prove nothing: no pass.
+bool speed_matches(std::optional<int> device) {
+    const std::filesystem::path path = resource_folder() / "models" / platform::path_from_text(speed_probe_model);
+    const VulkanProbeFrames frames = speed_probe_frames();
+    const V1Reference expected = v1_cpu_reference(path, speed_probe_width, speed_probe_height, speed_probe_bits,
+                                                  frames.reference, frames.distorted);
+    V1Scorer scorer(speed_probe_width, speed_probe_height, speed_probe_bits, path, {.device = device, .threads = 2});
+    for (std::size_t i = 0; i < frames.reference.size(); ++i) {
+        scorer.add(frames.reference[i], frames.distorted[i]);
+    }
+    const std::vector<double> mine = scorer.features().values.at(v1_speed);
+    const std::vector<double>& theirs = expected.features.values.at(v1_speed);
+    return !mine.empty() && mine.size() == theirs.size() &&
+           std::memcmp(mine.data(), theirs.data(), mine.size() * sizeof(double)) == 0 &&
+           std::all_of(theirs.begin(), theirs.end(), [](double value) { return value > 0; });
+}
+
 }  // namespace
 
 VulkanProbeFrames v1_probe_frames(int bits, int count) {
@@ -120,6 +180,7 @@ V1Probe probe_v1() {
         if (!vulkan.available) {
             return {.text = vulkan.text, .failed = vulkan.failed, .lasting = vulkan.failed};
         }
+        bool speed = true;
         for (const auto& [model, bits] : probe_models) {
             const std::filesystem::path path = resource_folder() / "models" / platform::path_from_text(model);
             std::error_code error;
@@ -143,17 +204,34 @@ V1Probe probe_v1() {
                 // Bit for bit: the same doubles, NaN for NaN.
                 if (mine.size() != theirs.size() ||
                     (!mine.empty() && std::memcmp(mine.data(), theirs.data(), mine.size() * sizeof(double)) != 0)) {
+                    if constexpr (speed_checked_apart) {
+                        if (feature == v1_speed) {
+                            speed = false;
+                            continue;
+                        }
+                    }
                     return {.text = "the GPU calculates VMAF v1 wrongly (" + std::to_string(bits) + "-bit self-test)",
                             .failed = true,
                             .lasting = true};
                 }
             }
         }
-        return {true, vulkan.text};
+        std::string why = "the GPU calculates it wrongly";
+        if constexpr (speed_checked_apart) {
+            try {
+                speed = speed && speed_matches(vulkan.device);
+            } catch (const LibvmafError& error) {  // the other features passed theirs
+                speed = false;
+                why = error.what();
+            }
+        }
+        return {.available = true,
+                .text = speed ? vulkan.text : vulkan.text + "; SpEED on the CPU: " + why,
+                .speed = speed};
     } catch (const LibvmafError& error) {
-        return {false, error.what()};
+        return {.text = error.what()};
     } catch (const std::filesystem::filesystem_error& error) {
-        return {false, error.what()};
+        return {.text = error.what()};
     }
 }
 
@@ -194,22 +272,33 @@ V1Probe v1_available(const CancelToken& cancel) {
             } else {
                 const nlohmann::json result =
                     run_gpu_check("vmaf-v1-probe", "the GPU VMAF v1 probe", nlohmann::json::object(), cancel);
-                probed = V1Probe{result.at("available").get<bool>(), result.at("text").get<std::string>(),
-                                 result.value("failed", false), result.value("lasting", false)};
+                probed = V1Probe{.available = result.at("available").get<bool>(),
+                                 .text = result.at("text").get<std::string>(),
+                                 .failed = result.value("failed", false),
+                                 .lasting = result.value("lasting", false),
+                                 .speed = result.value("speed", true)};
             }
         } catch (const IsolatedCrashError& error) {
-            probed = V1Probe{false, error.what(), true};
+            probed = V1Probe{.text = error.what(), .failed = true};
         } catch (const Cancelled&) {
             throw;  // the run's Cancel, or the app ending (stop_gpu_probes): no answer, nothing kept
         } catch (const std::exception& error) {
             logger.warning(std::string("The GPU VMAF v1 probe failed: ") + error.what());
-            probed = V1Probe{false, std::string("the GPU probe failed: ") + error.what(), true};
+            probed = V1Probe{.text = std::string("the GPU probe failed: ") + error.what(), .failed = true};
         }
         v1_probed_at = std::chrono::steady_clock::now();
         logger.info(std::string("VMAF v1 with the GPU") + (probed->available ? "" : " unavailable") + ": " +
                     probed->text);
     }
     return *probed;
+}
+
+bool speed_on_gpu(const CancelToken& cancel) {
+    if (!speed_checked_apart) {
+        return true;
+    }
+    const V1Probe probe = v1_available(cancel);
+    return probe.available && probe.speed;
 }
 
 bool v1_on_gpu(const std::string& model, std::optional<std::pair<int, int>> size, const CancelToken& cancel,

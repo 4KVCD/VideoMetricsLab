@@ -358,6 +358,7 @@ struct HdrScorer::State {
     int n_subsample = 1;
     int threads = 1;
     std::optional<int> device;  // the features' GPU, if any (-1 the best)
+    bool gpu_speed = true;      // SpEED there too
     // The first pair of add_decoded, downloaded for check_gpu_conversion
     // (both videos' pictures, packed), and every pair of it where the GPU
     // does not take them from the decoders.
@@ -455,6 +456,7 @@ HdrScorer::HdrScorer(int width, int height, int bit_depth, const HdrPart& how, i
     s.n_subsample = n_subsample;
     s.threads = std::max(1, how.threads);
     s.device = how.gpu;
+    s.gpu_speed = !how.speed_on_cpu;
     // The decoders copy the pictures into the GPU's scorer only where it
     // converts them (10- and 12-bit, with libvmaf's plan), into its buffers
     // for the converted pictures: so not where the model shrinks them.
@@ -500,7 +502,7 @@ std::unique_ptr<V1Scorer> HdrScorer::State::make_gpu_scorer(GpuFrameStream* shar
                             .threads = threads,
                             .name = "vmaf_hdr",
                             .shared = share,
-                            .gpu_speed = true,
+                            .gpu_speed = gpu_speed,
                             .converts = share != nullptr});
         logger.info("HDR VMAF's features on the GPU (Vulkan)");
         return scorer;

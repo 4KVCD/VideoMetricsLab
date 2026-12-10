@@ -44,24 +44,34 @@ nlohmann::json plan_json(const GpuPlan& plan) {
         models.push_back({key, version});
     }
     const CambiInput& cambi = plan.cpu.cambi;
-    return {{"models", models},
-            {"width", plan.width},
-            {"height", plan.height},
-            {"bit_depth", plan.bit_depth},
-            {"device", plan.device},
-            {"backend", plan.backend},
-            {"beside", plan.beside},
-            {"threads", plan.cpu.threads},
-            {"frame_rate", plan.cpu.frame_rate},
-            {"cambi", {cambi.width, cambi.height, cambi.bit_depth, cambi.pq}},
-            {"extra_gpu", gpu_json(plan.cpu.gpu)},
-            {"kept_on_cpu", plan.cpu.kept_on_cpu},
-            {"vmaf_model", plan.cpu.vmaf_model},
-            {"vmaf_on_vulkan", plan.cpu.vmaf_on_vulkan},
-            {"hdr_colours", {colour_json(plan.hdr.colours.source), colour_json(plan.hdr.colours.distorted)}},
-            {"hdr_model_file", plan.hdr.model_file},
-            {"hdr_threads", plan.hdr.threads},
-            {"hdr_gpu", gpu_json(plan.hdr.gpu)}};
+    nlohmann::json text{
+        {"models", models},
+        {"width", plan.width},
+        {"height", plan.height},
+        {"bit_depth", plan.bit_depth},
+        {"device", plan.device},
+        {"backend", plan.backend},
+        {"beside", plan.beside},
+        {"threads", plan.cpu.threads},
+        {"frame_rate", plan.cpu.frame_rate},
+        {"cambi", {cambi.width, cambi.height, cambi.bit_depth, cambi.pq}},
+        {"extra_gpu", gpu_json(plan.cpu.gpu)},
+        {"kept_on_cpu", plan.cpu.kept_on_cpu},
+        {"vmaf_model", plan.cpu.vmaf_model},
+        {"vmaf_on_vulkan", plan.cpu.vmaf_on_vulkan},
+        {"hdr_colours", {colour_json(plan.hdr.colours.source), colour_json(plan.hdr.colours.distorted)}},
+        {"hdr_model_file", plan.hdr.model_file},
+        {"hdr_threads", plan.hdr.threads},
+        {"hdr_gpu", gpu_json(plan.hdr.gpu)},
+    };
+    // Written only where they say something: on a Mac whose GPU failed the check of SpEED.
+    if (plan.speed_on_cpu) {
+        text["speed_on_cpu"] = true;
+    }
+    if (plan.hdr.speed_on_cpu) {
+        text["hdr_speed_on_cpu"] = true;
+    }
+    return text;
 }
 
 GpuPlan plan_from(const nlohmann::json& text) {
@@ -89,6 +99,8 @@ GpuPlan plan_from(const nlohmann::json& text) {
     text.at("hdr_model_file").get_to(plan.hdr.model_file);
     text.at("hdr_threads").get_to(plan.hdr.threads);
     plan.hdr.gpu = gpu_from(text.at("hdr_gpu"));
+    plan.speed_on_cpu = text.value("speed_on_cpu", false);
+    plan.hdr.speed_on_cpu = text.value("hdr_speed_on_cpu", false);
     return plan;
 }
 

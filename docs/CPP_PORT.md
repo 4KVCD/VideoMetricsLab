@@ -265,12 +265,13 @@ commit it pins), on the same loader and MoltenVK as Vship:
   last bit on some 10-bit frames.
 - **The self-tests pass:** VMAF v0.6.1's exact sums at 8 and 10 bits, and
   VMAF v1's features and scores bit for bit against the bundled libvmaf on
-  the CPU (`VmafV1Gpu.EveryGpuGivesLibvmafsCpuFeaturesAndScoresBitForBit`).
-- **VMAF v1's SpEED chroma is left to libvmaf** on arm64
-  (`start_speed_on_gpu`): the engine's is a port of libvmaf's x86 code,
-  and libvmaf's own on arm64 is its NEON code (another filter, fused
-  multiply-adds), so the self-test failed on it, and with it VMAF v1 fell
-  back to the CPU.
+  the CPU (`probe_v1`, the app's own check of the GPU).
+- **SpEED chroma on the GPU** is libvmaf's arm64 code bit for bit, for VMAF
+  v1 and HDR VMAF: its shaders fuse the multiplies and adds libvmaf fuses
+  there, and the rest is libvmaf's own `speed.c`. It has an answer of its
+  own in the self-test (`V1Probe::speed`), which also checks noisy chroma of
+  an uneven size, made smaller first, at 16 bits: where a GPU gives other
+  values, SpEED alone goes to libvmaf on the CPU.
 - **Scores**, the same 96 frames: VMAF v0.6.1 and NEG on the GPU are within
   one float step (4e-6) of FFmpeg's libvmaf on the CPU, as libvmaf's CUDA
   features are of its CPU ones (the engine ports the CUDA ones). VMAF v1

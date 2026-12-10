@@ -282,6 +282,11 @@ TEST(GpuVmaf, APlanIsReadAsItWasWritten) {
     for (const auto& [key, value] : written.items()) {
         EXPECT_NE(untouched.at(key), value) << key;
     }
+    // SpEED's two switches are written only where they are set.
+    plan.speed_on_cpu = true;
+    EXPECT_TRUE(plan_from(plan_json(plan)).speed_on_cpu && !plan_from(plan_json(plan)).hdr.speed_on_cpu);
+    plan.hdr.speed_on_cpu = true;
+    EXPECT_TRUE(plan_from(plan_json(plan)).hdr.speed_on_cpu);
 }
 
 // A VMAF pass keeps its pictures on the GPU beside nothing or beside metrics that take them there (VMAF YUV's U and

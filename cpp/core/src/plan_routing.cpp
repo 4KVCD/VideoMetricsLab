@@ -305,6 +305,9 @@ std::optional<GpuPlan> gpu_plan(const RunFrames& run, const VmafOptions& options
     plan.bit_depth = run.depth;
     plan.backend = backend.backend == GpuApi::vulkan ? PlanRoute::vulkan : PlanRoute::cuda;
     plan.device = backend.backend == GpuApi::vulkan && backend.device ? *backend.device : -1;
+    if (std::any_of(gpu.begin(), gpu.end(), [](const auto& entry) { return entry.first == "vmaf_v1"; })) {
+        plan.speed_on_cpu = !speed_on_gpu(run.cancel);
+    }
     return plan;
 }
 
@@ -638,6 +641,7 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
         // counts them (heavy_cpu_unit), as do CIEDE2000, CAMBI and MS-SSIM set to the GPU (cpu_plan).
         if (const EnginePlace place = run_engine_place(run); place.on_engine) {
             plan.hdr.gpu = place.device;
+            plan.hdr.speed_on_cpu = !speed_on_gpu(run.cancel);
         }
     }
     try {

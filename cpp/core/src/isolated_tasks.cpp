@@ -150,7 +150,8 @@ constexpr IsolatedTask app_tasks[] = {
          return {{"available", probe.available},
                  {"text", probe.text},
                  {"failed", probe.failed},
-                 {"lasting", probe.lasting}};
+                 {"lasting", probe.lasting},
+                 {"speed", probe.speed}};
      }},
     {"cuda-probe",
      [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {

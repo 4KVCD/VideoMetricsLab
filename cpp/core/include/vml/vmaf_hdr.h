@@ -68,6 +68,7 @@ struct HdrPart {
     // The GPU its features go on where VMAF v1's engine can calculate them (Vulkan's number, -1 for the best one).
     // Nothing, or an engine that cannot: libvmaf on the CPU.
     std::optional<int> gpu{};
+    bool speed_on_cpu = false;  // SpEED with libvmaf's CPU code all the same (GpuPlan::speed_on_cpu)
 };
 
 // The colours of a pair as HDR VMAF reads them, or why it cannot score the

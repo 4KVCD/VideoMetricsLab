@@ -78,7 +78,7 @@ MultiScorer::MultiScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream* s
                                                          .device = vulkan ? device : std::nullopt,
                                                          .shared = shared,
                                                          .shared_reference = shared_reference,
-                                                         .gpu_speed = true,
+                                                         .gpu_speed = !plan.speed_on_cpu,
                                                          .pictures = pictures});
     }
     if (!vulkan_ && !cuda_ && !v1_) {
@@ -237,7 +237,7 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
     const TransportChoice choice = choose_transport(asked, stream_choice, opened);
     const auto make = [&](Transport transport) {
         switch (transport) {
-        case Transport::both_copy:  // each imports the scorers' memory
+        case Transport::both_copy:  // each imports the scorers' memory; refused where SpEED is the CPU's
             scorer.emplace(plan, n_subsample, &test, false, &reference);
             return;
         case Transport::mixed_reference_on_cpu:

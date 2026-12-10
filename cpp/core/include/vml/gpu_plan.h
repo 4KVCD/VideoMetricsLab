@@ -79,6 +79,9 @@ struct GpuPlan {
     // the Vulkan engine does not score VMAF v0.6.1.
     int device = 0;
     PlanRoute backend = PlanRoute::vulkan;
+    // VMAF v1's SpEED with libvmaf's CPU code, its other features on the
+    // GPU: the GPU failed its check of SpEED (speed_on_gpu).
+    bool speed_on_cpu = false;
     // What is scored beside the plan's own metrics from the frames decoded for
     // them (a run that decodes each video once for all): PSNR, SSIM and XPSNR
     // with libvmaf's CPU extractors, and "vmaf_hdr", HDR VMAF (HdrScorer).

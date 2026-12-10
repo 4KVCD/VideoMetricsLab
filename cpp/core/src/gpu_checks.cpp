@@ -178,7 +178,8 @@ bool gpu_check_lasts(std::string_view task, const nlohmann::json& answer) {
     if (task == "nvdec-probe") {
         return answer.value("h264_10bit", nlohmann::json()).is_boolean();
     }
-    return answer.value("available", false) && !answer.value("failed", false);
+    // "speed" is VMAF v1's alone (V1Probe::speed): false may be one disturbed check, so it is asked again.
+    return answer.value("available", false) && !answer.value("failed", false) && answer.value("speed", true);
 }
 
 std::optional<nlohmann::json> saved_gpu_check(const std::filesystem::path& file, const nlohmann::json& key) {

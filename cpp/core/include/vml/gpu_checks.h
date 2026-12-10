@@ -3,8 +3,9 @@
 // a process of its own and takes 0.5 to 2 s, so an answer that the GPU works
 // is saved and used at later starts, until the app, its GPU libraries, a GPU,
 // a driver or the environment that steers them changes. Only passes are
-// saved: a GPU that failed a check is checked again at every start. (What
-// NVIDIA's decoder decodes is saved either way: its no is no failure.)
+// saved: a GPU that failed a check is checked again at every start, and so is
+// one that calculates VMAF v1 but not its SpEED (a Mac's, V1Probe::speed).
+// (What NVIDIA's decoder decodes is saved either way: its no is no failure.)
 #pragma once
 
 #include <nlohmann/json.hpp>

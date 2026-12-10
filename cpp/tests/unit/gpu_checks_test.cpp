@@ -25,6 +25,7 @@ TEST(GpuChecks, OnlyAnswersThatLastAreSavedAndEachIsFoundOnlyUnderItsKey) {
     const nlohmann::json pass = {{"available", true}, {"device", 0}, {"text", "RTX"}, {"failed", false}};
     EXPECT_TRUE(gpu_check_lasts("vulkan-probe", pass));
     EXPECT_FALSE(gpu_check_lasts("vulkan-probe", {{"available", true}, {"failed", true}}));  // wrong sums
+    EXPECT_FALSE(gpu_check_lasts("vmaf-v1-probe", {{"available", true}, {"failed", false}, {"speed", false}}));
     EXPECT_FALSE(gpu_check_lasts("cuda-probe", {{"available", false}, {"text", "no CUDA"}}));
     EXPECT_TRUE(gpu_check_lasts("vship-probe", {{"device", {{"name", "RTX"}}}, {"reason", ""}}));
     EXPECT_FALSE(gpu_check_lasts("vship-probe", {{"device", nullptr}, {"reason", "no GPU"}}));
