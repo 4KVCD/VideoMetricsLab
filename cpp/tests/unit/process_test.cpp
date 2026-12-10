@@ -6,13 +6,18 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <optional>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
 #include "test_scopes.h"
 #include "vml/platform/blocking_calls.h"
+#include "vml/platform/paths.h"
 #include "vml/platform/pipe.h"
+#include "vml/platform/this_process.h"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -219,6 +224,26 @@ TEST(Process, ASuspendedProgramIsNotEndedByWaitingForIt) {
     child.terminate();  // which then ends
     waiting.join();
     EXPECT_EQ(code.load(), -SIGKILL);
+}
+#endif
+
+#ifdef _WIN32
+// A linked video written again must be seen as changed: the link's own time stays. Windows itself has such a link,
+// C:\Users\All Users (a program may not make one without a privilege).
+TEST(Paths, ASymbolicLinksTimeIsThatOfTheFileItLeadsTo) {
+    const std::filesystem::path target(platform::environment_variable("ALLUSERSPROFILE").value_or(""));
+    const std::filesystem::path link = target.parent_path() / "Users" / "All Users";
+    std::error_code error;
+    if (!std::filesystem::is_symlink(link, error) || !std::filesystem::equivalent(link, target, error)) {
+        GTEST_SKIP() << "no such link here";
+    }
+    std::optional<long long> before, through_the_link;
+    do {  // the folder may be written to meanwhile
+        before = platform::modified_ns(target);
+        through_the_link = platform::modified_ns(link);
+    } while (before != platform::modified_ns(target));
+    ASSERT_TRUE(before);
+    EXPECT_EQ(through_the_link, before);
 }
 #endif
 

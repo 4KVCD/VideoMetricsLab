@@ -49,7 +49,8 @@ std::chrono::system_clock::time_point system_time(std::filesystem::file_time_typ
 bool file_pickers_keep_links();
 
 // When a file was last written, in nanoseconds since 1970 (Python's
-// st_mtime_ns), or nothing when it cannot be read.
+// st_mtime_ns), a symbolic link's being the file's it leads to; nothing when
+// it cannot be read.
 std::optional<long long> modified_ns(const std::filesystem::path& file);
 
 // Whether `path` is on a network drive (a mapped drive or a share's

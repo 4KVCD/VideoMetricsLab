@@ -77,10 +77,19 @@ std::optional<long long> modified_ns(const std::filesystem::path& file) {
     if (!GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &attributes)) {
         return std::nullopt;
     }
-    // A FILETIME counts 100 ns since 1601; 116444736000000000 of them come
-    // before 1970.
-    const long long since_1601 = (static_cast<long long>(attributes.ftLastWriteTime.dwHighDateTime) << 32) |
-                                 attributes.ftLastWriteTime.dwLowDateTime;
+    long long since_1601 = (static_cast<long long>(attributes.ftLastWriteTime.dwHighDateTime) << 32) |
+                           attributes.ftLastWriteTime.dwLowDateTime;
+    // GetFileAttributesExW gives a symbolic link's own time. The file's it
+    // leads to is wanted, as stat gives it elsewhere.
+    std::error_code error;
+    if ((attributes.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 && std::filesystem::is_symlink(file, error)) {
+        since_1601 = std::filesystem::last_write_time(file, error).time_since_epoch().count();
+        if (error) {
+            return std::nullopt;
+        }
+    }
+    // A FILETIME counts 100 ns since 1601, as last_write_time does here;
+    // 116444736000000000 of them come before 1970.
     return (since_1601 - 116444736000000000LL) * 100;
 }
 
