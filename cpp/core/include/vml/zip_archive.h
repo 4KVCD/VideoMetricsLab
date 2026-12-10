@@ -1,4 +1,5 @@
-// Writing a .zip file of files made in memory (the window's graph exports).
+// Writing a .zip file of files held in memory (the window's graph exports,
+// the logs to attach to a report).
 #pragma once
 
 #include <filesystem>

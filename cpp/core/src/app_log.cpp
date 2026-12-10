@@ -14,14 +14,14 @@
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
-
-#include <miniz.h>
+#include <utility>
+#include <vector>
 
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 #include "vml/settings.h"
-#include "vml/temp_files.h"
+#include "vml/zip_archive.h"
 
 namespace vml::app_log {
 
@@ -334,43 +334,17 @@ std::vector<std::string> export_logs(const std::filesystem::path& destination,
     if (files.empty()) {
         return {};
     }
-    mz_zip_archive zip{};
-    if (!mz_zip_writer_init_heap(&zip, 0, 0)) {
-        throw std::runtime_error("the zip file could not be made");
-    }
+    std::vector<std::pair<std::string, std::string>> logs;
     std::vector<std::string> names;
-    std::string failure;
     for (const std::filesystem::path& file : files) {
-        const std::string name = platform::path_text(file.filename());
-        const std::optional<std::string> bytes = platform::read_file(file);
+        std::optional<std::string> bytes = platform::read_file(file);
         if (!bytes) {
-            failure = platform::path_text(file) + " could not be read";
-            break;
+            throw std::runtime_error(platform::path_text(file) + " could not be read");
         }
-        // Deflated, as the Python app's zipfile.ZIP_DEFLATED.
-        if (!mz_zip_writer_add_mem(&zip, name.c_str(), bytes->data(), bytes->size(), MZ_DEFAULT_LEVEL)) {
-            failure = name + " could not be added to the zip file";
-            break;
-        }
-        names.push_back(name);
+        names.push_back(platform::path_text(file.filename()));
+        logs.emplace_back(names.back(), std::move(*bytes));
     }
-    void* archive = nullptr;
-    std::size_t size = 0;
-    if (failure.empty() && !mz_zip_writer_finalize_heap_archive(&zip, &archive, &size)) {
-        failure = "the zip file could not be made";
-    }
-    if (failure.empty()) {
-        try {
-            write_file_whole(destination, std::string_view(static_cast<const char*>(archive), size));
-        } catch (const std::runtime_error& error) {
-            failure = error.what();
-        }
-    }
-    mz_zip_writer_end(&zip);
-    mz_free(archive);
-    if (!failure.empty()) {
-        throw std::runtime_error(failure);
-    }
+    write_zip(destination, logs);
     return names;
 }
 
