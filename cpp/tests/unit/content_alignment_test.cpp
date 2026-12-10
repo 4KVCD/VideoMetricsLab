@@ -19,6 +19,8 @@
 
 #include <gtest/gtest.h>
 
+#include "aligner.h"
+#include "alignment_matching.h"
 #include "vml/geometry.h"
 #include "vml/pair_alignment.h"
 

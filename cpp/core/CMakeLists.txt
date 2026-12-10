@@ -15,7 +15,11 @@ add_library(vml_core
     src/build_info.cpp
     src/cancel.cpp
     src/colour.cpp
-    src/content_alignment.cpp
+    src/aligner.cpp
+    src/alignment.cpp
+    src/alignment_matching.cpp
+    src/alignment_reader.cpp
+    src/sample_place.cpp
     src/cpu_pair_scorer.cpp
     src/crop_boxes.cpp
     src/crop_detect.cpp

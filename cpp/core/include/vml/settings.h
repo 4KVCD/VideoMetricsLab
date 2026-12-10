@@ -194,7 +194,7 @@ struct Settings {
     // scored. The command line's --align on (its default) does the same.
     bool align_by_content = true;
     // With align_by_content: a pair whose videos can't be read from the
-    // middle (content_alignment.h's whole_reads) is lined up by decoding
+    // middle (alignment_reader.h's whole_reads) is lined up by decoding
     // them from their start, minutes for a film. Off: such a pair isn't lined
     // up, and its row says why. The command line's --align-whole-video.
     bool align_whole_video = true;

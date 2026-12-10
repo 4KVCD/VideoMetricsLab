@@ -200,7 +200,7 @@ struct VmafOptions {
     // starts 36 frames later: test_lead_frames 36). Frames stay the
     // reference's: the range, the scores, the graphs and the frames shown
     // (frame_range.h's with_leads, FrameComparison). At most one is above
-    // 0 as content alignment sets them (content_alignment.h); both 0: frame N
+    // 0 as content alignment sets them (alignment.h); both 0: frame N
     // with frame N, as always. Part of the comparison's identity where above 0
     // (ComparisonRecipe). Not with a resolution test, which has one video.
     long long source_lead_frames = 0;
