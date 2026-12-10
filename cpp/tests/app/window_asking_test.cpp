@@ -127,6 +127,10 @@ protected:
         }
         return names;
     }
+    static std::shared_ptr<RowData> row_of(const std::filesystem::path& path) {
+        const std::optional<int> row = window_->row_index_of_path(path);
+        return row ? window_->rows_[static_cast<std::size_t>(*row)] : nullptr;
+    }
     static bool listed_with_scores(const std::string& name) {
         const std::vector<std::string> names = listed();
         const auto found = std::find(names.begin(), names.end(), name);
@@ -481,6 +485,35 @@ TEST_F(WindowAskingTest, AnImportedRunsReferenceSaysWhatItTook) {
     EXPECT_EQ(removed_note(), "1 video's range or lead cleared: it was for the previous reference.");
     EXPECT_TRUE(removed_note_tip().endsWith("listed.mkv (Range: 0 - 47, Lead: 0 / 24)"))
         << removed_note_tip().toStdString();
+}
+
+// The run file of a "Test both" row gives that row back, its direction held
+// and its file the video's, also where the file is older than runs that keep
+// their direction and says the default; a video whose own name ends like a
+// display row's is a video.
+TEST_F(WindowAskingTest, AnImportedRunIsTheKindOfRowItWasMadeFor) {
+    const test::Folder folder;
+    const auto imported = [&folder](const std::filesystem::path& name, const std::filesystem::path& file) {
+        ComparisonResult result = result_of(reference(), name);
+        result.distorted_info = video(file);
+        save_run(result, folder / "run.metrics.json", "");
+        import_run(folder / "run.metrics.json");
+        end_other_reads();
+        return row_of(name);
+    };
+    ASSERT_EQ(ComparisonResult{}.scale_direction, ScaleDirection::source_to_distorted);
+    const std::shared_ptr<RowData> other_way =
+        imported("C:/clips/small [upscale-distorted-to-source].mkv", "C:/clips/small.mkv");
+    ASSERT_NE(other_way, nullptr);
+    EXPECT_TRUE(other_way->scale_direction_pinned);
+    EXPECT_EQ(other_way->options.scale_direction, ScaleDirection::distorted_to_source);
+    EXPECT_EQ(other_way->identity_path(), "C:/clips/small.mkv");
+
+    const std::filesystem::path own = "C:/clips/film [CVVDP on TV].mkv";
+    const std::shared_ptr<RowData> plain = imported(own, own);
+    ASSERT_NE(plain, nullptr);
+    EXPECT_EQ(plain->media_path, std::nullopt);
+    EXPECT_EQ(plain->cvvdp_display_of, std::nullopt);
 }
 
 // What waits for a run's end is done at any run's: one that only counts

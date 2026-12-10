@@ -74,11 +74,6 @@ std::filesystem::path synthetic_film_grain_variant_path(const std::filesystem::p
 // " [without film grain]".
 std::string_view film_grain_variant_suffix(bool with_film_grain);
 
-// The film grain choice `path` stands for when it is `distorted`'s
-// synthetic_film_grain_variant_path; nothing otherwise.
-std::optional<bool> film_grain_variant_choice(const std::filesystem::path& path,
-                                              const std::filesystem::path& distorted);
-
 // A made-up path that stands for a row scoring CVVDP alone, on another
 // display, for the row of `row_path` ("film [CVVDP on 65-inch TV].mkv"), so
 // that a video's CVVDP on several displays sits side by side. Characters a

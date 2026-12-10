@@ -113,16 +113,6 @@ std::filesystem::path synthetic_film_grain_variant_path(const std::filesystem::p
     return distorted.parent_path() / name;
 }
 
-std::optional<bool> film_grain_variant_choice(const std::filesystem::path& path,
-                                              const std::filesystem::path& distorted) {
-    for (const bool with : {true, false}) {
-        if (path == synthetic_film_grain_variant_path(distorted, with)) {
-            return with;
-        }
-    }
-    return std::nullopt;
-}
-
 namespace {
 
 // What a display companion's name holds between the test video's name and

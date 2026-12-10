@@ -14,6 +14,8 @@
 #include "formatting.h"
 #include "graph_panel.h"
 #include "i18n.h"
+#include "vml/comparison_list.h"
+#include "vml/ffmpeg_commands.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/hardware_decoding.h"
 #include "vml/model_select.h"
@@ -119,25 +121,28 @@ void take_run_options(VmafOptions& options, const ComparisonResult& result) {
 }
 
 // The kind of row a run was made for, taken by the row it is imported
-// into: a resolution test's, another display's (of the row it scored the
-// display for) or a film grain twin's.
+// into, its options (take_run_options) taken: a resolution test's, or the
+// variant of a video or of a test its made-up name says (variant_kind).
 void take_run_kind(RowData& row_data, const ComparisonResult& result) {
     if (result.resample_target) {
         row_data.media_path = result.source_info.path;  // what the test decodes
-        // Another display's run of a resolution test: again of its test's row.
-        row_data.cvvdp_display_of = cvvdp_display_variant_parent(result.distorted);
-    } else if (const std::optional<std::filesystem::path> parent = cvvdp_display_variant_parent(result.distorted)) {
-        // Another display's run: again of the row it scored the display for,
-        // a film grain twin's with the twin's choice held.
-        row_data.media_path = result.distorted_info.path;
-        row_data.cvvdp_display_of = *parent;
-        if (film_grain_variant_choice(*parent, result.distorted_info.path)) {
-            row_data.film_grain_twin_of = result.distorted_info.path;
-        }
-    } else if (film_grain_variant_choice(result.distorted, result.distorted_info.path)) {
-        // A film grain twin's run: a twin again, of the video's own row.
-        row_data.media_path = result.distorted_info.path;
-        row_data.film_grain_twin_of = result.distorted_info.path;
+    }
+    const std::filesystem::path& of = result.resample_target
+                                          ? synthetic_resample_distorted_path(result.source, *result.resample_target)
+                                          : result.distorted_info.path;
+    const std::optional<VariantKind> kind = variant_kind(result.distorted, of);
+    if (!kind) {
+        return;
+    }
+    if (!result.resample_target) {
+        row_data.media_path = of;
+    }
+    row_data.film_grain_twin_of = kind->film_grain_twin_of;
+    row_data.cvvdp_display_of = kind->cvvdp_display_of;
+    if (kind->scale_direction) {
+        // By the name: a run saved before runs kept their direction says the default.
+        row_data.options.scale_direction = *kind->scale_direction;
+        row_data.scale_direction_pinned = true;
     }
 }
 

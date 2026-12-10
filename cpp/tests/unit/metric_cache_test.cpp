@@ -457,21 +457,6 @@ TEST(MetricCache, AResolutionTestsCpuScoresSavedUnscaledAreCalculatedAgain) {
     EXPECT_EQ(kept(plain), keys);
 }
 
-// A test video added again with the other film grain choice is a row of its
-// own, under a made-up path its saved run is known by again.
-TEST(MetricCache, AFilmGrainTwinsPathSaysItsChoice) {
-    const std::filesystem::path film("encodes/film.mkv");
-    const std::filesystem::path without = synthetic_film_grain_variant_path(film, false);
-    EXPECT_EQ(without, std::filesystem::path("encodes/film [without film grain].mkv"));
-    EXPECT_EQ(film_grain_variant_choice(without, film), false);
-    EXPECT_EQ(film_grain_variant_choice(synthetic_film_grain_variant_path(film, true), film), true);
-    EXPECT_EQ(film_grain_variant_choice(film, film), std::nullopt);
-    EXPECT_EQ(film_grain_variant_choice(without, "encodes/other.mkv"), std::nullopt);
-    EXPECT_EQ(film_grain_variant_choice(synthetic_scale_direction_variant_path(film, ScaleDirection::distorted_to_source),
-                                        film),
-              std::nullopt);
-}
-
 // A row scoring CVVDP on a further display is known by a made-up path its
 // saved run leads back from to the row it belongs to, the film grain twin's
 // included; characters a file name cannot hold become '-'.

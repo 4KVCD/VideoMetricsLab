@@ -103,6 +103,47 @@ TEST(ComparisonList, AnotherDisplayScoresCvvdpAlone) {
     EXPECT_EQ(test_on_tv->cvvdp_display_of, resolution.entry.path);
 }
 
+// A saved run names its video by its path alone: every variant the builders
+// make, of a variant too, is read back from its name as the one it is.
+TEST(ComparisonList, AVariantIsKnownByItsName) {
+    const VideoInfo reference = video("clips/ref.mkv", 3840, 2160);
+    VideoInfo test = video("clips/test.mkv", 1920, 1080);
+    test.film_grain = film_grain_h274;
+    CvvdpDisplay tv = CvvdpSettings{}.display;
+    tv.peak_luminance = 1000.0;
+    const auto known = [](const ComparisonEntry& entry, const std::filesystem::path& file) {
+        SCOPED_TRACE(entry.path.string());
+        const std::optional<VariantKind> kind = variant_kind(entry.path, file);
+        ASSERT_TRUE(kind);
+        EXPECT_EQ(kind->scale_direction, entry.scale_direction_pinned ? std::optional(entry.options.scale_direction)
+                                                                      : std::nullopt);
+        EXPECT_EQ(kind->film_grain_twin_of, entry.film_grain_twin_of);
+        EXPECT_EQ(kind->cvvdp_display_of, entry.cvvdp_display_of);
+    };
+    const auto known_and_on_a_display = [&](const ComparisonEntry& entry) {
+        known(entry, test.path);
+        known(*cvvdp_display_entry(entry, "TV [with film grain", tv), test.path);  // a name like another's end
+    };
+    for (const ScaleDirection own_way : {ScaleDirection::source_to_distorted, ScaleDirection::distorted_to_source}) {
+        ComparisonEntry own = entry_for(test);
+        own.options.scale_direction = own_way;
+        known(*cvvdp_display_entry(own, "TV", tv), test.path);
+        const ComparisonEntry twin = *film_grain_twin_entry(own, test);
+        known_and_on_a_display(twin);
+        known_and_on_a_display(*opposite_direction_entry(twin, test, reference));
+        ComparisonEntry opposite = *opposite_direction_entry(own, test, reference);
+        known_and_on_a_display(opposite);
+        known_and_on_a_display(*film_grain_twin_entry(opposite, test));
+    }
+    const ComparisonEntry smaller = resolution_test_entry(entry_for(reference), reference, 1280, "lanczos").entry;
+    known(*cvvdp_display_entry(smaller, "TV", tv), smaller.path);
+
+    // The file itself, whatever its name ends with, another's, or a run that does not say its file: no variant.
+    EXPECT_FALSE(variant_kind("test [CVVDP on TV].mkv", "test [CVVDP on TV].mkv"));
+    EXPECT_FALSE(variant_kind("test [without film grain].mkv", "other.mkv"));
+    EXPECT_FALSE(variant_kind("test [without film grain].mkv", ""));
+}
+
 // The window's rows as a list its file can hold: a table sorted so that a
 // twin, and a CVVDP display entry of that twin, came before the video; a row
 // with nothing ticked; a twin whose video was removed.

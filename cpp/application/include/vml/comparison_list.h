@@ -95,6 +95,18 @@ struct ResolutionTest {
 ResolutionTest resolution_test_entry(const ComparisonEntry& base, const VideoInfo& reference, int width,
                                      const std::string& scaler);
 
+// What a variant's made-up path says it is of `file`, read back from a saved
+// run, which names its video by that path alone: the other scale direction, the
+// film grain twin, CVVDP on another display, or one of those of another.
+struct VariantKind {
+    std::optional<ScaleDirection> scale_direction;            // a "Test both directions" companion's
+    std::optional<std::filesystem::path> film_grain_twin_of;  // as ComparisonEntry's
+    std::optional<std::filesystem::path> cvvdp_display_of;
+};
+// Nothing where `path` is `file` itself, whatever its name ends with, or no
+// path the functions above make of it.
+std::optional<VariantKind> variant_kind(const std::filesystem::path& path, const std::filesystem::path& file);
+
 // What place_variants_after_entries and prepare_list_for_saving
 // (comparison_list_file.h) left out of a list, by each entry's path.
 struct LeftOutOfList {
