@@ -18,6 +18,7 @@ add_library(vml_app STATIC
     chart.cpp
     chevron_icons.cpp
     click_twice.cpp
+    combo_behaviour.cpp
     frame_types.cpp
     cvvdp_display_dialog.cpp
     frame_drag.cpp
@@ -62,6 +63,7 @@ add_library(vml_app STATIC
     main_window_comparison_file.cpp
     main_window_saved_scores.cpp
     main_window_source.cpp
+    modern_style.cpp
     metric_list.cpp
     metric_order.cpp
     popup_panel.cpp
@@ -71,7 +73,9 @@ add_library(vml_app STATIC
     ffmpeg_setup_dialog.cpp
     in_place_name.cpp
     graph_legend.cpp
+    style_sheet.cpp
     text_panel.cpp
+    text_size.cpp
     options_panel.cpp
     panel_field.cpp
     playback_worker.cpp
@@ -106,6 +110,7 @@ add_library(vml_app STATIC
     run_badge.cpp
     stream_records.cpp
     theme.cpp
+    theme_colours.cpp
     title_bar.cpp
     update_offer.cpp
     video_compare_view.cpp
@@ -137,7 +142,10 @@ else()
 endif()
 
 if(WIN32)
+    target_sources(vml_app PRIVATE theme_windows.cpp)
     target_link_libraries(vml_app PUBLIC dwmapi)  # DwmFlush (screen_frame_clock.cpp)
+else()
+    target_sources(vml_app PRIVATE theme_posix.cpp)
 endif()
 
 if(WIN32 AND MSVC)

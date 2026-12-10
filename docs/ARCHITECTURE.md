@@ -261,7 +261,9 @@ file parsed) is not labelled, so it is not caught.
 
 ## The window's interface
 
-The window's interface is VML Modern (`app/theme.h`): Fusion, with a
+The window's interface is VML Modern (`app/theme.h`; `app/theme.cpp` applies
+it, with the colours and looks in `theme_colours.cpp`, the style sheet in
+`style_sheet.cpp` and the style in `modern_style.cpp`): Fusion, with a
 palette and one application style sheet made from Modern's colours and the
 accent. It follows light and dark. (VML Classic, the system's own style,
 was retired in #249; a setting saved as Classic opens in Modern.) What a
@@ -290,7 +292,7 @@ In a Windows contrast theme (Settings > Accessibility > Contrast themes),
 VML Modern draws in the theme's colours alone (`theme::system_contrast`,
 `theme::in_contrast_theme`): every colour name of `modern_colour`,
 `theme::color`, the charts and the style sheet maps to one of the eight
-the theme sets (`contrast_table` in `app/theme.cpp`: surfaces the
+the theme sets (`contrast_table` in `app/theme_colours.cpp`: surfaces the
 background, edges and text the text, disabled things gray text, what is
 pointed at or selected the highlight and its text, links the link,
 buttons the button colours). Settings' theme, looks and accent are kept

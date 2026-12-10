@@ -392,7 +392,7 @@ QFont note_font(QFont font) {
 // The room between an entry's text and its reason, at 100 % text size.
 constexpr int note_gap = 12;
 // A drop-down entry's room at each side: the style sheet's
-// "QComboBox QAbstractItemView::item" padding (theme.cpp).
+// "QComboBox QAbstractItemView::item" padding (style_sheet.cpp).
 constexpr int list_item_padding = 6;
 // A menu entry's room at the left and right: the sheet's QMenu::item
 // padding, 5px 24px 5px 20px.
