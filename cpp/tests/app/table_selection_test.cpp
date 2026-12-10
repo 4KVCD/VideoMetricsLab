@@ -391,6 +391,36 @@ TEST(TableSelection, TheFrozenHeadingRedrawsTheSortArrowAsItTurns) {
     }
 }
 
+// Two quick clicks on a heading are two clicks (quick_clicks_count): Windows
+// sends the second as a double-click (press, release, double-click, release),
+// which the heading took as no click at all, so a table clicked twice quickly
+// stayed as the first click sorted it.
+TEST(TableHeadings, AQuickSecondClickIsAClick) {
+    QTableWidget table(3, 2);
+    for (int row = 0; row < 3; ++row) {
+        table.setItem(row, 0, new QTableWidgetItem(QStringList{"b", "a", "c"}[row]));
+    }
+    table.setSortingEnabled(true);
+    QHeaderView* heading = table.horizontalHeader();
+    quick_clicks_count(heading);
+    table.show();
+    QSignalSpy clicked(heading, &QHeaderView::sectionClicked);
+    const QPoint at(heading->sectionViewportPosition(0) + heading->sectionSize(0) / 2, heading->height() / 2);
+    const auto click = [&](QEvent::Type first) {
+        for (const QEvent::Type type : {first, QEvent::MouseButtonRelease}) {
+            QMouseEvent event(type, at, heading->viewport()->mapToGlobal(at), Qt::LeftButton,
+                              type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(heading->viewport(), &event);
+        }
+        return table.item(0, 0)->text();
+    };
+    const QString first = click(QEvent::MouseButtonPress);  // whichever way it turned the column
+    ASSERT_NE(first, "b");
+    EXPECT_EQ(click(QEvent::MouseButtonDblClick), first == "a" ? "c" : "a");
+    EXPECT_EQ(click(QEvent::MouseButtonPress), first);  // a third, slower
+    EXPECT_EQ(clicked.count(), 3);
+}
+
 // The Videos tab's headings, in a window. The window goes before the videos'
 // folder: it may still be reading them.
 class VideosHeading : public WindowTest {

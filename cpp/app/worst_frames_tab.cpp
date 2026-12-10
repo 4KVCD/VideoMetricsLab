@@ -517,11 +517,8 @@ QTableWidget* WorstFramesTab::make_list(std::optional<ListSort>& sort, void (Wor
         (this->*fill)();
         select_kept();  // the row selected stays selected, wherever it now is
     };
-    // A quick second click comes as a double-click, which the heading takes
-    // for no click (Windows sends no second press): it is a click too.
-    for (const auto heard : {&QHeaderView::sectionClicked, &QHeaderView::sectionDoubleClicked}) {
-        connect(table->horizontalHeader(), heard, this, sort_by);
-    }
+    quick_clicks_count(table->horizontalHeader());
+    connect(table->horizontalHeader(), &QHeaderView::sectionClicked, this, sort_by);
     connect(table, &QTableWidget::cellDoubleClicked, this, [this](int, int) { open_selected(); });
     // Enter opens the row as a double-click does: with no button to press,
     // the keys had no way to Video Compare from the lists.

@@ -225,6 +225,11 @@ private:
     std::optional<int> fill_column_user_width_;
 };
 
+// A quick second click on a heading is a click: Windows sends it as a
+// double-click with no second press, for which QHeaderView neither turns its
+// sort arrow nor says sectionClicked. One on a column's edge still fits it.
+void quick_clicks_count(QHeaderView* header);
+
 // A table sized to its rows, up to `rows` of them: the tab scrolls, not the
 // table, for a usual number of rows. Made again once the style is set: the
 // header's and rows' heights follow it.

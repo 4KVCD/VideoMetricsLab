@@ -618,13 +618,10 @@ void FillColumnTable::freeze_leading_columns(int count) {
         }
     });
     // A click on a frozen heading sorts, and a right-click opens the
-    // header's menu, as on the table's own header. A quick second click
-    // comes as a double-click (MainWindow's sorting takes it as a click):
-    // passed on too.
+    // header's menu, as on the table's own header.
+    quick_clicks_count(frozen_header);
     connect(frozen_header, &QHeaderView::sectionClicked, this,
             [this](int column) { emit horizontalHeader()->sectionClicked(column); });
-    connect(frozen_header, &QHeaderView::sectionDoubleClicked, this,
-            [this](int column) { emit horizontalHeader()->sectionDoubleClicked(column); });
     connect(frozen_header, &QWidget::customContextMenuRequested, this, [this, frozen_header](const QPoint& position) {
         QHeaderView* own = horizontalHeader();
         emit own->customContextMenuRequested(own->mapFromGlobal(frozen_header->mapToGlobal(position)));
@@ -913,6 +910,16 @@ private:
 }  // namespace
 
 QTableWidgetItem* RemoveMarkDelegate::new_item() const { return new MarkItem(this); }
+
+void quick_clicks_count(QHeaderView* header) {
+    QObject::connect(header, &QHeaderView::sectionDoubleClicked, header, [header](int column) {
+        // As QHeaderView does for a click: the same column the other way, another ascending.
+        const bool reverse =
+            header->sortIndicatorSection() == column && header->sortIndicatorOrder() == Qt::AscendingOrder;
+        header->setSortIndicator(column, reverse ? Qt::DescendingOrder : Qt::AscendingOrder);
+        emit header->sectionClicked(column);
+    });
+}
 
 void fit_table_height(QTableWidget* table, int rows) {
     // The header's hint, not its height: before the table is first shown its

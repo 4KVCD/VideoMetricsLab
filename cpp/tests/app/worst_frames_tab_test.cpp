@@ -10,7 +10,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
-#include <QMouseEvent>
 #include <QPushButton>
 #include <QTabBar>
 #include <QTableWidget>
@@ -378,48 +377,6 @@ TEST(WorstFramesTab, EnterOnARowOpensItInVideoCompare) {
     QTest::keyClick(&segments, Qt::Key_Enter, Qt::KeypadModifier);
     EXPECT_EQ(opened, 2);
     EXPECT_EQ(handed.kind, WorstFrameList::Kind::segments);
-}
-
-// Two quick clicks on a heading are two clicks: Windows sends the second as a
-// double-click (press, release, double-click, release), which the heading
-// took as no click at all, so a list clicked twice quickly stayed ascending
-// (the user, 2026-11-26: "eating mouse clicks or lagging").
-TEST(WorstFramesTab, AQuickSecondClickOnAHeadingSortsAgain) {
-    std::vector<float> values(150, 95.0F);
-    values[10] = 40.0F;
-    values[70] = 50.0F;
-    values[120] = 45.0F;
-    Settings settings;
-    Bench bench(settings);
-    WorstFramesTab& tab = bench.tab;
-    tab.set_videos({{"row:a", "a", vmaf_result("a.mkv", values)}});
-    QTableWidget& list = *tab.worst_table();
-    list.resize(600, 300);
-    list.show();
-    QHeaderView* heading = list.horizontalHeader();
-    QWidget* surface = heading->viewport();
-    const QPoint at(heading->sectionViewportPosition(0) + heading->sectionSize(0) / 2, heading->height() / 2);
-    const auto send = [&](QEvent::Type type) {
-        QMouseEvent event(type, at, surface->mapToGlobal(at), Qt::LeftButton,
-                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
-        QApplication::sendEvent(surface, &event);
-    };
-    const auto frames = [&list] {
-        QStringList shown;
-        for (int row = 0; row < list.rowCount(); ++row) {
-            shown << list.item(row, 0)->text();
-        }
-        return shown;
-    };
-    send(QEvent::MouseButtonPress);
-    send(QEvent::MouseButtonRelease);
-    EXPECT_EQ(frames(), (QStringList{"10", "70", "120"}));  // the first click: ascending
-    send(QEvent::MouseButtonDblClick);  // the second, as Windows sends it within its double-click time
-    send(QEvent::MouseButtonRelease);
-    EXPECT_EQ(frames(), (QStringList{"120", "70", "10"}));  // descending
-    send(QEvent::MouseButtonPress);  // a third, slower
-    send(QEvent::MouseButtonRelease);
-    EXPECT_EQ(frames(), (QStringList{"10", "120", "70"}));  // the list's own order
 }
 
 // A film-length name (test_names.h) in the videos list, sized to its rows:
