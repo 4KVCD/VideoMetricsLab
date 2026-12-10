@@ -16,6 +16,7 @@
 #include "vml/host_frames.h"
 #include "vml/libvmaf_cpu.h"
 #include "vml/pair_pass.h"
+#include "vml/platform/paths.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 #include "vml/threads.h"
@@ -433,27 +434,27 @@ void HdrScorer::State::feed(Converter& converter) {
     }
 }
 
-HdrScorer::HdrScorer(int width, int height, int bit_depth, const std::filesystem::path& model_file,
-                     const HdrColours& colours, int n_subsample, int threads, std::optional<int> gpu,
+HdrScorer::HdrScorer(int width, int height, int bit_depth, const HdrPart& how, int n_subsample,
                      GpuFrameStream* shared)
     : state_(std::make_unique<State>(libvmaf())) {
     State& s = *state_;
     if (s.library.picture_convert == nullptr) {
         throw LibvmafError("the bundled libvmaf cannot convert pictures for HDR VMAF");
     }
-    const HdrModelTarget model = hdr_model_target(model_file);
+    // A path made of the text alone would be read in Windows' own code page, not as UTF-8.
+    s.model_file = platform::path_from_text(how.model_file);
+    const HdrModelTarget model = hdr_model_target(s.model_file);
     s.targets = hdr_targets(static_cast<unsigned>(width), static_cast<unsigned>(height),
                             static_cast<unsigned>(width), static_cast<unsigned>(height), model);
-    s.colours = colours;
+    s.colours = how.colours;
     s.width = width;
     s.height = height;
     s.bit_depth = static_cast<unsigned>(bit_depth);
     s.packed = PackedFrame(width, height, bit_depth);
     s.step = static_cast<unsigned>(std::max(1, n_subsample));
-    s.model_file = model_file;
     s.n_subsample = n_subsample;
-    s.threads = std::max(1, threads);
-    s.device = gpu;
+    s.threads = std::max(1, how.threads);
+    s.device = how.gpu;
     // The decoders copy the pictures into the GPU's scorer only where it
     // converts them (10- and 12-bit, with libvmaf's plan), into its buffers
     // for the converted pictures: so not where the model shrinks them.
@@ -793,15 +794,15 @@ PairScores score_decoded_hdr(const PairRequest& request, const GpuPlan& plan) {
     // the pictures into the GPU's memory where they share it with Vulkan
     // (HdrScorer's `shared`); vvdec-vulkan's do not (it shares none).
     const bool may_share = !choice.vvdec.any() && test.shares_gpu_memory_with(reference);
-    const std::unique_ptr<HdrScorer> scorer =
-        make_hdr_scorer(plan, request.n_subsample, may_share ? &test : nullptr);
+    HdrScorer scorer(plan.width, plan.height, plan.bit_depth, plan.hdr, request.n_subsample,
+                     may_share ? &test : nullptr);
     std::optional<BesideScorer> beside;  // the CPU's metrics, from the same frames
     start_beside(beside, plan, request.n_subsample);
     if (std::any_of(streams.plans().begin(), streams.plans().end(),
-                    [&](const DecodePlan& decoded) { return decoded.frame_bytes() != scorer->frame_bytes(); })) {
+                    [&](const DecodePlan& decoded) { return decoded.frame_bytes() != scorer.frame_bytes(); })) {
         throw LibvmafError("the decoders' frames are not the size HDR VMAF's scorer takes");
     }
-    if (beside && beside->frame_bytes() != scorer->frame_bytes()) {
+    if (beside && beside->frame_bytes() != scorer.frame_bytes()) {
         throw LibvmafError("the CPU's metrics take frames of another size than HDR VMAF");
     }
     // Where HDR VMAF's GPU does not take the pictures from the decoders, they
@@ -809,23 +810,23 @@ PairScores score_decoded_hdr(const PairRequest& request, const GpuPlan& plan) {
     // them. Last, so that it goes first: its side thread's jobs use the
     // scorers.
     std::optional<HostPairs> pairs;
-    if (!scorer->takes_decoded()) {
+    if (!scorer.takes_decoded()) {
         pairs.emplace(reference, streams.reference_plan(), test, streams.test_plan());
     }
     streams.run([&](int test_slot, int reference_slot) {
         if (pairs) {
-            pairs->score(reference_slot, test_slot, *scorer, beside ? &*beside : nullptr);
+            pairs->score(reference_slot, test_slot, scorer, beside ? &*beside : nullptr);
             return;
         }
         // The CPU's metrics read a download of the planes they need.
-        const auto add_to_scorer = [&] { scorer->add_decoded(reference, reference_slot, test, test_slot); };
+        const auto add_to_scorer = [&] { scorer.add_decoded(reference, reference_slot, test, test_slot); };
         if (beside) {
             beside->add_decoded_alongside(reference, reference_slot, test, test_slot, add_to_scorer);
         } else {
             add_to_scorer();
         }
     });
-    PairScores scores = scorer->finish();
+    PairScores scores = scorer.finish();
     add_beside(scores, beside);
     return scores;
 }

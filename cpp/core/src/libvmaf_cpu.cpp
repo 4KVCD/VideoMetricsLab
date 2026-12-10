@@ -15,6 +15,7 @@
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
+#include "vml/gpu_plan.h"
 #include "vml/hardware_decoding.h"
 #include "vml/host_frames.h"
 #include "vml/metrics.h"
@@ -414,21 +415,18 @@ std::map<std::string, std::string> cpu_metrics_unfit(const std::vector<std::stri
 std::string cpu_library_build() { return "libvmaf-fast " + libvmaf_fast_version() + " (CPU)"; }
 
 CpuScorer::CpuScorer(int width, int height, int bit_depth, std::vector<std::string> metrics, int n_subsample,
-                     int threads, int frame_rate, const CambiInput& cambi, std::optional<int> gpu,
-                     const std::string& vmaf_model, bool vmaf_on_vulkan,
-                     std::optional<ChromaFromDecoders> chroma_from_decoders, GpuFrameStream* shared_decoder,
-                     const std::vector<std::pair<std::string, std::string>>& vmaf_models,
-                     const std::vector<std::string>& kept_on_cpu)
+                     const CpuPart& how, const std::vector<std::pair<std::string, std::string>>& vmaf_models,
+                     GpuFrameStream* shared_decoder, std::optional<ChromaFromDecoders> chroma_from_decoders)
     : library_(libvmaf()), metrics_(std::move(metrics)), step_(static_cast<unsigned>(std::max(1, n_subsample))) {
-    threads = std::max(0, threads);
+    const int threads = std::max(0, how.threads);
     // VMAF YUV's U and V first: whether the pictures need their planes.
     std::vector<std::string> chroma_vmaf;
     std::vector<std::string> others;
     std::partition_copy(metrics_.begin(), metrics_.end(), std::back_inserter(chroma_vmaf), std::back_inserter(others),
                         [](const std::string& key) { return is_chroma_vmaf(key); });
     if (!chroma_vmaf.empty()) {
-        chroma_vmaf_ = std::make_unique<ChromaVmaf>(width, height, bit_depth, vmaf_model, chroma_vmaf, n_subsample,
-                                                    threads, vmaf_on_vulkan ? gpu : std::nullopt,
+        chroma_vmaf_ = std::make_unique<ChromaVmaf>(width, height, bit_depth, how.vmaf_model, chroma_vmaf,
+                                                    n_subsample, threads, how.vmaf_on_vulkan ? how.gpu : std::nullopt,
                                                     chroma_from_decoders);
     }
     // The GPU's CIEDE2000 and MS-SSIM YUV read the chroma too (from the pictures, unless start_gpu's scorer takes
@@ -438,8 +436,8 @@ CpuScorer::CpuScorer(int width, int height, int bit_depth, std::vector<std::stri
     sample_ = bytes_per_sample(bit_depth);
     packed_ = PackedFrame(width, height, bit_depth);
     frame_bytes_ = packed_.bytes();
-    const ExtractorOptions cambi_with = cambi_options(cambi, width, height, bit_depth);
-    start_gpu(width, height, bit_depth, gpu, cambi_with, shared_decoder, kept_on_cpu);
+    const ExtractorOptions cambi_with = cambi_options(how.cambi, width, height, bit_depth);
+    start_gpu(width, height, bit_depth, how.gpu, cambi_with, shared_decoder, how.kept_on_cpu);
     decoded_bytes_ = chroma_ ? frame_bytes_ : static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * sample_;
     std::erase_if(libvmaf_metrics_, [](const std::string& key) { return is_chroma_vmaf(key); });
     const CpuThreads split = cpu_threads(width, height, bit_depth, threads, libvmaf_metrics_, chroma_);
@@ -451,7 +449,7 @@ CpuScorer::CpuScorer(int width, int height, int bit_depth, std::vector<std::stri
     try {
         check_libvmaf(library_.set_helper_threads(split.helpers), "Starting libvmaf's helper threads");
         cambi_feature_ = cambi_feature(cambi_with);
-        for (const Extractor& extractor : extractors_for(libvmaf_metrics_, frame_rate, cambi_with)) {
+        for (const Extractor& extractor : extractors_for(libvmaf_metrics_, how.frame_rate, cambi_with)) {
             VmafFeatureDictionary* options = nullptr;
             for (const auto& [key, value] : extractor.options) {
                 if (library_.feature_dictionary_set(&options, key.c_str(), value.c_str()) != 0) {
@@ -1028,11 +1026,8 @@ void fill_picture(VmafPicture& picture, const FramePlanes& frame, std::size_t sa
     }
 }
 
-PairScores score_decoded_cpu(const PairRequest& request, const std::vector<std::string>& metrics, int threads,
-                             int frame_rate, const CambiInput& cambi, std::optional<int> gpu,
-                             const std::vector<std::string>& kept_on_cpu, const std::string& vmaf_model,
-                             const std::vector<std::pair<std::string, std::string>>& vmaf_models,
-                             bool vmaf_on_vulkan, const GpuMetricsReport& on_gpu_metrics) {
+PairScores score_decoded_cpu(const PairRequest& request, const GpuPlan& plan) {
+    const std::vector<std::string> metrics = plan_keys(plan);
     std::vector<DecodePlan> plans = pair_plans(request, !cpu_metrics_read_chroma(metrics));
     require_frames_of_size(plans, request.size, request.bit_depth);
     // A VVC video decoded by vvdec-vulkan where wanted, on the GPU it picks (this pass has none of its own)
@@ -1044,14 +1039,13 @@ PairScores score_decoded_cpu(const PairRequest& request, const std::vector<std::
     // `shared_decoder`): pair_transport.cpp's may_share, whose backend term always holds here, as the GPU's metrics
     // are the Vulkan engine's. Only NVIDIA's decoders hand their pictures over in this pass (plain_streams asks no
     // other to), so AMD's and Intel's pairs go through system memory, as do vvdec-vulkan's (HostPairs).
-    const bool may_share = gpu && !choice.vvdec.any() && test.shares_gpu_memory_with(reference);
+    const bool may_share = plan.cpu.gpu && !choice.vvdec.any() && test.shares_gpu_memory_with(reference);
     // Declared after the streams so that it goes first: it gives back the
     // memory their decoders page-locked, and the GPU memory they imported.
     CpuScorer scorer(request.size.first, request.size.second, request.bit_depth, metrics, request.n_subsample,
-                     threads, frame_rate, cambi, gpu, vmaf_model, vmaf_on_vulkan, std::nullopt,
-                     may_share ? &test : nullptr, vmaf_models, kept_on_cpu);
-    if (on_gpu_metrics) {
-        on_gpu_metrics(scorer.metric_keys(), scorer.gpu_metrics());
+                     plan.cpu, plan.models, may_share ? &test : nullptr);
+    if (plan.on_gpu_metrics) {
+        plan.on_gpu_metrics(scorer.metric_keys(), scorer.gpu_metrics());
     }
     // vvdec-vulkan's GPU copies its pictures only into a buffer of its stream's, from which they are copied into the
     // scorer's pictures. Last, so that it goes first: its side thread's jobs use the scorer.

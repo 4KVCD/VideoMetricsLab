@@ -396,11 +396,11 @@ std::string resolve_run_models(VmafOptions& options, int width, int height) {
 namespace {
 
 // Whether scoring `plan` opens the Vulkan engine: VMAF on it, VMAF v1 (Vulkan's on every GPU), HDR VMAF's features
-// on the GPU, or CIEDE2000, CAMBI, MS-SSIM or VMAF YUV's U and V on it (extra_gpu, set only
+// on the GPU, or CIEDE2000, CAMBI, MS-SSIM or VMAF YUV's U and V on it (CpuPart::gpu, set only
 // for those).
 bool plan_opens_vulkan(const GpuPlan& plan) {
     const std::vector<std::string> keys = plan_keys(plan);
-    return plan.backend == PlanRoute::vulkan || plan.extra_gpu || plan.hdr_gpu ||
+    return plan.backend == PlanRoute::vulkan || plan.cpu.gpu || plan.hdr.gpu ||
            std::find(keys.begin(), keys.end(), "vmaf_v1") != keys.end();
 }
 

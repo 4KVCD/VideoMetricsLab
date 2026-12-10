@@ -17,11 +17,6 @@
 
 namespace vml {
 
-// HDR VMAF's scorer for a plan that scores it (GpuPlan::hdr_model_file,
-// hdr_colours, hdr_threads, hdr_gpu), with HdrScorer's `shared`. Throws as
-// HdrScorer does.
-std::unique_ptr<HdrScorer> make_hdr_scorer(const GpuPlan& plan, int n_subsample, GpuFrameStream* shared = nullptr);
-
 // What a pass scores beside its own metrics, from the same frames
 // (GpuPlan::beside): PSNR, SSIM, XPSNR, PSNR YUV and SSIM YUV with libvmaf's
 // CPU extractors (CpuScorer), HDR VMAF (HdrScorer), or both. Each scores every

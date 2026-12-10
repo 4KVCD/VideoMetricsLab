@@ -79,39 +79,25 @@ struct GpuPlan {
     // the Vulkan engine does not score VMAF v0.6.1.
     int device = 0;
     PlanRoute backend = PlanRoute::vulkan;
-    // With HDR VMAF (backend "hdr", or "vmaf_hdr" in `beside`): how the
-    // videos' pictures are coded (hdr_colours), its model's file, and its
-    // libvmaf threads.
-    HdrColours hdr_colours;
-    std::string hdr_model_file;
-    int hdr_threads = 0;
-    // The GPU its features go on (HdrScorer's `gpu`: Vulkan's number, -1 for
-    // the best one), or nothing for libvmaf's on the CPU.
-    std::optional<int> hdr_gpu;
     // What is scored beside the plan's own metrics from the frames decoded for
     // them (a run that decodes each video once for all): PSNR, SSIM and XPSNR
     // with libvmaf's CPU extractors, and "vmaf_hdr", HDR VMAF (HdrScorer).
-    // `threads` and `frame_rate` are the CPU extractors'.
     std::vector<std::string> beside;
-    int threads = 0;     // the CPU extractors' libvmaf threads
-    int frame_rate = 0;  // XPSNR's, in whole frames per second
-    CambiInput cambi;    // CAMBI's test video (libvmaf_cpu.h)
-    // The GPU the CPU metrics' CIEDE2000, CAMBI and MS-SSIM go on (CpuScorer's `gpu`:
-    // Vulkan's number, -1 for the one VMAF runs on) where the Vulkan engine
-    // scores this PC's GPU VMAF, or nothing (cpu_plan); not those of them set to the CPU (`kept_on_cpu`:
-    // kept_on_cpu_of).
-    std::optional<int> extra_gpu;
-    std::vector<std::string> kept_on_cpu;
-    // With VMAF YUV's U and V among the CPU metrics: the run's VMAF model
-    // (its model= value), and whether they go on extra_gpu too, where the
-    // Vulkan engine scores this PC's GPU VMAF (not libvmaf's CUDA code).
-    std::string vmaf_model;
-    bool vmaf_on_vulkan = false;
+    CpuPart cpu;  // how the CPU's metrics are scored, the plan's own (backend "cpu") or those beside
+    HdrPart hdr;  // how HDR VMAF is scored (backend "hdr", or "vmaf_hdr" in `beside`)
     // Told, as each of the plan's CPU scorers starts (its own, the one beside),
     // which of its metrics the GPU calculates. Set by the process that scores
     // the plan, for its run line; not in the plan's JSON (plan_json).
     GpuMetricsReport on_gpu_metrics;
 };
+
+// The keys of the metrics a plan scores itself (its models'; not those beside).
+std::vector<std::string> plan_keys(const GpuPlan& plan);
+
+// A plan as the process that scores it is sent it, and read there. Its parts' values stand beside the plan's own, under
+// keys of their own ("threads", "extra_gpu", "hdr_gpu"). Reading throws nlohmann's error for a key that is missing.
+nlohmann::json plan_json(const GpuPlan& plan);
+GpuPlan plan_from(const nlohmann::json& text);
 
 // The scorer of a plan's pass, the same whether FFmpeg decodes its videos (GpuAttempt) or the app does
 // (score_decoded_cpu, score_decoded_hdr, score_decoded_v1, score_decoded_cuda, score_decoded): the CPU metrics,

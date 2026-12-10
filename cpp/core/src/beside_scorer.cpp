@@ -19,7 +19,6 @@
 #include "vml/libvmaf_cpu.h"
 #include "vml/metrics.h"
 #include "vml/pair_scorer.h"
-#include "vml/platform/paths.h"
 #include "vml/threads.h"
 #include "vml/vmaf_hdr.h"
 
@@ -28,16 +27,6 @@ namespace vml {
 namespace {
 
 const app_log::Logger logger("vml.vmaf_gpu");
-
-}  // namespace
-
-std::unique_ptr<HdrScorer> make_hdr_scorer(const GpuPlan& plan, int n_subsample, GpuFrameStream* shared) {
-    return std::make_unique<HdrScorer>(plan.width, plan.height, plan.bit_depth,
-                                       platform::path_from_text(plan.hdr_model_file), plan.hdr_colours, n_subsample,
-                                       plan.hdr_threads, plan.hdr_gpu, shared);
-}
-
-namespace {
 
 // `scores` with `more`'s metrics after its own, the two scored for the same frames (`what` names `more` in the error).
 void append_scores(PairScores& scores, PairScores&& more, const std::string& what) {
@@ -68,13 +57,12 @@ BesideScorer::BesideScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream*
         }
     }
     if (!cpu_metrics.empty()) {
-        cpu_.emplace(plan.width, plan.height, plan.bit_depth, cpu_metrics, n_subsample, plan.threads,
-                     plan.frame_rate, plan.cambi, plan.extra_gpu, plan.vmaf_model, plan.vmaf_on_vulkan,
-                     chroma_from_decoders, nullptr, std::vector<std::pair<std::string, std::string>>{},
-                     plan.kept_on_cpu);
+        // Without models: VMAF is the pass's own metric, never one beside it.
+        cpu_.emplace(plan.width, plan.height, plan.bit_depth, cpu_metrics, n_subsample, plan.cpu,
+                     std::vector<std::pair<std::string, std::string>>{}, nullptr, chroma_from_decoders);
     }
     if (hdr) {
-        hdr_ = make_hdr_scorer(plan, n_subsample, shared);
+        hdr_ = std::make_unique<HdrScorer>(plan.width, plan.height, plan.bit_depth, plan.hdr, n_subsample, shared);
     }
 }
 

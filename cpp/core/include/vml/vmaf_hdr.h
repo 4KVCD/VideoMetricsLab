@@ -60,6 +60,16 @@ struct HdrColours {
     VmafColor distorted{};
 };
 
+// How HDR VMAF is scored (HdrScorer): a plan's part for it (GpuPlan::hdr).
+struct HdrPart {
+    HdrColours colours{};
+    std::string model_file{};  // its model's file, UTF-8 (platform::path_from_text reads it)
+    int threads = 0;           // libvmaf's, where its features are on the CPU (at least 1 are used)
+    // The GPU its features go on where VMAF v1's engine can calculate them (Vulkan's number, -1 for the best one).
+    // Nothing, or an engine that cannot: libvmaf on the CPU.
+    std::optional<int> gpu{};
+};
+
 // The colours of a pair as HDR VMAF reads them, or why it cannot score the
 // pair. The videos are read as the other metrics read them
 // (with_shared_colours: an untagged video takes the other's tags). The
@@ -107,19 +117,15 @@ int hdr_conversion_threads(unsigned cores, bool features_on_gpu);
 // features' scorer (the GPU's, else libvmaf) in their order.
 class HdrScorer : public PairScorer {
 public:
-    // Frames of `width` x `height` at `bit_depth`, 4:2:0, coded in
-    // `colours`; the model in `model_file`; every `n_subsample`th frame
-    // scored. The features on the GPU numbered `gpu` (Vulkan's number, -1
-    // for the best one) where VMAF v1's engine can calculate them, else
-    // (and without `gpu`) by libvmaf on `threads` threads (at least 1); the
-    // log says which, where the pictures are converted, and why. With
+    // Frames of `width` x `height` at `bit_depth`, 4:2:0, scored as `how`
+    // says; every `n_subsample`th frame scored. The log says where the
+    // features are calculated and the pictures converted, and why. With
     // `shared`, the decoder whose memory the GPU's scorer may share (the
     // test video's, the source's decoder copying into it too): where the GPU
     // converts the pictures, add_decoded's pairs are then copied there by the
     // decoders, never through system memory. Throws LibvmafError, and
     // std::invalid_argument for a size the model refuses (hdr_targets).
-    HdrScorer(int width, int height, int bit_depth, const std::filesystem::path& model_file,
-              const HdrColours& colours, int n_subsample, int threads, std::optional<int> gpu = std::nullopt,
+    HdrScorer(int width, int height, int bit_depth, const HdrPart& how, int n_subsample,
               GpuFrameStream* shared = nullptr);
     ~HdrScorer() override;
     HdrScorer(const HdrScorer&) = delete;
@@ -148,8 +154,8 @@ private:
     std::unique_ptr<State> state_;
 };
 
-// HDR VMAF of a plan with backend "hdr" (GpuPlan::hdr_colours; its model the
-// file named by its one model), both videos of `request` decoded in this
+// HDR VMAF of a plan with backend "hdr" (HdrScorer, made from
+// GpuPlan::hdr), both videos of `request` decoded in this
 // process as whole frames (PairStreams), as score_decoded_v1 (vmaf_v1_pass.h)
 // decodes them. Where the decoders and Vulkan share GPU memory and the GPU
 // converts the pictures, the decoders copy them there; otherwise they are

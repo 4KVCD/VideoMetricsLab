@@ -21,6 +21,7 @@
 #include "vml/stream_reader.h"
 #include "vml/threads.h"
 #include "vml/vmaf_cuda.h"
+#include "vml/vmaf_hdr.h"
 #include "vml/vmaf_v1_gpu.h"
 #include "vml/vmaf_vulkan.h"
 
@@ -72,14 +73,8 @@ void GpuAttempt::start_scorer(const GpuPlan& plan, int n_subsample) {
     State& s = *state_;
     switch (pass_kind(plan)) {
     case PassKind::cpu: {
-        std::vector<std::string> metrics;
-        for (const auto& [key, same] : plan.models) {
-            metrics.push_back(key);
-        }
-        auto cpu = std::make_unique<CpuScorer>(plan.width, plan.height, plan.bit_depth, metrics, n_subsample,
-                                               plan.threads, plan.frame_rate, plan.cambi, plan.extra_gpu,
-                                               plan.vmaf_model, plan.vmaf_on_vulkan, std::nullopt, nullptr,
-                                               plan.models, plan.kept_on_cpu);
+        auto cpu = std::make_unique<CpuScorer>(plan.width, plan.height, plan.bit_depth, plan_keys(plan), n_subsample,
+                                               plan.cpu, plan.models);
         if (plan.on_gpu_metrics) {
             plan.on_gpu_metrics(cpu->metric_keys(), cpu->gpu_metrics());
         }
@@ -87,7 +82,7 @@ void GpuAttempt::start_scorer(const GpuPlan& plan, int n_subsample) {
         break;
     }
     case PassKind::hdr:
-        s.scorer = make_hdr_scorer(plan, n_subsample);
+        s.scorer = std::make_unique<HdrScorer>(plan.width, plan.height, plan.bit_depth, plan.hdr, n_subsample);
         break;
     case PassKind::v1:
         s.scorer = std::make_unique<MultiScorer>(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample,

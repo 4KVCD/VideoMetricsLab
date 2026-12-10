@@ -29,6 +29,7 @@ namespace vml {
 
 class GpuFrameStream;    // gpu_frames.h
 class GpuMetricsScorer;  // gpu_cpu_metrics.h
+struct GpuPlan;          // gpu_plan.h
 struct PairRequest;      // pair_pass.h
 
 // The libvmaf CPU extractor of each metric the app scores this way: the
@@ -132,6 +133,29 @@ std::map<std::string, std::string> cpu_metrics_unfit(const std::vector<std::stri
 // "libvmaf-fast v1 (CPU)".
 std::string cpu_library_build();
 
+// Told, as a CPU scorer starts, which of its `metrics` the GPU calculates
+// (`on_gpu`: CIEDE2000, CAMBI and MS-SSIM where it can, gpu_metrics_of; empty where
+// none), for the run line (StatusKind::metrics_on_gpu).
+using GpuMetricsReport =
+    std::function<void(const std::vector<std::string>& metrics, const std::vector<std::string>& on_gpu)>;
+
+// How the CPU's metrics are scored (CpuScorer): a plan's part for them (GpuPlan::cpu).
+struct CpuPart {
+    int threads = 0;     // libvmaf's (0: its own choice)
+    int frame_rate = 0;  // XPSNR's, as FFmpeg's filter takes it: whole frames per second
+    CambiInput cambi{};  // CAMBI's test video
+    // The GPU CIEDE2000, CAMBI and MS-SSIM go on where it can calculate them (gpu_cpu_metrics.h), from the same
+    // pictures: Vulkan's number, -1 for the one VMAF runs on. Nothing, or a metric that GPU cannot take: libvmaf. Set
+    // only where the Vulkan engine scores this PC's GPU VMAF (cpu_plan). "extra_gpu" in the plan's JSON.
+    std::optional<int> gpu{};
+    // Those of CIEDE2000, CAMBI and MS-SSIM set to the CPU, which libvmaf calculates with a `gpu` too (kept_on_cpu_of).
+    std::vector<std::string> kept_on_cpu{};
+    // With VMAF YUV's U and V among the metrics: the run's VMAF model (its model= value), and whether they go on
+    // `gpu` too, where the Vulkan engine scores this PC's GPU VMAF (not libvmaf's CUDA code).
+    std::string vmaf_model{};
+    bool vmaf_on_vulkan = false;
+};
+
 // Scores the CPU metrics (cpu_feature) of frame pairs given in order, with
 // libvmaf-fast's own CPU extractors, in this process, on libvmaf's
 // preallocated pictures. Running them here is faster than in FFmpeg, whose
@@ -146,43 +170,21 @@ std::string cpu_library_build();
 // chroma planes are half the size rounded down, FFmpeg's rounded up).
 // Frames are given packed as FFmpeg's rawvideo writes them (add), as planes
 // wherever they are (add_planes), or as a decoder's pictures (add_decoded).
-// Told, as a CPU scorer starts, which of its `metrics` the GPU calculates
-// (`on_gpu`: CIEDE2000, CAMBI and MS-SSIM where it can, gpu_metrics_of; empty where
-// none), for the run line (StatusKind::metrics_on_gpu).
-using GpuMetricsReport =
-    std::function<void(const std::vector<std::string>& metrics, const std::vector<std::string>& on_gpu)>;
-
 class CpuScorer : public PairScorer {
 public:
-    // `metrics` are cpu_feature keys. Every `n_subsample`th frame is scored,
-    // on `threads` libvmaf threads (0: libvmaf's own choice). `frame_rate`
-    // is XPSNR's, as FFmpeg's filter takes it: whole frames per second.
-    // `cambi`: CAMBI's test video. With `gpu` (Vulkan's number for the GPU,
-    // -1 for the one VMAF runs on), CIEDE2000, CAMBI and MS-SSIM are calculated there
-    // where it can (gpu_cpu_metrics.h), from the same pictures; else, and
-    // where the GPU cannot, by libvmaf. `vmaf_model`: the run's VMAF model
-    // (its model= value), for VMAF YUV's U and V, which go on `gpu` too
-    // where `vmaf_on_vulkan` (the Vulkan engine scores this PC's GPU VMAF),
-    // copied there from `chroma_from_decoders` where it can (ChromaVmaf's
-    // add_decoded), so that the pictures add_decoded downloads need no
-    // chroma for them. `shared_decoder`: the test video's decoder, which
-    // shares its GPU memory with the source's, given where the pairs come
-    // only to add_decoded and nothing else imports the decoders' memory;
-    // where the GPU alone scores the pairs, from their luma alone (MS-SSIM,
-    // CAMBI), it copies them on the GPU into the engine's memory
-    // (GpuMetricsScorer's `shared`). `vmaf_models`: the model= value of
-    // each VMAF model among `metrics` (is_vmaf_model_key), by its key, as
-    // GpuPlan::models holds them (other entries are not read); each is
-    // loaded into the one libvmaf context under its key's name, as FFmpeg's
-    // libvmaf filter names them. `kept_on_cpu`: those of CIEDE2000, CAMBI and MS-SSIM set to the CPU, which
-    // libvmaf calculates with a `gpu` too (GpuPlan::kept_on_cpu). Throws LibvmafError.
+    // `metrics` are cpu_feature keys, scored as `how` says. Every `n_subsample`th frame is scored.
+    // `vmaf_models`: the model= value of each VMAF model among `metrics` (is_vmaf_model_key), by its key, as
+    // GpuPlan::models holds them (other entries are not read); each is loaded into the one libvmaf context under its
+    // key's name, as FFmpeg's libvmaf filter names them. `shared_decoder`: the test video's decoder, which shares its
+    // GPU memory with the source's, given where the pairs come only to add_decoded and nothing else imports the
+    // decoders' memory; where the GPU alone scores the pairs, from their luma alone (MS-SSIM, CAMBI), it copies them
+    // on the GPU into the engine's memory (GpuMetricsScorer's `shared`). With `chroma_from_decoders`, VMAF YUV's U
+    // and V on the GPU are copied there from the decoders where it can (ChromaVmaf's add_decoded), so that the
+    // pictures add_decoded downloads need no chroma for them. Throws LibvmafError.
     CpuScorer(int width, int height, int bit_depth, std::vector<std::string> metrics, int n_subsample = 1,
-              int threads = 0, int frame_rate = 0, const CambiInput& cambi = {},
-              std::optional<int> gpu = std::nullopt, const std::string& vmaf_model = {},
-              bool vmaf_on_vulkan = false, std::optional<ChromaFromDecoders> chroma_from_decoders = std::nullopt,
+              const CpuPart& how = {}, const std::vector<std::pair<std::string, std::string>>& vmaf_models = {},
               GpuFrameStream* shared_decoder = nullptr,
-              const std::vector<std::pair<std::string, std::string>>& vmaf_models = {},
-              const std::vector<std::string>& kept_on_cpu = {});
+              std::optional<ChromaFromDecoders> chroma_from_decoders = std::nullopt);
     ~CpuScorer() override;
     CpuScorer(const CpuScorer&) = delete;
     CpuScorer& operator=(const CpuScorer&) = delete;
@@ -342,7 +344,7 @@ CpuThreads cpu_threads(int width, int height, int bit_depth, int threads, const 
 void fill_picture(VmafPicture& picture, const FramePlanes& frame, std::size_t sample,
                   std::initializer_list<int> planes);
 
-// The CPU metrics (CpuScorer, made with the arguments after `request`) with
+// The CPU metrics of a plan with backend "cpu" (CpuScorer, made from `plan`), with
 // both videos of `request` decoded in this process (PairStreams), luma only
 // unless a metric reads the chroma, as score_decoded (gpu_vmaf.h) does for
 // VMAF: cropped as FFmpeg's crop filter crops and widened as FFmpeg
@@ -356,10 +358,6 @@ void fill_picture(VmafPicture& picture, const FramePlanes& frame, std::size_t sa
 // GpuDecodeUnavailableError before the first picture (backend()
 // vvdec_decoder where vvdec-vulkan refused), GpuDecodeFailedError when
 // decoding fails after it started, LibvmafError and Cancelled.
-PairScores score_decoded_cpu(const PairRequest& request, const std::vector<std::string>& metrics, int threads,
-                             int frame_rate, const CambiInput& cambi, std::optional<int> gpu,
-                             const std::vector<std::string>& kept_on_cpu, const std::string& vmaf_model,
-                             const std::vector<std::pair<std::string, std::string>>& vmaf_models,
-                             bool vmaf_on_vulkan, const GpuMetricsReport& on_gpu_metrics);
+PairScores score_decoded_cpu(const PairRequest& request, const GpuPlan& plan);
 
 }  // namespace vml

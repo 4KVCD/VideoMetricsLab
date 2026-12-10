@@ -218,15 +218,13 @@ constexpr std::string_view cpu_metrics_variable = "VML_CPU_METRICS";
 // those in `exact` (ParsedScores::exact), as this PC stores them.
 constexpr const char* scores_file = "scores.bin";
 
-// The GPU's scores as the run's (gpu_scores); a plan's metrics' names and
-// keys (metric_names, plan_keys); a pass watched for memory (score_watched)
+// The GPU's scores as the run's (gpu_scores); a plan's metrics' names
+// (metric_names); a pass watched for memory (score_watched)
 // and a plan scored (score_plan); a run's VMAF model (run_vmaf_model); the
-// app's CPU metrics' plan (cpu_metrics_plan); a plan read from its JSON
-// (plan_from); a CPU plan, and a plan on the GPU with the CPU as its
+// app's CPU metrics' plan (cpu_metrics_plan); a CPU plan, and a plan on the GPU with the CPU as its
 // fallback (score_cpu_plan, score_on_gpu, run_on_gpu).
 ParsedScores gpu_scores(const PairScores& scored, double fps, const VmafOptions& options, const FrameRange& range);
 std::string metric_names(const GpuPlan& plan);
-std::vector<std::string> plan_keys(const GpuPlan& plan);
 ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>& keys,
                            MemoryWatch::GpuReader gpu_memory, const ProgressCallback& on_progress,
                            const std::function<ParsedScores(const RunFrames&, const ProgressCallback&)>& score);
@@ -239,7 +237,6 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
                                         const std::optional<CropBox>& source_crop,
                                         const std::optional<CropBox>& distorted_crop, unsigned cores,
                                         const std::string& ffmpeg);
-GpuPlan plan_from(const nlohmann::json& text);
 ParsedScores score_cpu_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                             const ProgressCallback& on_progress, const StatusCallback& on_status);
 ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,

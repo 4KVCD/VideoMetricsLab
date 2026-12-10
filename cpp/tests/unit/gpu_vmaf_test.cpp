@@ -3,6 +3,8 @@
 #include "vml/gpu_vmaf.h"
 
 #include <gtest/gtest.h>
+#include <libvmaf/picture.h>
+#include <nlohmann/json.hpp>
 
 #include <future>
 #include <optional>
@@ -20,6 +22,7 @@
 
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
+#include "vml/gpu_plan.h"
 #include "vml/model_select.h"
 #include "vml/platform/system.h"
 #include "vml/vmaf_v1_gpu.h"
@@ -244,6 +247,41 @@ TEST(GpuVmaf, PlanRoutesKeepTheirWrittenWords) {
     }
     EXPECT_EQ(plan_route_named(""), std::nullopt);
     EXPECT_THROW(nlohmann::json("CUDA").get<PlanRoute>(), std::invalid_argument);
+}
+
+// The process that scores a plan is sent all of it: every value here is another than a plan's own, so one that is not
+// written, or not read, shows.
+TEST(GpuVmaf, APlanIsReadAsItWasWritten) {
+    GpuPlan plan;
+    plan.models = {{"vmaf", "version=vmaf_v0.6.1"}, {"vmaf_v1", "path=v1.json"}};
+    plan.width = 3840;
+    plan.height = 1604;
+    plan.bit_depth = 10;
+    plan.device = -1;
+    plan.backend = PlanRoute::cuda;
+    plan.beside = {"psnr", "vmaf_hdr"};
+    plan.cpu = {.threads = 7,
+                .frame_rate = 24,
+                .cambi = {1920, 802, 8, true},
+                .gpu = 0,  // the first GPU, not none
+                .kept_on_cpu = {"cambi"},
+                .vmaf_model = "version=vmaf_4k_v0.6.1",
+                .vmaf_on_vulkan = true};
+    plan.hdr = {.colours = {{VMAF_COLOR_RANGE_FULL, VMAF_COLOR_PRIMARIES_BT2020, VMAF_COLOR_TRC_SMPTE2084,
+                             VMAF_COLOR_MATRIX_BT2020_NCL},
+                            {VMAF_COLOR_RANGE_LIMITED, VMAF_COLOR_PRIMARIES_SMPTE432, VMAF_COLOR_TRC_BT709,
+                             VMAF_COLOR_MATRIX_BT709}},
+                .model_file = "C:/\xC3\x84 models/hdr.json",  // UTF-8
+                .threads = 12,
+                .gpu = 1};
+    const nlohmann::json written = plan_json(plan);
+    EXPECT_EQ(plan_json(plan_from(written)), written);
+    const nlohmann::json untouched = plan_json(GpuPlan{});
+    EXPECT_EQ(plan_json(plan_from(untouched)), untouched);
+    ASSERT_EQ(untouched.size(), written.size());
+    for (const auto& [key, value] : written.items()) {
+        EXPECT_NE(untouched.at(key), value) << key;
+    }
 }
 
 // A VMAF pass keeps its pictures on the GPU beside nothing or beside metrics that take them there (VMAF YUV's U and

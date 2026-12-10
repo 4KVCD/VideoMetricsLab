@@ -79,7 +79,7 @@ TEST(Libvmaf, CpuMetricsReadPaddedPlanesAsPackedOnes) {
         return bytes;
     };
     const auto scored = [&](bool as_planes) {
-        CpuScorer scorer(width, height, bit_depth, {"psnr", "ssim"}, 1, 1);
+        CpuScorer scorer(width, height, bit_depth, {"psnr", "ssim"}, 1, {.threads = 1});
         for (int index = 0; index < frames; ++index) {
             const std::vector<std::uint8_t> reference = frame(index, 0), test = frame(index, 1);
             if (!as_planes) {
@@ -125,7 +125,7 @@ std::pair<std::vector<std::uint8_t>, std::vector<std::uint8_t>> yuv_pair(int ind
 }
 
 PairScores score_yuv_pairs(const std::vector<std::string>& metrics, bool same_chroma) {
-    CpuScorer scorer(yuv_width, yuv_height, 10, metrics, 1, 1);
+    CpuScorer scorer(yuv_width, yuv_height, 10, metrics, 1, {.threads = 1});
     for (int index = 0; index < 2; ++index) {
         const auto [reference, test] = yuv_pair(index, same_chroma);
         scorer.add(reference, test);
@@ -260,8 +260,8 @@ TEST(Libvmaf, VmafOfEachChromaPlaneReadsThatPlane) {
         return bytes;
     };
     const auto scored = [&](bool change_u) {
-        CpuScorer scorer(width, height, 10, {"vmaf_yuv_u", "vmaf_yuv_v"}, 1, 1, 0, {}, std::nullopt,
-                         "version=vmaf_v0.6.1");
+        CpuScorer scorer(width, height, 10, {"vmaf_yuv_u", "vmaf_yuv_v"}, 1,
+                         {.threads = 1, .vmaf_model = "version=vmaf_v0.6.1"});
         for (int index = 0; index < frames; ++index) {
             scorer.add(picture(index, false), picture(index, change_u));
         }
@@ -298,7 +298,7 @@ TEST(Libvmaf, VmafModelsScoredTogetherKeepTheirOwnScores) {
     const std::vector<std::pair<std::string, std::string>> models{{"vmaf", "version=vmaf_v0.6.1"},
                                                                   {"vmaf_neg", "version=vmaf_v0.6.1neg"}};
     const auto scored = [&](const std::vector<std::string>& keys) {
-        CpuScorer scorer(width, height, 8, keys, 1, 1, 0, {}, std::nullopt, {}, false, std::nullopt, nullptr, models);
+        CpuScorer scorer(width, height, 8, keys, 1, {.threads = 1}, models);
         for (int index = 0; index < frames; ++index) {
             scorer.add(picture(index, 1.0), picture(index, 1.3));
         }
@@ -351,7 +351,7 @@ TEST(Libvmaf, CambiWithItsOptionsAndCiedeOfIdenticalPicturesAreScored) {
         picture[2 * i + 1] = static_cast<std::uint8_t>(sample >> 8);
     }
     for (const CambiInput& cambi : {CambiInput{256, 192, 8, true}, CambiInput{width, height, 10, true}}) {
-        CpuScorer scorer(width, height, 10, {"cambi", "ciede2000"}, 1, 1, 0, cambi);
+        CpuScorer scorer(width, height, 10, {"cambi", "ciede2000"}, 1, {.threads = 1, .cambi = cambi});
         scorer.add(picture, picture);
         const PairScores scores = scorer.finish();
         ASSERT_EQ(scores_of(scores, "cambi").size(), 1U) << cambi.width;

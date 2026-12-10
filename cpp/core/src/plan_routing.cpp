@@ -165,10 +165,10 @@ void merge_xpsnr(ParsedScores& frames, const ParsedScores& xpsnr) {
 // The log line of a CPU plan's run: its libvmaf build and threads, and which of its metrics the GPU may take
 // (CpuScorer::start_gpu logs those it does take), as "VMAF on the GPU"'s line words them.
 std::string cpu_run_text(const GpuPlan& plan) {
-    const std::string library = cpu_library_build() + ", " + std::to_string(plan.threads) + " threads";
+    const std::string library = cpu_library_build() + ", " + std::to_string(plan.cpu.threads) + " threads";
     const std::vector<std::string> keys = plan_keys(plan);
     const std::vector<std::string> maybe_gpu =
-        may_run_on_gpu(keys, plan.extra_gpu.has_value(), plan.vmaf_on_vulkan, plan.kept_on_cpu);
+        may_run_on_gpu(keys, plan.cpu.gpu.has_value(), plan.cpu.vmaf_on_vulkan, plan.cpu.kept_on_cpu);
     if (maybe_gpu.empty()) {
         return metric_names(plan) + " in the app: " + library;
     }
@@ -329,23 +329,20 @@ std::optional<GpuPlan> cpu_plan(const RunFrames& run, const VmafOptions& options
     }
     const bool chroma_vmaf = options.metric_enabled(vmaf_u_key) || options.metric_enabled(vmaf_v_key);
     if (chroma_vmaf) {
-        plan->vmaf_model = run_vmaf_model(options, run.width, run.height);
+        plan->cpu.vmaf_model = run_vmaf_model(options, run.width, run.height);
     }
     // What the engine's place serves in this plan: U and V (vmaf_on_vulkan), engine_takes_cpu_metric's set to
-    // the GPU (extra_gpu; those set to the CPU are kept_on_cpu). VMAF YUV with its Y alone needs neither.
-    std::vector<std::string> keys;
-    for (const auto& [key, model] : plan->models) {
-        keys.push_back(key);
-    }
-    plan->kept_on_cpu = kept_on_cpu_of(keys, options);
+    // the GPU (CpuPart::gpu; those set to the CPU are its kept_on_cpu). VMAF YUV with its Y alone needs neither.
+    const std::vector<std::string> keys = plan_keys(*plan);
+    plan->cpu.kept_on_cpu = kept_on_cpu_of(keys, options);
     const bool engine_metrics = std::any_of(keys.begin(), keys.end(), [&options](const std::string& key) {
         return engine_takes_cpu_metric(key) && options.on_gpu_chosen(key);
     });
     const bool chroma_on_engine = options.vmaf_on_gpu && chroma_vmaf;
     if (chroma_on_engine || engine_metrics) {
         if (const EnginePlace place = run_engine_place(run); place.on_engine) {
-            plan->vmaf_on_vulkan = chroma_on_engine;
-            plan->extra_gpu = place.device;
+            plan->cpu.vmaf_on_vulkan = chroma_on_engine;
+            plan->cpu.gpu = place.device;
         }
     }
     return plan;
@@ -497,25 +494,20 @@ ParsedScores take_metrics(ParsedScores& scores, const std::vector<std::string>& 
     return taken;
 }
 
-// The GPU for the CPU metrics' CIEDE2000, CAMBI and MS-SSIM (cpu.extra_gpu) when they are scored beside `pass`: the
+// The GPU for the CPU metrics' CIEDE2000, CAMBI and MS-SSIM (CpuPart::gpu) when they are scored beside `pass`: the
 // GPU VMAF's own on Vulkan, else the one VMAF would run on.
 std::optional<int> beside_gpu(const GpuPlan& cpu, const GpuPlan& pass) {
-    if (cpu.extra_gpu && pass.backend == PlanRoute::vulkan && pass.device >= 0) {
+    if (cpu.cpu.gpu && pass.backend == PlanRoute::vulkan && pass.device >= 0) {
         return pass.device;
     }
-    return cpu.extra_gpu;
+    return cpu.cpu.gpu;
 }
 
 // Puts the CPU metrics' plan (`cpu`) beside the GPU pass's (`pass`): its metrics and how CpuScorer scores them.
 void put_beside(GpuPlan& pass, const GpuPlan& cpu) {
     pass.beside = plan_keys(cpu);
-    pass.threads = cpu.threads;
-    pass.frame_rate = cpu.frame_rate;
-    pass.cambi = cpu.cambi;
-    pass.extra_gpu = beside_gpu(cpu, pass);
-    pass.kept_on_cpu = cpu.kept_on_cpu;
-    pass.vmaf_model = cpu.vmaf_model;
-    pass.vmaf_on_vulkan = cpu.vmaf_on_vulkan;
+    pass.cpu = cpu.cpu;
+    pass.cpu.gpu = beside_gpu(cpu, pass);
 }
 
 // The run's GPU metrics (`gpu`) with its CPU metrics (`cpu`) beside them in
@@ -633,11 +625,11 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
     plan.width = run.width;
     plan.height = run.height;
     plan.bit_depth = run.depth;
-    plan.hdr_colours = std::get<HdrColours>(colours);
+    plan.hdr.colours = std::get<HdrColours>(colours);
     // libvmaf's threads when its features are on the CPU: half the cores by default, beside its conversion threads.
     // Each keeps its own 4K feature buffers: on the Core Ultra 9 285K, 12 threads scored 4K as fast as 24 (8.5 s
     // against 9.0 s for 480 frames) with 3.2 GB less memory (5.0 GB against 8.1 GB).
-    plan.hdr_threads =
+    plan.hdr.threads =
         options.n_threads > 0 ? options.n_threads : std::max(1, static_cast<int>(run.environment.cores) / 2);
     if (options.vmaf_on_gpu) {
         // Its features on VMAF v1's Vulkan engine, on the GPU VMAF runs on, where the Vulkan engine scores VMAF
@@ -645,7 +637,7 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
         // libvmaf's CUDA code, it is not checked on this GPU: the features stay on the CPU, as the run's plan
         // counts them (heavy_cpu_unit), as do CIEDE2000, CAMBI and MS-SSIM set to the GPU (cpu_plan).
         if (const EnginePlace place = run_engine_place(run); place.on_engine) {
-            plan.hdr_gpu = place.device;
+            plan.hdr.gpu = place.device;
         }
     }
     try {
@@ -654,7 +646,7 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
             throw std::invalid_argument("Not an HDR VMAF model: " + options.model_hdr);
         }
         plan.models.emplace_back("vmaf_hdr", std::string(*file));
-        plan.hdr_model_file = std::string(*file);
+        plan.hdr.model_file = std::string(*file);
         // Which model scores HDR VMAF: Auto's pick for the size compared, or the one chosen.
         logger.info("HDR VMAF model: " + model_shown(options.model_hdr) +
                     (options.model_choice_hdr == auto_model_choice
@@ -674,13 +666,13 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
 // pictures' conversion go).
 void log_hdr_vmaf(const GpuPlan& plan) {
     const std::string converters =
-        std::to_string(hdr_conversion_threads(std::thread::hardware_concurrency(), plan.hdr_gpu.has_value()));
-    if (plan.hdr_gpu) {
+        std::to_string(hdr_conversion_threads(std::thread::hardware_concurrency(), plan.hdr.gpu.has_value()));
+    if (plan.hdr.gpu) {
         logger.info("HDR VMAF in the app: its features on the GPU where the engine takes them, its pictures "
                     "converted on the GPU where it can, else on " + converters + " CPU threads; " +
-                    cpu_library_build() + ", " + std::to_string(plan.hdr_threads) + " threads");
+                    cpu_library_build() + ", " + std::to_string(plan.hdr.threads) + " threads");
     } else {
-        logger.info("HDR VMAF in the app: " + cpu_library_build() + ", " + std::to_string(plan.hdr_threads) +
+        logger.info("HDR VMAF in the app: " + cpu_library_build() + ", " + std::to_string(plan.hdr.threads) +
                     " threads, its pictures converted on " + converters);
     }
 }
@@ -748,10 +740,7 @@ std::optional<RunScores> score_hdr_beside(const RunFrames& run, const VmafOption
     }
     if (gpu) {
         plan.beside.push_back("vmaf_hdr");
-        plan.hdr_colours = hdr.hdr_colours;
-        plan.hdr_model_file = hdr.hdr_model_file;
-        plan.hdr_threads = hdr.hdr_threads;
-        plan.hdr_gpu = hdr.hdr_gpu;
+        plan.hdr = hdr.hdr;
     }
     try {
         log_hdr_vmaf(hdr);

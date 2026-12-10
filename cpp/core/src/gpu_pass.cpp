@@ -239,19 +239,6 @@ ParsedScores execute_gpu_run(const RunFrames& run, const VmafOptions& options, c
 
 }  // namespace
 
-namespace run_parts {
-
-// The keys of the metrics a plan scores.
-std::vector<std::string> plan_keys(const GpuPlan& plan) {
-    std::vector<std::string> keys;
-    for (const auto& [key, model] : plan.models) {
-        keys.push_back(key);
-    }
-    return keys;
-}
-
-}  // namespace run_parts
-
 namespace {
 
 // What the passes that decode in the app call as vvdec-vulkan opens: a vvdec_used status, before it opens, so that a
@@ -304,9 +291,7 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
     const PairScores scored = [&] {
         switch (pass_kind(plan)) {
         case PassKind::cpu:
-            return score_decoded_cpu(request, plan_keys(plan), plan.threads, plan.frame_rate, plan.cambi,
-                                     plan.extra_gpu, plan.kept_on_cpu, plan.vmaf_model, plan.models,
-                                     plan.vmaf_on_vulkan, plan.on_gpu_metrics);
+            return score_decoded_cpu(request, plan);
         case PassKind::hdr:
             return score_decoded_hdr(request, plan);
         case PassKind::v1:
@@ -331,7 +316,7 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
 // it has started, FFmpeg decodes them. libvmaf's CUDA code takes only
 // NVIDIA's decoder's pictures and the software decoder's, so with it VMAF
 // and NEG without VMAF v1 are decoded here only by those. CIEDE2000 and
-// CAMBI on the GPU (extra_gpu) that fail partway make the pass again with
+// CAMBI on the GPU (CpuPart::gpu) that fail partway make the pass again with
 // them in libvmaf on the CPU. score_plan watches it for memory.
 ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                                   const ProgressCallback& on_progress, const StatusCallback& on_status);
@@ -395,7 +380,7 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
             on_status({std::string(error.what()) + "; calculating them on the CPU\xE2\x80\xA6"});
         }
         GpuPlan on_cpu = plan;
-        on_cpu.extra_gpu.reset();
+        on_cpu.cpu.gpu.reset();
         return score_plan_as_planned(run, options, on_cpu, on_progress, on_status);
     }
 }
@@ -416,8 +401,8 @@ std::vector<std::string> pass_keys(const GpuPlan& plan) {
 // memory Vulkan's budget may not see, and the CPU).
 MemoryWatch::GpuReader pass_gpu_memory(const GpuPlan& plan) {
     const std::optional<int> device = plan.backend == PlanRoute::vulkan ? std::optional(plan.device)
-                                      : plan.extra_gpu                  ? plan.extra_gpu
-                                                                        : plan.hdr_gpu;
+                                      : plan.cpu.gpu                    ? plan.cpu.gpu
+                                                                        : plan.hdr.gpu;
     if (!device) {
         return nullptr;
     }
@@ -642,9 +627,9 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
     plan.height = height;
     plan.bit_depth = depth;
     plan.backend = PlanRoute::cpu;
-    plan.threads = options.n_threads > 0 ? options.n_threads : static_cast<int>(cores);
-    plan.frame_rate = frame_rate.value_or(0);
-    plan.cambi = cambi_input(source, distorted, distorted_crop);
+    plan.cpu.threads = options.n_threads > 0 ? options.n_threads : static_cast<int>(cores);
+    plan.cpu.frame_rate = frame_rate.value_or(0);
+    plan.cpu.cambi = cambi_input(source, distorted, distorted_crop);
     return plan;
 }
 
@@ -679,73 +664,6 @@ ParsedScores read_scores(const nlohmann::json& result, const std::filesystem::pa
     return scores;
 }
 
-nlohmann::json plan_json(const GpuPlan& plan) {
-    nlohmann::json models = nlohmann::json::array();
-    for (const auto& [key, version] : plan.models) {
-        models.push_back({key, version});
-    }
-    // HDR VMAF's colours, each video's as libvmaf's numbers: range, primaries, transfer, matrix.
-    nlohmann::json colours = nlohmann::json::array();
-    for (const VmafColor& colour : {plan.hdr_colours.source, plan.hdr_colours.distorted}) {
-        colours.push_back({colour.range, colour.primaries, colour.trc, colour.matrix});
-    }
-    return {{"models", models},           {"width", plan.width},     {"height", plan.height},
-            {"bit_depth", plan.bit_depth}, {"device", plan.device},   {"backend", plan.backend},
-            {"beside", plan.beside},       {"threads", plan.threads}, {"frame_rate", plan.frame_rate},
-            {"cambi", {plan.cambi.width, plan.cambi.height, plan.cambi.bit_depth, plan.cambi.pq}},
-            {"hdr_colours", colours},      {"hdr_model_file", plan.hdr_model_file},
-            {"hdr_threads", plan.hdr_threads},
-            {"hdr_gpu", plan.hdr_gpu ? nlohmann::json(*plan.hdr_gpu) : nlohmann::json(nullptr)},
-            {"extra_gpu", plan.extra_gpu ? nlohmann::json(*plan.extra_gpu) : nlohmann::json(nullptr)},
-            {"kept_on_cpu", plan.kept_on_cpu},
-            {"vmaf_model", plan.vmaf_model}, {"vmaf_on_vulkan", plan.vmaf_on_vulkan}};
-}
-
-VmafColor colour_from(const nlohmann::json& text) {
-    return {static_cast<VmafColorRange>(text.at(0).get<int>()),
-            static_cast<VmafColorPrimaries>(text.at(1).get<int>()),
-            static_cast<VmafColorTransferCharacteristic>(text.at(2).get<int>()),
-            static_cast<VmafColorMatrixCoefficients>(text.at(3).get<int>())};
-}
-
-}  // namespace
-
-namespace run_parts {
-
-GpuPlan plan_from(const nlohmann::json& text) {
-    GpuPlan plan;
-    for (const nlohmann::json& model : text.at("models")) {
-        plan.models.emplace_back(model.at(0).get<std::string>(), model.at(1).get<std::string>());
-    }
-    text.at("width").get_to(plan.width);
-    text.at("height").get_to(plan.height);
-    text.at("bit_depth").get_to(plan.bit_depth);
-    text.at("device").get_to(plan.device);
-    text.at("backend").get_to(plan.backend);
-    text.at("beside").get_to(plan.beside);
-    text.at("threads").get_to(plan.threads);
-    text.at("frame_rate").get_to(plan.frame_rate);
-    const nlohmann::json& cambi = text.at("cambi");
-    plan.cambi = {cambi.at(0).get<int>(), cambi.at(1).get<int>(), cambi.at(2).get<int>(), cambi.at(3).get<bool>()};
-    plan.hdr_colours = {colour_from(text.at("hdr_colours").at(0)), colour_from(text.at("hdr_colours").at(1))};
-    text.at("hdr_model_file").get_to(plan.hdr_model_file);
-    text.at("hdr_threads").get_to(plan.hdr_threads);
-    if (const nlohmann::json& gpu = text.at("hdr_gpu"); !gpu.is_null()) {
-        plan.hdr_gpu = gpu.get<int>();
-    }
-    if (const nlohmann::json& gpu = text.at("extra_gpu"); !gpu.is_null()) {
-        plan.extra_gpu = gpu.get<int>();
-    }
-    text.at("kept_on_cpu").get_to(plan.kept_on_cpu);
-    text.at("vmaf_model").get_to(plan.vmaf_model);
-    text.at("vmaf_on_vulkan").get_to(plan.vmaf_on_vulkan);
-    return plan;
-}
-
-}  // namespace run_parts
-
-namespace {
-
 // One attempt of score_plan_apart: the child's run, `vvdec_used` set where it opened vvdec-vulkan.
 ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const VmafOptions& options,
                             const GpuPlan& plan, const ProgressCallback& on_progress, const StatusCallback& on_status,
@@ -766,7 +684,7 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
         },
         // VMAF's pass (the Vulkan engine or libvmaf's CUDA code), and the CPU metrics' where the engine scores some;
         // else the CPU metrics' decoding their videos on a GPU
-        task == "gpu-run" || plan.extra_gpu || plan.hdr_gpu ? ChildGpu::pass
+        task == "gpu-run" || plan.cpu.gpu || plan.hdr.gpu ? ChildGpu::pass
         : decodes_on_gpu(run.decoding, run.source, run.distorted,
                          vvdec_wanted(options.gpu_decode, options.vvc_on_gpu))
             ? ChildGpu::decoder
@@ -806,7 +724,7 @@ ParsedScores score_cpu_plan(const RunFrames& run, const VmafOptions& options, co
     try {
         return score_plan_apart("cpu-metrics", run, options, plan, on_progress, on_status);
     } catch (const IsolatedCrashError& error) {
-        if (!plan.extra_gpu && !plan.hdr_gpu) {
+        if (!plan.cpu.gpu && !plan.hdr.gpu) {
             throw;
         }
         logger.warning(std::string(error.what()) + "; the pass is made again with its GPU metrics on the CPU");
@@ -815,8 +733,8 @@ ParsedScores score_cpu_plan(const RunFrames& run, const VmafOptions& options, co
                 {std::string(error.what()) + "; calculating " + metric_names(plan) + " again on the CPU\xE2\x80\xA6"});
         }
         GpuPlan on_cpu = plan;
-        on_cpu.extra_gpu.reset();  // VMAF YUV's U and V go with it (CpuScorer: vmaf_on_vulkan uses its GPU)
-        on_cpu.hdr_gpu.reset();
+        on_cpu.cpu.gpu.reset();  // VMAF YUV's U and V go with it (CpuScorer: vmaf_on_vulkan uses its GPU)
+        on_cpu.hdr.gpu.reset();
         return score_plan_apart("cpu-metrics", run, options, on_cpu, on_progress, on_status);
     }
 }
@@ -837,7 +755,7 @@ ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, cons
         // U and V on the Vulkan engine's (cpu_plan); libvmaf on the CPU scores the others, HDR VMAF's on threads of
         // its own (log_hdr_vmaf).
         const std::vector<std::string> maybe_gpu =
-            may_run_on_gpu(plan.beside, plan.extra_gpu.has_value(), plan.vmaf_on_vulkan, plan.kept_on_cpu);
+            may_run_on_gpu(plan.beside, plan.cpu.gpu.has_value(), plan.cpu.vmaf_on_vulkan, plan.cpu.kept_on_cpu);
         const auto on_cpu = [&maybe_gpu](const std::string& key) {
             return std::find(maybe_gpu.begin(), maybe_gpu.end(), key) == maybe_gpu.end();
         };
@@ -848,7 +766,8 @@ ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, cons
         beside = ", with " + cpu_metrics_text(plan.beside, maybe_gpu) + " beside it from the same frames";
         if (cpu_library) {
             beside += " (" + cpu_library_build() +
-                      (cpu_metrics ? ", the CPU's metrics on " + std::to_string(plan.threads) + " threads" : "") + ")";
+                      (cpu_metrics ? ", the CPU's metrics on " + std::to_string(plan.cpu.threads) + " threads" : "") +
+                      ")";
         }
     }
     logger.info("VMAF on the GPU (" + models +
@@ -870,11 +789,7 @@ std::optional<ParsedScores> run_on_gpu(const RunFrames& run, const VmafOptions& 
         if (ends_the_run(error)) {
             throw;
         }
-        std::vector<std::string> metrics;
-        for (const auto& [key, model] : plan.models) {
-            metrics.push_back(key);
-        }
-        if (retry_alone_on_gpu(run.cancel, metrics, on_status)) {
+        if (retry_alone_on_gpu(run.cancel, plan_keys(plan), on_status)) {
             // Other tasks were on the GPU beside it (gpu_share.h): it runs again on the GPU alone, as it would have
             // without them, before the CPU, whose scores differ.
             logger.warning(std::string("VMAF on the GPU failed beside other GPU tasks; running it again alone: ") +

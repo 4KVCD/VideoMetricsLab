@@ -5,6 +5,93 @@
 
 namespace vml {
 
+namespace {
+
+// A video's colours in a plan's JSON, as libvmaf's numbers: range, primaries, transfer, matrix.
+nlohmann::json colour_json(const VmafColor& colour) {
+    return {colour.range, colour.primaries, colour.trc, colour.matrix};
+}
+
+VmafColor colour_from(const nlohmann::json& text) {
+    return {static_cast<VmafColorRange>(text.at(0).get<int>()),
+            static_cast<VmafColorPrimaries>(text.at(1).get<int>()),
+            static_cast<VmafColorTransferCharacteristic>(text.at(2).get<int>()),
+            static_cast<VmafColorMatrixCoefficients>(text.at(3).get<int>())};
+}
+
+// A GPU's number, or null for none.
+nlohmann::json gpu_json(const std::optional<int>& gpu) {
+    return gpu ? nlohmann::json(*gpu) : nlohmann::json(nullptr);
+}
+
+std::optional<int> gpu_from(const nlohmann::json& text) {
+    return text.is_null() ? std::nullopt : std::optional(text.get<int>());
+}
+
+}  // namespace
+
+std::vector<std::string> plan_keys(const GpuPlan& plan) {
+    std::vector<std::string> keys;
+    for (const auto& [key, model] : plan.models) {
+        keys.push_back(key);
+    }
+    return keys;
+}
+
+nlohmann::json plan_json(const GpuPlan& plan) {
+    nlohmann::json models = nlohmann::json::array();
+    for (const auto& [key, version] : plan.models) {
+        models.push_back({key, version});
+    }
+    const CambiInput& cambi = plan.cpu.cambi;
+    return {{"models", models},
+            {"width", plan.width},
+            {"height", plan.height},
+            {"bit_depth", plan.bit_depth},
+            {"device", plan.device},
+            {"backend", plan.backend},
+            {"beside", plan.beside},
+            {"threads", plan.cpu.threads},
+            {"frame_rate", plan.cpu.frame_rate},
+            {"cambi", {cambi.width, cambi.height, cambi.bit_depth, cambi.pq}},
+            {"extra_gpu", gpu_json(plan.cpu.gpu)},
+            {"kept_on_cpu", plan.cpu.kept_on_cpu},
+            {"vmaf_model", plan.cpu.vmaf_model},
+            {"vmaf_on_vulkan", plan.cpu.vmaf_on_vulkan},
+            {"hdr_colours", {colour_json(plan.hdr.colours.source), colour_json(plan.hdr.colours.distorted)}},
+            {"hdr_model_file", plan.hdr.model_file},
+            {"hdr_threads", plan.hdr.threads},
+            {"hdr_gpu", gpu_json(plan.hdr.gpu)}};
+}
+
+GpuPlan plan_from(const nlohmann::json& text) {
+    GpuPlan plan;
+    for (const nlohmann::json& model : text.at("models")) {
+        plan.models.emplace_back(model.at(0).get<std::string>(), model.at(1).get<std::string>());
+    }
+    text.at("width").get_to(plan.width);
+    text.at("height").get_to(plan.height);
+    text.at("bit_depth").get_to(plan.bit_depth);
+    text.at("device").get_to(plan.device);
+    text.at("backend").get_to(plan.backend);
+    text.at("beside").get_to(plan.beside);
+    text.at("threads").get_to(plan.cpu.threads);
+    text.at("frame_rate").get_to(plan.cpu.frame_rate);
+    const nlohmann::json& cambi = text.at("cambi");
+    plan.cpu.cambi = {cambi.at(0).get<int>(), cambi.at(1).get<int>(), cambi.at(2).get<int>(),
+                      cambi.at(3).get<bool>()};
+    plan.cpu.gpu = gpu_from(text.at("extra_gpu"));
+    text.at("kept_on_cpu").get_to(plan.cpu.kept_on_cpu);
+    text.at("vmaf_model").get_to(plan.cpu.vmaf_model);
+    text.at("vmaf_on_vulkan").get_to(plan.cpu.vmaf_on_vulkan);
+    const nlohmann::json& colours = text.at("hdr_colours");
+    plan.hdr.colours = {colour_from(colours.at(0)), colour_from(colours.at(1))};
+    text.at("hdr_model_file").get_to(plan.hdr.model_file);
+    text.at("hdr_threads").get_to(plan.hdr.threads);
+    plan.hdr.gpu = gpu_from(text.at("hdr_gpu"));
+    return plan;
+}
+
 bool pass_may_hand_over_beside(const GpuPlan& plan) {
     const auto takes_decoded = [](const std::string& key) {
         return key == "vmaf_yuv_u" || key == "vmaf_yuv_v" || key == "vmaf_hdr";
