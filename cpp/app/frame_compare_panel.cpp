@@ -242,8 +242,6 @@ void FrameView::set_image(const QImage& image) {
     zoom_changed();
 }
 
-QString FrameView::message() const { return screen_text_->isVisibleTo(this) ? label_->text() : QString(); }
-
 void FrameView::fit_screen_text() {
     // The keys at the largest size that leaves the message room.
     screen_text_->setGeometry(rect());

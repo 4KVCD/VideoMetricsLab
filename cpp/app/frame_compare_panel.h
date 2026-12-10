@@ -123,8 +123,6 @@ public:
     void set_image(const QImage& image);
     // Draws the frame again after the zoom changed.
     void zoom_changed();
-    // The message shown, if any (for the tests).
-    QString message() const;
     const QImage& image() const { return image_; }
 
 protected:

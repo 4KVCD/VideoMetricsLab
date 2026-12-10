@@ -794,7 +794,6 @@ void ChartWidget::rebuild_cache() {
     }
     draw(*cache_, theme::chart_colours());  // the look in use's (Mocha's browns, Paper's card)
     cache_stale_ = false;
-    ++renders_;
 }
 
 QPixmap ChartWidget::render(const theme::ChartColours& colours) const {

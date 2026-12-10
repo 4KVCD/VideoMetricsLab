@@ -111,9 +111,6 @@ protected:
         panel.update_color_status();
         return panel.color_status_label->full_text();
     }
-#ifdef VML_NATIVE_PLAYBACK
-    static bool plays_natively(const VideoCompareView& view) { return view.native_active(); }
-#endif
     // The status line's playback part for the view's status `message`.
     static QString playback_status(FrameComparePanel& panel, const QString& message) {
         panel.on_video_status_changed(message);
@@ -121,7 +118,6 @@ protected:
     }
     // The status line's playback part now.
     static QString playback_status(const FrameComparePanel& panel) { return panel.concise_playback_status(); }
-    static std::size_t frames_kept(const FrameComparePanel& panel) { return panel.cache_.size(); }
     static const QImage* current_image(const FrameComparePanel& panel) { return panel.current_image(); }
     static QWidget* shown_page(const FrameComparePanel& panel) { return panel.content_stack_->currentWidget(); }
     // The sides whose current frame is kept, as they are now made.

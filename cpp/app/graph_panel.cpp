@@ -3157,7 +3157,7 @@ std::vector<std::string> GraphPanel::selected_identities() {
     return identities;
 }
 
-void GraphPanel::fill_stats_menu(QMenu& menu, int row, StatsMenu& items, bool graph) const {
+void GraphPanel::fill_stats_menu(QMenu& menu, int row, StatsMenu& items) const {
     // The archive of the clicked line's video first, as the Videos table's
     // menu has it, where the window can export it on its own (not a line of
     // a saved run loaded), of what Settings' Exports include and named
@@ -3175,7 +3175,7 @@ void GraphPanel::fill_stats_menu(QMenu& menu, int row, StatsMenu& items, bool gr
         items.this_video = menu.addAction(export_action_text(ExportScope::this_video, chosen));
         items.this_video->setEnabled(anything);
     }
-    add_quick_grabs(menu, items, graph, true);
+    add_quick_grabs(menu, items, false, true);
 }
 
 void GraphPanel::add_quick_grabs(QMenu& menu, StatsMenu& items, bool graph, bool statistics) const {

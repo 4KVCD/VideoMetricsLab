@@ -580,11 +580,11 @@ private:
     // The page in view's difference pair (MetricPage::difference_pair).
     std::optional<std::pair<int, int>> shown_difference_pair() const;
     void show_stats_menu(const QPoint& position);
-    // The tab's export items (docs/ARCHITECTURE.md, "Exports"): the
-    // archive of the table's `row`'s video (a line's, or none) and of all
-    // the videos, then the quick grabs of what the page shows. The
-    // statistics' right-click menu has them all but the graph; the graph's,
-    // the graph and the difference; the Export menu, all but a row's video.
+    // The export items of the tab's menus (docs/ARCHITECTURE.md, "Exports"),
+    // those a menu has. The statistics' right-click menu: the archive of the
+    // table's `row`'s video (a line's, or none), then the statistics and the
+    // difference; their Save button's, those two; the graph's right-click
+    // menu, the graph and the difference.
     struct StatsMenu {
         std::string identity;  // the row's line's, if any
         QAction* this_video = nullptr;
@@ -593,7 +593,7 @@ private:
         QAction* statistics_json = nullptr;
         QAction* difference = nullptr;  // while the band shows a difference
     };
-    void fill_stats_menu(QMenu& menu, int row, StatsMenu& items, bool graph = false) const;
+    void fill_stats_menu(QMenu& menu, int row, StatsMenu& items) const;
     // The quick grabs alone: the graph (`graph`), the statistics
     // (`statistics`), and the difference while the band shows one.
     void add_quick_grabs(QMenu& menu, StatsMenu& items, bool graph, bool statistics) const;

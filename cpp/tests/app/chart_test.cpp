@@ -37,8 +37,7 @@ namespace vml::app {
 // The chart's parts, for its tests: the one class ChartWidget lets in.
 class ChartTest : public ::testing::Test {
 protected:
-    // How many times the chart has been drawn into its kept pixmap.
-    static int renders(const ChartWidget& chart) { return chart.renders_; }
+    // The width the chart's kept pixmap was drawn at.
     static int drawn_width(const ChartWidget& chart) { return chart.cache_ ? chart.cache_->width() : 0; }
     // The window's size has settled: the wait for it is over.
     static void settle(ChartWidget& chart) { chart.resize_settle_->stop(); }
@@ -320,15 +319,14 @@ TEST_F(ChartTest, ANarrowDipSurvivesAndASettledSizeIsDrawnOnce) {
     // once, at the size it settles on; meanwhile it is shown stretched.
     chart.show();
     chart.grab();
-    ASSERT_EQ(renders(chart), 1);
+    ASSERT_EQ(drawn_width(chart), 800);
     for (int width = 810; width < 850; width += 10) {
         chart.resize(width, 400);
         chart.grab();
+        EXPECT_EQ(drawn_width(chart), 800) << "drawn again at " << width;
     }
-    EXPECT_EQ(renders(chart), 1);
     settle(chart);
     chart.grab();
-    EXPECT_EQ(renders(chart), 2);
     EXPECT_EQ(drawn_width(chart), 840);
     // Resized hidden (the window, on another tab): drawn afresh when shown,
     // not stretched from the old size.
@@ -336,7 +334,6 @@ TEST_F(ChartTest, ANarrowDipSurvivesAndASettledSizeIsDrawnOnce) {
     chart.resize(900, 400);
     chart.show();
     chart.grab();
-    EXPECT_EQ(renders(chart), 3);
     EXPECT_EQ(drawn_width(chart), 900);
 }
 

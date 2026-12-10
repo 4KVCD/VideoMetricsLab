@@ -215,7 +215,6 @@ private:
     friend class PlaybackTest;  // the view's tests (tests/app)
     friend class NativePool;    // native playback, which plays on the view's clock and limits
     friend class NativePoolTest;  // its tests (tests/app)
-    friend class FramePanelTest;  // the panel's tests: which decoders play (tests/app)
 
     // What a decoder decodes: a pair (the source's recipe, or a test video's
     // comparison) and its side.
