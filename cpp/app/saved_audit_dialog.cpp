@@ -166,7 +166,7 @@ SavedAuditDialog::SavedAuditDialog(QWidget* parent, std::vector<SavedComparison>
     }
     connect(scan_button_, &QPushButton::clicked, this, [this] {
         if (scanning_->isRunning()) {
-            stop();
+            cancel_.cancel();
         } else {
             scan();
         }
@@ -239,7 +239,7 @@ SavedAuditDialog::SavedAuditDialog(QWidget* parent, std::vector<SavedComparison>
 }
 
 SavedAuditDialog::~SavedAuditDialog() {
-    stop();
+    cancel_.cancel();
     scanning_->waitForFinished();
 }
 
@@ -254,22 +254,16 @@ AuditOptions SavedAuditDialog::options() const {
     return options;
 }
 
-void SavedAuditDialog::stop() {
-    if (stopped_) {
-        *stopped_ = true;
-    }
-}
-
 void SavedAuditDialog::scan() {
-    stop();
-    stopped_ = std::make_shared<std::atomic<bool>>(false);
+    cancel_.cancel();
+    cancel_ = CancelToken();
     *done_ = 0;
     status_->setText(app::tr("Reading saved result {done} of {count}...",
                              {{"done", std::min(1, static_cast<int>(list_.size()))},
                               {"count", static_cast<int>(list_.size())}}));
     AuditOptions options = this->options();
     options.speeds = nullptr;  // the thread's own, read there
-    scanning_->setFuture(QtConcurrent::run([list = list_, settings = settings_, options, stopped = stopped_,
+    scanning_->setFuture(QtConcurrent::run([list = list_, settings = settings_, options, cancel = cancel_,
                                             done = done_]() mutable {
         Scan scan;
         scan.speeds = load_speed_history(speed_history_file());
@@ -280,7 +274,7 @@ void SavedAuditDialog::scan() {
         VideosWouldUse would_use(*settings, vship_available);
         options.would_use = &would_use;
         scan.audit = audit_saved(
-            list, options, [&stopped] { return stopped->load(); }, [&done](int read, int) { *done = read; });
+            list, options, [&cancel] { return cancel.cancelled(); }, [&done](int read, int) { *done = read; });
         return scan;
     }));
     update_buttons();

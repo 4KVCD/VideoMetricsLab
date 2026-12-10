@@ -14,7 +14,6 @@
 #include <QString>
 #include <QWidget>
 
-#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -31,6 +30,7 @@
 #include "saved_score_details.h"
 #include "dialogs.h"
 #include "file_writes.h"
+#include "vml/cancel.h"
 #include "vml/metric_cache.h"
 #include "vml/results.h"
 #include "vml/saved_results.h"
@@ -321,13 +321,13 @@ private:
     // The score picked for a metric of a comparison (its folder): else its newest.
     std::map<std::filesystem::path, std::map<std::string, std::filesystem::path>> picked_;
     QFutureWatcher<std::vector<SavedComparison>>* reading_ = nullptr;
-    // Set to stop the listing running: a newer one has started, or the tab
+    // Stops the listing running: a newer one has started, or the tab
     // is going (it can take minutes on a slow share).
-    std::shared_ptr<std::atomic<bool>> listing_stopped_;
+    CancelToken listing_cancel_;
     // The references of the listing shown, looked for after it is shown
     // (references_found): on a share that can take seconds, the list not.
     QFutureWatcher<std::vector<bool>>* checking_ = nullptr;
-    std::shared_ptr<std::atomic<bool>> checking_stopped_;
+    CancelToken checking_cancel_;
     std::uint64_t checking_listing_ = 0;  // the listing they are looked for in (listing_)
     void check_references();
     void show_references();
@@ -386,12 +386,11 @@ private:
     // Counts the listings shown (show_list): a read made for an earlier one
     // may have missed files the new one lists, and is not used.
     std::uint64_t listing_ = 0;
-    // Set to stop the read running: one no longer wanted (another row
+    // Stops the read running: one no longer wanted (another row
     // chosen, a new listing) stops at its next file rather than read the
     // rest of a comparison no one will see.
-    std::shared_ptr<std::atomic<bool>> details_stop_;
+    CancelToken details_cancel_;
     std::filesystem::path details_reading_folder_;  // what the read running reads
-    void stop_details_read();
     void fill_details(const SavedComparison& saved);
 };
 

@@ -339,15 +339,11 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
 }
 
 SavedResultsPanel::~SavedResultsPanel() {
-    if (listing_stopped_) {
-        *listing_stopped_ = true;
-    }
+    listing_cancel_.cancel();
     reading_->waitForFinished();
-    if (checking_stopped_) {
-        *checking_stopped_ = true;
-    }
+    checking_cancel_.cancel();
     checking_->waitForFinished();
-    stop_details_read();
+    details_cancel_.cancel();
     details_reading_->waitForFinished();
 }
 
@@ -369,23 +365,19 @@ std::filesystem::path SavedResultsPanel::base() const { return cache_folder_of(s
 void SavedResultsPanel::refresh() {
     folder_label_->setText(app::tr("Reading {directory}...", {{"directory", text_of(base())}}));
     // A listing still running is stopped: this one takes its place.
-    if (listing_stopped_) {
-        *listing_stopped_ = true;
-    }
-    listing_stopped_ = std::make_shared<std::atomic<bool>>(false);
-    reading_->setFuture(QtConcurrent::run([folder = base(), stopped = listing_stopped_] {
-        return list_saved_comparisons(folder, [&stopped] { return stopped->load(); }, ReferenceCheck::later);
+    listing_cancel_.cancel();
+    listing_cancel_ = CancelToken();
+    reading_->setFuture(QtConcurrent::run([folder = base(), cancel = listing_cancel_] {
+        return list_saved_comparisons(folder, [&cancel] { return cancel.cancelled(); }, ReferenceCheck::later);
     }));
 }
 
 void SavedResultsPanel::check_references() {
-    if (checking_stopped_) {
-        *checking_stopped_ = true;  // the last listing's: this one replaces it
-    }
-    checking_stopped_ = std::make_shared<std::atomic<bool>>(false);
+    checking_cancel_.cancel();  // the last listing's: this one replaces it
+    checking_cancel_ = CancelToken();
     checking_listing_ = listing_;
-    checking_->setFuture(QtConcurrent::run([list = list_, stopped = checking_stopped_] {
-        return references_found(list, [&stopped] { return stopped->load(); });
+    checking_->setFuture(QtConcurrent::run([list = list_, cancel = checking_cancel_] {
+        return references_found(list, [&cancel] { return cancel.cancelled(); });
     }));
 }
 
@@ -469,7 +461,7 @@ void SavedResultsPanel::show_list(std::vector<SavedComparison> list) {
     details_read_ = {};  // its files may have changed since: read again
     emit listed();
     ++listing_;
-    stop_details_read();
+    details_cancel_.cancel();
     folder_label_->setText(ntr("{count} saved result in {directory}", "{count} saved results in {directory}",
                                static_cast<long long>(list_.size()), {{"directory", text_of(base())}}));
     const QSignalBlocker blocker(table_);
@@ -678,16 +670,16 @@ void SavedResultsPanel::show_details() {
     // scores too, which for a long film takes a while. Issue #133: every
     // row clicked was read on the window's thread.
     details_grid_->addWidget(new QLabel(app::tr("Reading...")), 0, 0, 1, -1, Qt::AlignLeft | Qt::AlignTop);
-    if (details_reading_->isRunning() && details_stop_ && !*details_stop_ && details_reading_folder_ == saved.folder) {
+    if (details_reading_->isRunning() && !details_cancel_.cancelled() && details_reading_folder_ == saved.folder) {
         return;  // being read already, for this listing (show_list stops the reads of an earlier one)
     }
-    stop_details_read();
-    details_stop_ = std::make_shared<std::atomic<bool>>(false);
+    details_cancel_.cancel();
+    details_cancel_ = CancelToken();
     details_reading_folder_ = saved.folder;
-    details_reading_->setFuture(QtConcurrent::run([saved, listing = listing_, stop = details_stop_] {
+    details_reading_->setFuture(QtConcurrent::run([saved, listing = listing_, cancel = details_cancel_] {
         ReadScores read{saved.folder, {}, {}, listing};
         for (const SavedScoreFile& file : saved.scores) {
-            if (*stop) {
+            if (cancel.cancelled()) {
                 return read;  // not complete: not used
             }
             if (read.scores.contains(file.file)) {
@@ -707,12 +699,6 @@ void SavedResultsPanel::show_details() {
         read.complete = true;
         return read;
     }));
-}
-
-void SavedResultsPanel::stop_details_read() {
-    if (details_stop_) {
-        *details_stop_ = true;
-    }
 }
 
 void SavedResultsPanel::wait_for_details() {

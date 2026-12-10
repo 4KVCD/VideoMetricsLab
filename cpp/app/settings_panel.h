@@ -12,7 +12,6 @@
 #include <QString>
 #include <QWidget>
 
-#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <map>
@@ -25,6 +24,7 @@
 
 #include "dialogs.h"
 #include "export_indicator.h"
+#include "vml/cancel.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/settings.h"
 #include "vml/settings_transfer.h"
@@ -463,17 +463,17 @@ private:
     const Dialogs& dialogs_;
     Host& host_;
     // The saved results being counted (refresh_status), and the folder; a
-    // newer count replaces an older one before it is shown. The count's
-    // stop: set when a newer one replaces it or the panel goes, so that a
+    // newer count replaces an older one before it is shown. The count is
+    // stopped when a newer one replaces it or the panel goes, so that a
     // first reading of the index (minutes, for a large cache on a share)
     // does not keep the app running after its window has closed.
     QFutureWatcher<CacheSummary>* counting_ = nullptr;
-    std::shared_ptr<std::atomic<bool>> counting_stopped_;
+    CancelToken counting_cancel_;
     std::filesystem::path counted_folder_;
     // The index being made again (Rebuild index): how many it holds, or
     // nothing where it could not be made; stopped as the panel goes.
     QFutureWatcher<std::optional<int>>* rebuilding_ = nullptr;
-    std::shared_ptr<std::atomic<bool>> rebuilding_stopped_ = std::make_shared<std::atomic<bool>>(false);
+    CancelToken rebuilding_cancel_;
     void rebuild_index();
     void show_index_rebuilt();
     // What deleting the saved results did, while it is under way; empty

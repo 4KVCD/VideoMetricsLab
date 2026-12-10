@@ -251,10 +251,8 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
 }
 
 SettingsPanel::~SettingsPanel() {
-    if (counting_stopped_) {
-        *counting_stopped_ = true;
-    }
-    *rebuilding_stopped_ = true;
+    counting_cancel_.cancel();
+    rebuilding_cancel_.cancel();
 }
 
 QGroupBox* SettingsPanel::build_ffmpeg_box() {
@@ -1512,12 +1510,10 @@ void SettingsPanel::refresh_status() {
     // Counted on a thread of its own; a count asked for later replaces one
     // still running, whose answer is then never shown.
     counted_folder_ = cache_folder();
-    if (counting_stopped_) {
-        *counting_stopped_ = true;  // replaced: never shown
-    }
-    counting_stopped_ = std::make_shared<std::atomic<bool>>(false);
-    counting_->setFuture(QtConcurrent::run([folder = counted_folder_, stopped = counting_stopped_] {
-        return vml::cache_summary(folder, [&stopped] { return stopped->load(); });
+    counting_cancel_.cancel();  // replaced: never shown
+    counting_cancel_ = CancelToken();
+    counting_->setFuture(QtConcurrent::run([folder = counted_folder_, cancel = counting_cancel_] {
+        return vml::cache_summary(folder, [&cancel] { return cancel.cancelled(); });
     }));
 }
 
@@ -1743,8 +1739,8 @@ void SettingsPanel::rebuild_index() {
         return;
     }
     rebuild_index_note->setText(app::tr("Reading the saved results' folders..."));
-    rebuilding_->setFuture(QtConcurrent::run([folder = cache_folder(), stopped = rebuilding_stopped_] {
-        return vml::saved_index::rebuild(folder, [&stopped] { return stopped->load(); });
+    rebuilding_->setFuture(QtConcurrent::run([folder = cache_folder(), cancel = rebuilding_cancel_] {
+        return vml::saved_index::rebuild(folder, [&cancel] { return cancel.cancelled(); });
     }));
 }
 

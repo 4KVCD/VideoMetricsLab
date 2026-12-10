@@ -21,6 +21,7 @@
 
 #include "app_dialog.h"
 #include "quick_save.h"
+#include "vml/cancel.h"
 #include "vml/saved_audit.h"
 #include "vml/settings.h"
 #include "vml/speed_history.h"
@@ -65,7 +66,6 @@ private:
         MachineFacts machine;
     };
     void scan();
-    void stop();
     void show_audit();
     void fill_health();
     void fill_card();
@@ -103,7 +103,7 @@ private:
     SaveButton* health_save_ = nullptr;
     SaveButton* card_save_ = nullptr;
     QFutureWatcher<Scan>* scanning_ = nullptr;
-    std::shared_ptr<std::atomic<bool>> stopped_;
+    CancelToken cancel_;  // the scan running
     std::shared_ptr<std::atomic<int>> done_ = std::make_shared<std::atomic<int>>(0);
 };
 
