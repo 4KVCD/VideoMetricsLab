@@ -1,4 +1,4 @@
-// What a decoder's hand-over is made of on the process's Vulkan device (vulkan_device.h): buffers, imported
+// What a decoder's hand-over is made of on this library's Vulkan device (vulkan_device.h): buffers, imported
 // textures, and commands recorded and run one batch at a time. Each is destroyed with the object that owns it.
 
 #pragma once
@@ -14,7 +14,7 @@
 
 namespace handover {
 
-// A Vulkan object of the process's device (null: none), destroyed with its owner by `Destroy`, Device's function
+// A Vulkan object of this library's device (null: none), destroyed with its owner by `Destroy`, Device's function
 // for its kind.
 template <class Handle, auto Destroy>
 class Owned {

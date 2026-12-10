@@ -11,7 +11,7 @@
 // decoder (mf_frames.cpp) holds all its pictures so.
 //
 // Otherwise each picture's crop is copied by Direct3D 11 into a texture
-// shared with the process's Vulkan device (vulkan_device.h), and by Vulkan
+// shared with the library's Vulkan device (vulkan_device.h), and by Vulkan
 // out of it into a slot buffer (the luma, then the chroma through a scratch
 // buffer and amf_handover.slang, planar as nvdec_frames' pool holds it).
 //

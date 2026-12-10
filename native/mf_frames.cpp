@@ -430,19 +430,11 @@ bool pull(Decoder *d) {
 
 // Everything a held picture takes, or why not: this decoder holds them all.
 bool start_handover(Decoder *d, std::string &why) {
-    handover::D3d11HandOver &h = d->hand_over.emplace(*d, "the decoder did not finish a picture");
+    handover::D3d11HandOver &h = d->hand_over.emplace(*d);
     if (!h.start(d->device, d->params, why)) return false;
-    if (!h.has_fence()) {
-        why = "Direct3D 11 has no fences";
-        return false;
-    }
     if (!h.slots.make(d->params, nullptr, why)) return false;
     if (!h.slots.can_hold()) {  // (reading the decoder's own textures: amf_direct.slang)
         why = "Vulkan cannot read the decoder's pictures where they are";
-        return false;
-    }
-    if (!h.can_touch()) {
-        why = "Direct3D 11 could not make a texture";
         return false;
     }
     return true;

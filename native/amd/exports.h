@@ -62,7 +62,7 @@ NVF_API int nvf_timeline(void *handle, void **win32) {
 }
 
 // System memory (libvmaf's pictures) made known to the GPU, which then writes the planes into it itself
-// (nvf_download_planes), for every decoder of the process that hands over. At 0 or below, the CPU copies into it instead.
+// (nvf_download_planes), for every decoder of this library that hands over. At 0 or below, the CPU copies into it.
 NVF_API int nvf_pin(void *handle, void *host, unsigned long long bytes) {
     return hand_over_of(handle) ? handover::pin(host, bytes) : -1;
 }

@@ -1,6 +1,6 @@
 // Memory of others that the decoders' pictures are copied into on the GPU: buffers other Vulkan devices export
-// (nvf_import_vulkan) and system memory made known to the GPU (nvf_pin). Both belong to the process: every decoder in
-// it can copy into them.
+// (nvf_import_vulkan) and system memory made known to the GPU (nvf_pin). Both belong to the library (amf_frames.dll or
+// mf_frames.dll), not to a decoder: every decoder of the same library can copy into them.
 
 #pragma once
 
@@ -33,7 +33,7 @@ struct Pin {
     OwnedBuffer buffer;
 };
 
-// The imports and pins, which every decoder of the process uses. The lists are never deleted: what is left in them
+// The imports and pins, which every decoder of this library uses. The lists are never deleted: what is left in them
 // when the process ends goes with it. Don't let static destructors free it: they run while the process unloads its
 // DLLs, and the graphics driver may be gone by then.
 inline std::mutex g_registry;

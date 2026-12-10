@@ -1,6 +1,7 @@
-// The Vulkan device AMD's two decoder libraries hand their pictures over on (slots.h): one for the whole process,
-// made on first use on the decoder's GPU (shared()), with its queues, its shaders' pipelines and the timeline
-// semaphore that copies not waited for signal. It is never freed: every decoder and every run of the process uses it.
+// The Vulkan device AMD's two decoder libraries hand their pictures over on (slots.h): one in each library (a process
+// that has loaded both has two, with nothing in common), made on first use on the decoder's GPU (shared()), with its
+// queues, its shaders' pipelines and the timeline semaphore that copies not waited for signal. It is never freed: every
+// decoder of the library uses it, in every run of the process.
 //
 // Vulkan is loaded at run time (vulkan-1.dll, with the graphics driver).
 
@@ -42,7 +43,7 @@ namespace handover {
     X(vkGetMemoryHostPointerPropertiesEXT) X(vkCreateImage) X(vkDestroyImage) X(vkGetImageMemoryRequirements)      \
     X(vkBindImageMemory) X(vkGetMemoryWin32HandlePropertiesKHR) X(vkCreateImageView) X(vkDestroyImageView)
 
-// The process's Vulkan device for AMF's decoders, made once (shared()).
+// This library's Vulkan device, made once (shared()).
 struct Device {
     std::mutex mutex;  // making it; and every vkQueueSubmit on `queue`
     bool tried = false, ready = false;  // ready: made whole

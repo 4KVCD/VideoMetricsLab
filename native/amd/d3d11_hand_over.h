@@ -88,12 +88,10 @@ private:
 // (nvf_copy_luma): for the second of two decoders that wait never returned, on a Radeon 780M.
 class D3d11HandOver {
 public:
-    // `unfinished`: the failure's text when a picture is never finished.
-    D3d11HandOver(FrameQueue &queue, const char *unfinished) : queue_(queue), unfinished_(unfinished) {}
+    explicit D3d11HandOver(FrameQueue &queue) : queue_(queue) {}
 
-    // The process's Vulkan device, on the GPU of `device`; and where Direct3D 11 has them, the fence and the texture
-    // for the 2 x 2 copy. False, and why, if there is no such Vulkan device. What else a decoder needs (has_fence,
-    // can_touch, Slots::make, Slots::can_hold) it asks for itself.
+    // The Vulkan device, on the GPU of `device`; the fence (Windows 10 1703 and later); and the texture for the 2 x 2
+    // copy. False, and why, where one of them cannot be had. The slots a decoder makes itself.
     bool start(ID3D11Device *device, const Params &params, std::string &why) {
         ComPtr<IDXGIDevice> dxgi;
         ComPtr<IDXGIAdapter> adapter;
@@ -109,21 +107,22 @@ public:
             why = g_device.error;
             return false;
         }
-        make_fence(device);
-        if (has_fence()) {
-            D3D11_TEXTURE2D_DESC touched{};
-            touched.Width = touched.Height = 2;
-            touched.MipLevels = touched.ArraySize = 1;
-            touched.Format = d3d11_format(params);
-            touched.SampleDesc.Count = 1;
-            touched.Usage = D3D11_USAGE_DEFAULT;
-            device->CreateTexture2D(&touched, nullptr, touched_.GetAddressOf());
+        if (!make_fence(device)) {
+            why = "Direct3D 11 has no fences";
+            return false;
+        }
+        D3D11_TEXTURE2D_DESC touched{};
+        touched.Width = touched.Height = 2;
+        touched.MipLevels = touched.ArraySize = 1;
+        touched.Format = d3d11_format(params);
+        touched.SampleDesc.Count = 1;
+        touched.Usage = D3D11_USAGE_DEFAULT;
+        if (FAILED(device->CreateTexture2D(&touched, nullptr, touched_.GetAddressOf()))) {
+            why = "Direct3D 11 could not make a texture";
+            return false;
         }
         return true;
     }
-
-    bool has_fence() const { return fence_ != nullptr; }
-    bool can_touch() const { return touched_ != nullptr; }  // (has_fence too)
 
     // Under the decoder's own lock on Direct3D 11 (AMF's LockDX11, ID3D10Multithread), as signal(): 2 x 2 samples of
     // the picture at (x, y) in `texture` copied, and the fence signalled after them. The fence's value.
@@ -141,8 +140,8 @@ public:
         return fence_value_;
     }
 
-    // Waits until the fence reaches `value`; false when decoding stops first, or is stopped here because the GPU never
-    // gets there.
+    // Waits until the fence reaches `value`. False when decoding stops first, or is stopped here because the GPU never
+    // gets there (StuckWatch), or the wait itself is refused (a removed device), which the caller makes a failure.
     bool wait_fence(UINT64 value) {
         if (FAILED(fence_->SetEventOnCompletion(value, reached_.get()))) return false;
         StuckWatch watch(queue_);
@@ -163,7 +162,7 @@ public:
             if (fence_->GetCompletedValue() < picture.fence) {
                 if (!all) return true;
                 if (!wait_fence(picture.fence)) {
-                    if (!queue_.stopped()) queue_.fail(unfinished_);
+                    if (!queue_.stopped()) queue_.fail("the decoder did not finish a picture");
                     return false;
                 }
             }
@@ -192,26 +191,21 @@ private:
         void operator()(HANDLE event) const { CloseHandle(event); }
     };
 
-    // All of it or nothing: Windows 10 1703 and later have fences.
-    void make_fence(ID3D11Device *device) {
+    bool make_fence(ID3D11Device *device) {
         ComPtr<ID3D11Device5> device5;
         ComPtr<ID3D11DeviceContext> immediate;
         device->GetImmediateContext(immediate.GetAddressOf());
         reached_.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
-        if (reached_
+        return reached_
             && SUCCEEDED(device->QueryInterface(__uuidof(ID3D11Device5),
                                                 reinterpret_cast<void **>(device5.GetAddressOf())))
             && SUCCEEDED(immediate->QueryInterface(__uuidof(ID3D11DeviceContext4),
                                                    reinterpret_cast<void **>(context_.GetAddressOf())))
             && SUCCEEDED(device5->CreateFence(0, D3D11_FENCE_FLAG_NONE, __uuidof(ID3D11Fence),
-                                              reinterpret_cast<void **>(fence_.GetAddressOf()))))
-            return;
-        fence_.Reset();
-        context_.Reset();
+                                              reinterpret_cast<void **>(fence_.GetAddressOf())));
     }
 
     FrameQueue &queue_;
-    const char *unfinished_;
     std::deque<Unconfirmed> unconfirmed_;
 
     // What follows is destroyed last to first.

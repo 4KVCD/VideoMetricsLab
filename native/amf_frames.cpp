@@ -275,8 +275,6 @@ struct Decoder : FrameQueue {
         UINT64 fence = 0;
         amf::AMFSurface *surface = nullptr;
     } pending;
-    // Where Direct3D 11 has no fence (before Windows 10 1703): asked until a copy into `shared` is done.
-    ID3D11Query *copied = nullptr;
     handover::DeferredPictures<amf::AMFSurface> deferred;  // (the collecting thread's)
     Session session;
 
@@ -409,21 +407,6 @@ bool deliver_scaled(Decoder *d, amf::AMFSurface *surface, long long pts) {
     return true;
 }
 
-// Waits for Direct3D 11's copy into the shared texture to be done on the GPU,
-// before Vulkan reads it; false when decoding stops first.
-bool copy_done(Decoder *d, UINT64 value) {
-    if (d->hand_over->has_fence()) return d->hand_over->wait_fence(value);
-    while (!d->stopped()) {
-        d->session.context->LockDX11();
-        HRESULT done = d->immediate->GetData(d->copied, nullptr, 0, 0);
-        d->session.context->UnlockDX11();
-        if (done == S_OK) return true;
-        if (done != S_FALSE) return false;
-        Sleep(0);
-    }
-    return false;
-}
-
 // The pending picture finished: its copy waited for, its surface given back
 // to the decoder, the copy taken on by Vulkan into its slot, and the slot
 // queued for nvf_pop. False when decoding has stopped.
@@ -431,7 +414,7 @@ bool finish_pending(Decoder *d) {
     Decoder::Pending p = d->pending;
     d->pending = Decoder::Pending();
     if (!p.active) return true;
-    bool done = copy_done(d, p.fence);
+    const bool done = d->hand_over->wait_fence(p.fence);
     p.surface->Release();
     if (!done) {
         if (!d->stopped()) d->fail("copying a decoded picture on the GPU failed");
@@ -506,7 +489,7 @@ bool deliver_on_gpu(Decoder *d, amf::AMFSurface *surface, long long pts) {
     }
     if (!d->holding_decided) {
         d->holding_decided = true;
-        d->holding = d->hand_over->can_touch() && d->hand_over->slots.can_hold();
+        d->holding = d->hand_over->slots.can_hold();
     }
     if (d->holding) {
         bool stopped = false;
@@ -522,8 +505,8 @@ bool deliver_on_gpu(Decoder *d, amf::AMFSurface *surface, long long pts) {
 
 // A decoded picture handed over by copies: its crop copied by Direct3D 11
 // into the next shared texture, then (once the next picture's copy is under
-// way, with a fence; at once without) by Vulkan into a slot buffer, and
-// queued for nvf_pop. False when decoding has stopped.
+// way) by Vulkan into a slot buffer, and queued for nvf_pop. False when
+// decoding has stopped.
 bool deliver_through_copies(Decoder *d, amf::AMFSurface *surface, long long pts, ID3D11Texture2D *texture,
                             UINT slice) {
     int slot = take_slot(d);
@@ -540,27 +523,20 @@ bool deliver_through_copies(Decoder *d, amf::AMFSurface *surface, long long pts,
                         top + static_cast<UINT>(d->params.crop_h), 1};
     d->session.context->LockDX11();
     d->immediate->CopySubresourceRegion(d->shared[index], 0, 0, 0, 0, texture, slice, &box);
-    UINT64 copied = 0;
-    if (d->hand_over->has_fence()) {
-        copied = d->hand_over->signal();
-    } else {
-        d->immediate->End(d->copied);
-        d->immediate->Flush();
-    }
+    const UINT64 copied = d->hand_over->signal();
     d->session.context->UnlockDX11();
     if (!finish_pending(d)) {  // the picture before, from the other texture
         surface->Release();
         return false;
     }
     d->pending = {true, slot, index, pts, copied, surface};
-    if (!d->hand_over->has_fence()) return finish_pending(d);  // an event query: one picture at a time
     return true;
 }
 
 // The hand-over's start: the Vulkan device on the decoder's GPU, the two
 // shared textures of the crop, and Vulkan's imports of them; or why not.
 bool start_handover(Decoder *d, std::string &why) {
-    handover::D3d11HandOver &h = d->hand_over.emplace(*d, "AMD's decoder did not finish a picture");
+    handover::D3d11HandOver &h = d->hand_over.emplace(*d);
     if (!h.start(d->session.device, d->params, why)) return false;
     D3D11_TEXTURE2D_DESC shared{};
     shared.Width = static_cast<UINT>(d->params.crop_w);
@@ -589,12 +565,6 @@ bool start_handover(Decoder *d, std::string &why) {
         return false;
     }
     d->session.device->GetImmediateContext(&d->immediate);
-    D3D11_QUERY_DESC query{D3D11_QUERY_EVENT, 0};
-    if (!h.has_fence() && FAILED(d->session.device->CreateQuery(&query, &d->copied))) {
-        for (HANDLE texture : textures) CloseHandle(texture);
-        why = "Direct3D 11 cannot share its pictures";
-        return false;
-    }
     const bool made = h.slots.make(d->params, textures, why);
     for (HANDLE texture : textures) CloseHandle(texture);  // Vulkan holds the textures' memory now
     return made;
@@ -751,7 +721,6 @@ void destroy(Decoder *d) {
     }
     for (amf::AMFSurface *surface : d->deferred.take_all()) surface->Release();
     d->hand_over.reset();  // before the textures Vulkan imported
-    if (d->copied) d->copied->Release();
     if (d->immediate) d->immediate->Release();
     if (d->pending.surface) d->pending.surface->Release();  // decoding stopped with a copy pending
     for (ID3D11Texture2D *texture : d->shared) {
