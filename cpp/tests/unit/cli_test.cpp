@@ -1520,6 +1520,29 @@ TEST(CommandLine, AWrongCommandIsAProblemEventWithProgressJsonl) {
     }
 }
 
+// A run that ended in more than one way gives the first code of the order
+// compare's help states: each here on top of those before it.
+TEST(CommandLine, TheFirstExitCodeThatAppliesIsGiven) {
+    CompareOutcome run;
+    EXPECT_EQ(run.exit_code(), exit_ok);
+    run.gate_failed = true;
+    EXPECT_EQ(run.exit_code(), exit_gate_failed);
+    run.written = false;
+    EXPECT_EQ(run.exit_code(), exit_failed);
+    run.written = true;
+    run.every_ok = false;
+    EXPECT_EQ(run.exit_code(), exit_failed);
+    run.input_unread = true;
+    EXPECT_EQ(run.exit_code(), exit_input);
+    run.video_timed_out = true;
+    EXPECT_EQ(run.exit_code(), exit_timeout);
+    run.cancelled = true;  // Ctrl+C after --video-timeout stopped a video
+    EXPECT_EQ(run.exit_code(), exit_cancelled);
+    run.run_timed_out = true;  // --timeout, which cancels the run
+    EXPECT_EQ(run.exit_code(), exit_timeout);
+    EXPECT_TRUE(run.timed_out());
+}
+
 // --timeout ends the command at once outside the run, cancels the run, and
 // does nothing once the results are given (which say it did not time out)
 // or once Ctrl+C has cancelled the run (whose 130 it does not change).

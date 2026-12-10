@@ -233,6 +233,21 @@ VmafOptions with_queued_part(VmafOptions options, const VmafOptions& asked, cons
 // compare_options.cpp: why --model's file cannot be VMAF's model.
 std::optional<std::string> model_file_wrong(const CompareArguments& arguments, const std::vector<std::string>& asked);
 
+// How a compare command that got as far as its run ended.
+struct CompareOutcome {
+    bool cancelled = false;        // by Ctrl+C, the end of the input (--cancel-on-stdin-eof) or --timeout
+    bool run_timed_out = false;    // --timeout cancelled it
+    bool video_timed_out = false;  // --video-timeout stopped a video
+    bool input_unread = false;     // a reference or a test video could not be read, or a pattern found nothing
+    bool every_ok = true;          // every video got every metric asked for
+    bool written = true;           // every file asked for, and the results
+    bool gate_failed = false;      // --require, --fail-on-segments
+
+    bool timed_out() const { return run_timed_out || video_timed_out; }
+    // In the order exit_codes.cpp states for compare.
+    int exit_code() const;
+};
+
 // compare.cpp: the comparisons the command asks for, their test videos found.
 Comparisons comparisons_asked(const CompareArguments& arguments, const Settings& settings,
                               std::vector<BatchGroup>& groups);
