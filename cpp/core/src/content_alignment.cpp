@@ -2480,7 +2480,12 @@ std::optional<Alignment> load_saved_alignment(const std::filesystem::path& base,
         return std::nullopt;
     }
     const nlohmann::json document = nlohmann::json::parse(file, nullptr, false);
-    if (!document.is_object() || document.value("format", "") != "alignment-1" || !document.contains("alignment")) {
+    if (!document.is_object()) {
+        return std::nullopt;
+    }
+    // Compared as it is: value("format", "") throws where it is no text.
+    const auto format = document.find("format");
+    if (format == document.end() || *format != "alignment-1" || !document.contains("alignment")) {
         return std::nullopt;
     }
     std::optional<Alignment> alignment = alignment_from_json(document.at("alignment"));

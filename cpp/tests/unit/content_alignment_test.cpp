@@ -437,8 +437,12 @@ TEST(ContentAlignment, TheSavedResultIsReadBackAsItWasAndFiledByEverythingThatCh
     EXPECT_EQ(saved->outcome, Alignment::Outcome::drift);
     EXPECT_EQ(saved->seconds, 0.0);
     // Damaged: none, not an error.
-    std::ofstream(alignment_store_folder(base) / (key + ".json")) << "{\"format\": \"alignment-1\", \"alignment\": 3";
-    EXPECT_FALSE(load_saved_alignment(base, key));
+    for (const char* damaged : {R"({"format": "alignment-1", "alignment": 3)", R"({"format": 1, "alignment": {}})",
+                                R"({"format": null, "alignment": {}})", R"({"alignment": {}})", "[]"}) {
+        SCOPED_TRACE(damaged);
+        std::ofstream(alignment_store_folder(base) / (key + ".json")) << damaged;
+        EXPECT_FALSE(load_saved_alignment(base, key));
+    }
     // A file that could not be read has no key: another such file's result is not its.
     save_alignment(base, "", alignment);
     EXPECT_FALSE(load_saved_alignment(base, ""));
