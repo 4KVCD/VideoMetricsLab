@@ -185,6 +185,8 @@
     { "name": "synth-vmaf-gpu-two-vvc", "synthetic": true, "reference": "synth_sample_vvc_qp24.mkv",
       "tests": ["synth_sample_vvc_qp34.mkv"], "args": ["-m", "vmaf,vmaf_neg", "--vvc-decoder", "gpu"] },
     { "name": "synth-vmaf-gpu-software-decoded-reference", "synthetic": true, "reference": "synth_sample_mpeg2.mkv",
-      "tests": ["synth_sample.mkv"], "args": ["-m", "vmaf,vmaf_neg"] }
+      "tests": ["synth_sample.mkv"], "args": ["-m", "vmaf,vmaf_neg"] },
+    { "name": "synth-vship-ffmpeg-gpu-decode", "synthetic": true, "reference": "synth_sample_mpeg2.mkv",
+      "tests": ["synth_sample_repeats.mkv"], "args": ["-m", "ssimulacra2"] }
   ]
 }
