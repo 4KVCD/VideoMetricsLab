@@ -664,7 +664,8 @@ TEST(CommandLine, CsvFilesKeepWhatIsThereAndSayWhereTheyWent) {
 
 // The devices command says where each metric is calculated as the Python
 // app's says it (devices.json, made by its devices command with stand-ins
-// for what it checks), after the app's name and version, each app's own.
+// for what it checks), after the app's name and version, each app's own, and
+// before the metrics that came after it (DevicesSaysWhatTheVulkanEngineTakes).
 TEST(CommandLine, SaysWhereEachMetricIsCalculatedAsThePythonApp) {
     const auto tool = [](const Json& status) {
         ToolStatus found;
@@ -705,7 +706,10 @@ TEST(CommandLine, SaysWhereEachMetricIsCalculatedAsThePythonApp) {
             }
             lines.push_back(line);
         }
-        EXPECT_EQ(device_lines(found), lines);
+        std::vector<std::string> said = device_lines(found);
+        ASSERT_GE(said.size(), lines.size());
+        said.resize(lines.size());
+        EXPECT_EQ(said, lines);
     }
 }
 

@@ -3,16 +3,19 @@
 #include <future>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "arguments.h"
 #include "common.h"
 #include "compare.h"
 #include "vml/ffmpeg_run.h"
+#include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_checks.h"
 #include "vml/gpu_choice.h"
 #include "vml/isolated.h"
 #include "vml/libvmaf.h"
+#include "vml/metric_places.h"
 #include "vml/metrics.h"
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
@@ -21,6 +24,56 @@
 #include "vml/settings.h"
 
 namespace vml::cli {
+
+namespace {
+
+// The metrics that only the app scores (FFmpeg's filters do not), but for Vship's, in the registry's order.
+std::vector<const MetricDefinition*> app_only_metrics() {
+    std::vector<const MetricDefinition*> found;
+    for (const MetricDefinition& metric : metrics()) {
+        if (!metric.is_plane() && (scored_in_app(metric.key) || metric.scorer == MetricScorer::hdr_vmaf)) {
+            found.push_back(&metric);
+        }
+    }
+    return found;
+}
+
+// Whether the Vulkan engine calculates `key`: where VMAF is on it.
+bool on_the_engine(const DeviceFindings& found, std::string_view key) {
+    return found.vmaf.backend == GpuApi::vulkan && follows_vulkan_engine(key);
+}
+
+// What the Vulkan engine leaves to the CPU of a metric it calculates (gpu_metrics_of); empty for nothing.
+std::string engine_exception(const MetricDefinition& metric) {
+    if (metric.key == "cambi") {
+        return "CPU with some of its options";
+    }
+    return engine_takes_cpu_metric(metric.key) && metric.reads_chroma ? "CPU at an odd size" : "";
+}
+
+// device_lines' lines for app_only_metrics(): those the engine calculates, those the CPU does.
+std::vector<std::string> app_only_lines(const DeviceFindings& found, const std::string& in_app) {
+    std::string on_gpu;
+    std::string on_cpu;
+    for (const MetricDefinition* metric : app_only_metrics()) {
+        const bool engine = found.cpu_metrics_in_app && on_the_engine(found, metric->key);
+        const std::string exception = engine ? engine_exception(*metric) : "";
+        std::string& names = engine ? on_gpu : on_cpu;
+        names += (names.empty() ? "" : ", ") + std::string(metric->short_label) +
+                 (exception.empty() ? "" : " (" + exception + ")");
+    }
+    if (!found.cpu_metrics_in_app) {
+        return {on_cpu + ": not available (they need the app's libvmaf)"};
+    }
+    std::vector<std::string> lines;
+    if (!on_gpu.empty()) {
+        lines.push_back(on_gpu + ": GPU (Vulkan, GPU " + std::to_string(found.vmaf.device.value_or(0)) + ")");
+    }
+    lines.push_back(on_cpu + ": CPU (" + in_app + ")");
+    return lines;
+}
+
+}  // namespace
 
 std::vector<std::string> device_lines(const DeviceFindings& found) {
     std::vector<std::string> lines;
@@ -74,6 +127,9 @@ std::vector<std::string> device_lines(const DeviceFindings& found) {
     lines.push_back("VMAF v1: " + (found.v1.available ? "GPU (" + found.v1.text + ")" : on_cpu(found.v1.text)));
     lines.push_back(found.cpu_metrics_in_app ? "PSNR, SSIM, XPSNR: CPU (" + in_app + ")"
                                              : "PSNR, SSIM, XPSNR: CPU (FFmpeg)");
+    for (std::string& line : app_only_lines(found, in_app)) {
+        lines.push_back(std::move(line));
+    }
     return lines;
 }
 
@@ -109,20 +165,14 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
     for (const char* key : {"psnr", "ssim", "xpsnr"}) {
         metrics[key] = where("cpu", std::nullopt, cpu_detail);
     }
-    // The app's own metrics (scored_in_app): FFmpeg's filters do not score them. VMAF YUV is next.
-    for (const MetricDefinition& metric : vml::metrics()) {
-        if (!scored_in_app(metric.key) || metric.is_plane() || metric.key == "vmaf_yuv") {
-            continue;
-        }
-        metrics[std::string(metric.key)] =
-            found.cpu_metrics_in_app ? where("cpu", std::nullopt, cpu_detail)
-                                     : where(nullptr, std::nullopt, "not available: needs the app's libvmaf");
+    for (const MetricDefinition* metric : app_only_metrics()) {
+        const std::string exception = engine_exception(*metric);
+        metrics[std::string(metric->key)] =
+            !found.cpu_metrics_in_app ? where(nullptr, std::nullopt, "not available: needs the app's libvmaf")
+            : on_the_engine(found, metric->key)
+                ? where("gpu", vmaf_gpu, vmaf_detail + (exception.empty() ? "" : "; " + exception))
+                : where("cpu", std::nullopt, cpu_detail);
     }
-    // VMAF YUV: VMAF's score with its U and V, which the app's libvmaf scores on the GPU where VMAF is on Vulkan.
-    metrics["vmaf_yuv"] = !found.cpu_metrics_in_app
-                              ? where(nullptr, std::nullopt, "not available: needs the app's libvmaf")
-                          : found.vmaf.backend == GpuApi::vulkan ? where("gpu", vmaf_gpu, vmaf_detail)
-                                                                 : where("cpu", std::nullopt, cpu_detail);
     if (found.vship) {
         const std::string detail = vship_build_name(*found.vship) + ", " + vship_build_api(found.vship->build);
         for (const char* key : {"ssimulacra2", "butteraugli", "cvvdp"}) {

@@ -318,6 +318,33 @@ TEST(Schemas, HoldEveryDocument) {
     EXPECT_EQ(schema_errors("devices", broken).size(), 2u);
 }
 
+// devices names every metric but the planes, and says GPU for those the Vulkan engine takes where it scores VMAF: with
+// libvmaf's CUDA code, or no GPU, they are calculated on the CPU.
+TEST(Schemas, DevicesSaysWhatTheVulkanEngineTakes) {
+    DeviceFindings found;
+    found.cpu_metrics_in_app = true;
+    found.libvmaf_fast_version = "1.2.3";
+    const std::vector<std::string> taken{"vmaf_hdr", "ms_ssim", "ms_ssim_yuv", "cambi", "ciede2000", "vmaf_yuv"};
+    for (const GpuApi api : {GpuApi::vulkan, GpuApi::cuda, GpuApi::none}) {
+        found.vmaf.backend = api;
+        found.vmaf.device = 1;
+        const nlohmann::ordered_json json = devices_json(found, {});
+        EXPECT_EQ(schema_errors("devices", json), std::vector<std::string>{});
+        for (const MetricDefinition& metric : metrics()) {
+            EXPECT_EQ(json["metrics"].contains(std::string(metric.key)), !metric.is_plane()) << metric.key;
+        }
+        for (const std::string& key : taken) {
+            EXPECT_EQ(json["metrics"][key]["on"], api == GpuApi::vulkan ? "gpu" : "cpu") << key;
+        }
+        EXPECT_EQ(json["metrics"]["psnr_hvs"]["on"], "cpu");
+        const std::vector<std::string> lines = device_lines(found);
+        const std::string on_the_engine =
+            "HDR VMAF, MS-SSIM, MS-SSIM YUV (CPU at an odd size), CAMBI (CPU with some of its options), "
+            "CIEDE2000 (CPU at an odd size), VMAF YUV: GPU (Vulkan, GPU 1)";
+        EXPECT_EQ(std::ranges::count(lines, on_the_engine), api == GpuApi::vulkan ? 1 : 0);
+    }
+}
+
 // Score summary: each metric's score with the columns asked for, in their
 // own order, the statistics of its frames and its bands; an endless score
 // (PSNR of an identical frame) as "inf"; the saved time only where known. Its
