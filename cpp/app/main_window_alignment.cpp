@@ -64,11 +64,12 @@ bool MainWindow::being_aligned(const RowData& row_data) const {
 
 namespace {
 
-// Whether two ranges are the same frames, in either unit, at `fps`.
+// Whether two ranges are the same frames, in either unit, at `fps`; where that
+// is not known yet (0, a reference not read), whether they are the same range.
 bool same_frames(const ComparedRange& one, const ComparedRange& other, double fps) {
     const std::optional<ComparedRange> one_frames = range_in_unit(one, true, fps);
     const std::optional<ComparedRange> other_frames = range_in_unit(other, true, fps);
-    return one_frames && other_frames && *one_frames == *other_frames;
+    return one_frames && other_frames ? *one_frames == *other_frames : one == other;
 }
 
 // What was set against the reference `row_data` was paired with before, another file than the one now:

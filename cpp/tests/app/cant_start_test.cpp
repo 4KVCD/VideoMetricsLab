@@ -1279,6 +1279,22 @@ TEST(SettleAlignment, AnotherReferenceTakesWhatWasSetAgainstTheOneBefore) {
     }
 }
 
+// A comparison file's range, whose reference another takes the place of before
+// it is read (no frame rate yet): it goes, in time as in frames.
+TEST(SettleAlignment, AFilesRangeGoesWithAReferenceNeverRead) {
+    const std::optional<VideoInfo> reference = alignment_video("C:/clips/new.mkv", 10);
+    for (const RangeUnit unit : {RangeUnit::frames, RangeUnit::seconds, RangeUnit::milliseconds}) {
+        SCOPED_TRACE(range_unit_text(unit));
+        RowData row;
+        row.path = "C:/clips/longer.mkv";
+        row.options.set_compared_range({.start = 1, .end = 5, .unit = unit});
+        row.given_range = row.options.compared_range();
+        row.paired_with = {.path = "C:/clips/old.mkv", .fps = 0.0};
+        EXPECT_TRUE(settle_alignment(row, reference, {}, false).lost.has_value());
+        EXPECT_TRUE(row.options.compared_range().whole());
+    }
+}
+
 // A lead typed as a time and one in frames. Frames typed on the other side say
 // how the two line up, so they take the time's place: what the panel shows is
 // what is scored. Where both are there (the range lining up set, cleared by
