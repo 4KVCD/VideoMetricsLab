@@ -485,13 +485,12 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
                                      // Their hidden planes too, which the run saves with them.
                                      clear_metrics(base, source, identity, request.recipe, request.metrics);
                                  });
-            // Auto's saved scores (Source only) or the whole videos' (a
-            // range) would answer them again (load_result).
-            const ComparisonRecipe recipe = analysis_request_of(row_data).recipe;
-            if (recipe.crop_mode == CropMode::source_only || recipe.range_start > 0 || recipe.range_end > 0) {
-                const std::vector<std::string> keys = metrics_.requested_metrics(row_data);
-                row_data.forgotten_metrics[recipe.identity().dump()].insert(keys.begin(), keys.end());
-            }
+            // Another recipe's saved scores could answer them again
+            // (load_result): Auto's, the whole videos', another scaling
+            // algorithm's or direction's where nothing is scaled.
+            const std::vector<std::string> keys = metrics_.requested_metrics(row_data);
+            row_data.forgotten_metrics[analysis_request_of(row_data).recipe.identity().dump()].insert(keys.begin(),
+                                                                                                      keys.end());
         }
         // The Scaling cell for the row's settings again, not the cleared
         // result's crops. Not a resolution test's: its Info cell describes

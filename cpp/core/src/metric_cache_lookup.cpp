@@ -1786,48 +1786,22 @@ std::filesystem::path recipe_directory(const std::filesystem::path& base, const 
     if (std::filesystem::exists(directory, error) || !std::filesystem::is_directory(root, error)) {
         return directory;
     }
-    std::vector<std::string> algorithms{recipe.scale_algorithm};
-    // The older identity had a folder per scaling algorithm, a resolution test's too.
-    for (const std::string_view algorithm : scalers) {
-        if (algorithm != recipe.scale_algorithm) {
-            algorithms.emplace_back(algorithm);
-        }
-    }
-    nlohmann::json legacy_identity = identity;
-    if (recipe.resample_test) {
-        // A resolution test's scores come from its own scaling algorithm:
-        // only the folder of that one is its, under the identity before
-        // tests had one.
-        algorithms = {recipe.resample_test->scaler};
-        legacy_identity["resample_test"].erase("scaler");
-    }
-    std::vector<std::filesystem::path> legacy;
-    for (const std::string& algorithm : algorithms) {
-        nlohmann::json old_identity = legacy_identity;
-        old_identity["scale_algorithm"] = algorithm;
-        const std::filesystem::path path = root / hash_of(source_identity, distorted_identity, old_identity);
-        if (std::filesystem::is_directory(path, error)) {
-            legacy.push_back(path);
-        }
-    }
-    if (legacy.empty()) {
+    // Only this recipe's own algorithm's: the older name of one that is not
+    // the default is its name today, which a comparison scaled with it has.
+    const std::filesystem::path older =
+        root / hash_of(source_identity, distorted_identity, older_identity(recipe));
+    if (!std::filesystem::is_directory(older, error)) {
         // The same files saved under other paths: renamed, moved, copied, or
         // a remuxed reference.
         return folder_of_same_files(base, source, distorted, recipe).value_or(directory);
     }
-    std::vector<std::filesystem::path> merged = legacy;
-    merged.push_back(directory);
-    const saved_index::Change change(merged);
-    std::filesystem::rename(legacy.front(), directory, error);
+    const saved_index::Change change(std::vector{older, directory});
+    std::filesystem::rename(older, directory, error);
     if (error) {
-        return legacy.front();  // nothing moved: told as they are
+        return older;  // not moved: told as it is
     }
-    recorded_changed(legacy.front());
+    recorded_changed(older);
     recorded_changed(directory);
-    for (std::size_t i = 1; i < legacy.size(); ++i) {
-        merge_legacy(legacy[i], directory);
-        recorded_changed(legacy[i]);
-    }
     return directory;
 }
 

@@ -138,15 +138,16 @@ std::string recipe_hash(const std::filesystem::path& source, const std::filesyst
 // The hash of a metric's request, which names its score's file.
 std::string metric_identity_hash(const MetricRequestSpec& spec);
 
-// The comparison's folder under `base`. Folders saved under the older
-// identity, one per scaling algorithm, are merged into it the first time it
-// is asked for; if the first of those cannot be renamed (it is open
-// elsewhere), it is used where it is. With none, a folder saved for the
-// same files elsewhere (identity.json): the test video by its path or its
-// sampled_file_hash, the reference by those or, where the test video
-// matched, by its video_fingerprint and then its whole stream_fingerprint,
-// so that a renamed, moved or copied file, and a remuxed reference, keep
-// their scores. A file known by its sampled hash alone at another path or
+// The comparison's folder under `base`. One named as before 2026-10-03, by
+// its scaling algorithm always, is renamed to it the first time it is asked
+// for; if it cannot be renamed (it is open elsewhere), it is used where it
+// is. Never another scaling algorithm's folder: its scores are not this
+// comparison's. With none, a folder saved for the same files elsewhere
+// (identity.json): the test video by its path or its sampled_file_hash, the
+// reference by those or, where the test video matched, by its
+// video_fingerprint and then its whole stream_fingerprint, so that a
+// renamed, moved or copied file, and a remuxed reference, keep their
+// scores. A file known by its sampled hash alone at another path or
 // time is confirmed by its whole stream where one was recorded (and streams
 // are read), else taken only with the size and time saved. Failing that, a test
 // stream saved in another file (a remux) with the same recipe, reference

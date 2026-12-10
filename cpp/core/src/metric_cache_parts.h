@@ -41,6 +41,12 @@ inline std::optional<std::string> score_file_key(std::string_view name) {
 std::string hash_of(const std::string& source_identity, const std::string& distorted_identity,
                     const nlohmann::json& recipe_identity);
 
+// A recipe's identity as folders were named by it before 2026-10-03: with
+// its scaling algorithm always, a resolution test's its own. Today's
+// (ComparisonRecipe::identity) names one only where it is not the default,
+// so the two differ for the default alone, and for a resolution test.
+nlohmann::json older_identity(const ComparisonRecipe& recipe);
+
 using LoadedMetric = std::variant<FrameMetricResult, SequenceMetricResult>;
 
 // A provenance parameter's value: the JSON its text holds.
@@ -152,9 +158,6 @@ inline constexpr int frame_counts_rule_version = 3;
 // metric_cache.cpp: writes `bytes` to `path` through a temporary file renamed
 // over it, so that a crash never leaves half a file.
 void write_atomically(const std::filesystem::path& path, const std::string& bytes);
-// metric_cache.cpp: moves a legacy comparison folder's files into
-// `directory` (a file already there wins) and deletes the folder if empty.
-void merge_legacy(const std::filesystem::path& legacy, const std::filesystem::path& directory);
 // metric_cache.cpp: the scale direction a comparison's context.json saved:
 // its own "scale_direction", else its recipe's (every save writes both, from
 // one value: a damaged one reads as the other). A context with neither

@@ -1024,6 +1024,52 @@ TEST_F(SourceOnlyReuse, AnotherScalersScoresAnswerWhereNothingWasScaled) {
     EXPECT_FALSE(load("scaled", lanczos));
 }
 
+// Where a video was scaled, another scaling algorithm made other scores: none
+// saved with one answers for another, and neither a lookup nor a clear for
+// another touches its folder.
+TEST_F(SourceOnlyReuse, AnotherScalersScoresAreNeverTakenWhereAVideoWasScaled) {
+    const auto with = [this](const char* algorithm) {
+        ComparisonRecipe recipe = automatic;
+        recipe.scale_algorithm = algorithm;
+        return recipe;
+    };
+    const std::filesystem::path lanczos = save("scaled", with("lanczos"), made);  // the source cropped to 1920x800
+    for (const char* other : {"bicubic", "bilinear"}) {  // the default, and another that names its folder
+        SCOPED_TRACE(other);
+        EXPECT_FALSE(load("scaled", with(other)));
+        EXPECT_EQ(clear_metrics(folder / "scaled", folder / "s.mp4", folder / "t.mp4", with(other), request.metrics), 0);
+    }
+    EXPECT_EQ(recipe_directory(folder / "scaled", folder / "s.mp4", folder / "t.mp4", with("lanczos")), lanczos);
+    EXPECT_EQ(found(load("scaled", with("lanczos"))), request.metrics.size());
+}
+
+// The folder of a comparison saved before 2026-10-03, whose name held the
+// scaling algorithm, bicubic too: bicubic's, and another algorithm's only
+// where nothing was scaled.
+TEST_F(SourceOnlyReuse, AnOlderFolderNamedByItsScalerAnswersForItsOwn) {
+    ComparisonRecipe lanczos = automatic;
+    lanczos.scale_algorithm = "lanczos";
+    ComparisonResult same_size = made;
+    same_size.source_crop.reset();  // both 1920x1080
+    const auto save_older = [this](const std::string& cache, const ComparisonResult& result) {
+        const std::filesystem::path now = save(cache, automatic, result);
+        nlohmann::json identity = automatic.identity();
+        identity["scale_algorithm"] = "bicubic";
+        Sha256 hash;
+        const std::string named = python_json_compact({{"source", file_identity(folder / "s.mp4")},
+                                                       {"distorted", file_identity(folder / "t.mp4")},
+                                                       {"recipe", identity}});
+        hash.update(named.data(), named.size());
+        std::filesystem::rename(now, now.parent_path() / hash.hexdigest());
+    };
+    save_older("scaled", made);
+    EXPECT_FALSE(load("scaled", lanczos));
+    EXPECT_EQ(found(load("scaled", automatic)), request.metrics.size());
+    save_older("same", same_size);
+    EXPECT_EQ(found(load("same", lanczos)), request.metrics.size());
+    EXPECT_EQ(found(load("same", automatic)), request.metrics.size());
+}
+
 // Vship's SSIMULACRA2 in Auto's folder comes before the CPU's in its own (as
 // within one folder), the CPU's once asked for again; Auto's CVVDP for
 // another display is listed, not once CVVDP is asked for again; and a folder

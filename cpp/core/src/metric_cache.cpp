@@ -942,32 +942,6 @@ std::vector<std::pair<std::filesystem::path, MetricRequestSpec>> old_v1_scores(c
     return found;
 }
 
-}  // namespace
-
-namespace cache_parts {
-
-void merge_legacy(const std::filesystem::path& legacy, const std::filesystem::path& directory) {
-    std::error_code error;
-    std::filesystem::directory_iterator item(legacy, error);
-    for (; !error && item != std::filesystem::directory_iterator(); item.increment(error)) {
-        const std::filesystem::path target = directory / item->path().filename();
-        std::error_code ignored;
-        if (std::filesystem::exists(target, ignored)) {
-            if (item->is_regular_file(ignored)) {
-                std::filesystem::remove(item->path(), ignored);
-            }
-        } else {
-            std::filesystem::rename(item->path(), target, ignored);
-        }
-    }
-    std::error_code ignored;
-    std::filesystem::remove(legacy, ignored);  // only if it is empty now
-}
-
-}  // namespace cache_parts
-
-namespace {
-
 // A score file's score as read_saved_score gives it, from its metadata and
 // arrays read, and its comparison's context.json (null where none).
 std::optional<SavedScore> saved_score_of(const nlohmann::json& metadata, const std::map<std::string, NpyArray>& arrays,
@@ -1052,6 +1026,17 @@ std::string hash_of(const std::string& source_identity, const std::string& disto
                     const nlohmann::json& recipe_identity) {
     return sha256_hex(python_json_compact(
         {{"source", source_identity}, {"distorted", distorted_identity}, {"recipe", recipe_identity}}));
+}
+
+nlohmann::json older_identity(const ComparisonRecipe& recipe) {
+    nlohmann::json identity = recipe.identity();
+    if (recipe.resample_test) {
+        identity["scale_algorithm"] = recipe.resample_test->scaler;
+        identity["resample_test"].erase("scaler");
+    } else {
+        identity["scale_algorithm"] = recipe.scale_algorithm;
+    }
+    return identity;
 }
 
 std::optional<nlohmann::json> parameter(const MetricProvenance& provenance, const std::string& name) {

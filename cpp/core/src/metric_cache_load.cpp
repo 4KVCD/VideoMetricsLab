@@ -409,7 +409,6 @@ std::vector<OtherRecipeFolder> unscaled_folders(const std::filesystem::path& bas
     const std::string source_identity = file_identity(source);
     const std::string distorted_identity = file_identity(distorted);
     constexpr std::array directions{ScaleDirection::source_to_distorted, ScaleDirection::distorted_to_source};
-    // The older identity had a folder per scaling algorithm, a resolution test's too.
     for (const std::string_view algorithm : scalers) {
         for (const ScaleDirection direction : directions) {
             if (algorithm == recipe.scale_algorithm && direction == recipe.scale_direction) {
@@ -418,11 +417,18 @@ std::vector<OtherRecipeFolder> unscaled_folders(const std::filesystem::path& bas
             ComparisonRecipe other = recipe;
             other.scale_algorithm = algorithm;
             other.scale_direction = direction;
-            std::filesystem::path directory =
-                base / format_folder / hash_of(source_identity, distorted_identity, other.identity());
-            std::optional<nlohmann::json> context = current_context(directory, other);
-            if (context && scaled_nothing(*context) && (!own_context || same_crops(*own_context, *context))) {
-                found.push_back(OtherRecipeFolder{std::move(directory), std::move(*context)});
+            // Under its name today, and the default algorithm's under its older one too.
+            std::vector<nlohmann::json> names{other.identity()};
+            if (nlohmann::json older = older_identity(other); older != names.front()) {
+                names.push_back(std::move(older));
+            }
+            for (const nlohmann::json& identity : names) {
+                std::filesystem::path directory =
+                    base / format_folder / hash_of(source_identity, distorted_identity, identity);
+                std::optional<nlohmann::json> context = current_context(directory, other);
+                if (context && scaled_nothing(*context) && (!own_context || same_crops(*own_context, *context))) {
+                    found.push_back(OtherRecipeFolder{std::move(directory), std::move(*context)});
+                }
             }
         }
     }

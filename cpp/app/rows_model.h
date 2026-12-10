@@ -160,7 +160,8 @@ struct RowData {
     // The metrics (keys) a Recalculate forgot, by the recipe they were
     // forgotten for (its identity's JSON), where another recipe's saved
     // scores would answer them (load_result): Auto's for Source only, the
-    // whole videos' for a range. Never taken from those for that recipe, even
+    // whole videos' for a range, another scaling algorithm's or direction's
+    // where nothing is scaled. Never taken from those for that recipe, even
     // once the new scores are saved (its own folder answers first then;
     // emptied at the save, the set would let the others back in while the
     // save is still being written); another range of the row still takes
