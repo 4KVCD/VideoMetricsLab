@@ -388,7 +388,9 @@ HeldPixelBuffer NativeDevice::scale(PixelBuffer picture, const std::array<int, 4
         if (library == nil) {
             return nullptr;
         }
-        const std::lock_guard lock(mutex_);
+        // For the texture cache and the pipelines; let go before the wait for the
+        // GPU, as the presenter's drawing thread takes it for each frame.
+        std::unique_lock lock(mutex_);
         const auto pipeline = [&](MTLPixelFormat format) -> id<MTLRenderPipelineState> {
             __strong id<MTLRenderPipelineState>& made = pools_->scalers[format];
             if (made == nil) {
@@ -451,6 +453,7 @@ HeldPixelBuffer NativeDevice::scale(PixelBuffer picture, const std::array<int, 4
             [encoder endEncoding];
         }
         [commands commit];
+        lock.unlock();
         [commands waitUntilCompleted];
         release_held();
         if (commands.status != MTLCommandBufferStatusCompleted) {
