@@ -3,7 +3,6 @@
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPointer>
 #include <QThread>
 #include <QWindow>
 
@@ -245,19 +244,7 @@ void NativePool::reveal() {
 
 void NativePool::retire_video(NativeVideo* video) {
     video->cancel();
-    view_.retired_.insert(video);
-    // isFinished() is true a moment before finished is sent: a video caught
-    // in between is deleted below, and finished then finds it gone.
-    QObject::connect(video, &QThread::finished, &view_, [view = &view_, video, alive = QPointer<NativeVideo>(video)] {
-        view->retired_.erase(video);
-        if (alive) {
-            alive->deleteLater();
-        }
-    });
-    if (video->isFinished()) {
-        view_.retired_.erase(video);
-        video->deleteLater();
-    }
+    view_.stopping_.take_decoder(video);
 }
 
 void NativePool::sync(int selected) {
@@ -356,10 +343,7 @@ void NativePool::renumber_test_videos(const std::vector<std::optional<int>>& pre
 
 void NativePool::launch_missing() {
     // Decoders still stopping count too.
-    int occupied = decoders();
-    for (QThread* worker : view_.retired_) {
-        occupied += worker->isRunning() ? 1 : 0;
-    }
+    int occupied = decoders() + view_.stopping_.decoders();
     // Until a pair has been shown, only the two videos shown are started.
     // Started with them, the others take the disk and the GPU from them, and
     // the first pair comes later (132 ms against 120-124 ms, for a 4K source
@@ -772,14 +756,10 @@ void NativePool::stop() {
             audio.reset();
             output.reset();
         }, &view_);
-        view_.stopping_.insert(ender);
-        QObject::connect(ender, &QThread::finished, &view_, [view = &view_, ender, surface] {
-            view->stopping_.erase(ender);
-            ender->deleteLater();
-            if (surface != nullptr) {
-                surface->deleteLater();
-            }
-        });
+        if (surface != nullptr) {
+            QObject::connect(ender, &QThread::finished, surface, &QObject::deleteLater);
+        }
+        view_.stopping_.take(ender);
         ender->start();
     } else if (surface != nullptr) {
         surface->deleteLater();

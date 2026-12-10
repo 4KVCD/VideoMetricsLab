@@ -215,11 +215,7 @@ protected:
         return pool.videos_.at(index).shading;
     }
     // Until the decoders the view stopped have.
-    static void wait_for_stopped(const VideoCompareView& view) {
-        for (QThread* stopping : std::set<QThread*>(view.retired_)) {
-            stopping->wait();
-        }
-    }
+    static void wait_for_stopped(const VideoCompareView& view) { view.stopping_.wait(); }
 
     // The view stops its pool and waits for the stand-ins.
     void TearDown() override { view_.reset(); }

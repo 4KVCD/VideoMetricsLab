@@ -5,6 +5,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
+#include <QPointer>
 #include <QTimer>
 
 #include <algorithm>
@@ -237,12 +238,7 @@ VideoCompareView::VideoCompareView(std::function<std::string()> ffmpeg, Zoom& zo
 VideoCompareView::~VideoCompareView() {
     stop_decoder();
     stop_audio();
-    for (QThread* worker : retired_) {
-        worker->wait();
-    }
-    for (QThread* worker : stopping_) {
-        worker->wait();
-    }
+    stopping_.wait();
 }
 
 void VideoCompareView::resizeEvent(QResizeEvent* event) {
@@ -537,14 +533,7 @@ int VideoCompareView::position() const {
 }
 
 std::vector<QThread*> VideoCompareView::live_workers() const {
-    std::vector<QThread*> live;
-    for (const std::set<QThread*>* stopping : {&retired_, &stopping_}) {
-        for (QThread* worker : *stopping) {
-            if (worker->isRunning()) {
-                live.push_back(worker);
-            }
-        }
-    }
+    std::vector<QThread*> live = stopping_.running();
     for (const auto& [key, video] : pool_) {
         if (video.decoder->isRunning()) {
             live.push_back(video.decoder);
@@ -1047,10 +1036,7 @@ void VideoCompareView::launch_missing() {
     }
     // Decoders still stopping count too, so that quick switching never runs
     // one more than allowed while an old process exits.
-    int occupied = static_cast<int>(pool_.size());
-    for (QThread* worker : retired_) {
-        occupied += worker->isRunning() ? 1 : 0;
-    }
+    int occupied = static_cast<int>(pool_.size()) + stopping_.decoders();
     // The pair on screen first: the test videos beside it start once it has
     // shown a frame. Started with it, they slow its first frame (two 4K ones
     // took the tab's first opening from 1.1-1.3 s to 1.5-1.6 s).
@@ -1063,14 +1049,16 @@ void VideoCompareView::launch_missing() {
             continue;
         }
         PlaybackDecoder* worker = make_decoder(comparison, side, target_frame(), colors_, pool_maximum_, this);
-        connect(worker, &PlaybackDecoder::ready, this, [this, key, worker](const playback::FfmpegDecoding& decoding) {
-            if (PlayedVideo* video = played_by(key, worker)) {
+        // Nothing once it is gone: another decoder can have its address by then.
+        const QPointer<PlaybackDecoder> alive(worker);
+        connect(worker, &PlaybackDecoder::ready, this, [this, key, alive](const playback::FfmpegDecoding& decoding) {
+            if (PlayedVideo* video = played_by(key, alive)) {
                 video->decoding = decoding;
             }
         });
         connect(worker, &PlaybackDecoder::failed, this,
-                [this, key, worker](const QString& error) { stream_failed(key, worker, error); });
-        connect(worker, &QThread::finished, this, [this, key, worker] { stream_finished(key, worker); });
+                [this, key, alive](const QString& error) { stream_failed(key, alive, error); });
+        connect(worker, &QThread::finished, this, [this, key, alive] { stream_finished(key, alive); });
         pool_[key].decoder = worker;
         worker->start();
         ++occupied;
@@ -1100,26 +1088,17 @@ void VideoCompareView::stream_failed(const VideoKey& key, PlaybackDecoder* worke
 }
 
 void VideoCompareView::stream_finished(const VideoKey& key, PlaybackDecoder* worker) {
-    retired_.erase(worker);
     // A worker at the end of a short clip keeps its frames until they are
-    // shown, and goes when it is retired; one no longer wanted can go now.
+    // shown; one stopped leaves its place to another.
     if (PlayedVideo* video = played_by(key, worker)) {
         video->finished = true;
-    } else {
-        worker->deleteLater();
     }
     launch_missing();
 }
 
 void VideoCompareView::retire(const PlayedVideo& video) {
     video.decoder->cancel();
-    if (video.finished) {
-        // At the end of a short clip, or failed: kept, it would hold its
-        // queued frames until the window closed.
-        video.decoder->deleteLater();
-    } else {
-        retired_.insert(video.decoder);  // stream_finished deletes it when its finished comes
-    }
+    stopping_.take_decoder(video.decoder);
 }
 
 long long VideoCompareView::target_frame() const {

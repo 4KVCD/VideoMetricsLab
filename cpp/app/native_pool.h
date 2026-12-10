@@ -183,8 +183,6 @@ private:
     void seek_to_position(PlayedVideo& video);
     // Stops decoding one video.
     void stop_video(PlayedVideo& video);
-    // Stops a decoder (counted against the limit while stopping), or the
-    // presenter or the sound, on a thread of its own.
     void retire_video(NativeVideo* video);
     PlayedVideo& source() { return videos_.at(source_key_); }
     PlayedVideo& shown_test() { return videos_.at(selected_); }

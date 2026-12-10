@@ -32,6 +32,7 @@
 #include "frame_drag.h"
 #include "playback_status.h"
 #include "playback_worker.h"
+#include "stopping_threads.h"
 #include "played_video.h"
 #ifdef VML_NATIVE_PLAYBACK
 #include "native_pool.h"
@@ -225,12 +226,7 @@ private:
         std::map<long long, FramePixels> frames;
         std::optional<playback::FfmpegDecoding> decoding;  // once a frame came
         std::optional<QString> failure;
-        // Its thread's finished has been handled (stream_finished): it is
-        // kept for its frames, and retired goes at once, where the others go
-        // when their finished comes. isRunning() cannot tell the two apart:
-        // it is false a moment before finished is sent, so a decoder deleted
-        // on it would be deleted again by stream_finished.
-        bool finished = false;
+        bool finished = false;  // its thread has ended: it is kept for its frames
     };
 
     void wake();
@@ -261,10 +257,9 @@ private:
     void launch_missing();
     void stream_failed(const VideoKey& key, PlaybackDecoder* worker, const QString& error);
     void stream_finished(const VideoKey& key, PlaybackDecoder* worker);
-    // The video decoded by `worker`, unless it was retired since.
+    // The video decoded by `worker`, unless it was stopped since.
     PlayedVideo* played_by(const VideoKey& key, const PlaybackDecoder* worker);
-    // Lets go of the decoder of a video taken out of pool_: deleted once, now
-    // or when its thread's finished comes.
+    // Stops the decoder of a video taken out of pool_.
     void retire(const PlayedVideo& video);
     long long target_frame() const;
     void tick();
@@ -323,10 +318,7 @@ private:
     bool audio_due_ = false;
     double audio_resume_at_ = 0.0;
     std::map<VideoKey, PlayedVideo> pool_;  // the videos decoded now
-    // Decoders being stopped, which still count against the limit.
-    std::set<QThread*> retired_;
-    // Native playback's presenter being ended, which counts only as running.
-    std::set<QThread*> stopping_;
+    StoppingThreads stopping_{*this};  // both players': a decoder still stopping counts against the limit
 #ifdef VML_NATIVE_PLAYBACK
     std::unique_ptr<NativePool> native_pool_;
     // What native playback first needs being made (NativePool::load).
