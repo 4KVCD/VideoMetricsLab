@@ -1,0 +1,113 @@
+diff --git a/source/Lib/CommonLib/CommonDef.h b/source/Lib/CommonLib/CommonDef.h
+index fc813e6..a15c5fd 100644
+--- a/source/Lib/CommonLib/CommonDef.h
++++ b/source/Lib/CommonLib/CommonDef.h
+@@ -52,7 +52,7 @@ POSSIBILITY OF SUCH DAMAGE.
+ #include <limits>
+ #include <cmath>   // needed for std::log2()
+ #include <cstdarg>
+-#include <functional>
++#include <atomic>
+ #include <mutex>
+ 
+ #if defined( __x86_64__ ) || defined( _M_X64 ) || defined( __i386__ ) || defined( __i386 ) || defined( _M_IX86 )
+@@ -422,18 +422,22 @@ static void default_msgFnc( void *, int level, const char* fmt, va_list args )
+ 
+ extern MsgLevel g_verbosity;
+ extern void    *g_context;
+-extern std::function<void( void*, int, const char*, va_list )> g_msgFnc;
++
++// All decoders share the callback, and one can set it while others log: an atomic pointer, read once per message
++typedef void ( *MsgFnc )( void*, int, const char*, va_list );
++extern std::atomic<MsgFnc> g_msgFnc;
+ 
+ 
+ static inline void msg( MsgLevel level, const char* fmt, ... )
+ {
+-  if ( vvdec::g_msgFnc && vvdec::g_verbosity >= level )
++  const MsgFnc msgFnc = vvdec::g_msgFnc;
++  if ( msgFnc && vvdec::g_verbosity >= level )
+   {
+     static std::mutex _msgMutex;
+     std::unique_lock<std::mutex> _lock( _msgMutex );
+     va_list args;
+     va_start( args, fmt );
+-    vvdec::g_msgFnc( vvdec::g_context, level, fmt, args );
++    msgFnc( vvdec::g_context, level, fmt, args );
+     va_end( args );
+   }
+ }
+diff --git a/source/Lib/CommonLib/Rom.cpp b/source/Lib/CommonLib/Rom.cpp
+index fcdbb97..f49039c 100644
+--- a/source/Lib/CommonLib/Rom.cpp
++++ b/source/Lib/CommonLib/Rom.cpp
+@@ -78,11 +78,9 @@ TimeProfiler2D *g_timeProfiler = nullptr;
+ //! \ingroup CommonLib
+ //! \{
+ 
+-std::atomic_bool romInitialized(0);
+-
+ MsgLevel g_verbosity = VERBOSE;
+ void    *g_context = nullptr;
+-std::function<void( void*, int, const char*, va_list )> g_msgFnc = default_msgFnc;
++std::atomic<MsgFnc> g_msgFnc{ default_msgFnc };
+ 
+ const char* nalUnitTypeToString(NalUnitType type)
+ {
+@@ -198,7 +196,7 @@ const uint16_t g_log2SbbSize[MAX_LOG2_TU_SIZE_PLUS_ONE][MAX_LOG2_TU_SIZE_PLUS_ON
+ };
+ 
+ // initialize ROM variables
+-void initROM()
++static void fillROM()
+ {
+ #if !( ENABLE_SIMD_LOG2 && defined( TARGET_SIMD_X86 ) )
+   int c;
+@@ -232,13 +230,6 @@ void initROM()
+   //     to them into each class/function that needs them.
+   //  B: For really const values just precalculate them all and put them intot a header
+   //     to include everywhere where needed.
+-  bool expected = false;
+-
+-  if( !romInitialized.compare_exchange_strong( expected, true ) )
+-  {
+-    return;
+-  }
+-
+   //const SizeIndexInfoLog2 &sizeInfo = g_sizeIdxInfo;
+ 
+   // initialize scan orders
+@@ -356,14 +347,16 @@ void initROM()
+   initGeoTemplate();
+ }
+ 
++// Several decoders can be opened at once: the first fills the tables, the others wait for them
++void initROM()
++{
++  static std::once_flag filled;
++  std::call_once( filled, fillROM );
++}
++
+ void destroyROM()
+ {
+   //dont deinitialize ROM, since it has no allocations, can be reused as is
+-  //romInitialized--;
+-  //if (romInitialized > 0)
+-  //{
+-  //  return;
+-  //}
+ }
+ 
+ // ====================================================================================================================
+diff --git a/source/Lib/CommonLib/Rom.h b/source/Lib/CommonLib/Rom.h
+index 07bb11d..43a2a84 100644
+--- a/source/Lib/CommonLib/Rom.h
++++ b/source/Lib/CommonLib/Rom.h
+@@ -69,7 +69,6 @@ namespace vvdec
+ void         initROM();
+ void         destroyROM();
+ 
+-extern std::atomic_bool romInitialized;
+ 
+ // ====================================================================================================================
+ // Data structure related table & variable

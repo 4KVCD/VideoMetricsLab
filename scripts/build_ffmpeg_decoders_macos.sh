@@ -7,7 +7,7 @@
 # VideoToolbox's decoding for H.264, HEVC, VP9, AV1, MPEG-2 and ProRes
 # instead of Direct3D 11's, NEON's assembly and POSIX threads, and the same
 # one external library: Fraunhofer HHI's VVC decoder VVdeC (master pinned by
-# commit with 4KVCD's film grain fixes, scripts/patches/vvdec), linked into
+# commit with 4KVCD's fixes, scripts/patches/vvdec), linked into
 # libavcodec as the decoder "libvvdec" (scripts/patches/ffmpeg). Into
 # resources/tools/ffmpeg:
 #
@@ -58,6 +58,7 @@ checkout "$vvdec_url" "$vvdec_commit" "$work/vvdec"
 vvdec_version="$(git -C "$work/vvdec" describe --tags --always)+fg-fixes"
 git -C "$work/vvdec" apply "$project/scripts/patches/vvdec/film-grain-seed.patch"
 git -C "$work/vvdec" apply "$project/scripts/patches/vvdec/film-grain-cr-scale.patch"
+git -C "$work/vvdec" apply "$project/scripts/patches/vvdec/log-callback.patch"
 cmake -S "$work/vvdec" -B "$work/vvdec/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
     -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$deployment_target" \
     -DVVDEC_LIBRARY_ONLY=ON -DVVDEC_ENABLE_LINK_TIME_OPT=OFF -DVVDEC_ENABLE_WERROR=OFF \

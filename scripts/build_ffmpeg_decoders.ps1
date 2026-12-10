@@ -26,12 +26,14 @@
 # (the Opus decoder resamples).
 #
 # One external library: Fraunhofer HHI's VVC decoder VVdeC, its master
-# pinned by commit (pins.json), with 4KVCD's film grain fixes that VVdeC
+# pinned by commit (pins.json), with 4KVCD's fixes that VVdeC
 # has not merged yet (scripts/patches/vvdec, the same as vvdec-vulkan's): film-grain-seed.patch,
 # pull request #486 (each picture's grain from its own coded data, so the
 # grain does not change with where decoding starts), and
 # film-grain-cr-scale.patch, pull request #490 (no Cr grain at levels outside
-# Cr's intensity intervals). It is built here
+# Cr's intensity intervals), and log-callback.patch, pull request #492 (the
+# message callback all decoders share is an atomic pointer: opening several at
+# once could end the app). It is built here
 # as a static library with the same compiler and linked into libavcodec
 # (its C++ runtime and threads statically too) as the decoder "libvvdec"
 # (scripts/patches/ffmpeg: libvvdec.c, and libvvdec.patch, which registers
@@ -84,8 +86,8 @@ $vvdecSource = Join-Path $work 'vvdec'
 $vvdecInstall = Join-Path $work 'vvdec-install'
 Get-PinnedClone (Get-Pin 'vvdec_url') (Get-Pin 'vvdec_commit') $vvdecSource
 $vvdecVersion = (& git -C $vvdecSource describe --tags --always).Trim() + '+fg-fixes'
-foreach ($fix in 'film-grain-seed.patch', 'film-grain-cr-scale.patch') {
-    Invoke-Program "applying 4KVCD's film grain fix $fix to VVdeC" {
+foreach ($fix in 'film-grain-seed.patch', 'film-grain-cr-scale.patch', 'log-callback.patch') {
+    Invoke-Program "applying 4KVCD's fix $fix to VVdeC" {
         git -C $vvdecSource apply (Join-Path $PSScriptRoot "patches/vvdec/$fix")
     }
 }

@@ -29,7 +29,7 @@
   "macos_vmaf_vulkan_commit": "94f5513834461651e58c414e3386a1fee9104dd1",
 
   "vvdec_vulkan_version": "v1.2.7",
-  "vvdec_vulkan_commit": "cf92ad3cf0cc409a58c3972ae14457143db6f7aa",
+  "vvdec_vulkan_commit": "818369fe155488990acbcb8bdcda999d0209bfb5",
 
   "vship_fast_about": "Its perf-metrics branch on 2026-12-10",
   "vship_fast_url": "https://github.com/4KVCD/Vship-fast.git",
