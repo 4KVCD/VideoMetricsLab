@@ -2,14 +2,13 @@ name: macOS package
 
 # Builds VideoMetricsLab.app for macOS (arm64, macOS 14.4 or later) with
 # scripts/build_release_macos.sh, runs both test suites, and uploads the
-# zipped bundle as an artifact. It runs when asked (Actions > macOS package >
-# Run workflow, once this file is on master: GitHub offers that only for a
-# workflow on the default branch), on each push to a release branch, and on
-# each push to a gh_actions_* branch (a branch pushed only to be tested here).
+# zipped bundle as an artifact. It runs only when asked, on any branch
+# (Actions > macOS package > Run workflow, or
+# gh workflow run macos-package.yml --ref <branch>): a Mac here builds and
+# tests what is pushed, and GitHub often has no Mac free, which it counts as a
+# failed run.
 on:
   workflow_dispatch:
-  push:
-    branches: ['release/**', 'gh_actions_*']
 
 permissions:
   contents: read
