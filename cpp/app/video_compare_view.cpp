@@ -42,12 +42,6 @@ constexpr int settled_tick_ms = 100;
 constexpr double audio_resume_seconds = 1.0;
 const QColor background = video_surround();  // black (video_surround.h)
 
-std::string crop_text(const std::optional<CropBox>& crop) {
-    return crop ? std::to_string(crop->w) + "," + std::to_string(crop->h) + "," + std::to_string(crop->x) + "," +
-                      std::to_string(crop->y)
-                : "none";
-}
-
 }  // namespace
 
 // --------------------------------------------------------------- the surfaces
@@ -432,7 +426,7 @@ bool VideoCompareView::decode_size_changes(std::optional<Size> maximum) const {
         return false;
     }
     std::vector<FrameComparison> decoded;
-    for (const auto& [key, wanted] : desired_) {
+    for (const WantedVideo& wanted : desired_) {
         decoded.push_back(wanted.comparison);
     }
     if (decoded.empty()) {
@@ -551,9 +545,9 @@ std::vector<QThread*> VideoCompareView::live_workers() const {
             }
         }
     }
-    for (const auto& [key, worker] : pool_) {
-        if (worker->isRunning() && std::find(live.begin(), live.end(), worker) == live.end()) {
-            live.push_back(worker);
+    for (const auto& [key, video] : pool_) {
+        if (video.decoder->isRunning()) {
+            live.push_back(video.decoder);
         }
     }
     return live;
@@ -1016,13 +1010,12 @@ FrameComparison VideoCompareView::source_recipe() const {
     return recipe;
 }
 
-std::string VideoCompareView::source_key() const {
-    for (const auto& [key, wanted] : desired_) {
-        if (key.starts_with("s:")) {
-            return key;
-        }
-    }
-    return {};
+std::array<const VideoCompareView::PlayedVideo*, 2> VideoCompareView::shown_videos() const {
+    const auto played = [this](const VideoKey& key) {
+        const auto found = pool_.find(key);
+        return found == pool_.end() ? nullptr : &found->second;
+    };
+    return {desired_.empty() ? nullptr : played(desired_.front().key), played(selected_)};
 }
 
 void VideoCompareView::sync_pool() {
@@ -1031,32 +1024,20 @@ void VideoCompareView::sync_pool() {
         return;
     }
     const FrameComparison source = source_recipe();
-    const Size size = playback_dimensions(source, pool_maximum_);
     desired_.clear();
-    desired_.push_back({"s:" + platform::path_text(source.source_info.path) + "|" + crop_text(source.source_crop) +
-                            "|" + std::to_string(size.first) + "x" + std::to_string(size.second),
-                        {source, FrameSide::source}});
+    desired_.push_back({source_key(source, playback_dimensions(source, pool_maximum_)), source, FrameSide::source});
     for (const int index : neighbour_indices(static_cast<int>(series_.size()), selected_, decoded_videos_)) {
         FrameComparison comparison = series_[static_cast<std::size_t>(index)];
         comparison.fps = series_.front().fps;
-        desired_.push_back({"d:" + std::to_string(index), {comparison, FrameSide::distorted}});
+        desired_.push_back({index, comparison, FrameSide::distorted});
     }
-    for (auto worker = pool_.begin(); worker != pool_.end();) {
-        const bool wanted = std::any_of(desired_.begin(), desired_.end(),
-                                        [&worker](const auto& item) { return item.first == worker->first; });
-        if (wanted) {
-            ++worker;
-            continue;
+    std::erase_if(pool_, [this](const auto& played) {
+        if (std::ranges::find(desired_, played.first, &WantedVideo::key) != desired_.end()) {
+            return false;
         }
-        worker->second->cancel();
-        // One that has finished (at the end of a short clip, or failed) goes
-        // now: kept, it would hold its queued frames until the window closed.
-        retire(worker->second);
-        history_.erase(worker->first);
-        decodings_.erase(worker->first);
-        failures_.erase(worker->first);
-        worker = pool_.erase(worker);
-    }
+        retire(played.second);
+        return true;
+    });
     launch_missing();
 }
 
@@ -1073,24 +1054,24 @@ void VideoCompareView::launch_missing() {
     // The pair on screen first: the test videos beside it start once it has
     // shown a frame. Started with it, they slow its first frame (two 4K ones
     // took the tab's first opening from 1.1-1.3 s to 1.5-1.6 s).
-    const std::string shown_test = "d:" + std::to_string(selected_);
     bool launched = false;
-    for (const auto& [key, wanted] : desired_) {
+    for (const auto& [key, comparison, side] : desired_) {
         if (pool_.contains(key) || occupied >= decoder_limit()) {
             continue;
         }
-        if (presented_ < 0 && !key.starts_with("s:") && key != shown_test) {
+        if (presented_ < 0 && side != FrameSide::source && key != VideoKey(selected_)) {
             continue;
         }
-        PlaybackDecoder* worker =
-            make_decoder(wanted.comparison, wanted.side, target_frame(), colors_, pool_maximum_, this);
-        connect(worker, &PlaybackDecoder::ready, this,
-                [this, key, worker](const playback::FfmpegDecoding& decoding) { stream_ready(key, worker, decoding); });
+        PlaybackDecoder* worker = make_decoder(comparison, side, target_frame(), colors_, pool_maximum_, this);
+        connect(worker, &PlaybackDecoder::ready, this, [this, key, worker](const playback::FfmpegDecoding& decoding) {
+            if (PlayedVideo* video = played_by(key, worker)) {
+                video->decoding = decoding;
+            }
+        });
         connect(worker, &PlaybackDecoder::failed, this,
                 [this, key, worker](const QString& error) { stream_failed(key, worker, error); });
         connect(worker, &QThread::finished, this, [this, key, worker] { stream_finished(key, worker); });
-        pool_[key] = worker;
-        history_[key] = {};
+        pool_[key].decoder = worker;
         worker->start();
         ++occupied;
         launched = true;
@@ -1100,44 +1081,44 @@ void VideoCompareView::launch_missing() {
     }
 }
 
-void VideoCompareView::stream_ready(const std::string& key, PlaybackDecoder* worker,
-                                    const playback::FfmpegDecoding& decoding) {
-    if (const auto found = pool_.find(key); found != pool_.end() && found->second == worker) {
-        decodings_[key] = decoding;
-    }
+VideoCompareView::PlayedVideo* VideoCompareView::played_by(const VideoKey& key, const PlaybackDecoder* worker) {
+    const auto found = pool_.find(key);
+    return found != pool_.end() && found->second.decoder == worker ? &found->second : nullptr;
 }
 
-void VideoCompareView::stream_failed(const std::string& key, PlaybackDecoder* worker, const QString& error) {
-    const auto found = pool_.find(key);
-    if (found == pool_.end() || found->second != worker) {
+void VideoCompareView::stream_failed(const VideoKey& key, PlaybackDecoder* worker, const QString& error) {
+    PlayedVideo* video = played_by(key, worker);
+    if (video == nullptr) {
         return;
     }
-    failures_[key] = error;
+    video->failure = error;
     // The source is always part of the pair shown; a test video is named by
     // its number in the list. Sent past say(): another video's failure stays
     // shown until what is said of the pair shown changes.
-    const std::optional<int> number =
-        key.starts_with("s:") ? std::nullopt : std::optional(std::stoi(key.substr(2)) + 1);
-    emit status_changed(playback::Failed{number, error});
+    const int* place = std::get_if<int>(&key);
+    emit status_changed(playback::Failed{place != nullptr ? std::optional(*place + 1) : std::nullopt, error});
 }
 
-void VideoCompareView::stream_finished(const std::string& key, PlaybackDecoder* worker) {
+void VideoCompareView::stream_finished(const VideoKey& key, PlaybackDecoder* worker) {
     retired_.erase(worker);
     // A worker at the end of a short clip keeps its frames until they are
     // shown, and goes when it is retired; one no longer wanted can go now.
-    if (const auto found = pool_.find(key); found == pool_.end() || found->second != worker) {
-        worker->deleteLater();
+    if (PlayedVideo* video = played_by(key, worker)) {
+        video->finished = true;
     } else {
-        ended_.insert(worker);
+        worker->deleteLater();
     }
     launch_missing();
 }
 
-void VideoCompareView::retire(PlaybackDecoder* worker) {
-    if (ended_.erase(worker) > 0) {
-        worker->deleteLater();  // its finished has come and gone
+void VideoCompareView::retire(const PlayedVideo& video) {
+    video.decoder->cancel();
+    if (video.finished) {
+        // At the end of a short clip, or failed: kept, it would hold its
+        // queued frames until the window closed.
+        video.decoder->deleteLater();
     } else {
-        retired_.insert(worker);  // stream_finished deletes it when its finished comes
+        retired_.insert(video.decoder);  // stream_finished deletes it when its finished comes
     }
 }
 
@@ -1164,12 +1145,10 @@ void VideoCompareView::tick() {
     launch_missing();
     check_audio_ended();
     const long long target = target_frame();
-    const std::string source = source_key();
-    const std::string distorted = "d:" + std::to_string(selected_);
-    take_due_frames(target, paired_target(target, source, distorted), source, distorted);
-    const std::optional<long long> common = newest_common_frame(source, distorted);
+    take_due_frames(target, paired_target(target));
+    const std::optional<long long> common = newest_common_frame();
     if (!common) {
-        wait_for_pair(target, source, distorted);
+        wait_for_pair(target);
         return;
     }
     const long long frame = *common;
@@ -1190,38 +1169,29 @@ void VideoCompareView::tick() {
         pace(!wanted_playing_ && frame >= target);
         return;
     }
-    show_pair(frame, target, source, distorted);
+    show_pair(frame, target);
 }
 
 // A faster video's frames are not dropped while the other is still
 // decoding them: its queue holds it at three frames ahead.
-long long VideoCompareView::paired_target(long long target, const std::string& source,
-                                          const std::string& distorted) const {
+long long VideoCompareView::paired_target(long long target) const {
     long long paired = target;
-    for (const std::string& key : {source, distorted}) {
-        std::optional<long long> available;
-        if (const auto worker = pool_.find(key); worker != pool_.end()) {
-            available = worker->second->latest_frame_number();
-        }
-        if (!available) {
-            // Nothing queued: the newest frame already taken, else the clock's.
-            const auto history = history_.find(key);
-            available = history == history_.end() || history->second.empty() ? clock_frame_
-                                                                              : history->second.rbegin()->first;
-        }
-        paired = std::min(paired, *available);
+    for (const PlayedVideo* video : shown_videos()) {
+        // Nothing queued: the newest frame already taken, else the clock's.
+        const long long taken = video == nullptr || video->frames.empty() ? clock_frame_ : video->frames.rbegin()->first;
+        paired = std::min(paired, video == nullptr ? taken : video->decoder->latest_frame_number().value_or(taken));
     }
     return paired;
 }
 
 // Takes each worker's frames due (the pair shown, as far as `paired`), each
 // keeping its newest few.
-void VideoCompareView::take_due_frames(long long target, long long paired, const std::string& source,
-                                       const std::string& distorted) {
-    for (auto& [key, worker] : pool_) {
-        std::map<long long, FramePixels>& history = history_[key];
-        const long long due = key == source || key == distorted ? paired : target;
-        for (PlaybackFrame& frame : worker->drain_through(due)) {
+void VideoCompareView::take_due_frames(long long target, long long paired) {
+    const auto [source, distorted] = shown_videos();
+    for (auto& [key, video] : pool_) {
+        std::map<long long, FramePixels>& history = video.frames;
+        const long long due = &video == source || &video == distorted ? paired : target;
+        for (PlaybackFrame& frame : video.decoder->drain_through(due)) {
             history[frame.number] = std::move(frame.pixels);
         }
         // Three past frames, with the worker's three ahead, bound the memory
@@ -1230,20 +1200,21 @@ void VideoCompareView::take_due_frames(long long target, long long paired, const
             FramePixels pixels = std::move(history.begin()->second);
             history.erase(history.begin());
             if (!source_surface_->shows(pixels) && !distorted_surface_->shows(pixels)) {
-                worker->recycle(std::move(pixels));
+                video.decoder->recycle(std::move(pixels));
             }
         }
     }
 }
 
 // The newest frame both videos shown have, if they have one.
-std::optional<long long> VideoCompareView::newest_common_frame(const std::string& source,
-                                                               const std::string& distorted) {
-    const std::map<long long, FramePixels>& source_frames = history_[source];
-    const std::map<long long, FramePixels>& distorted_frames = history_[distorted];
+std::optional<long long> VideoCompareView::newest_common_frame() const {
+    const auto [source, distorted] = shown_videos();
     std::optional<long long> newest;
-    for (const auto& [number, pixels] : source_frames) {
-        if (distorted_frames.contains(number)) {
+    if (source == nullptr || distorted == nullptr) {
+        return newest;
+    }
+    for (const auto& [number, pixels] : source->frames) {
+        if (distorted->frames.contains(number)) {
             newest = number;  // the newest, the map being in order
         }
     }
@@ -1252,7 +1223,7 @@ std::optional<long long> VideoCompareView::newest_common_frame(const std::string
 
 // No pair to show: buffering, the sound stopped where playback fell
 // behind, and the status says why.
-void VideoCompareView::wait_for_pair(long long target, const std::string& source, const std::string& distorted) {
+void VideoCompareView::wait_for_pair(long long target) {
     buffering_ = true;
     if (wanted_playing_) {
         log_playback("buffering: no pair of frames to show");
@@ -1266,21 +1237,21 @@ void VideoCompareView::wait_for_pair(long long target, const std::string& source
             stop_audio();
         }
     }
-    const auto failure = failures_.contains(source) ? failures_.find(source) : failures_.find(distorted);
-    if (failure != failures_.end()) {
-        say(playback::Failed{std::nullopt, failure->second});
-    } else {
-        say(playback::Buffering{});
+    for (const PlayedVideo* video : shown_videos()) {
+        if (video != nullptr && video->failure) {
+            say(playback::Failed{std::nullopt, *video->failure});
+            pace(true);
+            return;
+        }
     }
-    pace(failure != failures_.end());
+    say(playback::Buffering{});
+    pace(false);
 }
 
 // Shows pair `frame` (`target` due), the clock and the sound started or
 // caught up with it.
-void VideoCompareView::show_pair(long long frame, long long target, const std::string& source,
-                                 const std::string& distorted) {
-    const std::map<long long, FramePixels>& source_frames = history_[source];
-    const std::map<long long, FramePixels>& distorted_frames = history_[distorted];
+void VideoCompareView::show_pair(long long frame, long long target) {
+    const auto [source, distorted] = shown_videos();
     presented_ = frame;
     const double fps = series_.front().fps;
     if (wanted_playing_ && target - frame > 2) {
@@ -1292,10 +1263,8 @@ void VideoCompareView::show_pair(long long frame, long long target, const std::s
         buffering_ = true;
     }
     frame_ = static_cast<long long>(std::nearbyint(frame / fps * comparison_->fps));
-    const auto source_wanted = std::find_if(desired_.begin(), desired_.end(),
-                                            [&source](const auto& item) { return item.first == source; });
-    source_surface_->set_frame(source_frames.at(frame), playback_dimensions(source_wanted->second.comparison, pool_maximum_));
-    distorted_surface_->set_frame(distorted_frames.at(frame), playback_dimensions(*comparison_, pool_maximum_));
+    source_surface_->set_frame(source->frames.at(frame), playback_dimensions(desired_.front().comparison, pool_maximum_));
+    distorted_surface_->set_frame(distorted->frames.at(frame), playback_dimensions(*comparison_, pool_maximum_));
     (showing_source_ ? source_surface_ : distorted_surface_)->update_frame();
     if (!clock_started_ && wanted_playing_) {
         clock_frame_ = frame;
@@ -1430,8 +1399,8 @@ void VideoCompareView::pool_status() {
     playback::Ffmpeg status;
     status.playing = wanted_playing_;
     status.streams = {static_cast<int>(pool_.size()), decoder_limit()};
-    if (const auto found = decodings_.find("d:" + std::to_string(selected_)); found != decodings_.end()) {
-        status.test = found->second;
+    if (const PlayedVideo* test = shown_videos()[1]) {
+        status.test = test->decoding;
     }
     status.instead_of_native = !native_problem_.isEmpty();
     // FFmpeg's pictures leave out H.274's grain where the scores have it, as
@@ -1476,20 +1445,14 @@ bool VideoCompareView::shown_video_ended() const {
     if (!pool_active_ || presented_ < 0) {
         return false;
     }
-    for (const std::string& key : {source_key(), "d:" + std::to_string(selected_)}) {
-        const auto worker = pool_.find(key);
-        if (worker == pool_.end() || !ended_.contains(worker->second) || failures_.contains(key)) {
-            continue;
+    return std::ranges::any_of(shown_videos(), [this](const PlayedVideo* video) {
+        if (video == nullptr || !video->finished || video->failure) {
+            return false;
         }
-        const std::optional<long long> queued = worker->second->latest_frame_number();
-        const auto history = history_.find(key);
-        const bool newer_taken = history != history_.end() && !history->second.empty() &&
-                                 history->second.rbegin()->first > presented_;
-        if ((!queued || *queued <= presented_) && !newer_taken) {
-            return true;
-        }
-    }
-    return false;
+        const bool newer_queued = video->decoder->latest_frame_number().value_or(presented_) > presented_;
+        const bool newer_taken = !video->frames.empty() && video->frames.rbegin()->first > presented_;
+        return !newer_queued && !newer_taken;
+    });
 }
 
 void VideoCompareView::check_end() {
@@ -1617,15 +1580,11 @@ void VideoCompareView::stop_decoder(bool keep_frame) {
 #endif
     pool_active_ = false;
     pool_timer_->stop();
-    for (const auto& [key, worker] : pool_) {
-        worker->cancel();
-        retire(worker);
+    for (const auto& [key, video] : pool_) {
+        retire(video);
     }
     pool_.clear();
-    history_.clear();
     desired_.clear();
-    decodings_.clear();
-    failures_.clear();
     if (keep_frame) {
         return;
     }

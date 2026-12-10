@@ -19,6 +19,7 @@
 #include <QString>
 #include <QWidget>
 
+#include <array>
 #include <functional>
 #include <map>
 #include <memory>
@@ -31,6 +32,7 @@
 #include "frame_drag.h"
 #include "playback_status.h"
 #include "playback_worker.h"
+#include "played_video.h"
 #ifdef VML_NATIVE_PLAYBACK
 #include "native_pool.h"
 #endif
@@ -217,11 +219,18 @@ private:
     friend class NativePool;    // native playback, which plays on the view's clock and limits
     friend class NativePoolTest;  // its tests (tests/app)
 
-    // What a decoder decodes: a pair (the source's recipe, or a test video's
-    // comparison) and its side.
-    struct Wanted {
-        FrameComparison comparison;
-        FrameSide side;
+    // What is known of one video FFmpeg plays.
+    struct PlayedVideo {
+        PlaybackDecoder* decoder = nullptr;
+        std::map<long long, FramePixels> frames;
+        std::optional<playback::FfmpegDecoding> decoding;  // once a frame came
+        std::optional<QString> failure;
+        // Its thread's finished has been handled (stream_finished): it is
+        // kept for its frames, and retired goes at once, where the others go
+        // when their finished comes. isRunning() cannot tell the two apart:
+        // it is false a moment before finished is sent, so a decoder deleted
+        // on it would be deleted again by stream_finished.
+        bool finished = false;
     };
 
     void wake();
@@ -250,22 +259,21 @@ private:
     FrameComparison source_recipe() const;
     void sync_pool();
     void launch_missing();
-    void stream_ready(const std::string& key, PlaybackDecoder* worker, const playback::FfmpegDecoding& decoding);
-    void stream_failed(const std::string& key, PlaybackDecoder* worker, const QString& error);
-    void stream_finished(const std::string& key, PlaybackDecoder* worker);
-    // Lets go of a decoder taken out of pool_ (cancelled first): deleted
-    // once, now or when its thread's finished comes (ended_).
-    void retire(PlaybackDecoder* worker);
+    void stream_failed(const VideoKey& key, PlaybackDecoder* worker, const QString& error);
+    void stream_finished(const VideoKey& key, PlaybackDecoder* worker);
+    // The video decoded by `worker`, unless it was retired since.
+    PlayedVideo* played_by(const VideoKey& key, const PlaybackDecoder* worker);
+    // Lets go of the decoder of a video taken out of pool_: deleted once, now
+    // or when its thread's finished comes.
+    void retire(const PlayedVideo& video);
     long long target_frame() const;
     void tick();
     // tick's steps.
-    long long paired_target(long long target, const std::string& source, const std::string& distorted) const;
-    void take_due_frames(long long target, long long paired, const std::string& source,
-                         const std::string& distorted);
-    std::optional<long long> newest_common_frame(const std::string& source, const std::string& distorted);
-    void wait_for_pair(long long target, const std::string& source, const std::string& distorted);
-    void show_pair(long long frame, long long target, const std::string& source,
-                   const std::string& distorted);
+    long long paired_target(long long target) const;
+    void take_due_frames(long long target, long long paired);
+    std::optional<long long> newest_common_frame() const;
+    void wait_for_pair(long long target);
+    void show_pair(long long frame, long long target);
     void pool_status();
     void check_end();
     // Whether the frame shown is the last of the shortest video (check_end's end).
@@ -281,7 +289,8 @@ private:
     // The soundtrack's ffplay, ended by itself: said, with why.
     void check_audio_ended();
     void stop_decoder(bool keep_frame = false);
-    std::string source_key() const;
+    // The two videos shown, the source first: nothing for one not decoded now.
+    std::array<const PlayedVideo*, 2> shown_videos() const;
 
     std::function<std::string()> ffmpeg_;
     Found found_ = found_on_disk;
@@ -313,17 +322,9 @@ private:
     // audio_resume_at_ (playback fell behind until then).
     bool audio_due_ = false;
     double audio_resume_at_ = 0.0;
-    // The decoders, by key: the source's ("s:" and its file, crop and size)
-    // and each test video's ("d:" and its index in the series).
-    std::map<std::string, PlaybackDecoder*> pool_;
+    std::map<VideoKey, PlayedVideo> pool_;  // the videos decoded now
     // Decoders being stopped, which still count against the limit.
     std::set<QThread*> retired_;
-    // The decoders in pool_ whose thread's finished has been handled
-    // (stream_finished kept them for their frames): one retired goes at
-    // once, the others when their finished comes. isRunning() cannot tell
-    // the two apart: it is false a moment before finished is sent, so a
-    // decoder deleted on it would be deleted again by stream_finished.
-    std::set<PlaybackDecoder*> ended_;
     // Native playback's presenter being ended, which counts only as running.
     std::set<QThread*> stopping_;
 #ifdef VML_NATIVE_PLAYBACK
@@ -334,10 +335,7 @@ private:
     // Why FFmpeg plays and not the native player, for start_ffmpeg and the
     // status; empty: there is none here.
     QString native_problem_;
-    std::map<std::string, std::map<long long, FramePixels>> history_;
-    std::map<std::string, playback::FfmpegDecoding> decodings_;  // once a frame came
-    std::map<std::string, QString> failures_;
-    std::vector<std::pair<std::string, Wanted>> desired_;  // in order: the source, then the test videos
+    std::vector<WantedVideo> desired_;  // in order: the source, then the test videos
     long long clock_frame_ = 0;
     std::optional<double> clock_started_;
     long long presented_ = -1;

@@ -104,18 +104,15 @@ protected:
         return std::get<playback::Ffmpeg>(last_status(view));
     }
     static void set_clock_frame(VideoCompareView& view, long long frame) { view.clock_frame_ = frame; }
-    static FakeDecoder& decoder(VideoCompareView& view, const std::string& prefix) {
-        for (const auto& [key, worker] : view.pool_) {
-            if (key.starts_with(prefix)) {
-                return *static_cast<FakeDecoder*>(worker);
-            }
-        }
-        throw std::logic_error("no decoder " + prefix);
+    // "s:": the source's; "d:0": the first test video's.
+    static FakeDecoder& decoder(VideoCompareView& view, const std::string& side) {
+        const VideoKey key = side == "s:" ? view.desired_.front().key : VideoKey(std::stoi(side.substr(2)));
+        return *static_cast<FakeDecoder*>(view.pool_.at(key).decoder);
     }
     static std::vector<FakeDecoder*> decoders(VideoCompareView& view) {
         std::vector<FakeDecoder*> all;
-        for (const auto& [key, worker] : view.pool_) {
-            all.push_back(static_cast<FakeDecoder*>(worker));
+        for (const auto& [key, video] : view.pool_) {
+            all.push_back(static_cast<FakeDecoder*>(video.decoder));
         }
         return all;
     }
@@ -130,7 +127,9 @@ protected:
     static const std::string& logged_sound(const VideoCompareView& view) { return view.logged_sound_; }
     static bool asking_repeats(const VideoCompareView& view) { return view.repeats_check_ != nullptr; }
     static bool finished(const VideoCompareView& view, const FakeDecoder& worker) {
-        return view.ended_.contains(const_cast<FakeDecoder*>(&worker));
+        return std::ranges::any_of(view.pool_, [&worker](const auto& played) {
+            return played.second.decoder == &worker && played.second.finished;
+        });
     }
 
     // The files asked whether their packets repeat timestamps, by the stand-in that gives no answer (as
