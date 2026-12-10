@@ -20,6 +20,7 @@ add_library(vml_core
     src/alignment_matching.cpp
     src/alignment_reader.cpp
     src/sample_place.cpp
+    src/output_names.cpp
     src/cpu_pair_scorer.cpp
     src/crop_boxes.cpp
     src/crop_detect.cpp
