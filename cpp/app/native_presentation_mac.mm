@@ -199,6 +199,25 @@ void set_space(Presenter& presenter, Space space) {
     [CATransaction commit];
 }
 
+// Ends a presenter nothing draws with any more, from any thread.
+void retire(Presenter* presenter) {
+    {
+        const std::lock_guard unused(presenter->guard->mutex);
+        presenter->guard->alive = false;
+    }
+    for (id observer : presenter->observers) {
+        [[NSNotificationCenter defaultCenter] removeObserver:observer];
+    }
+    // The view goes on the window's thread, which AppKit's views belong to:
+    // the presenter too, as it can hold the view's last reference.
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NSWindow* window = presenter->view.window;
+      [presenter->view removeFromSuperview];
+      keep_keys(window);
+      delete presenter;
+    });
+}
+
 }  // namespace
 
 std::optional<QString> NativePresentation::unavailable() {
@@ -289,7 +308,13 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, Nat
                     }]);
     }
     presenter_ = presenter.release();
-    thread_ = std::thread([this] { present_paced(); });
+    try {
+        thread_ = std::thread([this] { present_paced(); });
+    } catch (...) {
+        // No destructor runs: the notifications must not reach what is gone.
+        retire(static_cast<Presenter*>(presenter_));
+        throw;
+    }
 }
 
 NativePresentation::~NativePresentation() {
@@ -301,22 +326,7 @@ NativePresentation::~NativePresentation() {
     if (thread_.joinable()) {
         thread_.join();
     }
-    auto* presenter = static_cast<Presenter*>(presenter_);
-    {
-        const std::lock_guard unused(presenter->guard->mutex);
-        presenter->guard->alive = false;
-    }
-    for (id observer : presenter->observers) {
-        [[NSNotificationCenter defaultCenter] removeObserver:observer];
-    }
-    // The view goes on the window's thread, which AppKit's views belong to:
-    // the presenter too, as it can hold the view's last reference.
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NSWindow* window = presenter->view.window;
-      [presenter->view removeFromSuperview];
-      keep_keys(window);
-      delete presenter;
-    });
+    retire(static_cast<Presenter*>(presenter_));
 }
 
 void NativePresentation::follow_window() { follow(*static_cast<Presenter*>(presenter_)); }
