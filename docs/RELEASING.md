@@ -22,12 +22,13 @@
    fork's latest commit (`scripts/build_libvmaf_fast_local.ps1`); a release
    takes a release of it. Release libvmaf-fast from that commit, after its
    own checks (its `fast/scripts/package.ps1`), then set the new version and
-   the archive's SHA-256 in `scripts/fetch_libvmaf_fast.ps1`, run it and
-   commit what it installs. `scripts/build_release.ps1` refuses a local build
-   (`release` false in `resources/tools/libvmaf/libvmaf-fast.json`).
+   the archive's SHA-256 in `scripts/pins.json` (`libvmaf_fast_release`), run
+   `scripts/fetch_libvmaf_fast.ps1` and commit what it installs.
+   `scripts/build_release.ps1` refuses a local build (`release` false in
+   `resources/tools/libvmaf/libvmaf-fast.json`).
 3. Update splot (the AV2 decoder) to the latest commit of its master branch:
-   set `$Commit` in `scripts/build_splot.ps1` and `commit` in `scripts/build_splot_macos.sh`
-   to that commit, run `scripts/build_splot.ps1` and commit what it installs
+   set `splot_commit` in `scripts/pins.json` to that commit, run
+   `scripts/build_splot.ps1` and commit what it installs
    (the Mac session rebuilds with `build_splot_macos.sh`). Then score an AV2
    pair, which must decode without errors.
 4. Build with `scripts/build_release.ps1` ([BUILD.md](BUILD.md)), without

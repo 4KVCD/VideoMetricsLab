@@ -3,7 +3,7 @@
 // out (as dav1d/dav1d_api.h mirrors dav1d's), so that the app needs neither
 // the header nor an import library and loads splot by its path
 // (splot_library_path). splot (github.com/splotlabs/splot) is an AV2 decoder
-// in Rust; scripts/build_splot.ps1 pins its commit. Plain C++, shared by the
+// in Rust; scripts/pins.json has its commit. Plain C++, shared by the
 // app, its probe and the software frame decoder.
 #pragma once
 

@@ -4,24 +4,23 @@
 # vmaf_vulkan.dll: VMAF v0.6.1, VMAF NEG, VMAF v1's and HDR VMAF's features,
 # CIEDE2000 and CAMBI on the GPU, on MoltenVK through the loader build_vship_macos.sh bundles in tools/vulkan
 # (the library's rpath, @loader_path/../vulkan). libvmaf-fast's own script,
-# from the commit pinned here (its macos-port branch), builds it.
+# from the commit pins.json has for the Mac (its macos-port branch), builds it.
 #
 #     scripts/build_vmaf_vulkan_macos.sh
 #
 # Needs git, curl, python3 and the Command Line Tools' clang. The dylib is not
 # committed (.gitignore): the release script runs this.
 set -euo pipefail
+. "$(dirname "$0")/tools.sh"
 
-commit="94f5513834461651e58c414e3386a1fee9104dd1"  # libvmaf-fast macos-port with fast 89788dd5 (MS-SSIM) and 9c7ff2f4 (vv_memory) merged, MS-SSIM's shaders built for MoltenVK, 2026-11-27
+url="$(pin libvmaf_fast_url)"
+commit="$(pin macos_vmaf_vulkan_commit)"  # not Windows', on purpose (pins.json says why)
 
-project="$(cd "$(dirname "$0")/.." && pwd)"
 target="$project/resources/tools/vmaf_vulkan"
 work="$(mktemp -d "${TMPDIR:-/tmp}/vmaf-vulkan-XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-git -c advice.detachedHead=false clone --quiet --filter=blob:none --no-checkout \
-    https://github.com/4KVCD/libvmaf-fast.git "$work/src"
-git -C "$work/src" -c advice.detachedHead=false checkout --quiet --force "$commit"
+checkout "$url" "$commit" "$work/src" --filter=blob:none --no-checkout
 "$work/src/fast/scripts/build_vmaf_vulkan_macos.sh" "$work/out" > "$work/build.log" 2>&1 \
     || { tail -30 "$work/build.log" >&2; exit 1; }
 

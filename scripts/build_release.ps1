@@ -20,25 +20,11 @@ param(
     [switch]$AllowLocalLibvmaf
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'tools.ps1')
 
 $projectDirectory = Split-Path $PSScriptRoot -Parent
 $cppDirectory = Join-Path $projectDirectory 'cpp'
 $appFiles = Join-Path $projectDirectory 'resources'
-
-# Runs a program, and throws when it fails. Windows PowerShell turns each
-# line a program writes to stderr into an error, which 'Stop' would make
-# fatal, and CMake and windeployqt write their progress there: only the
-# exit code means anything.
-function Invoke-Program([string]$What, [scriptblock]$Command) {
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        & $Command | ForEach-Object { "    $_" }
-    } finally {
-        $ErrorActionPreference = $previous
-    }
-    if ($LASTEXITCODE -ne 0) { throw "$What failed with exit code $LASTEXITCODE" }
-}
 
 # 0. A release takes a release of libvmaf-fast (docs/RELEASING.md), not a
 #    local build of the fork.
@@ -56,10 +42,7 @@ if (-not $ffmpeg -or -not (Get-Command ffprobe.exe -ErrorAction SilentlyContinue
 # Microsoft's tools: dumpbin, to read what each program and library
 # imports, and the C++ runtime's redistributable DLLs, from the Visual
 # Studio the app is built with.
-$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-$visualStudio = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
-    -property installationPath
-if (-not $visualStudio) { throw 'Visual Studio 2022 or its Build Tools, with the C++ tools, is needed' }
+$visualStudio = Get-VisualStudio
 $build = Join-Path $visualStudio 'VC/Auxiliary/Build'
 $toolsVersion = (Get-Content (Join-Path $build 'Microsoft.VCToolsVersion.default.txt')).Trim()
 $redistVersion = (Get-Content (Join-Path $build 'Microsoft.VCRedistVersion.default.txt')).Trim()
@@ -213,7 +196,7 @@ $vvdecVulkan = Join-Path $appFiles 'native/vvdecvk_frames.dll'
 if (-not (Test-Path $vvdecVulkan)) {
     throw 'resources/native has no vvdecvk_frames.dll: build it with scripts/build_vvdecvk_frames.ps1'
 }
-$vvdecVulkanCommit = 'cf92ad3cf0cc409a58c3972ae14457143db6f7aa'  # vvdec-vulkan's release v1.2.7
+$vvdecVulkanCommit = Get-Pin 'vvdec_vulkan_commit'
 $module = (Get-FileHash (Join-Path $projectDirectory 'native/vvdecvk_frames.cpp') -Algorithm SHA256).Hash
 $builtFrom = Get-Content "$vvdecVulkan.source" -ErrorAction SilentlyContinue
 if ($builtFrom -ne "$vvdecVulkanCommit $module") {
@@ -303,7 +286,7 @@ try {
     # The command line: it must start, find FFmpeg and say what calculates
     # each metric (the GPU libraries are probed in a process of its own).
     Write-Host '==> Command line' -ForegroundColor Cyan
-    Invoke-Program 'VideoMetricsLab-cli.exe devices' { & $cli devices 2>&1 }
+    Invoke-Program 'VideoMetricsLab-cli.exe devices' { & $cli devices }
 } finally {
     foreach ($name in $saved.Keys) { Set-ProcessVariable $name $saved[$name] }
 }

@@ -12,10 +12,9 @@
 # Needs git, meson, ninja and zimg (brew install meson zimg). The dylib is not
 # committed (.gitignore): the release script runs this.
 set -euo pipefail
+. "$(dirname "$0")/tools.sh"
 
-deployment_target="14.4"
-
-project="$(cd "$(dirname "$0")/.." && pwd)"
+url="$(pin libvmaf_fast_url)"
 target="$project/resources/tools/libvmaf"
 work="$(mktemp -d "${TMPDIR:-/tmp}/libvmaf-fast-XXXXXX")"
 trap 'rm -rf "$work"' EXIT
@@ -25,14 +24,16 @@ pinned() {  # a field of libvmaf-fast.json
 }
 version="$(pinned version)"
 commit_expected="$(pinned commit)"
+# Not with tools.sh's checkout: libvmaf compiles in what `git describe` says,
+# which a whole clone would change.
 # Fetched into an empty repository: a shallow clone of an annotated tag
 # (clone --depth 1 --branch) warns that the tag "is not a commit".
 git init --quiet "$work/src"
 if [[ "$(pinned release)" == "true" ]]; then
     ref="refs/tags/libvmaf-fast-$version"
-    git -C "$work/src" fetch --quiet --depth 1 https://github.com/4KVCD/libvmaf-fast.git "$ref:$ref"
+    git -C "$work/src" fetch --quiet --depth 1 "$url" "$ref:$ref"
 else
-    git -C "$work/src" fetch --quiet --depth 1 https://github.com/4KVCD/libvmaf-fast.git "$commit_expected"
+    git -C "$work/src" fetch --quiet --depth 1 "$url" "$commit_expected"
 fi
 git -C "$work/src" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
 commit="$(git -C "$work/src" rev-parse HEAD)"

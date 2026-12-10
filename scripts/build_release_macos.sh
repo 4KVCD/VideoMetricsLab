@@ -26,6 +26,7 @@
 # ffprobe (on the PATH, or Homebrew's ffmpeg-full) for the self-test. Output goes outside the
 # repository, under ~/Library/Caches/VideoMetricsLab-build (or OUTPUT_ROOT).
 set -euo pipefail
+. "$(dirname "$0")/tools.sh"
 
 qt_folder=""
 allow_local_libvmaf=false
@@ -41,7 +42,6 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-project="$(cd "$(dirname "$0")/.." && pwd)"
 cpp="$project/cpp"
 app_files="$project/resources"
 output_root="${OUTPUT_ROOT:-$HOME/Library/Caches/VideoMetricsLab-build}"
@@ -92,16 +92,17 @@ tool_files() {
     esac
 }
 
-# What a tool was built from (its script, the pins, patches and native code
-# any of them reads, the compilers) and the files it made; nothing where one
-# is missing.
+# What a tool was built from (its script and tools.sh, its own pins, the
+# patches and native code any of them reads, the compilers) and the files it
+# made; nothing where one is missing.
 tool_record() {
-    local files
+    local files script="$project/scripts/build_$1_macos.sh"
     files="$(tool_files "$1" 2> /dev/null)" || return 0
     {
         clang --version
         if [[ "$1" == splot ]]; then rustc --version; fi
-        cat "$project/scripts/build_$1_macos.sh" "$app_files/tools/libvmaf/libvmaf-fast.json"
+        cat "$script" "$project/scripts/tools.sh" "$app_files/tools/libvmaf/libvmaf-fast.json"
+        for key in $(sed -n 's/.*"$(pin \([a-z0-9_]*\))".*/\1/p' "$script"); do pin "$key"; done
         find "$project/scripts/patches" "$project/native" -type f | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum
         tr '\n' '\0' <<< "$files" | xargs -0 shasum
     } 2>&1 | shasum | cut -d' ' -f1

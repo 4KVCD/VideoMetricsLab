@@ -31,13 +31,9 @@ param(
     [string]$CudaPath = $env:CUDA_PATH
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'tools.ps1')
 $projectDirectory = Split-Path $PSScriptRoot -Parent
 $tools = Join-Path $projectDirectory 'resources/tools'
-
-function Invoke-Checked([string]$what, [scriptblock]$command) {
-    & $command
-    if ($LASTEXITCODE -ne 0) { throw "$what failed (exit code $LASTEXITCODE)" }
-}
 
 & $Python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('mesonbuild') is None)"
 if ($LASTEXITCODE -ne 0) { throw "$Python has no meson: pass -Python with one that has (pip install meson ninja)" }
@@ -57,8 +53,8 @@ if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 $source = Join-Path $work 'source'
 $built = Join-Path $work 'dist'
 try {
-    Invoke-Checked 'Cloning the fork' { git clone --quiet --shared --no-checkout $Fork $source }
-    Invoke-Checked "Checking out $commit" { git -C $source -c advice.detachedHead=false checkout --quiet --detach $commit }
+    Invoke-Program 'cloning the fork' { git clone --quiet --shared --no-checkout $Fork $source }
+    Invoke-Program "checking out $commit" { git -C $source -c advice.detachedHead=false checkout --quiet --detach $commit }
     # Submodules (pthread-win32) from the fork's own checkouts of them, where
     # it has them, rather than downloaded: their sources set in the clone's
     # config, which goes with it, and fetched before the build script asks.
@@ -67,12 +63,12 @@ try {
         if ("$line" -notmatch '^submodule\.(.+)\.path (.+)$') { continue }
         $name, $checkout = $matches[1], (Join-Path $Fork $matches[2])
         if (-not (Test-Path (Join-Path $checkout '.git'))) { continue }
-        Invoke-Checked "Taking submodule $name from $checkout" { git -C $source config "submodule.$name.url" $checkout }
+        Invoke-Program "taking submodule $name from $checkout" { git -C $source config "submodule.$name.url" $checkout }
         $local++
     }
     if ($local) {
         # Git clones a submodule from a folder only when told to.
-        Invoke-Checked 'Fetching the submodules' {
+        Invoke-Program 'fetching the submodules' {
             git -C $source -c protocol.file.allow=always submodule update --quiet --init
         }
     }
@@ -104,8 +100,7 @@ try {
         "{`n  `"version`": `"$version`",`n  `"commit`": `"$commit`",`n  `"release`": false`n}`n")
     Write-Host "libvmaf-fast $version (local, $(if ($Commit) { $Commit } else { $Branch }) of $Fork) into $tools"
     foreach ($file in 'libvmaf/libvmaf.dll', 'vmaf_vulkan/vmaf_vulkan.dll') {
-        $hash = (Get-FileHash (Join-Path $tools $file) -Algorithm SHA256).Hash.ToLowerInvariant()
-        Write-Host "  $file SHA-256 $hash"
+        Write-FileHash (Join-Path $tools $file)
     }
 }
 finally {

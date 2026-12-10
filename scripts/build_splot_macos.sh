@@ -8,9 +8,9 @@
 #   licenses/LICENSE.splot.md     its licence
 #
 # splot (github.com/splotlabs/splot, an AV2 decoder in Rust) has no release
-# yet, and AV2 is not final: its source is pinned by the same commit as
-# Windows' (the hash fixes every byte of the source). Apple's chips all have
-# NEON, which splot's arm64 code needs: one library serves every Mac. It is
+# yet, and AV2 is not final: its source is pinned by a commit, the same as
+# Windows' (pins.json; the hash fixes every byte of the source). Apple's
+# chips all have NEON, which splot's arm64 code needs: one library serves every Mac. It is
 # not committed (.gitignore): the release script runs this.
 #
 #     scripts/build_splot_macos.sh
@@ -18,22 +18,16 @@
 # Needs git and rustup (the commit's rust-toolchain.toml names the Rust
 # version, which rustup installs on first use).
 set -euo pipefail
+. "$(dirname "$0")/tools.sh"
 
-commit="9936d78c842093b41e0b15d62ee27968faf62159"
-deployment_target="14.4"
+url="$(pin splot_url)"
+commit="$(pin splot_commit)"
 
-project="$(cd "$(dirname "$0")/.." && pwd)"
 output="$project/resources/tools/ffmpeg"
 work="$(mktemp -d "${TMPDIR:-/tmp}/splot-${commit:0:8}-XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-git clone --quiet https://github.com/splotlabs/splot.git "$work/splot"
-git -C "$work/splot" -c advice.detachedHead=false checkout --quiet "$commit"
-head="$(git -C "$work/splot" rev-parse HEAD)"
-if [[ "$head" != "$commit" ]]; then
-    echo "splot checked out $head, expected $commit" >&2
-    exit 1
-fi
+checkout "$url" "$commit" "$work/splot"
 
 (cd "$work/splot" && MACOSX_DEPLOYMENT_TARGET="$deployment_target" CARGO_TARGET_DIR="$work/target" \
     cargo build --release --locked -p splot-capi)

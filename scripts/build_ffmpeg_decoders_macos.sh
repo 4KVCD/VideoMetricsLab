@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the FFmpeg libraries Video Compare's native playback uses on macOS
 # (arm64), as scripts/build_ffmpeg_decoders.ps1 builds Windows': FFmpeg's
-# release source, pinned by its version and the SHA-256 of its archive,
+# release source, pinned (pins.json) by its version and the SHA-256 of its archive,
 # configured LGPL (no --enable-gpl, no --enable-nonfree), with no program,
 # filter or network: the same decoders, parsers and demuxers as Windows',
 # VideoToolbox's decoding for H.264, HEVC, VP9, AV1, MPEG-2 and ProRes
@@ -29,12 +29,13 @@
 # Needs the Command Line Tools' clang and make, curl, git, CMake and
 # pkg-config (Homebrew's cmake and pkgconf).
 set -euo pipefail
+. "$(dirname "$0")/tools.sh"
 
-version="9.0.2"
-sha256="8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e"
-deployment_target="14.4"
-# As scripts/build_ffmpeg_decoders.ps1's: VVdeC's master on 2026-11-30.
-vvdec_commit="f9811bb2f8a20fb7ae3c5ce29f00180e0dbd32c7"
+version="$(pin ffmpeg_version)"
+url="$(pin ffmpeg_url)"
+sha256="$(pin ffmpeg_sha256)"
+vvdec_url="$(pin vvdec_url)"
+vvdec_commit="$(pin vvdec_commit)"
 decoders="h264,hevc,vvc,libvvdec,vp9,av1,mpeg2video,ffv1,prores,\
 aac,aac_latm,ac3,eac3,dca,truehd,mlp,flac,opus,vorbis,mp3float,mp2float,alac,wmav1,wmav2,wmapro,\
 pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_bluray,pcm_dvd"
@@ -43,24 +44,17 @@ demuxers="matroska,mov,mpegts,mpegps,avi,mxf,ogg,flv,asf,ivf,obu,h264,hevc,vvc,m
 hwaccels="h264_videotoolbox,hevc_videotoolbox,vp9_videotoolbox,av1_videotoolbox,mpeg2_videotoolbox,prores_videotoolbox"
 libraries=(libavcodec.63.dylib libavformat.63.dylib libavutil.61.dylib libswresample.7.dylib libswscale.10.dylib)
 
-project="$(cd "$(dirname "$0")/.." && pwd)"
 output="$project/resources/tools/ffmpeg"
 work="$(mktemp -d "${TMPDIR:-/tmp}/ffmpeg-$version-XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-curl -sSfL -o "$work/ffmpeg-$version.tar.xz" "https://ffmpeg.org/releases/ffmpeg-$version.tar.xz"
-actual="$(shasum -a 256 "$work/ffmpeg-$version.tar.xz" | cut -d' ' -f1)"
-if [[ "$actual" != "$sha256" ]]; then
-    echo "ffmpeg-$version.tar.xz has SHA-256 $actual, expected $sha256" >&2
-    exit 1
-fi
+fetch "$url" "$sha256" "$work/ffmpeg-$version.tar.xz"
 tar -xJf "$work/ffmpeg-$version.tar.xz" -C "$work"
 
 # VVdeC, as a static library installed under the work folder, where FFmpeg's
 # configure finds it through pkg-config: the library only, without link-time
 # optimisation and with its warnings not taken for errors, as on Windows.
-git -c advice.detachedHead=false clone --quiet https://github.com/fraunhoferhhi/vvdec.git "$work/vvdec"
-git -C "$work/vvdec" -c advice.detachedHead=false checkout --quiet "$vvdec_commit"
+checkout "$vvdec_url" "$vvdec_commit" "$work/vvdec"
 vvdec_version="$(git -C "$work/vvdec" describe --tags --always)+fg-fixes"
 git -C "$work/vvdec" apply "$project/scripts/patches/vvdec/film-grain-seed.patch"
 git -C "$work/vvdec" apply "$project/scripts/patches/vvdec/film-grain-cr-scale.patch"

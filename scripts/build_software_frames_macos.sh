@@ -20,10 +20,8 @@
 #
 # Needs the Command Line Tools' clang.
 set -euo pipefail
+. "$(dirname "$0")/tools.sh"
 
-deployment_target="14.4"
-
-project="$(cd "$(dirname "$0")/.." && pwd)"
 native="$project/native"
 output="$project/resources/native"
 

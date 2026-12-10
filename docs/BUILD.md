@@ -48,6 +48,9 @@ previous build's output undeletable. The package therefore goes to
 
 ## What is bundled
 
+The version or commit of each library the scripts build or fetch is in
+`scripts/pins.json`, for Windows and macOS.
+
 - **The window and the command line**, `VideoMetricsLab.exe` and
   `VideoMetricsLab-cli.exe`: the same engine, the command line with a
   console (a windowed program cannot print to the terminal that started

@@ -13,6 +13,7 @@
 # nv-codec-headers, Intel's oneVPL API, AMD's AMF SDK and Khronos' Vulkan
 # headers (all MIT; amf_frames hands its pictures over to Vulkan on the GPU).
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'tools.ps1')
 $projectDirectory = Split-Path $PSScriptRoot -Parent
 $outputDirectory = Join-Path $projectDirectory 'resources/native'
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
@@ -29,14 +30,12 @@ $builds = @(
 # The five libraries compile at the same time, one g++ each (a job per library); each one's messages are
 # printed after all have finished, under its name.
 $jobs = foreach ($build in $builds) {
-    Start-Job -ArgumentList $native, $outputDirectory, $build -ScriptBlock {
-        param($native, $outputDirectory, $build)
-        # Reproducible in any folder: no link time, and the image base not made from the output's path (MinGW's
-        # ld picks it from a hash of that path otherwise, which moves every absolute address)
+    Start-Job -ArgumentList $native, $outputDirectory, $build, $reproducibleLink -ScriptBlock {
+        param($native, $outputDirectory, $build, $reproducibleLink)
         & g++ -std=c++17 -O3 -Wall -Wextra -shared -static -s -I $native @($build.Includes) `
             (Join-Path $native "$($build.Name).cpp") `
-            -o (Join-Path $outputDirectory "$($build.Name).dll") @($build.Libraries) '-Wl,--no-insert-timestamp' `
-            '-Wl,--disable-auto-image-base' 2>&1 | ForEach-Object { "$_" }
+            -o (Join-Path $outputDirectory "$($build.Name).dll") @($build.Libraries) `
+            @reproducibleLink 2>&1 | ForEach-Object { "$_" }
         $LASTEXITCODE  # the job's last output
     }
 }

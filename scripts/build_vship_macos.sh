@@ -40,50 +40,38 @@
 #
 # Needs git, curl, CMake, Ninja and the Command Line Tools' clang.
 set -euo pipefail
+. "$(dirname "$0")/tools.sh"
 
-vship_commit="a184934180b5970d216a026fc626ff348a534e68"              # Vship-fast perf-metrics, 2026-12-10 (as Windows')
-vship51_commit="5a627933274196219f782b3b74e13fad47cd6370"            # stock Vship v5.1.2, 2026-10-06 (as Windows' vship51)
-slang_version="2026.18.3"
-slang_sha256="6c8bf066a4254e8d053f864a52ea18388702d409ed9f20b3d6da66e8d772c906"
-vulkan_headers_commit="3c65a01745e4a1134d32b9c2c456472212dba16d"     # 2026-09-25 (as Windows')
-vulkan_loader_commit="fa218055ff4948b159f31d43f800c808a13d51df"      # vulkan-sdk-1.4.363.0
-moltenvk_version="v1.4.2"
-moltenvk_sha256="f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e"
-deployment_target="14.4"
+vship_url="$(pin vship_fast_url)"
+vship_commit="$(pin vship_fast_commit)"
+vship51_commit="$(pin vship51_commit)"
+slang_url="$(pin macos_slang_url)"
+slang_sha256="$(pin macos_slang_sha256)"
+vulkan_headers_url="$(pin vulkan_headers_url)"
+vulkan_headers_commit="$(pin vulkan_headers_commit)"
+vulkan_loader_url="$(pin macos_vulkan_loader_url)"
+vulkan_loader_commit="$(pin macos_vulkan_loader_commit)"
+moltenvk_version="$(pin macos_moltenvk_version)"
+moltenvk_url="$(pin macos_moltenvk_url)"
+moltenvk_sha256="$(pin macos_moltenvk_sha256)"
 
-project="$(cd "$(dirname "$0")/.." && pwd)"
 vulkan_out="$project/resources/tools/vulkan"
 vship_out="$project/resources/tools/vship/vulkan"
 vship51_out="$project/resources/tools/vship/vship51"
 work="$(mktemp -d "${TMPDIR:-/tmp}/vship-macos-XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-checkout() {  # url commit folder
-    git -c advice.detachedHead=false clone --quiet --filter=blob:none --no-checkout "$1" "$3"
-    git -C "$3" -c advice.detachedHead=false checkout --quiet --force "$2"
-}
-fetch() {  # url sha256 file
-    curl -sSfL -o "$3" "$1"
-    local actual
-    actual="$(shasum -a 256 "$3" | cut -d' ' -f1)"
-    if [[ "$actual" != "$2" ]]; then
-        echo "$(basename "$3") has SHA-256 $actual, expected $2" >&2
-        exit 1
-    fi
-}
-
-checkout https://github.com/4KVCD/Vship-fast.git "$vship_commit" "$work/Vship"
+without_files=(--filter=blob:none --no-checkout)
+checkout "$vship_url" "$vship_commit" "$work/Vship" "${without_files[@]}"
 # Vship-fast's history holds stock v5.1.2 (its perf-metrics branch grew from
 # it), so both come from GitHub: codeberg.org, Vship's own home, can be gone
 # from DNS (2026-11-18), which stopped the package build.
-checkout https://github.com/4KVCD/Vship-fast.git "$vship51_commit" "$work/Vship51"
-checkout https://github.com/KhronosGroup/Vulkan-Headers.git "$vulkan_headers_commit" "$work/Vulkan-Headers"
-checkout https://github.com/KhronosGroup/Vulkan-Loader.git "$vulkan_loader_commit" "$work/Vulkan-Loader"
-fetch "https://github.com/KhronosGroup/MoltenVK/releases/download/$moltenvk_version/MoltenVK-macos.tar" \
-    "$moltenvk_sha256" "$work/MoltenVK-macos.tar"
+checkout "$vship_url" "$vship51_commit" "$work/Vship51" "${without_files[@]}"
+checkout "$vulkan_headers_url" "$vulkan_headers_commit" "$work/Vulkan-Headers" "${without_files[@]}"
+checkout "$vulkan_loader_url" "$vulkan_loader_commit" "$work/Vulkan-Loader" "${without_files[@]}"
+fetch "$moltenvk_url" "$moltenvk_sha256" "$work/MoltenVK-macos.tar"
 tar -xf "$work/MoltenVK-macos.tar" -C "$work"
-fetch "https://github.com/shader-slang/slang/releases/download/v$slang_version/slang-$slang_version-macos-aarch64.tar.gz" \
-    "$slang_sha256" "$work/slang.tar.gz"
+fetch "$slang_url" "$slang_sha256" "$work/slang.tar.gz"
 mkdir -p "$work/slang" && tar -xzf "$work/slang.tar.gz" -C "$work/slang"
 
 # The loader.

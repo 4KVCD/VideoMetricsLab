@@ -18,6 +18,7 @@ param(
     [string]$QtPath = ''
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'tools.ps1')
 
 $cppDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) 'cpp'
 $buildFolder = Join-Path $cppDirectory 'build/windows-clang'
@@ -25,11 +26,7 @@ $buildFolder = Join-Path $cppDirectory 'build/windows-clang'
 # Visual Studio's environment (INCLUDE, LIB, the Windows SDK's tools), which
 # clang-cl and Ninja need and a preset cannot set: vcvars64.bat's, read back
 # from the cmd that ran it.
-$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-$visualStudio = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
-    -property installationPath
-if (-not $visualStudio) { throw 'Visual Studio 2022 or its Build Tools, with the C++ tools, is needed' }
-$vcvars = Join-Path $visualStudio 'VC/Auxiliary/Build/vcvars64.bat'
+$vcvars = Join-Path (Get-VisualStudio) 'VC/Auxiliary/Build/vcvars64.bat'
 foreach ($line in (cmd.exe /c "`"$vcvars`" >nul 2>nul && set")) {
     if ($line -match '^([^=]+)=(.*)$') { Set-Item "Env:$($Matches[1])" $Matches[2] }
 }

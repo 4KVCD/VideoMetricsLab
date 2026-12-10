@@ -1,0 +1,60 @@
+{
+  "about": "The release or commit of each library the scripts build or fetch. One field per line: scripts/tools.sh reads them with sed. docs/THIRD_PARTY.md names the same ones (a unit test compares). Not here: which libvmaf-fast is installed now, a release or a local build: resources/tools/libvmaf/libvmaf-fast.json, which the scripts write and the app reads.",
+
+  "ffmpeg_version": "9.0.2",
+  "ffmpeg_url": "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz",
+  "ffmpeg_sha256": "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e",
+
+  "vvdec_about": "Linked into FFmpeg's libavcodec: Fraunhofer's master on 2026-11-30 (v3.3.0-9), not its last release, with scripts/patches/vvdec",
+  "vvdec_url": "https://github.com/fraunhoferhhi/vvdec.git",
+  "vvdec_commit": "f9811bb2f8a20fb7ae3c5ce29f00180e0dbd32c7",
+
+  "dav1d_version": "1.5.4",
+  "dav1d_url": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.4/dav1d-1.5.4.tar.xz",
+  "dav1d_sha256": "686616b7c69eb88d44459391ab25cac13b6647a3b288835c5784e71c1514a5c5",
+
+  "meson_about": "Builds dav1d on Windows; the Mac uses Homebrew's",
+  "meson_version": "1.12.1",
+
+  "splot_about": "Its main branch on 2026-12-08, after 0.3.0",
+  "splot_url": "https://github.com/splotlabs/splot.git",
+  "splot_commit": "9936d78c842093b41e0b15d62ee27968faf62159",
+
+  "libvmaf_fast_about": "The release fetch_libvmaf_fast.ps1 installs; the SHA-256 is its Windows archive's",
+  "libvmaf_fast_url": "https://github.com/4KVCD/libvmaf-fast.git",
+  "libvmaf_fast_release": "v1.4.1",
+  "libvmaf_fast_release_sha256": "9be26497ae1f38a95a94a576b5270be536ac89b89e2a6a0a2f4288478f5cfc1f",
+
+  "macos_vmaf_vulkan_about": "Differs from Windows on purpose: vmaf_vulkan.dylib is built from libvmaf-fast's macos-port branch, the only one with the Mac's build script and MoltenVK's shaders (2026-11-27: fast 89788dd5, MS-SSIM, and 9c7ff2f4, vv_memory, merged). vmaf_vulkan.dll comes with libvmaf.dll, from libvmaf-fast.json's commit",
+  "macos_vmaf_vulkan_commit": "94f5513834461651e58c414e3386a1fee9104dd1",
+
+  "vvdec_vulkan_version": "v1.2.7",
+  "vvdec_vulkan_commit": "cf92ad3cf0cc409a58c3972ae14457143db6f7aa",
+
+  "vship_fast_about": "Its perf-metrics branch on 2026-12-10",
+  "vship_fast_url": "https://github.com/4KVCD/Vship-fast.git",
+  "vship_fast_commit": "a184934180b5970d216a026fc626ff348a534e68",
+
+  "vship51_about": "Stock Vship v5.1.2, 2026-10-06, taken from Vship-fast's history; Windows' DLL of it is committed, built by v2.1",
+  "vship51_commit": "5a627933274196219f782b3b74e13fad47cd6370",
+
+  "vulkan_headers_about": "2026-09-25",
+  "vulkan_headers_url": "https://github.com/KhronosGroup/Vulkan-Headers.git",
+  "vulkan_headers_commit": "3c65a01745e4a1134d32b9c2c456472212dba16d",
+
+  "macos_vulkan_loader_about": "Its tag vulkan-sdk-1.4.363.0",
+  "macos_vulkan_loader_url": "https://github.com/KhronosGroup/Vulkan-Loader.git",
+  "macos_vulkan_loader_commit": "fa218055ff4948b159f31d43f800c808a13d51df",
+
+  "macos_moltenvk_version": "v1.4.2",
+  "macos_moltenvk_url": "https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar",
+  "macos_moltenvk_sha256": "f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e",
+
+  "slang_about": "For vvdecvk_frames.dll's shaders (build_vvdecvk_frames.ps1 checks slangc's version)",
+  "slang_version": "2026.10.2",
+
+  "macos_slang_about": "Another release than Windows' on purpose: the one the Mac's stock Vship 5.1.2 was built with before Vship-fast (v2.2)",
+  "macos_slang_version": "2026.18.3",
+  "macos_slang_url": "https://github.com/shader-slang/slang/releases/download/v2026.18.3/slang-2026.18.3-macos-aarch64.tar.gz",
+  "macos_slang_sha256": "6c8bf066a4254e8d053f864a52ea18388702d409ed9f20b3d6da66e8d772c906"
+}

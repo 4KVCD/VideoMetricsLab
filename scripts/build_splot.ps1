@@ -8,8 +8,8 @@
 #   licenses/LICENSE.splot.md     its licence
 #
 # splot (github.com/splotlabs/splot, an AV2 decoder in Rust) has no release
-# yet, and AV2 is not final: its source is pinned by a commit (the hash fixes
-# every byte of the source). Its C API has what the app needs beyond
+# yet, and AV2 is not final: its source is pinned by a commit (pins.json; the
+# hash fixes every byte of the source). Its C API has what the app needs beyond
 # decoding: a setting to leave the film grain out (the app scores a video with
 # or without it), and a flag saying whether a picture carries a film grain
 # model (the AV2 probe reports it).
@@ -25,43 +25,23 @@
 # Needs Git and rustup (the commit's rust-toolchain.toml names the Rust
 # version, which rustup installs on first use) with the MSVC toolchain.
 param(
-    [string]$Commit = '9936d78c842093b41e0b15d62ee27968faf62159'
+    [string]$Commit = ''  # another than pins.json's, to try one
 )
 $ErrorActionPreference = 'Stop'
-
-# Runs a program, and throws when it fails. Windows PowerShell turns each
-# line a program writes to stderr into an error, which 'Stop' would make
-# fatal, and Git and Cargo write progress there: only the exit code means
-# anything.
-function Invoke-Program([string]$What, [scriptblock]$Command) {
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        & $Command 2>&1 | ForEach-Object { "    $_" }
-    } finally {
-        $ErrorActionPreference = $previous
-    }
-    if ($LASTEXITCODE -ne 0) { throw "$What failed with exit code $LASTEXITCODE" }
-}
+. (Join-Path $PSScriptRoot 'tools.ps1')
+if (-not $Commit) { $Commit = Get-Pin 'splot_commit' }
 
 $projectDirectory = Split-Path $PSScriptRoot -Parent
 $output = Join-Path $projectDirectory 'resources/tools/ffmpeg'
 # Outside the repository: it normally lives in OneDrive (docs/BUILD.md).
 $work = Join-Path $env:LOCALAPPDATA "VideoMetricsLab-build/splot-$($Commit.Substring(0, 8))"
 
-foreach ($tool in @('git', 'cargo')) {
-    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is not on PATH" }
-}
+Assert-OnPath 'git', 'cargo'
 
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 New-Item -ItemType Directory -Path $work | Out-Null
 $source = Join-Path $work 'splot'
-Invoke-Program 'cloning splot' {
-    git clone --quiet -c core.autocrlf=false https://github.com/splotlabs/splot.git $source
-}
-Invoke-Program "checking out splot $Commit" { git -C $source -c advice.detachedHead=false checkout --quiet $Commit }
-$head = (& git -C $source rev-parse HEAD).Trim()
-if ($head -ne $Commit) { throw "splot checked out $head, expected $Commit" }
+Get-PinnedClone (Get-Pin 'splot_url') $Commit $source -Options '-c', 'core.autocrlf=false'
 
 New-Item -ItemType Directory -Path (Join-Path $output 'licenses') -Force | Out-Null
 # RUSTFLAGS replaces the repository's own flags for x86-64 (.cargo/config.toml),
@@ -90,17 +70,11 @@ try {
 Copy-Item (Join-Path $source 'LICENSE.md') (Join-Path $output 'licenses/LICENSE.splot.md') -Force
 
 Write-Host "splot $Commit in $output"
-foreach ($variant in $variants) {
-    $file = Join-Path $output $variant.Name
-    Write-Host ("  {0}  {1:N0} bytes  SHA-256 {2}" -f $variant.Name, (Get-Item $file).Length,
-        (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant())
-}
+foreach ($variant in $variants) { Write-FileHash (Join-Path $output $variant.Name) }
 # What they import, said for the record: Windows' own libraries only.
 if (Get-Command objdump -ErrorAction SilentlyContinue) {
     foreach ($variant in $variants) {
-        $file = Join-Path $output $variant.Name
-        $imports = & objdump -p $file | Select-String -Pattern 'DLL Name: (.+)$' |
-            ForEach-Object { $_.Matches[0].Groups[1].Value }
+        $imports = Get-ImportedDlls (Join-Path $output $variant.Name)
         Write-Host "  $($variant.Name) imports $($imports -join ', ')"
     }
 }

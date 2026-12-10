@@ -76,6 +76,7 @@ add_executable(vml_tests
     unit/film_grain_detect_test.cpp
     unit/film_grain_scoring_test.cpp
     unit/native_playback_test.cpp
+    unit/notices_test.cpp
     unit/soundtrack_clock_test.cpp
     unit/os_branches_test.cpp
     unit/source_limits_test.cpp
