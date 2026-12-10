@@ -5,8 +5,8 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
-#include "arguments.h"
 #include "common.h"
 #include "compare.h"
 #include "vml/ffmpeg_run.h"
@@ -206,7 +206,13 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
     return json;
 }
 
-int devices(const Settings& settings, const std::optional<std::string>& json_path) {
+int devices(const DevicesArguments& arguments, const Settings& settings) {
+    std::vector<InputFile> inputs;
+    add_settings_input(inputs, arguments.profile);
+    if (const std::optional<std::string> wrong = output_names_an_input({{"--json", arguments.json_path}}, inputs)) {
+        print_error(*wrong);
+        return exit_usage;
+    }
     // Ctrl+C ends the command at once with exit code 130, as the Python
     // app's KeyboardInterrupt ends it; a check under way ends with it.
     platform::on_interrupt([] { platform::end_process_now(exit_cancelled); });
@@ -243,7 +249,7 @@ int devices(const Settings& settings, const std::optional<std::string>& json_pat
     found.libvmaf_fast_version = libvmaf_fast_version();
     const int code = found.tools.ok() ? exit_ok : exit_usage;
     nlohmann::ordered_json document;
-    if (json_path) {
+    if (arguments.json_path) {
         std::vector<std::string> gpus;
         for (const platform::GpuAdapter& adapter : platform::gpu_adapters()) {
             gpus.push_back(adapter.name);
@@ -254,7 +260,7 @@ int devices(const Settings& settings, const std::optional<std::string>& json_pat
     for (const std::string& line : device_lines(found)) {
         text += line + "\n";
     }
-    return write_answer(json_path, document, text) ? code : exit_failed;
+    return write_answer(arguments.json_path, document, text) ? code : exit_failed;
 }
 
 }  // namespace vml::cli

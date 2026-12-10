@@ -40,41 +40,11 @@ using namespace vml;
 
 namespace {
 
-// The profile options of the command, whose settings it runs with; none for a command that reads no settings.
-const cli::ProfileArguments* profile_of(const cli::Arguments& arguments) {
-    switch (arguments.command) {
-    case cli::Command::compare:
-        return &arguments.compare.profile;
-    case cli::Command::bitrate:
-        return &arguments.bitrate.profile;
-    case cli::Command::devices:
-        return &arguments.devices.profile;
-    case cli::Command::align:
-        return &arguments.align.profile;
-    case cli::Command::stills:
-        return &arguments.stills.profile;
-    case cli::Command::inspect:
-        return &arguments.inspect.profile;
-    case cli::Command::saved:
-    case cli::Command::report:
-    case cli::Command::diff:
-        return &arguments.saved.profile;
-    case cli::Command::settings:
-        return &arguments.settings.profile;
-    case cli::Command::none:
-    case cli::Command::bdrate:
-    case cli::Command::target:
-    case cli::Command::describe:
-        return nullptr;
-    }
-    return nullptr;
-}
-
 // The settings the command runs with (--settings, --no-settings, else the profile's), read once; the defaults for
 // a command that reads none (bdrate). Nothing where they cannot be read: said as the command says its errors, with
 // compare's error document.
 std::optional<cli::ChosenSettings> read_chosen_settings(const cli::Arguments& arguments) {
-    const cli::ProfileArguments* profile = profile_of(arguments);
+    const cli::ProfileArguments* profile = cli::profile_of(arguments);
     if (profile == nullptr) {
         return cli::ChosenSettings{};
     }
@@ -118,16 +88,8 @@ int run_command(const cli::Arguments& arguments, const cli::ChosenSettings& chos
         return cli::describe(arguments.describe);
     case cli::Command::inspect:
         return cli::inspect(arguments.inspect, chosen);
-    case cli::Command::devices: {
-        std::vector<cli::InputFile> inputs;
-        cli::add_settings_input(inputs, arguments.devices.profile);
-        if (const std::optional<std::string> wrong =
-                cli::output_names_an_input({{"--json", arguments.devices.json_path}}, inputs)) {
-            cli::print_error(*wrong);
-            return cli::exit_usage;
-        }
-        return cli::devices(chosen.settings, arguments.devices.json_path);
-    }
+    case cli::Command::devices:
+        return cli::devices(arguments.devices, chosen.settings);
     case cli::Command::settings:
         return cli::settings_command(arguments.settings, chosen);
     case cli::Command::none:

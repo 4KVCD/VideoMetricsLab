@@ -338,6 +338,9 @@ private:
 // The arguments, without the program's name. Throws UsageError.
 Arguments parse_arguments(const std::vector<std::string>& arguments);
 
+// The profile options of the command given, whose settings it runs with; none for a command that reads no settings.
+const ProfileArguments* profile_of(const Arguments& arguments);
+
 // The commands, in the order the top help lists them.
 const std::vector<std::string>& command_names();
 

@@ -244,11 +244,8 @@ std::pair<long long, long long> time_range_ms(const std::string& text) {
     return {*start, *end};
 }
 
-// --frames: FIRST-LAST, whole frame numbers counted from 0, LAST included;
-// no LAST: to the videos' end. As a range: the first frame and the one past
-// the last (0: to the end).
 // A resolution test's width and scaling algorithm (--resolution-test): "1280" or "1280:lanczos";
-// none written: empty, for --scaler's (with_scalers).
+// none written: empty, for --scaler's (finish_compare).
 std::pair<int, std::string> resolution_test(const std::string& text) {
     static const std::regex form(R"(\s*(\d{1,5})\s*(?::\s*([a-z]+)\s*)?)");
     std::smatch parts;
@@ -266,8 +263,9 @@ std::pair<int, std::string> resolution_test(const std::string& text) {
 }
 
 // The resolution tests once every argument is read: --scaler's algorithm
-// for one given without its own, and each test once, in the order given.
-void with_scalers(CompareArguments& parsed) {
+// for one given without its own, and each test once, in the order given. And
+// --name's template, whose fields --batch widens.
+void finish_compare(CompareArguments& parsed) {
     std::vector<std::pair<int, std::string>> tests;
     for (auto [width, scaler] : parsed.resolution_tests) {
         std::pair test{width, scaler.empty() ? parsed.scaler : scaler};
@@ -276,8 +274,16 @@ void with_scalers(CompareArguments& parsed) {
         }
     }
     parsed.resolution_tests = std::move(tests);
+    if (parsed.name) {
+        if (const std::optional<std::string> wrong = name_template_error(*parsed.name, parsed.batch.has_value())) {
+            throw ArgumentError{"argument --name: " + *wrong};
+        }
+    }
 }
 
+// --frames: FIRST-LAST, whole frame numbers counted from 0, LAST included;
+// no LAST: to the videos' end. As a range: the first frame and the one past
+// the last (0: to the end).
 std::pair<long long, long long> frame_span(const std::string& text) {
     static const std::regex form(R"(\s*(\d{1,15})\s*-\s*(\d{1,15})?\s*)");
     std::smatch parts;
@@ -391,16 +397,9 @@ std::string pixel_format(const std::string& text) {
     return text;
 }
 
-[[noreturn]] void refuse_word(const std::string& value, const std::vector<std::string>& choices) {
-    throw ArgumentError{"invalid choice: " + python_string_repr(value) + " (choose from " + join(choices, ", ") + ")"};
-}
-
-// `value`, one of `choices`; another is refused, naming them.
-const std::string& choice(const std::string& value, const std::vector<std::string>& choices) {
-    if (std::find(choices.begin(), choices.end(), value) == choices.end()) {
-        refuse_word(value, choices);
-    }
-    return value;
+// What is said of `value`, which is none of `choices`.
+std::string wrong_word(const std::string& value, const std::vector<std::string>& choices) {
+    return "invalid choice: " + python_string_repr(value) + " (choose from " + join(choices, ", ") + ")";
 }
 
 // `words`, then `more`.
@@ -520,7 +519,7 @@ Action words(std::vector<std::string> names, const WordValues<Value>& taken, Fie
     Action action = option(std::move(names), [all, choices, &field](const std::string& given) {
         const auto found = std::ranges::find(all, given, &std::pair<std::string, Value>::first);
         if (found == all.end()) {
-            refuse_word(given, choices);
+            throw ArgumentError{wrong_word(given, choices)};
         }
         field = found->second;
     });
@@ -567,8 +566,6 @@ Action print_text(std::vector<std::string> names, const std::string& printed) {
     return action;
 }
 
-Action help(const std::string& printed) { return print_text({"-h", "--help"}, printed); }
-
 // A positional of one value.
 Action positional(const std::string& name, std::function<void(const std::string&)> read) {
     Action action;
@@ -595,7 +592,10 @@ Action positional_texts(const std::string& name, std::vector<std::string>& field
 // What a command does (saved's, settings'): one of `choices`, which name it in the help.
 Action positional_action(const std::vector<std::string>& choices, std::string& field) {
     Action action = positional("{" + join(choices, ",") + "}", [choices, &field](const std::string& value) {
-        field = choice(value, choices);
+        if (std::ranges::find(choices, value) == choices.end()) {
+            throw ArgumentError{wrong_word(value, choices)};
+        }
+        field = value;
     });
     action.choices = choices;
     return action;
@@ -609,16 +609,6 @@ Action optional(Action action) {
 Action required(Action action) {
     action.required = true;
     return action;
-}
-
-// `command`'s help sections (`sections`), then its exit codes (exit_codes.h),
-// and a blank line where `more` (its examples) follows.
-std::string with_exit_codes(std::string_view sections, std::string_view command, bool more) {
-    std::string text(sections);
-    while (text.ends_with('\n')) {
-        text.pop_back();
-    }
-    return text + "\n\n" + exit_codes_help(command) + (more ? "\n" : "");
 }
 
 // The options that choose the settings (--settings, --no-settings) and, with
@@ -690,12 +680,11 @@ int any_int(const std::string& value) {
 
 // ------------------------------------------------------- the commands' parsers
 
-// The compare command's parser, keeping what it reads in `parsed`.
+// What each command reads is kept in `parsed`, its arguments (arguments.h).
+
 Parser compare_parser(CompareArguments& parsed) {
-    const std::string help_text = std::string(compare_usage) + with_exit_codes(compare_sections, "compare", true) + examples;
     Parser parser;
     parser.actions = {
-        help(help_text),
         // Required unless --batch or --list gives them: checked once read (rules.h).
         optional(positional_text("REFERENCE", parsed.reference)),
         optional(positional_texts("TEST", parsed.tests)),
@@ -807,11 +796,9 @@ Parser compare_parser(CompareArguments& parsed) {
     return parser;
 }
 
-// The bitrate command's parser, keeping what it reads in `parsed`.
 Parser bitrate_parser(BitrateArguments& parsed) {
     Parser parser;
     parser.actions = {
-        help(std::string(bitrate_usage) + with_exit_codes(bitrate_sections, "bitrate", true) + examples),
         positional_texts("VIDEO", parsed.videos),
         typed({"--fps"}, frame_rate, parsed.fps),
         text({"--csv"}, parsed.csv),
@@ -840,11 +827,9 @@ void add_saved_output_options(Parser& parser, CompareArguments& parsed) {
     parser.actions.push_back(flag({"-q", "--quiet"}, parsed.quiet));
 }
 
-// The saved command's parser, keeping what it reads in `parsed`.
 Parser saved_parser(SavedArguments& parsed) {
     Parser parser;
     parser.actions = {
-        help(std::string(saved_usage) + with_exit_codes(saved_sections, "saved", true) + examples),
         positional_action({"list", "show", "delete", "rebuild", "relocate", "audit"}, parsed.action),
         optional(positional_texts("ITEM", parsed.items)),
         text({"--filter"}, parsed.filter),
@@ -858,11 +843,9 @@ Parser saved_parser(SavedArguments& parsed) {
     return parser;
 }
 
-// The settings command's parser.
 Parser settings_parser(SettingsArguments& parsed) {
     Parser parser;
     parser.actions = {
-        help(std::string(settings_usage) + with_exit_codes(settings_sections, "settings", true) + examples),
         positional_action({"export", "profiles", "import"}, parsed.action),
         positional_texts("FILE", parsed.items),
         flag({"--complete"}, parsed.complete),
@@ -873,13 +856,10 @@ Parser settings_parser(SettingsArguments& parsed) {
     return parser;
 }
 
-// The report command's parser.
 Parser report_parser(SavedArguments& parsed) {
+    parsed.action = "report";
     Parser parser;
-    parser.actions = {
-        help(std::string(report_usage) + with_exit_codes(report_sections, "report", true) + examples),
-        positional_texts("RUNFILE", parsed.items),
-    };
+    parser.actions = {positional_texts("RUNFILE", parsed.items)};
     add_saved_output_options(parser, parsed.output);
     add_profile_options(parser, parsed.profile, false);
     return parser;
@@ -907,11 +887,9 @@ std::string metric_key(const std::string& text) {
     return key;
 }
 
-// The target command's parser, keeping what it reads in `parsed`.
 Parser target_parser(TargetArguments& parsed) {
     Parser parser;
     parser.actions = {
-        help(std::string(target_usage) + with_exit_codes(target_sections, "target", true) + examples),
         required(texts({"--scores"}, parsed.scores)),
         required(typed({"--metric"}, metric_key, parsed.metric)),
         required(typed({"--value"}, finite_float, parsed.value)),
@@ -924,15 +902,12 @@ Parser target_parser(TargetArguments& parsed) {
     return parser;
 }
 
-// The diff command's parser: OLD and NEW are `parsed`'s items, in order.
+// OLD and NEW are `parsed`'s items, in order.
 Parser diff_parser(SavedArguments& parsed) {
+    parsed.action = "diff";
     const auto add_item = [&parsed](const std::string& value) { parsed.items.push_back(value); };
     Parser parser;
-    parser.actions = {
-        help(std::string(diff_usage) + with_exit_codes(diff_sections, "diff", true) + examples),
-        positional("OLD", add_item),
-        positional("NEW", add_item),
-    };
+    parser.actions = {positional("OLD", add_item), positional("NEW", add_item)};
     add_segment_options(parser, parsed.output, false);
     append(parser.actions, std::vector{text({"--json"}, parsed.output.json_path),
                                        flag({"-q", "--quiet"}, parsed.output.quiet)});
@@ -943,11 +918,9 @@ Parser diff_parser(SavedArguments& parsed) {
     return parser;
 }
 
-// The bdrate command's parser, keeping what it reads in `parsed`.
 Parser bdrate_parser(BdrateArguments& parsed) {
     Parser parser;
     parser.actions = {
-        help(std::string(bdrate_usage) + with_exit_codes(bdrate_sections, "bdrate", true) + examples),
         required(text({"--anchor"}, parsed.anchor)),
         required(text({"--test"}, parsed.test)),
         typed({"-m", "--metrics"}, metric_list, parsed.metrics),
@@ -958,258 +931,208 @@ Parser bdrate_parser(BdrateArguments& parsed) {
     return parser;
 }
 
-// The align command's parser, keeping what it reads in `align`.
-Parser align_parser(AlignArguments& align) {
+Parser align_parser(AlignArguments& parsed) {
     Parser parser;
     parser.actions = {
-        help(std::string(align_usage) + with_exit_codes(align_sections, "align", false)),
-        positional_text("REFERENCE", align.reference),
-        positional_text("TEST", align.test),
-        words({"--black-bars"}, black_bars_words(), align.black_bars),
-        on_off({"--align-whole-video"}, align.whole_video),
+        positional_text("REFERENCE", parsed.reference),
+        positional_text("TEST", parsed.test),
+        words({"--black-bars"}, black_bars_words(), parsed.black_bars),
+        on_off({"--align-whole-video"}, parsed.whole_video),
         option({"--source-lead"},
-               [&align](const std::string& value) { lead_value(value, align.source_lead, align.source_lead_near); }),
+               [&parsed](const std::string& value) { lead_value(value, parsed.source_lead, parsed.source_lead_near); }),
         option({"--test-lead"},
-               [&align](const std::string& value) { lead_value(value, align.test_lead, align.test_lead_near); }),
-        text({"--json"}, align.json_path),
-        flag({"-q", "--quiet"}, align.quiet),
+               [&parsed](const std::string& value) { lead_value(value, parsed.test_lead, parsed.test_lead_near); }),
+        text({"--json"}, parsed.json_path),
+        flag({"-q", "--quiet"}, parsed.quiet),
     };
-    add_profile_options(parser, align.profile, true);
+    add_profile_options(parser, parsed.profile, true);
     return parser;
 }
 
-// The stills command's parser, keeping what it reads in `stills`.
-Parser stills_parser(StillsArguments& stills) {
+Parser stills_parser(StillsArguments& parsed) {
     Parser parser;
     parser.actions = {
-        help(std::string(stills_usage) + with_exit_codes(stills_sections, "stills", false)),
-        positional_text("REFERENCE", stills.reference),
-        positional_text("TEST", stills.test),
-        texts({"--at"}, stills.at),
-        text({"--at-file"}, stills.at_file),
-        required(text({"--out"}, stills.out)),
-        on_off({"--align"}, stills.align, {{"auto", "on"}}),
-        on_off({"--align-whole-video"}, stills.whole_video),
-        typed({"--source-lead"}, lead_frames, stills.source_lead),
-        typed({"--test-lead"}, lead_frames, stills.test_lead),
-        words({"--size"}, {"compared", "native"}, stills.size),
-        words({"--black-bars"}, black_bars_words(), stills.black_bars),
-        flag({"-q", "--quiet"}, stills.quiet),
+        positional_text("REFERENCE", parsed.reference),
+        positional_text("TEST", parsed.test),
+        texts({"--at"}, parsed.at),
+        text({"--at-file"}, parsed.at_file),
+        required(text({"--out"}, parsed.out)),
+        on_off({"--align"}, parsed.align, {{"auto", "on"}}),
+        on_off({"--align-whole-video"}, parsed.whole_video),
+        typed({"--source-lead"}, lead_frames, parsed.source_lead),
+        typed({"--test-lead"}, lead_frames, parsed.test_lead),
+        words({"--size"}, {"compared", "native"}, parsed.size),
+        words({"--black-bars"}, black_bars_words(), parsed.black_bars),
+        flag({"-q", "--quiet"}, parsed.quiet),
     };
     parser.one_required.push_back({"--at", "--at-file"});
-    add_profile_options(parser, stills.profile, true);
+    add_profile_options(parser, parsed.profile, true);
     return parser;
 }
 
-// The inspect command's parser, keeping what it reads in `inspect`.
-Parser inspect_parser(InspectArguments& inspect) {
+// --out given, but empty: an unset variable in a script.
+void finish_stills(const StillsArguments& parsed) {
+    if (parsed.out.empty()) {
+        throw ArgumentError{"the following arguments are required: --out"};
+    }
+}
+
+Parser inspect_parser(InspectArguments& parsed) {
     Parser parser;
     parser.actions = {
-        help(std::string(inspect_usage) + with_exit_codes(inspect_sections, "inspect", false)),
-        positional_texts("VIDEO", inspect.videos),
-        typed({"--keyframes"}, within({0, 1000, inspect.keyframes}), inspect.keyframes),
-        text({"--json"}, inspect.json_path),
+        positional_texts("VIDEO", parsed.videos),
+        typed({"--keyframes"}, within({0, 1000, parsed.keyframes}), parsed.keyframes),
+        text({"--json"}, parsed.json_path),
     };
-    add_profile_options(parser, inspect.profile, false);
+    add_profile_options(parser, parsed.profile, false);
     return parser;
 }
 
-// The describe command's parser, keeping what it reads in `describe`.
-Parser describe_parser(DescribeArguments& describe) {
+Parser describe_parser(DescribeArguments& parsed) {
     Parser parser;
-    parser.actions = {
-        help(std::string(describe_usage) + with_exit_codes(describe_sections, "describe", false)),
-        text({"--json"}, describe.json_path),
-    };
+    parser.actions = {text({"--json"}, parsed.json_path)};
     return parser;
 }
 
-// The devices command's parser, keeping what it reads in `devices`.
-Parser devices_parser(DevicesArguments& devices) {
+Parser devices_parser(DevicesArguments& parsed) {
     Parser parser;
-    parser.actions = {
-        help(std::string(devices_usage) + with_exit_codes(devices_sections, "devices", false)),
-        text({"--json"}, devices.json_path),
-    };
-    add_profile_options(parser, devices.profile, false);
+    parser.actions = {text({"--json"}, parsed.json_path)};
+    add_profile_options(parser, parsed.profile, false);
     return parser;
 }
 
-// Reads a command's strings with its parser, then checks the command's rules
-// (rules.h) with `action` the action given (saved's, settings'); their errors
-// are its own (argparse's error() of the command's parser).
-std::vector<std::string> parse_command(const Parser& parser, const std::string& usage, const std::string& prog,
-                                       const std::vector<std::string>& strings, const std::string& command,
-                                       const std::string* action = nullptr) {
-    GivenArguments given;
-    std::vector<std::string> extras;
+// ------------------------------------------------------------- the commands
+
+// A command of the program. A new one is its row here, its parser above, its
+// place in Command and Arguments (arguments.h), its usage, its help and its
+// line in the top help (argument_texts.cpp), its exit codes (exit_codes.cpp),
+// its rules where it has any (rules.cpp), its place in main.cpp's run_command
+// (the macOS build fails without it: -Wswitch) and its part of docs/USER_GUIDE.md.
+struct CommandRow {
+    std::string name;
+    Command command;
+    const char* usage;
+    const char* sections;  // its help after the usage, less the exit codes
+    bool examples;         // whether the help ends with the examples
+    Parser (*parser)(Arguments&);  // less its --help, which every command has
+    // The options that choose the settings it runs with; none for a command that reads no settings.
+    const ProfileArguments* (*profile)(const Arguments&);
+    // What is left once everything is read and the rules hold: what options say together, or what is still wrong
+    // (ArgumentError). None for most.
+    void (*finish)(Arguments&) = nullptr;
+
+    // Its usage, its sections, its exit codes (exit_codes.h), then the examples.
+    std::string help_text() const {
+        std::string text = std::string(usage) + sections;
+        while (text.ends_with('\n')) {
+            text.pop_back();
+        }
+        return text + "\n\n" + exit_codes_help(name) + (examples ? std::string("\n") + argument_texts::examples : "");
+    }
+};
+
+// The commands, in the order the top help lists them.
+const std::vector<CommandRow>& command_rows() {
+    using A = Arguments;
+    static const std::vector<CommandRow> rows{
+        {"compare", Command::compare, compare_usage, compare_sections, true,
+         [](A& a) { return compare_parser(a.compare); }, [](const A& a) { return &a.compare.profile; },
+         [](A& a) { finish_compare(a.compare); }},
+        {"devices", Command::devices, devices_usage, devices_sections, false,
+         [](A& a) { return devices_parser(a.devices); }, [](const A& a) { return &a.devices.profile; }},
+        {"bitrate", Command::bitrate, bitrate_usage, bitrate_sections, true,
+         [](A& a) { return bitrate_parser(a.bitrate); }, [](const A& a) { return &a.bitrate.profile; }},
+        {"bdrate", Command::bdrate, bdrate_usage, bdrate_sections, true,
+         [](A& a) { return bdrate_parser(a.bdrate); }, nullptr},
+        {"saved", Command::saved, saved_usage, saved_sections, true,
+         [](A& a) { return saved_parser(a.saved); }, [](const A& a) { return &a.saved.profile; }},
+        {"report", Command::report, report_usage, report_sections, true,
+         [](A& a) { return report_parser(a.saved); }, [](const A& a) { return &a.saved.profile; }},
+        {"target", Command::target, target_usage, target_sections, true,
+         [](A& a) { return target_parser(a.target); }, nullptr},
+        {"diff", Command::diff, diff_usage, diff_sections, true,
+         [](A& a) { return diff_parser(a.saved); }, [](const A& a) { return &a.saved.profile; }},
+        {"align", Command::align, align_usage, align_sections, false,
+         [](A& a) { return align_parser(a.align); }, [](const A& a) { return &a.align.profile; }},
+        {"stills", Command::stills, stills_usage, stills_sections, false,
+         [](A& a) { return stills_parser(a.stills); }, [](const A& a) { return &a.stills.profile; },
+         [](A& a) { finish_stills(a.stills); }},
+        {"inspect", Command::inspect, inspect_usage, inspect_sections, false,
+         [](A& a) { return inspect_parser(a.inspect); }, [](const A& a) { return &a.inspect.profile; }},
+        {"describe", Command::describe, describe_usage, describe_sections, false,
+         [](A& a) { return describe_parser(a.describe); }, nullptr},
+        {"settings", Command::settings, settings_usage, settings_sections, true,
+         [](A& a) { return settings_parser(a.settings); }, [](const A& a) { return &a.settings.profile; }},
+    };
+    return rows;
+}
+
+// The row of the command called `name`, or none.
+const CommandRow* row_named(const std::string& name) {
+    const auto found = std::ranges::find(command_rows(), name, &CommandRow::name);
+    return found == command_rows().end() ? nullptr : &*found;
+}
+
+// `row`'s whole parser, keeping what it reads in `parsed`.
+Parser parser_of(const CommandRow& row, Arguments& parsed) {
+    Parser parser = row.parser(parsed);
+    parser.actions.insert(parser.actions.begin(), print_text({"-h", "--help"}, row.help_text()));
+    return parser;
+}
+
+// Reads `strings`, those after the command's name, into `parsed` with
+// `row`'s parser, then checks the command's rules (rules.h) and finishes it;
+// returns the strings that are none of its. Its errors are said with its own
+// usage (argparse's error() of the command's parser).
+std::vector<std::string> read_command(const CommandRow& row, const std::vector<std::string>& strings,
+                                      Arguments& parsed) {
+    const Parser parser = parser_of(row, parsed);
     try {
-        extras = parse_known(parser, strings, &given);
+        GivenArguments given;
+        std::vector<std::string> extras = parse_known(parser, strings, &given);
+        std::string action;  // what the command does (saved's, settings'), which some rules are about
+        for (const Action& each : parser.actions) {
+            if (each.positional && !each.choices.empty()) {
+                action = given.at(each.name()).front();
+            }
+        }
+        if (const std::optional<std::string> broken = broken_rule(row.name, given, action)) {
+            throw ArgumentError{*broken};
+        }
+        if (row.finish != nullptr) {
+            row.finish(parsed);
+        }
+        return extras;
     } catch (const ArgumentError& error) {
-        throw UsageError(usage, prog + ": error: " + error.message);
+        throw UsageError(row.usage, std::string(program) + " " + row.name + ": error: " + error.message);
     }
-    if (const std::optional<std::string> broken = broken_rule(command, given, action != nullptr ? *action : "")) {
-        throw UsageError(usage, prog + ": error: " + *broken);
-    }
-    return extras;
 }
 
-}  // namespace
-
-std::string top_help() {
-    return std::string(top_usage) + "\n" + version_text + ": video quality metrics from the command line.\n" +
-           top_sections + examples + "\n" + program + " compare --help lists every option.\n";
-}
-
-const std::string& version_line() { return version_text; }
-
-namespace {
-
-// The parser of `command`, one of command_names, keeping what it reads in
-// `parsed`.
-Parser command_parser(const std::string& command, Arguments& parsed) {
-    if (command == "compare") {
-        return compare_parser(parsed.compare);
-    }
-    if (command == "devices") {
-        return devices_parser(parsed.devices);
-    }
-    if (command == "bitrate") {
-        return bitrate_parser(parsed.bitrate);
-    }
-    if (command == "bdrate") {
-        return bdrate_parser(parsed.bdrate);
-    }
-    if (command == "saved") {
-        return saved_parser(parsed.saved);
-    }
-    if (command == "report") {
-        return report_parser(parsed.saved);
-    }
-    if (command == "target") {
-        return target_parser(parsed.target);
-    }
-    if (command == "diff") {
-        return diff_parser(parsed.saved);
-    }
-    if (command == "align") {
-        return align_parser(parsed.align);
-    }
-    if (command == "stills") {
-        return stills_parser(parsed.stills);
-    }
-    if (command == "inspect") {
-        return inspect_parser(parsed.inspect);
-    }
-    if (command == "describe") {
-        return describe_parser(parsed.describe);
-    }
-    if (command == "settings") {
-        return settings_parser(parsed.settings);
-    }
-    throw std::invalid_argument("no command " + command);
-}
-
-// parse_arguments, its result in `parsed` (as far as the reading came, where it throws).
+// parse_arguments, its result in `parsed`.
 void read_arguments(const std::vector<std::string>& arguments, Arguments& parsed) {
     std::vector<std::string> command_extras;
-    Action run = positional("COMMAND", nullptr);
-    run.nargs = Nargs::command;
-    run.required = false;
-    run.take = [&](const std::vector<std::string>& values) {
-        std::string command;
-        try {
-            command = choice(values.front(), command_names());
-        } catch (const ArgumentError& error) {
-            throw ArgumentError{"argument COMMAND: " + error.message};
+    Action command = positional("COMMAND", nullptr);
+    command.nargs = Nargs::command;
+    command.required = false;
+    command.take = [&](const std::vector<std::string>& values) {
+        const CommandRow* const row = row_named(values.front());
+        if (row == nullptr) {
+            throw ArgumentError{"argument COMMAND: " + wrong_word(values.front(), command_names())};
         }
-        const std::vector<std::string> rest(values.begin() + 1, values.end());
-        if (command == "compare") {
-            parsed.command = Command::compare;
+        parsed.command = row->command;
+        if (row->command == Command::compare) {
             parsed.compare.command_line = arguments;
-            const Parser parser = compare_parser(parsed.compare);
-            const std::string prog = std::string(program) + " compare";
-            command_extras = parse_command(parser, compare_usage, prog, rest, command);
-            with_scalers(parsed.compare);
-            if (parsed.compare.name) {
-                if (const std::optional<std::string> wrong =
-                        name_template_error(*parsed.compare.name, parsed.compare.batch.has_value())) {
-                    throw UsageError(compare_usage, prog + ": error: argument --name: " + *wrong);
-                }
-            }
-        } else if (command == "bitrate") {
-            parsed.command = Command::bitrate;
-            const Parser parser = bitrate_parser(parsed.bitrate);
-            const std::string prog = std::string(program) + " bitrate";
-            command_extras = parse_command(parser, bitrate_usage, prog, rest, command);
-        } else if (command == "saved" || command == "report") {
-            const bool saved = command == "saved";
-            parsed.command = saved ? Command::saved : Command::report;
-            parsed.saved.action = saved ? "" : "report";
-            const Parser parser = saved ? saved_parser(parsed.saved) : report_parser(parsed.saved);
-            const char* usage = saved ? saved_usage : report_usage;
-            const std::string prog = std::string(program) + " " + command;
-            command_extras = parse_command(parser, usage, prog, rest, command, &parsed.saved.action);
-        } else if (command == "target") {
-            parsed.command = Command::target;
-            const Parser parser = target_parser(parsed.target);
-            command_extras = parse_command(parser, target_usage, std::string(program) + " target", rest, command);
-        } else if (command == "diff") {
-            parsed.command = Command::diff;
-            parsed.saved.action = "diff";
-            const Parser parser = diff_parser(parsed.saved);
-            const std::string prog = std::string(program) + " diff";
-            command_extras = parse_command(parser, diff_usage, prog, rest, command);
-        } else if (command == "align") {
-            parsed.command = Command::align;
-            const Parser parser = align_parser(parsed.align);
-            command_extras = parse_command(parser, align_usage, std::string(program) + " align", rest, command);
-        } else if (command == "stills") {
-            parsed.command = Command::stills;
-            StillsArguments& stills = parsed.stills;
-            const Parser parser = stills_parser(stills);
-            const std::string prog = std::string(program) + " stills";
-            command_extras = parse_command(parser, stills_usage, prog, rest, command);
-            if (stills.out.empty()) {  // given, but empty (an unset variable in a script)
-                throw UsageError(stills_usage, prog + ": error: the following arguments are required: --out");
-            }
-        } else if (command == "inspect") {
-            parsed.command = Command::inspect;
-            const Parser parser = inspect_parser(parsed.inspect);
-            command_extras =
-                parse_command(parser, inspect_usage, std::string(program) + " inspect", rest, command);
-        } else if (command == "describe") {
-            parsed.command = Command::describe;
-            const Parser parser = describe_parser(parsed.describe);
-            command_extras =
-                parse_command(parser, describe_usage, std::string(program) + " describe", rest, command);
-        } else if (command == "settings") {
-            parsed.command = Command::settings;
-            const Parser parser = settings_parser(parsed.settings);
-            const std::string prog = std::string(program) + " settings";
-            command_extras = parse_command(parser, settings_usage, prog, rest, command, &parsed.settings.action);
-        } else if (command == "bdrate") {
-            parsed.command = Command::bdrate;
-            const Parser parser = bdrate_parser(parsed.bdrate);
-            command_extras = parse_command(parser, bdrate_usage, std::string(program) + " bdrate", rest, command);
-        } else {
-            parsed.command = Command::devices;
-            const Parser parser = devices_parser(parsed.devices);
-            command_extras =
-                parse_command(parser, devices_usage, std::string(program) + " devices", rest, command);
         }
+        command_extras = read_command(*row, {values.begin() + 1, values.end()}, parsed);
     };
     Parser top;
-    top.actions = {help(top_help()), print_text({"--version"}, version_text + "\n"), std::move(run)};
+    top.actions = {print_text({"-h", "--help"}, top_help()), print_text({"--version"}, version_text + "\n"),
+                   std::move(command)};
     try {
         std::vector<std::string> extras = parse_known(top, arguments);
         append(extras, command_extras);
         if (!extras.empty()) {
-            std::string listed;
-            for (const std::string& extra : extras) {
-                listed += (listed.empty() ? "" : " ") + extra;
-            }
-            throw ArgumentError{"unrecognized arguments: " + listed};
+            throw ArgumentError{"unrecognized arguments: " + join(extras, " ")};
         }
     } catch (const ArgumentError& error) {
         throw UsageError(top_usage, std::string(program) + ": error: " + error.message);
@@ -1230,6 +1153,13 @@ bool progress_jsonl_asked(const std::vector<std::string>& arguments) {
 
 }  // namespace
 
+std::string top_help() {
+    return std::string(top_usage) + "\n" + version_text + ": video quality metrics from the command line.\n" +
+           top_sections + examples + "\n" + program + " compare --help lists every option.\n";
+}
+
+const std::string& version_line() { return version_text; }
+
 Arguments parse_arguments(const std::vector<std::string>& arguments) {
     Arguments parsed;
     try {
@@ -1242,20 +1172,37 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
 }
 
 const std::vector<std::string>& command_names() {
-    static const std::vector<std::string> names{"compare", "devices", "bitrate", "bdrate", "saved",  "report",
-                                                "target",  "diff",    "align",   "stills", "inspect", "describe",
-                                                "settings"};
+    static const std::vector<std::string> names = [] {
+        std::vector<std::string> listed;
+        for (const CommandRow& row : command_rows()) {
+            listed.push_back(row.name);
+        }
+        return listed;
+    }();
     return names;
 }
 
+const ProfileArguments* profile_of(const Arguments& arguments) {
+    for (const CommandRow& row : command_rows()) {
+        if (row.command == arguments.command) {
+            return row.profile != nullptr ? row.profile(arguments) : nullptr;
+        }
+    }
+    return nullptr;  // no command
+}
+
 CommandFacts command_facts(const std::string& command) {
+    const CommandRow* const row = row_named(command);
+    if (row == nullptr) {
+        throw std::invalid_argument("no command " + command);
+    }
     Arguments parsed;  // what a parser would keep: not used
-    const Parser parser = command_parser(command, parsed);
+    const Parser parser = parser_of(*row, parsed);
     CommandFacts facts;
     facts.arguments.assign(parser.actions.begin(), parser.actions.end());
     facts.exclusive = parser.exclusive;
     facts.one_required = parser.one_required;
-    facts.help = parse_arguments({command, "--help"}).print_and_exit.value_or("");
+    facts.help = row->help_text();
     return facts;
 }
 

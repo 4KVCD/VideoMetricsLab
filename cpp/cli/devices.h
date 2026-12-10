@@ -1,6 +1,5 @@
 // The devices command: FFmpeg's version, and where each metric is
-// calculated on this PC, as the Python app's command line says it
-// (vmaf_app/cli.py's devices).
+// calculated on this PC.
 #pragma once
 
 #include <optional>
@@ -9,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "arguments.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/settings.h"
@@ -47,10 +47,10 @@ inline constexpr const char* devices_format = "devices-1";
 
 // Runs the devices command: prints the app's name and version, then
 // device_lines for this PC, by `settings` (the app's, --settings' or the
-// defaults), or with `json_path` devices_json ("-": printed in their place).
+// defaults), or with --json devices_json ("-": printed in their place).
 // Returns the exit code: 0, 1 when the text or the JSON could not be written
 // (the output's reader has gone, the file cannot be made), or else 2 when
-// FFmpeg cannot be used.
-int devices(const Settings& settings, const std::optional<std::string>& json_path);
+// --json names the settings file or FFmpeg cannot be used.
+int devices(const DevicesArguments& arguments, const Settings& settings);
 
 }  // namespace vml::cli
