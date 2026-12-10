@@ -129,24 +129,32 @@ private:
     std::thread thread_;
 };
 
+// A reference whose scores the run saves, and the saved scores' folder it
+// saves them in.
+struct SavedReference {
+    std::filesystem::path file;
+    std::filesystem::path folder;
+    bool operator==(const SavedReference&) const = default;
+};
+
 // Makes the video fingerprint of each reference whose scores the run saves
-// (fingerprint_ahead) as the run starts: a save records it (identity.json),
-// so the first video's save would otherwise wait for the reference's five
-// decodes, and every save queued after it too. A save asking for it
-// meanwhile waits for this one. On a token of its own, not the run's: a
-// cancelled run still saves what its videos finished, and those saves need
-// it. Stops, ending the decodes under way, as it goes, once the saves are
-// written.
+// (fingerprint_ahead) as the run starts, where no saved comparison has it: a
+// save records it (identity.json), so the first video's save would otherwise
+// wait for the reference's five decodes, and every save queued after it too.
+// A save asking for it meanwhile waits for this one. On a token of its own,
+// not the run's: a cancelled run still saves what its videos finished, and
+// those saves need it. Stops, ending the decodes under way, as it goes, once
+// the saves are written.
 class FingerprintsAhead {
 public:
-    explicit FingerprintsAhead(std::vector<std::filesystem::path> references)
+    explicit FingerprintsAhead(std::vector<SavedReference> references)
         : thread_([this, references = std::move(references)] {
-              for (const std::filesystem::path& reference : references) {
+              for (const SavedReference& reference : references) {
                   if (stop_.cancelled()) {
                       return;
                   }
                   try {
-                      fingerprint_ahead(reference, stop_);
+                      fingerprint_ahead(reference.file, reference.folder, stop_);
                   } catch (const std::exception&) {  // left for the save, which meets it again
                   }
               }
@@ -583,13 +591,16 @@ private:
     }
 
     // The references of the jobs whose scores are saved, each once.
-    std::vector<std::filesystem::path> saved_references() const {
-        std::vector<std::filesystem::path> references;
+    std::vector<SavedReference> saved_references() const {
+        std::vector<SavedReference> references;
         const std::vector<VmafJob>& jobs = scheduler_.jobs();
         for (std::size_t job = 0; job < jobs.size(); ++job) {
-            const std::filesystem::path& reference = jobs[job].source_info.path;
-            if (saves_[job] && std::ranges::count(references, reference) == 0) {
-                references.push_back(reference);
+            if (!saves_[job]) {
+                continue;
+            }
+            SavedReference reference{jobs[job].source_info.path, saves_[job]->folder};
+            if (std::ranges::count(references, reference) == 0) {
+                references.push_back(std::move(reference));
             }
         }
         return references;

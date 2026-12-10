@@ -35,6 +35,8 @@
 #include <utility>
 #include <vector>
 
+#include "vml/cancel.h"
+
 namespace vml {
 
 // A comparison as the index has it.
@@ -138,9 +140,9 @@ private:
 // there is no index yet (a lookup does not make one: the first listing
 // does), it cannot be used, or a change it could not take is not yet read
 // in (its marker). Callers read the folders' files themselves for what is
-// not there.
+// not there. Stopped by `cancel`, it gives what it has read.
 std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& base,
-                                                  const std::vector<std::string>& names);
+                                                  const std::vector<std::string>& names, const CancelToken& cancel);
 
 // Reads every folder under `base` into the index again, as a first listing
 // does: Settings' Rebuild. How many comparisons it holds then, or nothing

@@ -3303,7 +3303,7 @@ TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
     };
 
     CancelToken stopped;
-    std::thread first([&] { fingerprint_ahead(folder / "s.mkv", stopped); });
+    std::thread first([&] { fingerprint_ahead(folder / "s.mkv", folder / "cache", stopped); });
     EXPECT_TRUE(decodes_reach(1));
     {
         const std::lock_guard lock(mutex);
@@ -3313,9 +3313,9 @@ TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
     first.join();
 
     // Not kept: made again, once for two asking.
-    std::thread second([&] { fingerprint_ahead(folder / "s.mkv", CancelToken()); });
+    std::thread second([&] { fingerprint_ahead(folder / "s.mkv", folder / "cache", CancelToken()); });
     EXPECT_TRUE(decodes_reach(2));
-    std::thread third([&] { fingerprint_ahead(folder / "s.mkv", CancelToken()); });
+    std::thread third([&] { fingerprint_ahead(folder / "s.mkv", folder / "cache", CancelToken()); });
     {
         const std::lock_guard lock(mutex);
         release = true;
@@ -3335,6 +3335,51 @@ TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
     EXPECT_EQ(decoded, 2);
     const nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
     EXPECT_EQ(identity["source"]["video"], "made");
+}
+
+// A run on a reference scored in an earlier one takes the fingerprint saved
+// then: the five decodes behind it, begun while the saved ones are looked
+// through, are stopped, and not begun once they are known.
+TEST(MetricCache, AFingerprintAnEarlierRunSavedStopsTheOneMadeAhead) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    touch(folder / "s.mkv", std::string(5000, 's'));
+    touch(folder / "t.mkv", std::string(4000, 't'));
+    touch(folder / "scored before.mkv", std::string(5100, 'b'));
+    touch(folder / "new.mkv", std::string(5200, 'n'));
+    std::vector<std::string> made;
+    const FingerprintersOff off_at_the_end;
+    set_video_fingerprinter([&made](const std::filesystem::path& file,
+                                    const CancelToken& cancel) -> std::optional<std::string> {
+        const std::string name = platform::path_text(file.filename());
+        // That of the one saved goes on until it is stopped (30 s at most).
+        for (int i = 0; name == "scored before.mkv" && i < 30'000; ++i) {
+            if (cancel.cancelled()) {
+                return std::nullopt;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        made.push_back(name);
+        return "made";
+    });
+    const AnalysisRequest request = request_from(stored);
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mkv";
+    result.distorted = folder / "t.mkv";
+    const std::filesystem::path saved =
+        store_result(folder / "cache", result.source, result.distorted, request.recipe, result, "t", request.metrics);
+    // Another process's saved scores, of a file this one has not looked at.
+    const std::filesystem::path theirs = folder / "theirs" / saved.parent_path().filename() / saved.filename();
+    std::filesystem::create_directories(theirs.parent_path());
+    std::filesystem::copy(saved, theirs, std::filesystem::copy_options::recursive);
+    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(theirs / "identity.json"));
+    identity["source"]["path"] = file_identity(folder / "scored before.mkv");
+    touch(theirs / "identity.json", identity.dump());
+
+    made.clear();
+    fingerprint_ahead(folder / "scored before.mkv", folder / "theirs", CancelToken());
+    fingerprint_ahead(folder / "new.mkv", folder / "theirs", CancelToken());
+    EXPECT_EQ(made, std::vector<std::string>{"new.mkv"});
 }
 
 // Issue #136: a lookup whose own folder is missing looked up the times of

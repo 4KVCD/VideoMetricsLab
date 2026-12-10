@@ -1061,7 +1061,7 @@ void changed(const std::vector<std::filesystem::path>& folders) {
 }
 
 std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& base,
-                                                  const std::vector<std::string>& names) {
+                                                  const std::vector<std::string>& names, const CancelToken& cancel) {
     // A change the index could not take (its marker): any row may be older
     // than its folder until a listing has read every folder again.
     if (marked_stale(base)) {
@@ -1097,7 +1097,7 @@ std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& b
             // Many (a session's first lookup): one pass over them all.
             const std::set<std::string> wanted(names.begin(), names.end());
             Statement rows(index->db, select.c_str());
-            while (rows.step()) {
+            while (!cancel.cancelled() && rows.step()) {
                 if (std::string name = rows.text(0); wanted.contains(name)) {
                     found.push_back({std::move(name), rows.text(1), rows.text(2), rows.text(3), rows.text(4)});
                 }

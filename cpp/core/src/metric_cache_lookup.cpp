@@ -194,6 +194,24 @@ std::optional<std::string> sampled_of(const std::filesystem::path& file) {
 namespace {
 
 
+// The video fingerprint of the file of identity `identity` that this process
+// has: made here, or recorded by a saved comparison it has read (another one
+// of the same reference). None for neither. `known`'s mutex held.
+std::optional<std::optional<std::string>> known_video_locked(KnownFiles& known, const std::string& identity) {
+    if (const auto found = known.video.find(identity); found != known.video.end()) {
+        return found->second;
+    }
+    for (const auto& [base, listing] : known.recorded) {
+        for (const auto& [folder, read] : listing.folders) {
+            if (read.recorded && read.recorded->source_path == identity && !read.recorded->source_video.empty()) {
+                known.video[identity] = read.recorded->source_video;
+                return read.recorded->source_video;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 // The video fingerprint of `file`, made once per process: a caller asking
 // while another makes it waits for that answer (without the mutex). One
 // stopped by `cancel` is not kept; a caller that waited for it then makes it
@@ -207,19 +225,8 @@ std::optional<std::string> video_of(const std::filesystem::path& file, const Can
         std::promise<std::optional<std::optional<std::string>>> answer;
         {
             const std::lock_guard lock(known.mutex);
-            if (const auto found = known.video.find(identity); found != known.video.end()) {
-                return found->second;
-            }
-            // One recorded for this file before (another comparison of the
-            // same reference): no decoding.
-            for (const auto& [base, listing] : known.recorded) {
-                for (const auto& [folder, read] : listing.folders) {
-                    if (read.recorded && read.recorded->source_path == identity &&
-                        !read.recorded->source_video.empty()) {
-                        known.video[identity] = read.recorded->source_video;
-                        return read.recorded->source_video;
-                    }
-                }
+            if (const std::optional<std::optional<std::string>> video = known_video_locked(known, identity)) {
+                return *video;
             }
             if (const auto making = known.video_pending.find(identity); making != known.video_pending.end()) {
                 pending = making->second;
@@ -842,7 +849,11 @@ ReadComparison indexed_comparison(const std::filesystem::path& folder, std::file
 // (as_read), whatever the file system did to the folder's time; one it
 // saved, on a file system that leaves the folder's time (FAT, a RAM drive),
 // is found once that time changes, or in the next session.
-std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::path& base) {
+//
+// Stopped by `cancel`, it gives what it has read; the next lookup lists the
+// rest.
+std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::path& base,
+                                                         const CancelToken& cancel = CancelToken()) {
     KnownFiles& known = known_files();
     const std::lock_guard one_listing(known.listing);  // one lists, the others take what it found
     const std::filesystem::path root = base / format_folder;
@@ -874,7 +885,8 @@ std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::
     if (whole) {
         std::vector<std::pair<std::filesystem::path, std::filesystem::file_time_type>> to_read;
         std::filesystem::directory_iterator folder(root, error);
-        for (; !error && folder != std::filesystem::directory_iterator(); folder.increment(error)) {
+        for (; !error && !cancel.cancelled() && folder != std::filesystem::directory_iterator();
+             folder.increment(error)) {
             std::error_code unread;
             const std::filesystem::file_time_type time = folder->last_write_time(unread);
             if (unread || !folder->is_directory(unread)) {
@@ -888,7 +900,6 @@ std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::
             }
             to_read.emplace_back(folder->path(), time);
         }
-        listed_whole = !error;
         // From the index where there is one: one read of it, not two files
         // a folder (each listed again in its folder). Those this process
         // changed are read from their files: the index may not have them yet.
@@ -900,7 +911,7 @@ std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::
         }
         std::map<std::string, IndexedRecord> indexed;
         if (!names.empty()) {
-            if (std::optional<std::vector<IndexedRecord>> records = saved_index::records(base, names)) {
+            if (std::optional<std::vector<IndexedRecord>> records = saved_index::records(base, names, cancel)) {
                 for (IndexedRecord& record : *records) {
                     std::string name = record.name;
                     indexed.emplace(std::move(name), std::move(record));
@@ -908,11 +919,15 @@ std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::
             }
         }
         for (const auto& [path, time] : to_read) {
+            if (cancel.cancelled()) {
+                break;
+            }
             const auto found =
                 changed.contains(path) ? indexed.end() : indexed.find(platform::path_text(path.filename()));
             now.emplace(path, found != indexed.end() ? indexed_comparison(path, time, found->second)
                                                      : read_comparison(path, time));
         }
+        listed_whole = !error && !cancel.cancelled();
     } else {
         for (const std::filesystem::path& folder : changed) {
             std::error_code unread;
@@ -1328,9 +1343,22 @@ void set_video_fingerprinter(VideoFingerprinter fingerprinter) {
     known.fingerprinter = std::move(fingerprinter);
 }
 
-void fingerprint_ahead(const std::filesystem::path& file, const CancelToken& cancel) {
-    video_of(file, cancel);
-}
+void fingerprint_ahead(const std::filesystem::path& file, const std::filesystem::path& base,
+                       const CancelToken& cancel) {
+    // Decoded beside the listing, which reads two files a comparison where there is no index yet: a new reference's
+    // pictures do not wait for it. Stopped where it finds the fingerprint.
+    CancelToken decoding = cancel.child();
+    const std::future<void> decoded = std::async(std::launch::async, [&] { video_of(file, decoding); });
+    recorded_comparisons(base, cancel);
+    const std::string identity = file_identity(file);
+    const auto is_known = [&identity, &known = known_files()] {
+        const std::lock_guard lock(known.mutex);
+        return known_video_locked(known, identity).has_value();
+    };
+    if (is_known()) {
+        decoding.cancel();
+    }
+}  // `decoded` waits for the decode to end
 
 void set_stream_fingerprinter(StreamFingerprinter fingerprinter) {
     KnownFiles& known = known_files();
