@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <fstream>
+#include <functional>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -312,6 +313,24 @@ void log_unfit(const std::string& name, const Json& value, const std::string& ki
                    "Settings: " + name + " is " + held + ", not a " + kind + "; left out");
 }
 
+// Calls `act` with the member of Settings that keeps `field`.
+auto with_member(const Field& field, const auto& act) {
+    const auto member_of = Overloaded{
+        [&](JsonList list) { return act(list.text); },
+        [&](JsonObject object) { return act(object.text); },
+        [&](auto member) { return act(member); },
+    };
+    return std::visit(member_of, field);
+}
+
+bool differs(const Settings& a, const Settings& b, const Field& field) {
+    return with_member(field, [&](auto member) { return a.*member != b.*member; });
+}
+
+void copy_setting(const Settings& from, Settings& into, const Field& field) {
+    with_member(field, [&](auto member) { into.*member = from.*member; });
+}
+
 // mouse_bindings_without_clash's rule on a read object: whether it dropped
 // the click's Play/Pause.
 bool drop_click_play_pause(Json& bindings) {
@@ -324,9 +343,12 @@ bool drop_click_play_pause(Json& bindings) {
         return false;
     }
     bindings.erase("click");
+    return true;
+}
+
+void log_click_dropped() {
     app_log::write(app_log::Level::warning, "vml.settings",
                    "Mouse bindings: the click's play_pause left out, as the double-click has an action");
-    return true;
 }
 
 }  // namespace
@@ -345,6 +367,7 @@ std::string mouse_bindings_without_clash(const std::string& json) {
     if (!data.is_object() || !drop_click_play_pause(data)) {
         return json;
     }
+    log_click_dropped();
     return data.dump();
 }
 
@@ -557,15 +580,24 @@ Json object_in(const std::string& file_text) {
     throw std::runtime_error("it is not a settings file (no JSON object)");
 }
 
+// What is read past in a settings file (a value of the wrong type), in the log.
+enum class ReadPast {
+    logged,
+    unsaid,  // the file read again for a save (Settings::save_changes): said as it was first read
+};
+
 // The settings `data`, a settings file's object, holds (Settings::from_object_text).
-Settings from_object(Json data) {
+Settings from_object(Json data, ReadPast read_past = ReadPast::logged) {
+    const bool log = read_past == ReadPast::logged;
     Settings settings = Settings::defaults();
     for (auto item = data.begin(); item != data.end(); ++item) {
         if (const std::optional<std::string> kind = misfit(item.key(), item.value())) {
-            log_unfit(item.key(), item.value(), *kind);
+            if (log) {
+                log_unfit(item.key(), item.value(), *kind);
+            }
         } else if (const Field* field = field_of(item.key())) {
-            if (item.key() == "mouse_bindings") {
-                drop_click_play_pause(item.value());
+            if (item.key() == "mouse_bindings" && drop_click_play_pause(item.value()) && log) {
+                log_click_dropped();
             }
             set_field(settings, *field, item.value());
         }
@@ -801,23 +833,91 @@ std::string Settings::text() const {
     return python_json_dumps(data, 2);
 }
 
-std::optional<std::string> Settings::save() const { return save_to(file()); }
+namespace {
 
-std::optional<std::string> Settings::save_to(const std::filesystem::path& path) const {
-    if (!unopened.empty()) {
-        return "Could not save settings: " + unopened;  // the defaults are not put over the user's settings
+// Whether `written` holds of the setting `key` only what `as_read` has, which a value that can't be read gives.
+bool written_as_read(const Json& written, const std::string& key, const Settings& as_read, const Field& field) {
+    const std::optional<Json> read = saved_value(as_read, field);
+    const auto found = written.find(key);
+    return read.has_value() ? found != written.end() && *found == *read : found == written.end();
+}
+
+// What save_changes writes into the file `path` as it is now. Throws
+// std::runtime_error where it can't be read.
+std::string changed_text(const std::filesystem::path& path, const Settings& before, const Settings& now,
+                         const std::set<std::string>& imported) {
+    const std::runtime_error unread("settings.json could not be read");
+    const FoundFile found = read_settings_file(path, std::chrono::seconds(1));
+    if (found.state == FoundFile::State::missing) {
+        return now.text();
     }
-    if (path == file()) {
+    if (found.state == FoundFile::State::unreadable) {
+        throw unread;
+    }
+    Json file;
+    try {
+        file = object_in(found.text);
+    } catch (const std::runtime_error& error) {
+        if (keep_damaged(path, found.text, error.what()) == DamagedCopy::failed) {
+            throw unread;
+        }
+        return now.text();
+    }
+    const Settings as_read = from_object(file, ReadPast::unsaid);
+    Settings merged = as_read;
+    std::set<std::string> changed = imported;
+    for (const auto& [key, field] : saved_fields) {
+        if (differs(before, now, field)) {
+            changed.emplace(key);
+        }
+        if (changed.contains(std::string(key))) {
+            copy_setting(now, merged, field);
+        }
+    }
+    Json written = Json::parse(merged.text());
+    // As they are in the file: the settings this version does not have, another one's beside it, and a value this one
+    // can't read, unless it was changed here (the metrics listed, by every save).
+    for (const auto& [key, value] : file.items()) {
+        const Field* const field = field_of(key);
+        if (field == nullptr) {
+            written[key] = value;
+        } else if (misfit(key, value) && !changed.contains(key) && written_as_read(written, key, as_read, *field)) {
+            written[key] = value;
+        }
+    }
+    return python_json_dumps(written, 2);
+}
+
+// Writes `text`'s settings file to `path`: none, or why not, for the user.
+std::optional<std::string> save_text(const std::filesystem::path& path, const std::function<std::string()>& text) {
+    if (path == Settings::file()) {
         std::error_code ignored;  // the write below says why
         std::filesystem::create_directories(path.parent_path(), ignored);
         keep_folder_private(path.parent_path());
     }
     try {
-        replace_private_file(path, [this] { return text(); });
+        replace_private_file(path, text);
     } catch (const std::exception& error) {
         return std::string("Could not save settings: ") + error.what();
     }
     return std::nullopt;
+}
+
+}  // namespace
+
+std::optional<std::string> Settings::save_changes(const Settings& before, const std::filesystem::path& path,
+                                                  const std::set<std::string>& imported) const {
+    if (!unopened.empty()) {
+        return save_to(path);  // which refuses
+    }
+    return save_text(path, [&] { return changed_text(path, before, *this, imported); });
+}
+
+std::optional<std::string> Settings::save_to(const std::filesystem::path& path) const {
+    if (!unopened.empty()) {
+        return "Could not save settings: " + unopened;  // the defaults are not put over the user's settings
+    }
+    return save_text(path, [this] { return text(); });
 }
 
 std::vector<std::string> Settings::default_extra_features() const {

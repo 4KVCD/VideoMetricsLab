@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -81,6 +82,9 @@ enum class ProfileConflict { replace, keep_both, skip };
 
 struct SettingsImported {
     Settings settings;
+    // The keys taken from the file, also those it has as this PC does: for
+    // Settings::save_changes, as another program may have changed them.
+    std::set<std::string> taken;
     int settings_changed = 0;  // settings.json keys whose value changed (the profiles counted apart)
     int profiles_added = 0;
     int profiles_replaced = 0;

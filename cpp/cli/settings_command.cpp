@@ -91,7 +91,8 @@ int settings_command(const SettingsArguments& arguments, const ChosenSettings& c
     const SettingsImported imported =
         apply_settings_import(chosen.settings, incoming, [answer](const std::string&) { return answer; });
     const std::filesystem::path target = chosen.file.value_or(Settings::file());
-    if (const std::optional<std::string> failure = imported.settings.save_to(target)) {
+    if (const std::optional<std::string> failure =
+            imported.settings.save_changes(chosen.settings, target, imported.taken)) {
         print_error("The settings could not be written: " + *failure);
         return exit_failed;
     }

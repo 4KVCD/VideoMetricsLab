@@ -73,6 +73,9 @@ TEST(SettingsTransfer, AnImportKeepsTheSecretsAndAsksAboutProfileNamesTaken) {
     EXPECT_EQ(asked, std::vector<std::string>{"Anime"});
     EXPECT_EQ(imported.settings.theme, "dark");
     EXPECT_EQ(imported.settings.pushover_token, "mine");
+    EXPECT_TRUE(imported.taken.contains("theme") && imported.taken.contains("language"));  // one the same here too
+    EXPECT_TRUE(imported.taken.contains("weak_segment_profiles"));
+    EXPECT_FALSE(imported.taken.contains("pushover_token") || imported.taken.contains("ffmpeg_dir"));
     EXPECT_EQ(imported.renamed, std::vector<std::string>{"Anime (2)"});
     EXPECT_EQ(imported.profiles_added, 2);  // Sports, and Anime (2)
     EXPECT_EQ(segment_profile_named(imported.settings, "Anime")->rules.conditions.size(), 1u);

@@ -731,7 +731,7 @@ std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) 
 }
 
 std::optional<std::string> MainWindow::save_settings_file() {
-    std::optional<std::string> error = settings_.save();
+    std::optional<std::string> error = settings_.save_changes(saved_settings_, Settings::file());
     if (!error) {
         saved_settings_ = settings_;
     }

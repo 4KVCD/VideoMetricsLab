@@ -1814,8 +1814,11 @@ takes none of them, nor, from a scrubbed file, any of this PC's own
 settings (format `settings-export-1`, its `export` `scrubbed` or
 `complete` and its `settings` as settings.json keeps them; a profiles file
 is format `segment-profiles-1`). `import` writes the app's settings, or
-those of `--settings FILE`; close the window first, which saves its own
-settings over an import made while it is open. A profile whose name is
+those of `--settings FILE`. A window open meanwhile shows them once it is
+started again, and saves only what is changed in it: of a setting changed in
+both (the weak segment profiles are one setting), the last saved stays. Close
+a window of a version before this one first: it saves all its settings over
+the import. A profile whose name is
 taken here with other rules needs `--on-conflict replace`, `keep-both` (the
 file's named "Name (2)") or `skip`: without it, nothing is imported and the
 exit code is 2. `--profiles-only` takes a settings file's weak segment

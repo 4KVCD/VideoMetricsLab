@@ -504,6 +504,144 @@ TEST(Settings, AFolderIsNoSettingsFile) {
     EXPECT_FALSE(Settings::load_from(folder.path(), std::chrono::milliseconds(0)).unopened.empty());
 }
 
+// Two programs with the same settings.json: each saves what was changed in it,
+// and the other's changes stay. A setting changed in both is the last one's.
+TEST(Settings, ASaveKeepsWhatAnotherProgramChanged) {
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "settings.json";
+    ASSERT_EQ(Settings().save_to(file), std::nullopt);
+    const Settings started = Settings::load_from(file);
+    Settings other = started;
+    other.theme = "dark";
+    other.graph_worst_frames = 37;
+    other.hidden_metrics.clear();
+    other.key_bindings_json = R"({"play_pause": ["P"]})";
+    ASSERT_EQ(other.save_changes(started, file), std::nullopt);
+    Settings mine = started;
+    mine.theme = "light";
+    mine.highlight_best_worst = !started.highlight_best_worst;
+    ASSERT_EQ(mine.save_changes(started, file), std::nullopt);
+
+    Settings both = other;
+    both.theme = "light";
+    both.highlight_best_worst = mine.highlight_best_worst;
+    EXPECT_EQ(Settings::load_from(file).text(), both.text());
+
+    // Back to the standard keys: the setting is then not in the file at all.
+    Settings reset = Settings::load_from(file);
+    const Settings before = reset;
+    reset.key_bindings_json = "{}";
+    ASSERT_EQ(reset.save_changes(before, file), std::nullopt);
+    EXPECT_EQ(Settings::load_from(file).key_bindings_json, Settings().key_bindings_json);
+
+    // Gone meanwhile: all of these, not the defaults with the last change.
+    std::filesystem::remove(file);
+    ASSERT_EQ(mine.save_changes(mine, file), std::nullopt);
+    EXPECT_EQ(Settings::load_from(file).text(), mine.text());
+}
+
+// A file an older version saved lacks settings whose absence is read as
+// something (a metric it did not have is hidden; CAMBI, CIEDE2000 and MS-SSIM
+// follow VMAF's place). A save of one change leaves all of that as the window
+// has it.
+TEST(Settings, ASaveIntoAnOlderVersionsFileChangesNothingElse) {
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "settings.json";
+    const auto saved_into = [&file](const std::string& text, const auto& change) {
+        std::ofstream(file, std::ios::binary) << text;
+        const Settings before = Settings::load_from(file);
+        Settings now = before;
+        change(now);
+        EXPECT_EQ(now.save_changes(before, file), std::nullopt);
+        EXPECT_EQ(Settings::load_from(file).text(), now.text()) << text;
+    };
+    const std::string v26 = R"({"hidden_metrics": ["xpsnr"], "default_vmaf_on_gpu": true})";
+    saved_into(v26, [](Settings& now) { now.hidden_metrics.clear(); });
+    saved_into(v26, [](Settings& now) { now.default_vmaf_on_gpu = false; });
+    saved_into(R"({"auto_export": "folder"})", [](Settings& now) { now.after_run_export = false; });
+    saved_into(R"({"theme": "mocha", "remember_window_size": false})", [](Settings& now) { now.theme = "light"; });
+}
+
+// What this version does not know, or can't read, stays in the file: a newer
+// version's settings, a service's token among them, went at every save of an
+// older one beside it. A value it can't read is replaced once the user
+// changes that setting. The old after-run choices, carried over, go.
+TEST(Settings, ASaveKeepsWhatThisVersionCannotRead) {
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "settings.json";
+    std::ofstream(file, std::ios::binary)
+        << R"({"new_service_token": "theirs", "new_list": [1, {"a": null}], "graph_worst_frames": "all",)"
+        << R"( "notify_title": {"de": "x"}, "key_bindings": [], "listed_metrics": 5, "auto_export": "folder"})";
+    const Settings before = Settings::load_from(file);
+    Settings now = before;
+    now.theme = "light";
+    ASSERT_EQ(now.save_changes(before, file), std::nullopt);
+    const auto saved = [&file] { return nlohmann::ordered_json::parse(platform::read_file(file).value()); };
+    EXPECT_EQ(saved()["new_service_token"], "theirs");
+    EXPECT_EQ(saved()["new_list"].dump(), R"([1,{"a":null}])");
+    EXPECT_EQ(saved()["graph_worst_frames"], "all");
+    EXPECT_EQ(saved()["notify_title"].dump(), R"({"de":"x"})");
+    EXPECT_EQ(saved()["key_bindings"].dump(), "[]");
+    EXPECT_EQ(saved()["theme"], "light");
+    // The metrics this version has, or the new ones would hide again at each start.
+    EXPECT_EQ(static_cast<long long>(saved()["listed_metrics"].size()), listed_metric_count());
+    EXPECT_FALSE(saved().contains("auto_export"));
+
+    const Settings last = now;
+    now.graph_worst_frames = 12;
+    ASSERT_EQ(now.save_changes(last, file), std::nullopt);
+    EXPECT_EQ(saved()["graph_worst_frames"], 12);
+    EXPECT_EQ(saved()["new_service_token"], "theirs");
+}
+
+// An import writes every setting it takes, also one it has as this program
+// does, which another has changed since.
+TEST(Settings, AnImportsSettingsAreAllWritten) {
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "settings.json";
+    Settings other;
+    other.theme = "light";
+    other.language = "de";
+    ASSERT_EQ(other.save_to(file), std::nullopt);
+    const Settings here;
+    EXPECT_EQ(here.save_changes(here, file, {"theme"}), std::nullopt);
+    EXPECT_EQ(Settings::load_from(file).theme, here.theme);
+    EXPECT_EQ(Settings::load_from(file).language, "de");
+}
+
+// The file can't be read as it is saved: left as it is, and said. Damaged
+// meanwhile, its copy is kept and every setting written. What is left out of
+// it is not logged again at every save.
+TEST(Settings, ASaveIntoAFileNotReadOrDamaged) {
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "settings.json";
+    const Settings before;
+    Settings now;
+    now.theme = "light";
+    std::ofstream(file, std::ios::binary) << R"({"language": "de)";
+    ASSERT_EQ(now.save_changes(before, file), std::nullopt);
+    EXPECT_EQ(Settings::load_from(file).text(), now.text());
+    EXPECT_EQ(platform::read_file(folder / "settings.json.unreadable"), R"({"language": "de)");
+
+    std::filesystem::remove(folder / "settings.json.unreadable");
+    std::filesystem::create_directory(folder / "settings.json.unreadable");
+    std::ofstream(file, std::ios::binary) << "null";
+    EXPECT_EQ(now.save_changes(before, file), "Could not save settings: settings.json could not be read");
+    EXPECT_EQ(platform::read_file(file), "null");
+
+    std::ofstream(file, std::ios::binary) << R"({"language": 5, "mouse_bindings": {"click": "play_pause"}})";
+    std::vector<std::string> logged;
+    app_log::forward_lines([&logged](int, std::string_view, std::string_view text) { logged.emplace_back(text); });
+    EXPECT_EQ(now.save_changes(before, file), std::nullopt);
+    app_log::forward_lines({});
+    EXPECT_EQ(logged, std::vector<std::string>());
+
+    now.unopened = "not read as the window started";
+    std::ofstream(file, std::ios::binary) << R"({"language": "de"})";
+    EXPECT_EQ(now.save_changes(before, file), "Could not save settings: not read as the window started");
+    EXPECT_EQ(platform::read_file(file), R"({"language": "de"})");
+}
+
 // A damaged settings.json is the defaults, said, with what it held kept
 // beside it; one of nothing (a power cut's) has nothing to keep, and leaves
 // an earlier one's copy. Where no copy can be kept, it is not saved over.

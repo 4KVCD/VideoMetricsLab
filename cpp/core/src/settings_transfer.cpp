@@ -285,6 +285,7 @@ SettingsImported apply_settings_import(const Settings& current, const SettingsIm
             ++done.settings_changed;
         }
         merged[item.key()] = item.value();
+        done.taken.insert(item.key());
     }
     done.settings = Settings::from_object_text(merged.dump());
     // The profiles: this PC's kept, the file's added or asked about.
@@ -336,6 +337,9 @@ SettingsImported apply_settings_import(const Settings& current, const SettingsIm
                 ++done.profiles_skipped;
                 break;
         }
+    }
+    if (incoming.profiles.size() > static_cast<std::size_t>(done.profiles_skipped)) {
+        done.taken.insert(profile_keys.begin(), profile_keys.end());
     }
     store_segment_profiles(done.settings, profiles);
     done.settings.weak_segment_profile = in_use_here.value_or(current.weak_segment_profile);

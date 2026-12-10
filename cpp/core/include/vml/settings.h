@@ -401,15 +401,26 @@ struct Settings {
     // Where settings.json is: in app_data_folder().
     static std::filesystem::path file();
 
+    // Saves what `before` does not have of these settings, and those
+    // `imported` (their keys), into the file, and leaves the others in it as
+    // they are now: those another program (a second window, the command
+    // line's import) has changed since `before` was read stay, and so does
+    // what this version does not know or can't read (a newer one's settings).
+    // The file is read again before each try of taking its place, where
+    // another program holds it. The same setting changed by both is the last one's; a
+    // list (the profiles, the hidden metrics) is one setting. A file gone or
+    // damaged meanwhile is written whole from these, a copy of the damaged
+    // one kept; one that can't be read is left as it is, and said. Takes up
+    // to 4 s where another program holds the file. Returns as save_to does.
+    std::optional<std::string> save_changes(const Settings& before, const std::filesystem::path& file,
+                                            const std::set<std::string>& imported = {}) const;
     // Saves the settings as the Python app did (json.dumps(asdict(self),
     // indent=2)): every setting, in its order, through
     // replace_private_file: a crash, a full disk or a power cut leaves the old
     // file or the new one, and one held open elsewhere is waited for, about 3 s at most. Returns
     // nothing on success, or a message to show the user.
-    std::optional<std::string> save() const;
-    // save() to a given file, for tests.
     std::optional<std::string> save_to(const std::filesystem::path& file) const;
-    // The text save() writes.
+    // The text save_to() writes.
     std::string text() const;
 
     // The folders, or nothing when the setting is empty.
@@ -437,7 +448,7 @@ struct Settings {
 
     // Not a setting (not saved): set by load() when settings.json was there
     // but could not be opened, saying so. The defaults are used for the
-    // session, and save() refuses to write them over the file, which still
+    // session, and save_to() refuses to write them over the file, which still
     // holds the user's settings. Empty: read, or not there.
     std::string unopened;
     // Not a setting either: set by load() when settings.json was damaged (cut
