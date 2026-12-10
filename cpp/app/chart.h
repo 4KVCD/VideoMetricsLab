@@ -90,13 +90,17 @@ public:
     explicit ChartWidget(QString y_axis_label = {}, std::optional<double> fixed_y_max = std::nullopt,
                          bool invert_y = false, QWidget* parent = nullptr);
 
-    // Adds or replaces a line.
+    // Adds or replaces a line; or several, by key, fitting the axes once.
     void set_series(int key, ChartSeries series);
+    void set_series(std::map<int, ChartSeries> series);
     // Draws a line in another colour and line style, without fitting the
     // axes again.
     void set_series_look(int key, const VideoLook& look);
     // Drawn again in the lines' width now (set_chart_line_width).
     void restyle() { invalidate(); }
+    // The lines' width on this chart alone, whatever the window's becomes
+    // (an export's, drawn while the window is used).
+    void set_line_width(double width) { own_line_width_ = width; }
     // The value axis' name, for a chart whose lines change what they show
     // (the Bitrate tab's frame sizes or bitrates).
     void set_y_axis_label(const QString& label);
@@ -259,6 +263,7 @@ private:
     std::optional<int> cursor_pixel() const;
 
     QString y_axis_label_;
+    std::optional<double> own_line_width_;  // set_line_width; none: chart_line_width
     std::optional<double> fixed_y_max_;
     bool invert_y_ = false;
     double value_margin_ = 0.0;  // set_value_margin

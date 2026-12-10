@@ -15,7 +15,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <set>
 
 #include "chart.h"
@@ -109,6 +108,32 @@ QString trimmed_right(QString text) {
     return text;
 }
 
+// The run's metrics besides `metric`, in the app's order: the frame metrics,
+// and a whole-video one's seconds (CVVDP's), read as the second the frame is
+// in.
+std::vector<MetricCurve::Other> other_metrics(const ComparisonResult& result, const MetricDefinition& metric) {
+    const auto scored = [](std::span<const float> values) {
+        return std::any_of(values.begin(), values.end(), [](float v) { return !std::isnan(v); });
+    };
+    const FrameMetricResult* own = result.metric_results.frame(std::string(metric.key));
+    std::vector<MetricCurve::Other> others;
+    for (const MetricDefinition* each : shown_metrics()) {
+        if (each == &metric) {
+            continue;
+        }
+        const std::string key(each->key);
+        if (const FrameMetricResult* other = result.metric_results.frame(key);
+            other != nullptr && scored(other->values)) {
+            others.push_back({each, other->frame, other->values, own != nullptr && other->frame == own->frame, false});
+        } else if (const SequenceMetricResult* seconds = result.metric_results.sequence(key);
+                   seconds != nullptr && !seconds->frame.empty() && seconds->frame.size() == seconds->values.size() &&
+                   scored(seconds->values)) {
+            others.push_back({each, seconds->frame, seconds->values, false, true, seconds_end(*seconds)});
+        }
+    }
+    return others;
+}
+
 // The readout's panel over the chart: the readout's own background (the
 // tab's colour, which it is opaque in, so that a new text repaints the text
 // alone and not the chart under it) out to a rounded edge in the axes'
@@ -131,12 +156,6 @@ protected:
 };
 
 }  // namespace
-
-// A metric's graph's vertical axis name; a lower-is-better metric's says so.
-QString axis_title(const MetricDefinition& metric) {
-    const QString axis = qt_text(metric.axis_label);
-    return worst_is_high(metric) ? app::tr("{axis_label} (lower is better)", {{"axis_label", axis}}) : axis;
-}
 
 ReadoutStyle readout_style(const std::string& readout, const std::string& corner, bool flip) {
     using Corner = ReadoutStyle::Corner;
@@ -161,10 +180,7 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
 
-    // A lower-is-better metric is drawn upside down (0 at the top), so that a
-    // better encode sits higher on every page, and its bad frames hang down
-    // as dips, as VMAF's do.
-    chart_ = new ChartWidget(axis_title(metric), metric.fixed_y_max, worst_is_high(metric));
+    chart_ = metric_chart(metric).release();
     chart_->set_range_selection(true);  // Shift+drag selects frames (GraphPanel::on_range_dragged)
     layout->addWidget(chart_, 1);
 
@@ -220,111 +236,22 @@ void MetricPage::set_curve(int series_id, const SeriesEntry& entry) {
     // The difference drawn again once, after the line is replaced, not also
     // when it is taken away (erase_curves, not remove_curves).
     erase_curves({series_id});
-    if (metric_->kind == MetricKind::sequence) {
-        set_timeline_curve(series_id, entry);
-    } else {
-        set_frame_curve(series_id, entry);
+    if (std::optional<MetricLine> line = metric_line(entry.result, *metric_)) {
+        line->drawn.color = entry.color;
+        line->drawn.dash = entry.dash;
+        line->drawn.visible = entry.visible;
+        chart_->set_series(series_id, std::move(line->drawn));
+        line->curve.label = shown_label(entry);
+        line->curve.visible = entry.visible;
+        if (metric_->kind == MetricKind::frame) {
+            line->curve.others = other_metrics(*entry.result, *metric_);
+        }
+        lines_.set(series_id, std::move(line->curve));
+        fit_hover_label();
     }
+    update_no_data_label();
     refresh_difference();
     refresh_highlight();
-}
-
-void MetricPage::set_frame_curve(int series_id, const SeriesEntry& entry) {
-    // A metric is calculated for a whole run or not at all, so its scores
-    // are there or not, frame for frame.
-    const FrameMetricResult* result = entry.result->metric_results.frame(std::string(metric_->key));
-    if (result == nullptr || result->values.empty()) {
-        update_no_data_label();
-        return;
-    }
-    ChartSeries series{result->time, result->values, entry.result, entry.color, entry.visible};
-    series.dash = entry.dash;
-    if (metric_->can_be_infinite() &&
-        std::any_of(result->values.begin(), result->values.end(), [](float v) { return std::isinf(v) && v > 0; })) {
-        // Drawn at a stand-in; the result's own scores, which the statistics,
-        // the readout and exports read, keep infinity.
-        auto drawn = std::make_shared<std::pair<std::shared_ptr<const ComparisonResult>, std::vector<float>>>(
-            entry.result, result->values);
-        for (float& value : drawn->second) {
-            if (std::isinf(value) && value > 0) {
-                value = static_cast<float>(infinity_plot_db);
-            }
-        }
-        series.values = drawn->second;
-        series.owner = drawn;
-    }
-    chart_->set_series(series_id, std::move(series));
-
-    MetricCurve curve;
-    curve.stats = stats_of(result->values, *metric_);
-    curve.values = result->values;
-    curve.frames = result->frame;
-    curve.times = result->time;
-    curve.owner = entry.result;
-    curve.label = shown_label(entry);
-    curve.visible = entry.visible;
-    // The other metrics in the app's order: the frame metrics, and a whole-
-    // video one's seconds (CVVDP's), read as the second the frame is in.
-    const auto scored = [](std::span<const float> values) {
-        return std::any_of(values.begin(), values.end(), [](float v) { return !std::isnan(v); });
-    };
-    for (const MetricDefinition* metric : shown_metrics()) {
-        if (metric == metric_) {
-            continue;
-        }
-        const std::string key(metric->key);
-        if (const FrameMetricResult* other = entry.result->metric_results.frame(key);
-            other != nullptr && scored(other->values)) {
-            curve.others.push_back({metric, other->frame, other->values, other->frame == result->frame, false});
-        } else if (const SequenceMetricResult* seconds = entry.result->metric_results.sequence(key);
-                   seconds != nullptr && !seconds->frame.empty() && seconds->frame.size() == seconds->values.size() &&
-                   scored(seconds->values)) {
-            curve.others.push_back({metric, seconds->frame, seconds->values, false, true, seconds_end(*seconds)});
-        }
-    }
-    lines_.set(series_id, std::move(curve));
-    update_no_data_label();
-    fit_hover_label();
-}
-
-void MetricPage::set_timeline_curve(int series_id, const SeriesEntry& entry) {
-    // A whole-video metric's timeline: CVVDP's JOD for each second, drawn at
-    // the middle of its second, so that the pointer anywhere over the second
-    // lands on it (at its first frame, half a second in would pick the
-    // next). The statistics are of the seconds; the whole video's score is
-    // in the table's CVVDP column.
-    const SequenceMetricResult* result = entry.result->metric_results.sequence(std::string(metric_->key));
-    if (result == nullptr || !result->has_timeline()) {
-        update_no_data_label();
-        return;
-    }
-    const std::vector<double>& starts = result->time;
-    std::vector<double> lengths;
-    for (std::size_t i = 1; i < starts.size(); ++i) {
-        lengths.push_back(starts[i] - starts[i - 1]);
-    }
-    const double typical = lengths.empty() ? 1.0 : median(lengths);
-    auto middles = std::make_shared<std::pair<std::shared_ptr<const ComparisonResult>, std::vector<double>>>(
-        entry.result, std::vector<double>());
-    for (std::size_t i = 0; i < starts.size(); ++i) {
-        middles->second.push_back(starts[i] + (i < lengths.size() ? lengths[i] : typical) / 2);
-    }
-    ChartSeries seconds{middles->second, result->values, middles, entry.color, entry.visible};
-    seconds.dash = entry.dash;
-    chart_->set_series(series_id, std::move(seconds));
-
-    MetricCurve curve;
-    curve.stats = stats_of(result->values, *metric_);
-    curve.values = result->values;
-    curve.frames = result->frame;
-    curve.times = middles->second;
-    curve.owner = middles;
-    curve.label = shown_label(entry);
-    curve.visible = entry.visible;
-    curve.starts = starts;
-    lines_.set(series_id, std::move(curve));
-    update_no_data_label();
-    fit_hover_label();
 }
 
 void MetricPage::remove_curves(const std::vector<int>& series_ids) {

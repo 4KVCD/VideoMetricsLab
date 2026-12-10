@@ -22,6 +22,7 @@
 
 #include "graph_lines.h"
 #include "label_widgets.h"
+#include "metric_graph.h"
 #include "series_colors.h"
 #include "vml/metrics.h"
 #include "vml/results.h"
@@ -32,12 +33,6 @@ class QLabel;
 namespace vml::app {
 
 class ChartWidget;
-
-// Where a frame scored +infinity (XPSNR or PSNR-HVS-M found no difference:
-// MetricDefinition::can_be_infinite) is drawn: above every real score, or a
-// perfect frame would dip below merely good ones. For drawing only: the
-// scores, statistics, readout and exports keep infinity.
-inline constexpr double infinity_plot_db = 123.0;
 
 // One run on the graph: its result, name, colour, whether it is shown, and
 // the figures its table row shows.
@@ -86,9 +81,6 @@ struct ReadoutStyle {
 };
 // The style the settings' values name; one not known, its default.
 ReadoutStyle readout_style(const std::string& readout, const std::string& corner, bool flip);
-
-// The name of a metric's graph's vertical axis; a lower-is-better metric's says so.
-QString axis_title(const MetricDefinition& metric);
 
 // One metric's page: its chart, a note when no line has its data, and the
 // readout of the frame under the pointer.
@@ -175,8 +167,6 @@ private:
     bool erase_curves(const std::vector<int>& series_ids);
     // A Batch ending: what it put off, done once the last one on the page ends.
     void end_batch();
-    void set_frame_curve(int series_id, const SeriesEntry& entry);
-    void set_timeline_curve(int series_id, const SeriesEntry& entry);
     void refresh_difference();
     void refresh_highlight();
     void update_no_data_label();

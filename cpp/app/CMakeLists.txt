@@ -66,6 +66,7 @@ add_library(vml_app STATIC
     main_window_saved_scores.cpp
     main_window_source.cpp
     modern_style.cpp
+    metric_graph.cpp
     metric_list.cpp
     metric_page.cpp
     metric_order.cpp

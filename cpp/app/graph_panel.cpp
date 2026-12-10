@@ -21,11 +21,8 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <array>
-#include <cmath>
 #include <limits>
 #include <set>
-#include <tuple>
 #include <utility>
 
 #include "chart.h"
@@ -46,17 +43,13 @@
 #include "window_helpers.h"
 #include "vml/append.h"
 #include "vml/csv_rows.h"
-#include "vml/difference.h"
 #include "vml/export_csv.h"
-#include "vml/film_grain_scoring.h"
 #include "vml/number_format.h"
-#include "vml/options.h"
 #include "vml/python_json.h"
 #include "vml/results_summary.h"
 #include "vml/run_file.h"
 #include "vml/score_summary.h"
 #include "vml/stats.h"
-#include "vml/time_format.h"
 
 // The tab's text is app::tr's (i18n.h), as in main_window.cpp.
 namespace vml::app {
@@ -108,17 +101,6 @@ private:
 };
 
 }  // namespace
-
-std::filesystem::path color_path(const ComparisonResult& result) {
-    // A resolution test is a video of its own (its made-up path, as its
-    // row's): drawn in the reference's gray, several were alike.
-    const std::filesystem::path& physical = result.distorted_info.path;
-    if (!physical.empty() &&
-        result.distorted == synthetic_scale_direction_variant_path(physical, result.scale_direction)) {
-        return physical;
-    }
-    return result.distorted;
-}
 
 GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& exports, Host& host, QWidget* parent)
     : QWidget(parent), exports_(exports), host_(host), colors_(colors) {
@@ -850,14 +832,8 @@ bool GraphPanel::add_series(const Run& run) {
         // once: resolved_paths.h).
         identity = "path:" + platform::path_text(resolved_path(run.result->distorted));
     }
-    // A test video scored without the film grain its stream asks for says so:
-    // its scores are not those of the video viewers see. A film grain twin's
-    // name ("film [without film grain]") says so already.
     const QString name = run.label.isEmpty() ? text_of(run.result->distorted.stem()) : run.label;
-    const QString label = effective_film_grain(run.result->distorted_info).scoring == GrainScoring::without &&
-                                  !name.endsWith(QString::fromUtf8(film_grain_variant_suffix(false)))
-                              ? app::tr("{name} (without film grain)", {{"name", name}})
-                              : name;
+    const QString label = line_label(*run.result, name);
     // A resolution test's or a direction companion's made-up path: the
     // colour of the video it is.
     const std::filesystem::path path = color_path(*run.result);
@@ -1174,7 +1150,7 @@ void GraphPanel::refresh_stats_table() {
             // At the metric's own precision (SSIM's whole range is 0-1); the
             // mean has its own column.
             const std::vector<QString> stats =
-                statistics_cells(range ? stats_of(scores_in_range(*curve, *range), metric) : curve->stats, metric);
+                statistics_cells(statistics_of(*curve, metric, range), metric);
             cells.assign(stats.begin() + 1, stats.end());
         } else {
             cells.assign(static_cast<std::size_t>(stats_table_->columnCount() - detail_start - 1), QString());
@@ -1210,115 +1186,31 @@ void GraphPanel::refresh_stats_table() {
 
 // -------------------------------------------------------------- exports
 
-std::vector<GraphPanel::ShownStats> GraphPanel::shown_stats() {
+std::vector<LineStatistics> GraphPanel::shown_stats() {
     const MetricDefinition& metric = current_metric();
     const MetricPage* page = pages_.at(std::string(metric.key));
-    // The table's statistics: of a frame range when one is chosen (issue #17).
-    const std::optional<std::pair<int, int>> range = selected_frames();
-    std::vector<ShownStats> shown;
+    std::vector<LineStatistics> shown;
     for (const auto& [id, curve] : page->curves()) {
-        const auto entry = entries_.find(id);
-        if (!curve.visible || entry == entries_.end()) {
+        const auto found = entries_.find(id);
+        if (!curve.visible || found == entries_.end()) {
             continue;
         }
-        std::optional<double> whole;
-        if (metric.kind == MetricKind::sequence && !range) {
-            // No whole-video score for part of a video.
-            if (const auto overall = entry->second.means.find(std::string(metric.key));
-                overall != entry->second.means.end()) {
-                whole = overall->second;
-            }
-        }
-        shown.push_back(
-            {&entry->second, range ? stats_of(scores_in_range(curve, *range), metric) : curve.stats, whole});
+        const SeriesEntry& entry = found->second;
+        shown.push_back(line_statistics(curve, *entry.result, metric, selected_frames(), entry.label,
+                                        {.color = entry.color, .dash = entry.dash}));
     }
     return shown;
 }
 
-ExportTable GraphPanel::export_table() {
-    // The exported image's table: its headings, and (label, look, cells)
-    // for each line drawn on the chart.
-    const MetricDefinition& metric = current_metric();
-    const std::vector<ShownStats> shown = shown_stats();
-    if (shown.empty()) {
-        return {};
-    }
-    // The statistics' own names, in English as in the Python app's image.
-    std::vector<QString> headers{app::tr("Series"), "Mean", "Median", "StDev", "Min", "Max"};
-    for (const char* share : tail_shares) {
-        headers.push_back(QString::fromLatin1(share) + (worst_is_high(metric) ? " High" : " Low"));
-    }
-    // The metric's bands, not the first line's: a line with no scored frame
-    // has none.
-    for (const Threshold& threshold : metric.thresholds) {
-        headers.push_back(threshold_label(threshold));
-    }
-    const bool per_video = metric.kind == MetricKind::sequence;
-    if (per_video) {
-        // The first statistic would be the mean of the seconds, which is not
-        // CVVDP's score: the whole video's JOD takes its place.
-        headers[1] = app::tr("Whole video");
-    }
-    std::vector<std::tuple<QString, VideoLook, std::vector<QString>>> rows;
-    for (const ShownStats& line : shown) {
-        std::vector<QString> cells = statistics_cells(line.stats, metric);
-        if (per_video) {
-            cells[0] = qt_text(metric.format_value(line.whole));
-        }
-        rows.emplace_back(line.entry->label, VideoLook{.color = line.entry->color, .dash = line.entry->dash},
-                          std::move(cells));
-    }
-    return {std::move(headers), std::move(rows)};
-}
+ExportTable GraphPanel::export_table() { return app::export_table(shown_stats(), current_metric()); }
 
-QString GraphPanel::export_title() const {
-    const MetricDefinition& metric = current_metric();
-    QString title = app::tr("{label} vs time", {{"label", qt_text(metric.label)}});
-    if (metric.can_be_infinite()) {
-        title += app::tr(" — ∞ plotted at {db:g} dB (display only)", {{"db", infinity_plot_db}});
-    }
-    if (const std::optional<std::pair<int, int>> frames = selected_frames()) {
-        title += app::tr(" — frames {first} to {last}", {{"first", frames->first}, {"last", frames->second}});
-    }
-    return title;
-}
+QString GraphPanel::export_title() const { return graph_title(current_metric(), selected_frames()); }
 
 QPixmap GraphPanel::render_export_image(const QString& title) {
     // The chart with its title, and the lines' statistics keyed by colour.
     refresh_view();  // drawn while the tab is hidden too (the tab bar's Export panel)
     return export_image(pages_.at(std::string(current_metric().key))->chart(), title.isEmpty() ? export_title() : title,
                         export_table(), font(), exports_.export_colours());
-}
-
-QPixmap GraphPanel::render_export_image(const std::string& key, const std::vector<std::string>& identities,
-                                        QSize size) {
-    // Only a metric with a tab: one a line has scores of (scored_metrics).
-    refresh_view();  // drawn while the tab is hidden too (graph_bundle.h)
-    const auto metric = std::find_if(shown_metrics_.begin(), shown_metrics_.end(),
-                                     [&key](const MetricDefinition* each) { return each->key == key; });
-    if (metric == shown_metrics_.end()) {
-        return {};
-    }
-    const int shown_page = tabs_->currentIndex();
-    tabs_->setCurrentIndex(static_cast<int>(metric - shown_metrics_.begin()));  // builds the page when first shown
-    std::map<int, bool> was_visible;
-    for (const auto& [id, entry] : entries_) {
-        was_visible[id] = entry.visible;
-    }
-    for (const auto& [id, visible] : was_visible) {
-        set_visible(id, identities.empty() || std::find(identities.begin(), identities.end(),
-                                                        entries_.at(id).identity) != identities.end());
-    }
-    ChartWidget& chart = pages_.at(key)->chart();
-    const QSize own = chart.size();
-    chart.resize(size);
-    QPixmap image = render_export_image();
-    chart.resize(own);
-    for (const auto& [id, visible] : was_visible) {
-        set_visible(id, visible);
-    }
-    tabs_->setCurrentIndex(shown_page);
-    return image;
 }
 
 std::vector<std::string> GraphPanel::scored_metrics() const {
@@ -1399,12 +1291,12 @@ std::string GraphPanel::statistics_text(bool json) {
             columns.push_back(threshold_label(threshold).toStdString());
         }
         Json list = Json::array();
-        for (const ShownStats& line : shown_stats()) {
+        for (const LineStatistics& line : shown_stats()) {
             const bool scored = line.stats.count > 0;
             const std::optional<double> first = per_video ? line.whole
                                                 : scored  ? std::optional<double>(line.stats.mean)
                                                           : std::nullopt;
-            Json row = Json::array({line.entry->label.toStdString(), json_number(first)});
+            Json row = Json::array({line.label.toStdString(), json_number(first)});
             for (const std::string& stat : score_stat_keys()) {
                 row.push_back(scored ? json_number(score_stat(line.stats, stat)) : Json(nullptr));
             }

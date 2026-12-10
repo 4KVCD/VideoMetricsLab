@@ -1,7 +1,10 @@
 #include "line_statistics.h"
 
-#include <optional>
+#include <string>
+#include <tuple>
 
+#include "i18n.h"
+#include "metric_graph.h"
 #include "window_helpers.h"
 #include "vml/number_format.h"
 
@@ -22,23 +25,14 @@ std::vector<QString> summary(const ScoreStats& stats, const MetricDefinition& me
     return cells;
 }
 
+QString percentage_text(double percentage) { return qt_text(format_fixed(percentage, 1)) + "%"; }
+
 }  // namespace
 
 QString threshold_label(const Threshold& threshold) {
     return QString(QChar::fromLatin1(threshold.comparison)) + " " + qt_text(format_general(threshold.value));
 }
 
-namespace {
-
-QString percentage_text(double percentage) { return qt_text(format_fixed(percentage, 1)) + "%"; }
-
-}  // namespace
-
-// A line's statistics as the table and the exported image show them: the
-// summary, then the share of its frames in each of the metric's score
-// bands. A line with no scored frame (every score NaN) has no value in any
-// of them: its statistics would read as zeros, and it has no frames to
-// share between the bands.
 std::vector<QString> statistics_cells(const ScoreStats& stats, const MetricDefinition& metric) {
     std::vector<QString> cells = summary(stats, metric);
     if (stats.count == 0) {
@@ -49,6 +43,61 @@ std::vector<QString> statistics_cells(const ScoreStats& stats, const MetricDefin
         cells.push_back(percentage_text(count.percentage));
     }
     return cells;
+}
+
+ScoreStats statistics_of(const MetricCurve& curve, const MetricDefinition& metric,
+                         std::optional<std::pair<int, int>> range) {
+    return range ? stats_of(scores_in_range(curve, *range), metric) : curve.stats;
+}
+
+LineStatistics line_statistics(const MetricCurve& curve, const ComparisonResult& result,
+                               const MetricDefinition& metric, std::optional<std::pair<int, int>> range,
+                               const QString& label, const VideoLook& look) {
+    const SequenceMetricResult* sequence = result.metric_results.sequence(std::string(metric.key));
+    return {label, look, statistics_of(curve, metric, range),
+            sequence != nullptr && !range ? std::optional(sequence->score) : std::nullopt};
+}
+
+ExportTable export_table(const std::vector<LineStatistics>& lines, const MetricDefinition& metric) {
+    if (lines.empty()) {
+        return {};
+    }
+    // The statistics' own names, in English as in the Python app's image.
+    std::vector<QString> headers{app::tr("Series"), "Mean", "Median", "StDev", "Min", "Max"};
+    for (const char* share : tail_shares) {
+        headers.push_back(QString::fromLatin1(share) + (worst_is_high(metric) ? " High" : " Low"));
+    }
+    // The metric's bands, not the first line's: a line with no scored frame
+    // has none.
+    for (const Threshold& threshold : metric.thresholds) {
+        headers.push_back(threshold_label(threshold));
+    }
+    const bool per_video = metric.kind == MetricKind::sequence;
+    if (per_video) {
+        // The first statistic would be the mean of the seconds, which is not
+        // CVVDP's score: the whole video's JOD takes its place.
+        headers[1] = app::tr("Whole video");
+    }
+    std::vector<std::tuple<QString, VideoLook, std::vector<QString>>> rows;
+    for (const LineStatistics& line : lines) {
+        std::vector<QString> cells = statistics_cells(line.stats, metric);
+        if (per_video) {
+            cells[0] = qt_text(metric.format_value(line.whole));
+        }
+        rows.emplace_back(line.label, line.look, std::move(cells));
+    }
+    return {std::move(headers), std::move(rows)};
+}
+
+QString graph_title(const MetricDefinition& metric, std::optional<std::pair<int, int>> range) {
+    QString title = app::tr("{label} vs time", {{"label", qt_text(metric.label)}});
+    if (metric.can_be_infinite()) {
+        title += app::tr(" — ∞ plotted at {db:g} dB (display only)", {{"db", infinity_plot_db}});
+    }
+    if (range) {
+        title += app::tr(" — frames {first} to {last}", {{"first", range->first}, {"last", range->second}});
+    }
+    return title;
 }
 
 }  // namespace vml::app

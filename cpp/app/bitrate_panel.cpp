@@ -1587,13 +1587,15 @@ bool BitratePanel::wants_reading(const std::filesystem::path& path) const {
     return true;
 }
 
-void BitratePanel::adopt_read(const BitratePanel& from, const std::vector<std::filesystem::path>& paths,
-                              const std::map<std::filesystem::path, std::optional<SavedBitrate>>& saved) {
+BitratePanel::Files BitratePanel::files_to_draw(
+    const std::vector<std::filesystem::path>& paths,
+    const std::map<std::filesystem::path, std::optional<SavedBitrate>>& saved) const {
+    Files files;
     bool first = true;
     for (const std::filesystem::path& path : paths) {
         const QString key = path_key(path);
         const bool reference = std::exchange(first, false);
-        if (std::any_of(entries_.begin(), entries_.end(), [&key](const auto& item) { return item.first == key; })) {
+        if (std::any_of(files.begin(), files.end(), [&key](const auto& item) { return item.first == key; })) {
             continue;
         }
         BitrateEntry entry;
@@ -1615,9 +1617,9 @@ void BitratePanel::adopt_read(const BitratePanel& from, const std::vector<std::f
             entry.frame_types = std::make_shared<const std::vector<std::uint8_t>>(
                 bitrate.frame_types.value_or(std::vector<std::uint8_t>()));
         } else {
-            const auto found = std::find_if(from.entries_.begin(), from.entries_.end(),
+            const auto found = std::find_if(entries_.begin(), entries_.end(),
                                             [&key](const auto& item) { return item.first == key; });
-            if (found == from.entries_.end() || !found->second.data) {
+            if (found == entries_.end() || !found->second.data) {
                 continue;
             }
             entry.path = found->second.path;
@@ -1629,10 +1631,29 @@ void BitratePanel::adopt_read(const BitratePanel& from, const std::vector<std::f
             entry.frame_types = found->second.frame_types;
             entry.read_as = found->second.read_as;
         }
-        entry.series = next_series_++;
         entry.reference = reference;
         entry.state = BitrateState::complete;
-        entries_.emplace_back(key, std::move(entry));
+        files.emplace_back(key, std::move(entry));
+    }
+    return files;
+}
+
+BitratePanel::Files BitratePanel::files_at(const Files& files, const std::vector<std::filesystem::path>& paths) {
+    Files chosen;
+    for (const std::filesystem::path& path : paths) {
+        const auto has_key = [key = path_key(path)](const auto& item) { return item.first == key; };
+        const auto found = std::ranges::find_if(files, has_key);
+        if (found != files.end() && std::ranges::none_of(chosen, has_key)) {
+            chosen.push_back(*found);
+        }
+    }
+    return chosen;
+}
+
+void BitratePanel::show_files(Files files) {
+    entries_ = std::move(files);
+    for (auto& [key, entry] : entries_) {
+        entry.series = next_series_++;
     }
     // Two of one file name (saved comparisons of an encode and of another
     // over it): the second and on numbered, as the export's files are.

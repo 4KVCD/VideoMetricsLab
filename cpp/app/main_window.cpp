@@ -455,7 +455,6 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (hold_close(event)) {
         return;
     }
-    remember_on_close();
     restart_if_asked();
     QMainWindow::closeEvent(event);
 }
@@ -499,28 +498,33 @@ void MainWindow::start_closing() {
     if (settings_panel_ != nullptr) {
         settings_panel_->save_pending_edit();
     }
+    // Now, not once the work has ended: Windows shutting down can end the app
+    // before that, and a reference still being read is forgotten below.
+    remember_on_close();
     waits_->stop_all();  // a run asked for is not started now
+    if (run_ != nullptr) {
+        run_->cancel();
+    }
     frame_compare_panel_->cancel();
     bitrate_panel_->cancel();
-    // An export waiting for the bitrate the Bitrate tab was reading is
-    // written now, without the bitrate not read, rather than lost: the
-    // user was told it would be written (ExportQueue::queue), and the
-    // writes are waited for below.
+    // An export waiting for the bitrate the Bitrate tab was reading is made
+    // now, without the bitrate not read, rather than lost: the user was told
+    // it would be written (ExportQueue::queue). Its graphs, and those still
+    // being drawn, go on at the turns the held close leaves (hold_close).
     export_queue_->write_ready(true);
     stream_records_->set_reporting({}, {});  // nothing more for the window
     stream_records_->stop();                 // a test stream being read is recorded at its next save
     cancel_stream_check();
     stop_background_reads();
-    if (run_ != nullptr) {
-        run_->cancel();
-    }
 }
 
 bool MainWindow::hold_close(QCloseEvent* event) {
     // Nor during a write of saved scores or a saved run, which closing would
     // lose, or of a graph's export, which it would cut short: every one of
-    // them is on the Session's queue.
-    const bool written = session_.writes().wait_until_idle(std::chrono::milliseconds(500));
+    // them is on the Session's queue, or its graphs are being drawn for it,
+    // on this thread: then not waited for here.
+    const bool drawing = export_queue_->drawing();
+    const bool written = session_.writes().wait_until_idle(std::chrono::milliseconds(drawing ? 0 : 500));
     // Nor, for a few seconds, while a run-end notification is being sent:
     // the run a close cancels ends with one, and quitting would cut it off.
     // Only with notifications set up is one ever sent. The run is busy until
@@ -528,7 +532,7 @@ bool MainWindow::hold_close(QCloseEvent* event) {
     // notification. The seconds count from the end of the busy
     // time, when the notification is sent: a cancel that took longer than
     // them left none (#221's review).
-    const bool busy = working() || run_ != nullptr || !written;
+    const bool busy = working() || run_ != nullptr || !written || drawing;
     if (busy) {
         close_clock_.restart();
     }
@@ -1052,10 +1056,12 @@ void MainWindow::build_bitrate_tab() {
         .style = [this] { return BundleStyle{video_colors_, hosts_->chart_exports.export_colours()}; },
         .submit = [this](const QString& description, std::function<QStringList()> write, bool quiet,
                          const QString& note, const QString& lacking) {
-            exports_->submit(description, std::move(write), quiet, note, lacking);
+            exports_->submit(description, std::move(write), quiet, note, lacking, true);
         },
         .show_saving = [this](const QString& why) { export_indicator_->show_saving(why); },
+        .go_on_saving = [this] { export_indicator_->go_on_saving(); },
     });
+    export_indicator_->still_saving = [this] { return export_queue_->saving(); };
     // Metric Graphs' statistics menu offers the Videos table's exports.
     connect(graph_panel_, &GraphPanel::video_export_requested, this, [this](const std::string& identity) {
         if (const std::optional<int> row = window_exports_->row_of_graph(identity)) {

@@ -165,7 +165,15 @@ ChartWidget::ChartWidget(QString y_axis_label, std::optional<double> fixed_y_max
 // --------------------------------------------------------------------- data
 
 void ChartWidget::set_series(int key, ChartSeries series) {
-    series_.insert_or_assign(key, std::move(series));
+    std::map<int, ChartSeries> one;
+    one.emplace(key, std::move(series));
+    set_series(std::move(one));
+}
+
+void ChartWidget::set_series(std::map<int, ChartSeries> series) {
+    for (auto& [key, line] : series) {
+        series_.insert_or_assign(key, std::move(line));
+    }
     forget_view_off_the_data();
     keep_key_cursor_on_the_data();
     invalidate(true);
@@ -871,7 +879,8 @@ void ChartWidget::draw_series(QPainter& painter, const QRect& rect, const ChartS
     painter.setClipRect(QRect(rect.left(), 0, rect.width(), height()));
     painter.scale(1.0 / ratio, 1.0 / ratio);
     // Settings' width, in pixels of the mouse (1, as before, unless changed).
-    const double pen_width = ratio * chart_line_width();
+    const double own_width = own_line_width_.value_or(chart_line_width());
+    const double pen_width = ratio * own_width;
     QPen pen(series.color, pen_width);
     const std::vector<double> pattern = dash_pattern(series.dash);
     painter.setPen(pen);
@@ -908,7 +917,7 @@ void ChartWidget::draw_series(QPainter& painter, const QRect& rect, const ChartS
     if (series.marks.size() == times.size()) {
         // A dot 4 pixels of the mouse across, and as many apart; wider with a
         // wider line, which would hide it.
-        const double radius = 2 * ratio * std::max(1.0, chart_line_width());
+        const double radius = 2 * ratio * std::max(1.0, own_width);
         draw_marks(painter, series, lo, hi, seconds_per_screen_pixel * 2 * radius, radius, to_x, to_y);
     }
     painter.restore();

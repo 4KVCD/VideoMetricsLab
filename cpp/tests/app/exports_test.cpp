@@ -8,6 +8,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
+#include <QTimer>
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -277,6 +278,7 @@ TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
             test.exports.submit(description, std::move(write), automatic, note, lacking);
         },
         .show_saving = [](const QString&) {},
+        .go_on_saving = [] {},
     });
     const ExportItem video = item_of("a.mkv", "ref.mkv", true);
     QTemporaryDir folder;
@@ -298,8 +300,8 @@ TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
         });
     };
     queue.queue(std::move(bundle));
-    EXPECT_TRUE(quiet);
     EXPECT_TRUE(QTest::qWaitFor([&test] { return test.indicator.text().contains("without a bitrate graph"); }));
+    EXPECT_TRUE(quiet);
     // The whole note (the line shown is cut to a width of average characters, which some fonts reach first).
     EXPECT_TRUE(test.indicator.accessibleName().contains("ref.mkv, a.mkv"))
         << test.indicator.accessibleName().toStdString();
@@ -309,6 +311,51 @@ TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
     EXPECT_FALSE(made_on_window);
     test.indicator.show_note("Settings saved.");
     EXPECT_TRUE(test.indicator.text().contains("without a bitrate graph"));  // kept until clicked
+}
+
+// A graph export leaves the window its turns: its pictures are drawn one at
+// each turn of the event loop, as the window closes too.
+TEST(Exports, GraphsAreDrawnOneATurnAndFinishedAsTheWindowCloses) {
+    VideoColors colors;
+    FakeExports chart_exports;
+    FakeBitrateHost bitrate_host;
+    BitratePanel bitrate(&colors, test_session().work(), chart_exports, bitrate_host);
+    int written = 0;
+    ExportQueue queue({
+        .parent = nullptr,
+        .bitrate = bitrate,
+        .style = [&colors] { return BundleStyle{&colors, theme::chart_colours(false), {200, 120}}; },
+        .submit = [&written](const QString&, std::function<QStringList()>, bool, const QString&,
+                             const QString&) { ++written; },
+        .show_saving = [](const QString&) {},
+        .go_on_saving = [] {},
+    });
+    const auto graphs_of = [](const std::vector<const char*>& videos) {
+        PendingBundle bundle;
+        for (const char* path : videos) {
+            bundle.videos.push_back(item_of(path, "ref.mkv", true).video);
+            bundle.saved_bitrate[path] = std::nullopt;
+        }
+        bundle.reference = "ref.mkv";
+        bundle.saved_bitrate["ref.mkv"] = std::nullopt;
+        bundle.together = false;
+        return bundle;
+    };
+    queue.queue(graphs_of({"a.mkv", "b.mkv"}));
+    EXPECT_EQ(written, 0);
+    int turns = 0;  // of the window's own, until the export is written
+    QTimer others;
+    QObject::connect(&others, &QTimer::timeout, [&turns, &written] { turns += written == 0 ? 1 : 0; });
+    others.start(0);
+    EXPECT_TRUE(QTest::qWaitFor([&written] { return written == 1; }));
+    EXPECT_GE(turns, 1);  // between the two
+
+    queue.queue(graphs_of({"a.mkv"}));
+    queue.write_ready(true);
+    EXPECT_EQ(written, 1);  // nor drawn while the window starts to close
+    EXPECT_TRUE(queue.drawing());
+    EXPECT_TRUE(QTest::qWaitFor([&queue] { return !queue.drawing(); }));
+    EXPECT_EQ(written, 2);
 }
 
 }  // namespace

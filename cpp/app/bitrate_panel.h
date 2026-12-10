@@ -61,7 +61,7 @@ enum class BitrateState { ready, queued, reading, packets_read, complete, failed
 struct BitrateEntry {
     std::filesystem::path path;
     // Its name where its file's is not enough: the second of one file name
-    // in an export's panel, numbered (adopt_read). Empty: its file's name.
+    // in an export's panel, numbered (show_files). Empty: its file's name.
     QString label;
     QColor color;
     int series = 0;  // its line's key on the chart
@@ -160,16 +160,22 @@ public:
     // (an encode made again under its name). A file that could not be read
     // is not tried again.
     bool wants_reading(const std::filesystem::path& path) const;
-    // Lists `paths` as `from` has read them (their packets, details and
-    // colours; the first as the reference), reading nothing: the panel an
-    // export draws apart from the tab (graph_bundle.h). Those `from` has not
-    // read are left out. A path of `saved` is listed as its saved bitrate
-    // instead, or left out where it has none, under its file's path (its
-    // SavedBitrate's info), not the export's key for it (BundleVideo's
-    // bitrate_key), in the key's colour. Two of one file name: the second
-    // and on are numbered.
-    void adopt_read(const BitratePanel& from, const std::vector<std::filesystem::path>& paths,
-                    const std::map<std::filesystem::path, std::optional<SavedBitrate>>& saved = {});
+    // Files read, each with its key, as an export draws them apart from the
+    // tab (graph_bundle.h).
+    using Files = std::vector<std::pair<QString, BitrateEntry>>;
+    // `paths` as the tab has read them now (their packets, details and
+    // colours; the first as the reference). Those it has not read are left
+    // out. A path of `saved` is given as its saved bitrate instead, or left
+    // out where it has none, under its file's path (its SavedBitrate's
+    // info), not the export's key for it (BundleVideo's bitrate_key), in the
+    // key's colour.
+    Files files_to_draw(const std::vector<std::filesystem::path>& paths,
+                        const std::map<std::filesystem::path, std::optional<SavedBitrate>>& saved = {}) const;
+    // Those of `files` at `paths`, in their order, each once.
+    static Files files_at(const Files& files, const std::vector<std::filesystem::path>& paths);
+    // Lists `files` (a new panel's), reading nothing. Two of one file name:
+    // the second and on are numbered.
+    void show_files(Files files);
 
     // Its questions and messages; the tests answer them.
     Dialogs dialogs;
@@ -307,7 +313,7 @@ private:
     Host& host_;
     // The files, in the order added, each with its key (its full path, in
     // one case).
-    std::vector<std::pair<QString, BitrateEntry>> entries_;
+    Files entries_;
     // Files that left with what was read of them (follow_videos), by key:
     // taken back by add_files while the file is the same; emptied at Start
     // over.

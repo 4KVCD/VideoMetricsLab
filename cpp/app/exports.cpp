@@ -222,16 +222,18 @@ void Exports::when_read(std::vector<std::filesystem::path> files, std::function<
     }
 }
 
-void Exports::report(const ExportOutcome& outcome) {
+void Exports::report(const ExportOutcome& outcome, bool begun_before) {
     if (!outcome.error.isEmpty()) {
         logger.info("Export failed: " + (outcome.details.isEmpty() ? outcome.error : outcome.details).toStdString());
     }
-    indicator_.show_outcome(outcome);
+    indicator_.show_outcome(outcome, begun_before);
 }
 
 void Exports::submit(const QString& description, std::function<QStringList()> write, bool quiet,
-                     const QString& note, const QString& lacking) {
-    if (!quiet) {
+                     const QString& note, const QString& lacking, bool begun_before) {
+    if (!quiet && begun_before) {
+        indicator_.go_on_saving();
+    } else if (!quiet) {
         indicator_.show_saving();
     }
     // Both said together, once the files are written.
@@ -240,10 +242,10 @@ void Exports::submit(const QString& description, std::function<QStringList()> wr
     auto written = std::make_shared<QStringList>();
     writes_.submit(
         description, [write = std::move(write), written] { *written = write(); },
-        [this, written, description, quiet, said, lacking](const QString& error) {
+        [this, written, description, quiet, said, lacking, begun_before](const QString& error) {
             if (error.isEmpty()) {
                 if (!quiet) {
-                    report({*written, {}, {}, said});
+                    report({*written, {}, {}, said}, begun_before);
                 } else if (!lacking.isEmpty()) {
                     indicator_.show_note(said, ExportIndicator::Note::kept);  // a run's: kept until clicked
                 } else if (!said.isEmpty()) {
@@ -254,7 +256,8 @@ void Exports::submit(const QString& description, std::function<QStringList()> wr
             report({{},
                     tr_message(error),
                     app::tr("Could not {description}: {error}",
-                            {{"description", description}, {"error", tr_message(error)}})});
+                            {{"description", description}, {"error", tr_message(error)}})},
+                   begun_before);
         });
 }
 

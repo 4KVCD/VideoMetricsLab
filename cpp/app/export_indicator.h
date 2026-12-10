@@ -13,6 +13,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 class QImage;
 class QLabel;
@@ -95,8 +96,13 @@ public:
 
     // An export is being written; `why` its tooltip (what it waits for).
     void show_saving(const QString& why = {});
-    // How it went.
-    void show_outcome(const ExportOutcome& outcome);
+    // The same for an export begun before, which takes the place of another
+    // one's outcome, but not of a failure: that has come since, and stays
+    // until clicked.
+    void go_on_saving();
+    // How it went. With `begun_before` (as go_on_saving's), not over a
+    // failure: said once that is clicked away.
+    void show_outcome(const ExportOutcome& outcome, bool begun_before = false);
     // A line of what an action did, or why it did nothing:
     // - `done`: something done, shown as a save that went through is, its
     //   check in the good colour drawing the eye, fading ("Settings
@@ -135,6 +141,9 @@ public:
     // reason in a tooltip beside it, never a window.
     std::function<void(const QString& folder)> open_folder;
     std::function<void(const QString& error, const QString& details)> show_details;
+    // Whether an export is still being made, asked when another's outcome
+    // goes: "Saving..." again. None set: no.
+    std::function<bool()> still_saving;
 
     // Hidden, its height but none of its width: the status line doesn't
     // move as it comes and goes, and the line on its left gets the room.
@@ -159,9 +168,10 @@ private:
     // A kept note shown, about to give its place to another line: kept
     // behind it, to come back when that line goes.
     void keep_behind();
-    // Nothing more to say of what is shown: hidden, or the kept note behind
-    // it shown again.
+    // Nothing more to say of what is shown: what is behind it shown, an
+    // outcome, "Saving..." or the kept note; else hidden.
     void go_idle();
+    void say_saving(const QString& why);
     void fade();
 
     QLabel* label_ = nullptr;
@@ -173,6 +183,7 @@ private:
     QString note_;
     QString note_from_;  // its sender (note_from), where it has one
     QString behind_;     // a kept note another line took the place of (keep_behind)
+    std::vector<ExportOutcome> outcomes_behind_;  // to say after the failure shown (show_outcome)
     bool note_failed_ = false;  // the failure shown is a note's (show_note), not an export's
     bool note_done_ = false;    // the note shown is of something done: drawn with its check
     QString note_details_;

@@ -4,17 +4,16 @@
 
 #include <algorithm>
 #include <map>
-#include <optional>
 #include <string>
 
 #include "bitrate_panel.h"
 #include "export_indicator.h"
-#include "graph_panel.h"
 #include "i18n.h"
+#include "metric_graph.h"
+#include "metric_order.h"
 #include "panel_exports.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
-#include "vml/write_queue.h"
 #include "window_helpers.h"
 
 namespace vml::app {
@@ -32,9 +31,9 @@ std::string png_name(const QString& stem, const QString& what) {
 // The name every video's files share in an archive of several.
 QString all_videos() { return app::tr("All test videos"); }
 
-// The window, as a panel drawn apart from its tab sees it: exports drawn in
-// the export's colours; nothing else asked, said, saved or read.
-class OffScreenWindow final : public PanelExports, public GraphPanel::Host, public BitratePanel::Host {
+// The window, as a Bitrate Viewer drawn apart from its tab sees it: exports
+// drawn in the export's colours; nothing else asked, said, saved or read.
+class OffScreenWindow final : public PanelExports, public BitratePanel::Host {
 public:
     explicit OffScreenWindow(theme::ChartColours colours) : colours_(std::move(colours)) {}
 
@@ -42,10 +41,6 @@ public:
     void report_export(const ExportOutcome& /*outcome*/) override {}
     QuickSaves quick_saves() const override { return {}; }
     void notify_failed(const QString& /*line*/, const QString& /*details*/) override {}
-
-    std::vector<std::string> export_items() const override { return {}; }
-    bool video_exportable(const std::string& /*identity*/) const override { return false; }
-    std::vector<std::string> row_identities() const override { return {}; }
 
     std::string ffprobe() const override { return {}; }
     std::filesystem::path store_folder() const override { return {}; }
@@ -84,40 +79,44 @@ std::vector<QString> bundle_names(const std::vector<BundleVideo>& videos) {
     return names;
 }
 
-std::vector<BundleFile> metric_graph_files(const std::vector<BundleVideo>& videos, const BundleStyle& style,
-                                           bool together) {
-    std::vector<BundleFile> files;
-    if (videos.empty()) {
-        return files;
-    }
+std::vector<BundlePicture> metric_graphs(const std::vector<BundleVideo>& videos, const BundleStyle& style,
+                                         bool together) {
     const std::vector<QString> names = bundle_names(videos);
-    // A panel of its own, never shown: a line per video, under an identity
-    // of the export's own. It saves nothing: its queue never starts a thread.
-    WriteQueue no_writes;
-    OffScreenWindow window(style.colours);
-    GraphPanel panel(style.colors, no_writes, window, window);
-    std::vector<GraphPanel::Run> runs;
+    std::vector<ExportedVideo> exported;
+    std::vector<std::size_t> every;
     for (std::size_t i = 0; i < videos.size(); ++i) {
-        runs.push_back({videos[i].result, names[i], "bundle:" + std::to_string(i)});
+        const ComparisonResult& result = *videos[i].result;
+        exported.push_back(
+            {videos[i].result, line_label(result, names[i]), style.colors->look_for(color_path(result))});
+        every.push_back(i);
     }
-    panel.add_runs(runs);
-    const std::vector<std::string> keys = panel.scored_metrics();
-    for (const std::string& key : keys) {
-        const QString metric = qt_text(metric_definition(key).label);
-        for (std::size_t i = 0; i < videos.size(); ++i) {
-            if (videos[i].result->has_metric(key)) {
-                files.emplace_back(png_name(names[i], metric),
-                                   png_bytes(panel.render_export_image(key, {runs[i].identity}, style.size)));
+    // Kept by the pictures, gone with the last of them.
+    const auto graphs =
+        std::make_shared<ExportedGraphs>(std::move(exported), style.size, style.colours, style.line_width);
+    std::vector<BundlePicture> pictures;
+    const auto add = [&](const QString& stem, const MetricDefinition* metric, std::vector<std::size_t> shown) {
+        pictures.push_back({png_name(stem, qt_text(metric->label)), [graphs, metric, shown = std::move(shown)] {
+                                return png_bytes(graphs->draw(*metric, shown));
+                            }});
+    };
+    std::vector<const MetricDefinition*> scored;
+    for (const MetricDefinition* metric : shown_metrics()) {
+        const std::size_t before = pictures.size();
+        for (const std::size_t i : every) {
+            if (videos[i].result->has_metric(std::string(metric->key))) {
+                add(names[i], metric, {i});
             }
+        }
+        if (pictures.size() > before) {
+            scored.push_back(metric);
         }
     }
     if (together && videos.size() > 1) {
-        for (const std::string& key : keys) {
-            files.emplace_back(png_name(all_videos(), qt_text(metric_definition(key).label)),
-                               png_bytes(panel.render_export_image(key, {}, style.size)));
+        for (const MetricDefinition* metric : scored) {
+            add(all_videos(), metric, every);
         }
     }
-    return files;
+    return pictures;
 }
 
 SavedBitrates saved_bitrates(std::vector<BundleVideo>& videos, const std::vector<std::filesystem::path>& folders,
@@ -166,12 +165,12 @@ std::vector<VideoInfo> bitrate_files(const std::filesystem::path& reference, con
     return files;
 }
 
-std::vector<BundleFile> bitrate_graph_files(const BitratePanel& read, const std::filesystem::path& reference,
-                                            const std::vector<BundleVideo>& videos, const BundleStyle& style,
-                                            std::vector<QString>& missing, const SavedBitrates& saved) {
-    std::vector<BundleFile> files;
+std::vector<BundlePicture> bitrate_graphs(const BitratePanel& read, const std::filesystem::path& reference,
+                                          const std::vector<BundleVideo>& videos, const BundleStyle& style,
+                                          std::vector<QString>& missing, const SavedBitrates& saved) {
+    std::vector<BundlePicture> pictures;
     if (videos.empty()) {
-        return files;
+        return pictures;
     }
     const std::vector<QString> names = bundle_names(videos);
     const auto is_read = [&read, &saved](const std::filesystem::path& path) {
@@ -183,40 +182,37 @@ std::vector<BundleFile> bitrate_graph_files(const BitratePanel& read, const std:
     if (!is_read(reference)) {
         missing.push_back(name_of(reference));
     }
+    std::vector<std::filesystem::path> all{reference};
     for (const BundleVideo& video : videos) {
+        all.push_back(video.bitrate_path());
         if (!is_read(video.bitrate_path())) {
             missing.push_back(name_of(video.path));
         }
     }
-    // Drawn from `paths` (the reference first), in a panel of its own.
-    const auto drawn = [&](const std::vector<std::filesystem::path>& paths) -> std::optional<std::string> {
-        OffScreenWindow window(style.colours);
-        BitratePanel panel(style.colors, read.pool(), window, window);
-        panel.adopt_read(read, paths, saved);
-        if (std::none_of(paths.begin(), paths.end(), is_read)) {
-            return std::nullopt;
-        }
-        return png_bytes(panel.render_export_image(style.size));
-    };
+    const auto files = std::make_shared<const BitratePanel::Files>(read.files_to_draw(all, saved));
+    // Of `paths` (the reference first), drawn in a panel of its own.
     const QString bitrate = app::tr("Bitrate");
+    const auto add = [&](const QString& stem, const std::vector<std::filesystem::path>& paths) {
+        if (std::none_of(paths.begin(), paths.end(), is_read)) {
+            return;
+        }
+        pictures.push_back({png_name(stem, bitrate), [files, paths, style, &pool = read.pool()] {
+                                OffScreenWindow window(style.colours);
+                                BitratePanel panel(style.colors, pool, window, window);
+                                panel.chart->set_line_width(style.line_width);
+                                panel.show_files(BitratePanel::files_at(*files, paths));
+                                return png_bytes(panel.render_export_image(style.size));
+                            }});
+    };
     if (videos.size() > 1) {
-        std::vector<std::filesystem::path> all{reference};
-        for (const BundleVideo& video : videos) {
-            all.push_back(video.bitrate_path());
-        }
-        if (const std::optional<std::string> png = drawn(all)) {
-            files.emplace_back(png_name(all_videos(), bitrate), *png);
-        }
+        add(all_videos(), all);
     }
     for (std::size_t i = 0; i < videos.size(); ++i) {
-        if (!is_read(videos[i].bitrate_path())) {
-            continue;  // the reference alone says nothing of this video
-        }
-        if (const std::optional<std::string> png = drawn({reference, videos[i].bitrate_path()})) {
-            files.emplace_back(png_name(names[i], bitrate), *png);
+        if (is_read(videos[i].bitrate_path())) {  // else the reference alone says nothing of this video
+            add(names[i], {reference, videos[i].bitrate_path()});
         }
     }
-    return files;
+    return pictures;
 }
 
 }  // namespace vml::app

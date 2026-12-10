@@ -23,6 +23,7 @@
 
 #include "export_image.h"
 #include "export_indicator.h"
+#include "line_statistics.h"
 #include "metric_page.h"
 #include "series_colors.h"
 #include "quick_save.h"
@@ -55,11 +56,6 @@ class TabPills;
 class FileWrites;
 class FrameControls;
 class VideoColors;
-
-// The video a result's line takes its look from (VideoColors): the recorded
-// test video, but the real file for a scale direction companion (the test
-// video it compares the other way), which shares that video's look.
-std::filesystem::path color_path(const ComparisonResult& result);
 
 // The line of a run file on Metric Graphs, by the file it was read from:
 // one line for it however it is imported, on Metric Graphs or the Videos
@@ -149,12 +145,6 @@ public:
     // lines' colours and the statistics: what an exported PNG holds. Titled
     // `title`, or export_title() where it is empty.
     QPixmap render_export_image(const QString& title = {});
-    // render_export_image of metric `key`'s page, with only the lines whose
-    // identities are `identities` drawn (all of them when empty), the chart
-    // drawn at `size`. The page shown, the lines shown and the chart's size
-    // are put back after. For an export drawn apart from the tab
-    // (graph_bundle.h).
-    QPixmap render_export_image(const std::string& key, const std::vector<std::string>& identities, QSize size);
     // The metrics any line has scores of, in the app's order: those with a
     // tab and a column in the table, and those the export covers.
     std::vector<std::string> scored_metrics() const;
@@ -252,15 +242,9 @@ private:
     // take it in refresh_view).
     void refresh_shown_names();
     // The lines drawn on the page's chart, each with its statistics (of the
-    // frame range when one is chosen) and, for a per-video metric (CVVDP),
-    // its whole-video score (none for a range): what the statistics table
-    // shows and its exports hold.
-    struct ShownStats {
-        const SeriesEntry* entry;
-        ScoreStats stats;
-        std::optional<double> whole;
-    };
-    std::vector<ShownStats> shown_stats();
+    // frame range when one is chosen): what the statistics table shows and
+    // its exports hold.
+    std::vector<LineStatistics> shown_stats();
     // shown_stats as the table shows them: its headings, and (label, colour,
     // cells) a line.
     ExportTable export_table();

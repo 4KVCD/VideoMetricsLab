@@ -1,14 +1,21 @@
 // The names a graph export gives its videos' files (graph_bundle.h): each
 // video's own, made unique by its folder, then by a number, and fit for a
-// file name; and the files whose bitrate it reads.
+// file name; the files whose bitrate it reads; and the graphs it draws.
 #include "graph_bundle.h"
+#include "series_colors.h"
 #include "window_helpers.h"
 
 #include "vml/platform/system.h"
 
+#include <QColor>
+#include <QImage>
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace vml::app {
@@ -116,6 +123,58 @@ TEST(GraphBundle, ComparisonsOfOneFileNameEachDrawTheirOwnBitrate) {
         EXPECT_EQ(files.front().path, std::filesystem::path(newer_first ? "ref.mkv" : "enc.mkv"));
         EXPECT_EQ(files.back().path, std::filesystem::path("enc.mkv"));  // the newer's: read from the file
     }
+}
+
+// A video's frames scored by each of `metrics`.
+BundleVideo scored(const char* path, const std::vector<std::string>& metrics) {
+    auto result = std::make_shared<ComparisonResult>();
+    result->distorted = path;
+    for (const std::string& metric : metrics) {
+        result->metric_results.add(
+            FrameMetricResult{metric, {0, 1, 2}, {0.0, 1 / 24.0, 2 / 24.0}, {40.0F, 30.0F, 40.0F}, {}});
+    }
+    return {result, {}, path};
+}
+
+QImage image_of(const std::string& png) {
+    return QImage::fromData(QByteArray::fromStdString(png), "PNG").convertToFormat(QImage::Format_RGB32);
+}
+
+// Whether `color` is drawn in `image` (image_of).
+bool shows(const QImage& image, const QColor& color) {
+    const auto* const pixels = reinterpret_cast<const QRgb*>(image.constBits());
+    return std::count(pixels, pixels + static_cast<std::ptrdiff_t>(image.width()) * image.height(), color.rgb()) > 0;
+}
+
+// A graph for each metric a video has, then the videos together: each with
+// its own lines alone, in the colours they had when the export started,
+// whatever is picked while it is drawn.
+TEST(GraphBundle, GraphsShowTheirOwnVideosInTheColoursAtTheStart) {
+    const QColor magenta(255, 0, 255), green(0, 200, 0), later(0, 0, 255);
+    VideoColors colors;
+    colors.pick("a.mkv", magenta, std::nullopt);
+    colors.pick("b.mkv", green, std::nullopt);
+    const std::vector<BundlePicture> graphs =
+        metric_graphs({scored("a.mkv", {"psnr"}), scored("b.mkv", {"psnr", "ssim"})},
+                      {&colors, theme::chart_colours(false), {200, 120}}, true);
+    std::vector<std::string> names;
+    for (const BundlePicture& graph : graphs) {
+        names.push_back(graph.name);
+    }
+    const std::string psnr = file_safe(qt_text(find_metric("psnr")->label)).toStdString() + ".png";
+    const std::string ssim = file_safe(qt_text(find_metric("ssim")->label)).toStdString() + ".png";
+    ASSERT_EQ(names, (std::vector<std::string>{"a - " + psnr, "b - " + psnr, "b - " + ssim, "All test videos - " + psnr,
+                                               "All test videos - " + ssim}));
+    colors.pick("a.mkv", later, std::nullopt);
+    colors.pick("b.mkv", later, std::nullopt);
+    const QImage of_b = image_of(graphs[1].draw());
+    EXPECT_TRUE(shows(of_b, green));
+    EXPECT_FALSE(shows(of_b, magenta));
+    EXPECT_FALSE(shows(of_b, later));
+    const QImage together = image_of(graphs[3].draw());
+    EXPECT_TRUE(shows(together, green));
+    EXPECT_TRUE(shows(together, magenta));
+    EXPECT_FALSE(shows(together, later));
 }
 
 }  // namespace

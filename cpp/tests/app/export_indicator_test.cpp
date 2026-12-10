@@ -200,6 +200,38 @@ TEST(ExportIndicator, AKeptNoteComesBackAfterAnExport) {
     EXPECT_FALSE(indicator.isVisible());
 }
 
+// Two exports under way: the first one's "Saved" gives way to "Saving..."
+// again, not to nothing; its failure stays until clicked, whatever becomes
+// of the second, which is said after. An export begun since replaces it.
+TEST(ExportIndicator, ExportsUnderWayTogetherAreEachSaid) {
+    ExportIndicator indicator;
+    indicator.show();
+    bool second_drawn = false;
+    indicator.still_saving = [&second_drawn] { return !second_drawn; };
+    const auto dismiss = [&indicator] { QTest::keyClick(indicator.findChild<QLabel*>(), Qt::Key_Escape); };
+    indicator.show_saving();
+    indicator.show_outcome({{"Y:/out/a.zip"}, {}, {}}, true);
+    EXPECT_TRUE(indicator.text().contains("Saved a.zip"));
+    auto* fading = indicator.findChild<QPropertyAnimation*>();
+    ASSERT_NE(fading, nullptr);
+    fading->start();
+    fading->setCurrentTime(fading->duration());  // faded
+    EXPECT_TRUE(indicator.text().contains("Saving..."));
+
+    indicator.show_outcome({{}, "Could not write a.zip", {}}, true);
+    second_drawn = true;
+    indicator.go_on_saving();
+    EXPECT_TRUE(indicator.text().contains("Could not write a.zip"));
+    indicator.show_outcome({{"Y:/out/b.zip"}, {}, {}}, true);
+    EXPECT_TRUE(indicator.text().contains("Could not write a.zip"));
+    dismiss();
+    EXPECT_TRUE(indicator.text().contains("Saved b.zip"));
+
+    indicator.show_outcome({{}, "Could not write a.zip", {}}, true);
+    indicator.show_saving();
+    EXPECT_TRUE(indicator.text().contains("Saving..."));
+}
+
 // A save that left something out (a video's weak segments, by rules with no
 // condition) says so beside its files, plainly, not in the failure colour,
 // and goes as a save does: it isn't kept, so a done note replaces it and Esc

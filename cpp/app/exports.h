@@ -80,8 +80,8 @@ public:
     };
     explicit Exports(Parts parts);
 
-    // Says how an export went on the indicator.
-    void report(const ExportOutcome& outcome);
+    // Says how an export went on the indicator (its show_outcome).
+    void report(const ExportOutcome& outcome, bool begun_before = false);
     // Writes an export off the window's thread, the indicator saying
     // "Saving..." until `write` has run, then the files it gives, or why it
     // failed. `quiet` (the after-run export): only a failure is said.
@@ -89,9 +89,10 @@ public:
     // condition), said plainly with them (or, quiet, alone), fading as they do.
     // `lacking`: what they lack (a video's bitrate graph), said with them
     // too; quiet, with `note`, kept until clicked: nobody watches a run's
-    // export as it is written.
+    // export as it is written. `begun_before`: "Saving..." was said as it
+    // began (ExportQueue's), so a failure said since is not its: it stays.
     void submit(const QString& description, std::function<QStringList()> write, bool quiet = false,
-                const QString& note = {}, const QString& lacking = {});
+                const QString& note = {}, const QString& lacking = {}, bool begun_before = false);
     // What every tab's save buttons save by: the export folder and Settings'
     // Quick saves formats, read at each save; their files made and written
     // on the writes (written_by), the indicator saying "Saving..." until

@@ -172,9 +172,19 @@ ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
 
 void ExportIndicator::show_saving(const QString& why) {
     // A failure shown stays until clicked, or until the next export: what
-    // is said is always of the latest. A kept note comes back once the
-    // save is said (go_idle).
-    keep_behind();
+    // is said is always of the latest.
+    outcomes_behind_.clear();
+    say_saving(why);
+}
+
+void ExportIndicator::go_on_saving() {
+    if (!failed_) {
+        say_saving({});
+    }
+}
+
+void ExportIndicator::say_saving(const QString& why) {
+    keep_behind();  // a kept note comes back once the save is said (go_idle)
     state_ = State::saving;
     failed_ = false;
     saving_why_ = why;
@@ -184,11 +194,15 @@ void ExportIndicator::show_saving(const QString& why) {
     show_text();
 }
 
-void ExportIndicator::show_outcome(const ExportOutcome& outcome) {
+void ExportIndicator::show_outcome(const ExportOutcome& outcome, bool begun_before) {
     if (outcome.error.isEmpty() && outcome.files.isEmpty()) {
         if (state_ == State::saving) {  // cancelled: nothing to say
             go_idle();
         }
+        return;
+    }
+    if (begun_before && failed_) {
+        outcomes_behind_.push_back(outcome);
         return;
     }
     keep_behind();
@@ -253,6 +267,16 @@ void ExportIndicator::keep_behind() {
 
 void ExportIndicator::go_idle() {
     failed_ = false;
+    if (!outcomes_behind_.empty()) {
+        const ExportOutcome next = outcomes_behind_.front();
+        outcomes_behind_.erase(outcomes_behind_.begin());
+        show_outcome(next);
+        return;
+    }
+    if (still_saving && still_saving()) {
+        say_saving({});
+        return;
+    }
     if (behind_.isEmpty()) {
         state_ = State::idle;
         hide();

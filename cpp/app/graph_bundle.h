@@ -3,8 +3,9 @@
 // automatic export): each test video's Metric Graphs page of every metric
 // it has, all of them together when there are several, and their bitrate
 // with the reference's.
-// They are drawn in panels of their own that are never shown, so what the
-// tabs show (the lines ticked, the page, the zoom) is left as it is.
+// They are drawn apart from the tabs, so what those show (the lines ticked,
+// the page, the zoom) is left as it is; and one at a time, when asked for
+// (BundlePicture), so that the window goes on between two of them.
 #pragma once
 
 #include <QSize>
@@ -20,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "chart.h"
 #include "theme.h"
 #include "vml/bitrate_store.h"
 #include "vml/results.h"
@@ -45,6 +47,15 @@ struct BundleVideo {
 
 // A file for the archive: its name there and its bytes.
 using BundleFile = std::pair<std::string, std::string>;
+
+// A graph for the archive, not drawn yet: its file's name there, and what
+// draws it and gives its PNG file's bytes (about 50 ms), to be called on the
+// window's thread. All that is the window's and could change meanwhile (the
+// lines' looks, the bitrate read, the results) was taken when it was made.
+struct BundlePicture {
+    std::string name;
+    std::function<std::string()> draw;
+};
 
 // The bitrate an export draws for a file in place of what the Bitrate tab
 // reads at its path: a saved comparison's file as its bitrate was saved
@@ -72,11 +83,12 @@ SavedBitrates saved_bitrates(std::vector<BundleVideo>& videos, const std::vector
                              const LoadSavedBitrate& load);
 
 // How the graphs are drawn: the session's video colours, the chart colours
-// (Settings' Exported graphs) and the chart's size.
+// (Settings' Exported graphs), the chart's size and its lines' width.
 struct BundleStyle {
     VideoColors* colors = nullptr;
     theme::ChartColours colours;
     QSize size{1600, 600};
+    double line_width = chart_line_width();
 };
 
 // The videos' names for their files, in their order: each its label; where
@@ -85,11 +97,11 @@ struct BundleStyle {
 // shared as file names are: once file_safe, as the system compares them.
 std::vector<QString> bundle_names(const std::vector<BundleVideo>& videos);
 
-// Metric Graphs' PNG files: for each video, every metric it has
+// Metric Graphs' pictures: for each video, every metric it has
 // ("<name> - <metric>.png"); with `together` and more than one video, every
 // metric any of them has, with all of them ("All test videos - <metric>.png").
-std::vector<BundleFile> metric_graph_files(const std::vector<BundleVideo>& videos, const BundleStyle& style,
-                                           bool together);
+std::vector<BundlePicture> metric_graphs(const std::vector<BundleVideo>& videos, const BundleStyle& style,
+                                         bool together);
 
 // The files whose bitrate an export draws, for the Bitrate tab to read: the
 // reference, then each video with a file of its own (not a resolution
@@ -100,14 +112,14 @@ std::vector<BundleFile> metric_graph_files(const std::vector<BundleVideo>& video
 std::vector<VideoInfo> bitrate_files(const std::filesystem::path& reference, const std::vector<BundleVideo>& videos,
                                      const SavedBitrates& saved = {});
 
-// The bitrate PNG files, from what `read` (the Bitrate tab) has read: with
+// The bitrate's pictures, from what `read` (the Bitrate tab) has read: with
 // more than one video, the reference with all of them ("All test videos -
 // Bitrate.png") and each with the reference ("<name> - Bitrate.png"); with
 // one, that one. A file of `saved` is drawn as saved instead. A file `read`
 // has not read (or `saved` has no bitrate of) is left out of the graphs, and
 // its name added to `missing`.
-std::vector<BundleFile> bitrate_graph_files(const BitratePanel& read, const std::filesystem::path& reference,
-                                            const std::vector<BundleVideo>& videos, const BundleStyle& style,
-                                            std::vector<QString>& missing, const SavedBitrates& saved = {});
+std::vector<BundlePicture> bitrate_graphs(const BitratePanel& read, const std::filesystem::path& reference,
+                                          const std::vector<BundleVideo>& videos, const BundleStyle& style,
+                                          std::vector<QString>& missing, const SavedBitrates& saved = {});
 
 }  // namespace vml::app

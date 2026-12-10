@@ -1,13 +1,17 @@
-// Graph exports that wait for their bitrate: the bitrate graphs need the
-// files' bitrate, which the Bitrate tab reads after each run, so an export
-// made before it is read is queued here and written as soon as it is (the
-// window's graph exports, window_exports.cpp).
+// The window's graph exports (window_exports.cpp): they wait for their
+// bitrate, and are drawn while the window is used. The bitrate graphs need
+// the files' bitrate, which the Bitrate tab reads after each run, so an
+// export made before it is read is queued here until it is. Then its graphs
+// are drawn one at a time, on the window's thread, with a turn of the event
+// loop between two of them: hundreds of them (several videos, every metric)
+// take many seconds, for which the window would stand still.
 #pragma once
 
 #include <QObject>
 #include <QString>
 #include <QStringList>
 
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -74,9 +78,9 @@ public:
     // What the queue needs of the window.
     struct Window {
         QObject* parent;
-        BitratePanel& bitrate;  // reads the bitrate, and draws its graphs
-        // The graphs' colours, asked at each write as the user may have
-        // changed them.
+        BitratePanel& bitrate;  // reads the bitrate the graphs are of
+        // The graphs' colours, asked as each export starts to be drawn: the
+        // user may have changed them.
         std::function<BundleStyle()> style;
         // Writes an export off the window's thread, the indicator saying how
         // it went (MainWindow::submit_export); `quiet`: only a failure;
@@ -85,7 +89,10 @@ public:
         std::function<void(const QString& description, std::function<QStringList()> write, bool quiet,
                            const QString& note, const QString& lacking)>
             submit;
-        std::function<void(const QString&)> show_saving;  // the indicator, while an export waits
+        // The indicator, as an export is asked for, and while it waits (why).
+        std::function<void(const QString&)> show_saving;
+        // The same for one asked for before (ExportIndicator::go_on_saving).
+        std::function<void()> go_on_saving;
     };
 
     explicit ExportQueue(Window window);
@@ -99,13 +106,42 @@ public:
     // meanwhile is the caller's (Exports::when_read).
     // Whether it waits.
     bool when_read(std::vector<std::filesystem::path> files, std::function<void()> then);
-    // Writes the exports whose bitrate is read; with `now`, every one,
-    // without the bitrate of a file not read (the window closing).
+    // Starts the exports whose bitrate is read; with `now` (the window
+    // closing), every one, without the bitrate of a file not read. Their
+    // graphs are drawn at the turns after (drawing).
     void write_ready(bool now = false);
+    // Whether graphs are left to draw; the export of the last is being
+    // written by the time there are none.
+    bool drawing() const { return !drawing_.empty(); }
+    // Whether an export the user asked for waits or is being drawn.
+    bool saving() const;
 
 private:
+    // An export whose graphs are being drawn: what makes its other files,
+    // its pictures, those drawn so far, and the files without a bitrate.
+    struct Drawing {
+        PendingBundle bundle;
+        MakeFiles make;
+        std::vector<BundlePicture> pictures;
+        std::vector<BundleFile> drawn;
+        std::vector<QString> missing;
+
+        bool done() const { return drawn.size() == pictures.size(); }
+    };
+    // Everything of the window's that `bundle` needs taken as it is now.
+    void start(PendingBundle bundle);
+    // The next picture of the first export being drawn.
+    void draw_one();
+    // draw_one at each turn of the event loop, while any is left.
+    void take_turns();
+    // Writes the first exports, as far as all their pictures are drawn.
+    void write_drawn();
+    void write(Drawing drawing);
+
     Window window_;
     std::vector<PendingBundle> pending_;
+    std::deque<Drawing> drawing_;  // in the order asked for
+    bool turn_due_ = false;
     // when_read's: the files, and what is run once they are read.
     std::vector<std::pair<std::vector<std::filesystem::path>, std::function<void()>>> waiting_;
     void poll();               // while any export waits, the timer looks again
