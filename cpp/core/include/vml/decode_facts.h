@@ -6,17 +6,16 @@
 #include <functional>
 #include <optional>
 #include <string>
-#include <string_view>
 
 namespace vml {
 
 // A pair whose packets repeat timestamps (a file cut by a stream copy that left them broken): the app's own
 // decoders can't match their pictures to them and fail where they meet one, after whatever came before
-// (a whole film's start, where the other video can't be sought). Once one has, the pair's later passes in
+// (a whole film's start, where the other video can't be sought: DecodeFailure::timestamps_repeat). Once one
+// has, the pair's later passes in
 // this process decode through FFmpeg at once; a pass in a process of its own is told (Vship's request).
 // Not the GPU's fault: its decoding stays trusted. These answers, and the ones below, hold for the files as
 // they were (file_identity): a file replaced under the same name since is asked again.
-bool says_timestamps_repeat(std::string_view message);
 void note_app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted);
 bool app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted);
 // Whether a video's first packets repeat a timestamp (ffprobe, once per file in this process): the usual

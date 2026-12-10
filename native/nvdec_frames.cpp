@@ -219,7 +219,7 @@ constexpr unsigned kOutputEventFlags = CU_EVENT_BLOCKING_SYNC | CU_EVENT_DISABLE
 
 // ----------------------------------------------------------------- decoder
 
-struct Decoder : FrameQueue {
+struct Decoder : KindedFrameQueue {
     Params params{};
     Info info{};
     std::vector<unsigned char> extradata;
@@ -300,7 +300,7 @@ struct ContextScope {
 // out wrong in them, without a word. Nothing where the format is the
 // first's. On the parser's thread, which alone writes the format's facts
 // in d->info (record_format).
-std::optional<std::string> sequence_change(const Decoder &d, const CUVIDEOFORMAT &format, int depth) {
+std::optional<Failure> sequence_change(const Decoder &d, const CUVIDEOFORMAT &format, int depth) {
     const int shown_width = format.display_area.right - format.display_area.left;
     const int shown_height = format.display_area.bottom - format.display_area.top;
     const int first_width = d.info.display_right - d.info.display_left;
@@ -309,7 +309,7 @@ std::optional<std::string> sequence_change(const Decoder &d, const CUVIDEOFORMAT
         char text[160];
         snprintf(text, sizeof text, "the video's picture size changes partway through (%dx%d -> %dx%d)",
                  first_width, first_height, shown_width, shown_height);
-        return std::string(text);
+        return Failure{FAILURE_SIZE_CHANGES, text};
     }
     if (static_cast<int>(format.coded_width) != d.info.coded_width
         || static_cast<int>(format.coded_height) != d.info.coded_height
@@ -319,7 +319,7 @@ std::optional<std::string> sequence_change(const Decoder &d, const CUVIDEOFORMAT
         || format.display_area.left != d.info.display_left || format.display_area.top != d.info.display_top
         || format.display_area.right != d.info.display_right
         || format.display_area.bottom != d.info.display_bottom) {
-        return std::string("the video's format changes partway through");
+        return Failure{FAILURE_FILE_UNSUITED, "the video's format changes partway through"};
     }
     return std::nullopt;
 }
@@ -339,14 +339,15 @@ void record_format(Decoder *d, const CUVIDEOFORMAT &format, int depth) {
 }
 
 // Why a video of `format` is not decoded here for `params`, or nothing.
-std::optional<std::string> unsupported(const CUVIDEOFORMAT &format, int depth, const Params &params) {
+std::optional<Failure> unsupported(const CUVIDEOFORMAT &format, int depth, const Params &params) {
     char text[256];
-    if (format.chroma_format != cudaVideoChromaFormat_420) return std::string("the video is not 4:2:0");
+    if (format.chroma_format != cudaVideoChromaFormat_420)
+        return Failure{FAILURE_FILE_UNSUITED, "the video is not 4:2:0"};
     if (depth != params.bit_depth || format.bit_depth_chroma_minus8 != format.bit_depth_luma_minus8) {
         snprintf(text, sizeof text, "the video decodes at %d bits, not %d", depth, params.bit_depth);
-        return std::string(text);
+        return Failure{FAILURE_FILE_UNSUITED, text};
     }
-    if (!format.progressive_sequence) return std::string("the video is interlaced");
+    if (!format.progressive_sequence) return Failure{FAILURE_FILE_UNSUITED, "the video is interlaced"};
     // The pictures FFmpeg hands on are the display area. Only its right and
     // bottom edges are cut here; a display area offset from the top left is
     // left to the FFmpeg path, as are odd coded sizes (NVDEC scales to an
@@ -357,10 +358,10 @@ std::optional<std::string> unsupported(const CUVIDEOFORMAT &format, int depth, c
         snprintf(text, sizeof text, "the decoder's picture (%ux%u, showing %d,%d-%d,%d) is not the %dx%d video",
                  format.coded_width, format.coded_height, format.display_area.left, format.display_area.top,
                  format.display_area.right, format.display_area.bottom, params.width, params.height);
-        return std::string(text);
+        return Failure{FAILURE_SIZE_CHANGES, text};
     }
     if (params.crop_x + params.crop_w > params.width || params.crop_y + params.crop_h > params.height) {
-        return std::string("the crop is outside the picture");
+        return Failure{FAILURE_OTHER, "the crop is outside the picture"};
     }
     return std::nullopt;
 }
@@ -385,7 +386,7 @@ bool fits_decoder_caps(Decoder *d, const CUVIDEOFORMAT &format, int depth) {
         char text[256];
         snprintf(text, sizeof text, "this GPU's decoder cannot decode this video (%ux%u, %d-bit)",
                  format.coded_width, format.coded_height, depth);
-        d->fail(text);
+        d->fail({FAILURE_FILE_UNSUITED, text});
         return false;
     }
     return true;
@@ -435,14 +436,14 @@ int CUDAAPI on_sequence(void *user, CUVIDEOFORMAT *format) {
     Decoder *d = static_cast<Decoder *>(user);
     const int depth = format->bit_depth_luma_minus8 + 8;
     if (d->decoder) {
-        if (const std::optional<std::string> change = sequence_change(*d, *format, depth)) {
+        if (const std::optional<Failure> change = sequence_change(*d, *format, depth)) {
             d->fail(*change);
             return 0;
         }
         return d->info.decode_surfaces;
     }
     record_format(d, *format, depth);  // also for a video then refused
-    if (const std::optional<std::string> why = unsupported(*format, depth, d->params)) {
+    if (const std::optional<Failure> why = unsupported(*format, depth, d->params)) {
         d->fail(*why);
         return 0;
     }
@@ -1211,6 +1212,8 @@ NVF_API void nvf_close(void *handle) {
 NVF_API int nvf_error(void *handle, char *out, int size) {
     return static_cast<Decoder *>(handle)->error_text(out, size);
 }
+
+NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
 
 NVF_API void nvf_info(void *handle, Info *out) {
     Decoder *d = static_cast<Decoder *>(handle);

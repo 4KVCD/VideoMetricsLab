@@ -27,10 +27,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
+#include <optional>
 
+#include "frame_queue.h"
 #include "gpu_frames.h"
 
-// VideoToolbox's codec type for a codec of gpu_frames.h; 0 for one it is
+// VideoToolbox's codec type for a codec of decoder_abi.h; 0 for one it is
 // not asked for (the app's GPU decoders take H.264, HEVC and AV1; Apple's
 // takes VP9 too).
 inline CMVideoCodecType vt_codec_type(int codec) {
@@ -58,37 +60,36 @@ inline bool vt_hardware_decodes(int codec) {
     return type != 0 && VTIsHardwareDecodeSupported(type);
 }
 
-// What is wrong with a picture VideoToolbox made for a video of `p`;
-// nullptr when nothing. Each check keeps a picture from being scored as
+// What is wrong with a picture VideoToolbox made for a video of `p`, or
+// nothing. Each check keeps a picture from being scored as
 // something it is not: another size (scaled, or cropped otherwise than the
 // stream says), another depth, or 4:2:2 or 4:4:4. The range (video or full)
 // is the stream's, and the samples are the same either way. The download
 // copies both planes with one pitch (gpu_frames.h's convert_frame), which
 // VideoToolbox's NV12 and P010 buffers have.
-inline const char *vt_picture_wrong(CVPixelBufferRef buffer, const Params &p, char (&text)[200]) {
+inline std::optional<Failure> vt_picture_wrong(CVPixelBufferRef buffer, const Params &p) {
     const OSType format = CVPixelBufferGetPixelFormatType(buffer);
     const bool format_ok = p.bit_depth > 8 ? format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
                                                  format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
                                            : format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
                                                  format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
     if (!format_ok || CVPixelBufferGetPlaneCount(buffer) != 2) {
+        char text[200];
         snprintf(text, sizeof text, "a picture is not 4:2:0 at the video's depth (VideoToolbox's format %c%c%c%c)",
                  static_cast<char>(format >> 24), static_cast<char>(format >> 16), static_cast<char>(format >> 8),
                  static_cast<char>(format));
-        return text;
+        return Failure{FAILURE_OTHER, text};
     }
     const size_t width = CVPixelBufferGetWidthOfPlane(buffer, 0), height = CVPixelBufferGetHeightOfPlane(buffer, 0);
     if (width != static_cast<size_t>(p.width) || height != static_cast<size_t>(p.height) ||
         CVPixelBufferGetWidthOfPlane(buffer, 1) != (width + 1) / 2 ||
         CVPixelBufferGetHeightOfPlane(buffer, 1) != (height + 1) / 2) {
-        snprintf(text, sizeof text, "a picture is %zux%zu, not %dx%d", width, height, p.width, p.height);
-        return text;
+        return wrong_size(static_cast<int>(width), static_cast<int>(height), p);
     }
     if (CVPixelBufferGetBytesPerRowOfPlane(buffer, 0) != CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)) {
-        snprintf(text, sizeof text, "a picture's planes have different pitches");
-        return text;
+        return Failure{FAILURE_OTHER, "a picture's planes have different pitches"};
     }
-    return nullptr;
+    return std::nullopt;
 }
 
 // A picture's planes, locked for reading while this lives: the luma at `y`,

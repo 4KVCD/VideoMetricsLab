@@ -17,6 +17,16 @@
 // What nvf_pop and the readings of a whole file answer. The other functions: 0, or a negative one of these.
 enum Status { NVF_FRAME = 1, NVF_END = 0, NVF_ERROR = -1, NVF_ABORTED = -2, NVF_TIMEOUT = 2 };
 
+// What a failure says (nvf_failure_kind), by which the app chooses what decodes the video instead. Its text
+// (nvf_error) is for people. The app takes a number it does not know for FAILURE_OTHER.
+enum FailureKind {
+    FAILURE_OTHER = 0,          // the decoder or the GPU failed, or found the video damaged: a GPU's decoder is
+                                // not trusted again in the run
+    FAILURE_SIZE_CHANGES = 1,   // its pictures are not the size, or not all the size, the video was opened with:
+                                // the app decodes it in software and scales each picture (size_changes.h)
+    FAILURE_FILE_UNSUITED = 2,  // a video this decoder does not take: FFmpeg decodes it, the decoder stays trusted
+};
+
 // The codecs, by NVIDIA's numbers (cudaVideoCodec), for every library; VVC, FFV1 and AV2, which NVIDIA's
 // decoder does not have, by the app's own.
 enum Codec {
@@ -98,6 +108,11 @@ void nvf_release(void *decoder, int slot);
 void nvf_abort(void *decoder);
 void nvf_close(void *decoder);
 int nvf_error(void *decoder, char *out, int size);
+
+// NVIDIA's, Intel's and the software decoder's: the FailureKind of the failure whose text nvf_error gives.
+// Not in AMD's yet, nor in older builds: the app then goes by the text (failure_kind_of_text). Nor in
+// vvdec-vulkan's, whose failures are all FAILURE_OTHER.
+int nvf_failure_kind(void *decoder);
 
 // NVIDIA's: nvf_supports, with a no of the GPU's decoder (0) told from a failure to ask it (-1)
 int nvf_supports_or_unknown(int device, int codec, int bit_depth, int width, int height, char *error,

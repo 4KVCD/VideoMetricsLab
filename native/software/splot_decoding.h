@@ -19,14 +19,13 @@ namespace {
 // splot's picture, checked, timed (av2/display_order.h) and queued; or why
 // decoding stops. False when decoding has stopped.
 bool deliver_splot_picture(Decoder *d, SplotPicture &picture) {
-    char text[200];
-    const char *wrong = picture_wrong(d, static_cast<int>(picture.width), static_cast<int>(picture.height),
-                                      picture.layout, static_cast<int>(picture.bit_depth), text);
+    std::optional<Failure> wrong = picture_wrong(d, static_cast<int>(picture.width), static_cast<int>(picture.height),
+                                                 picture.layout, static_cast<int>(picture.bit_depth));
     const std::optional<long long> pts = wrong ? std::nullopt : d->display_order.shown();
-    if (!wrong && !pts) wrong = "the decoder gave more pictures than packets";
+    if (!wrong && !pts) wrong = Failure{FAILURE_OTHER, "the decoder gave more pictures than packets"};
     if (wrong) {
         g_splot.picture_unref(&picture);
-        d->fail(wrong);
+        d->fail(*wrong);
         return false;
     }
     const int slot = take_slot(d);

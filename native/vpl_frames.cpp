@@ -218,7 +218,7 @@ bool open_session(mfxU32 codec, mfxSession *session, std::string &error) {
 // ones: moved well above zero, negative ones are safe too.
 constexpr long long kPtsOffset = 1LL << 48;
 
-struct Decoder : FrameQueue {
+struct Decoder : KindedFrameQueue {
     Params params{};
     Info info{};
     std::vector<unsigned char> extradata;
@@ -367,7 +367,6 @@ bool deliver_oldest(Decoder *d) {
         return false;
     }
     const mfxFrameInfo &info = surface->Info;
-    char text[200];
     if (surface->Data.Corrupted) {
         surface->FrameInterface->Release(surface);
         // FFmpeg would conceal the damage its own way.
@@ -375,10 +374,9 @@ bool deliver_oldest(Decoder *d) {
         return false;
     }
     if (info.CropX != 0 || info.CropY != 0 || info.CropW != d->params.width || info.CropH != d->params.height) {
-        snprintf(text, sizeof text, "a picture is %ux%u, not %dx%d", info.CropW, info.CropH, d->params.width,
-                 d->params.height);
+        const Failure wrong = wrong_size(info.CropW, info.CropH, d->params);
         surface->FrameInterface->Release(surface);
-        d->fail(text);
+        d->fail(wrong);
         return false;
     }
     if (surface->Data.TimeStamp == static_cast<mfxU64>(MFX_TIMESTAMP_UNKNOWN)) {
@@ -433,22 +431,22 @@ bool start_decoder(Decoder *d) {
     }
     char text[200];
     if (f.ChromaFormat != MFX_CHROMAFORMAT_YUV420) {
-        d->fail("the video is not 4:2:0");
+        d->fail({FAILURE_FILE_UNSUITED, "the video is not 4:2:0"});
         return false;
     }
     if (depth != d->params.bit_depth || (f.BitDepthChroma && f.BitDepthChroma != f.BitDepthLuma)) {
         snprintf(text, sizeof text, "the video decodes at %d bits, not %d", depth, d->params.bit_depth);
-        d->fail(text);
+        d->fail({FAILURE_FILE_UNSUITED, text});
         return false;
     }
     if (f.PicStruct != MFX_PICSTRUCT_PROGRESSIVE && f.PicStruct != MFX_PICSTRUCT_UNKNOWN) {
-        d->fail("the video is interlaced");
+        d->fail({FAILURE_FILE_UNSUITED, "the video is interlaced"});
         return false;
     }
     if (f.CropX != 0 || f.CropY != 0 || f.CropW != d->params.width || f.CropH != d->params.height) {
         snprintf(text, sizeof text, "the decoder's picture (%ux%u, showing %u,%u %ux%u) is not the %dx%d video",
                  f.Width, f.Height, f.CropX, f.CropY, f.CropW, f.CropH, d->params.width, d->params.height);
-        d->fail(text);
+        d->fail({FAILURE_SIZE_CHANGES, text});
         return false;
     }
     if (d->params.crop_x + d->params.crop_w > d->params.width || d->params.crop_y + d->params.crop_h > d->params.height) {
@@ -516,7 +514,7 @@ bool decode(Decoder *d, mfxBitstream *bitstream) {
             continue;
         }
         if (status == MFX_ERR_INCOMPATIBLE_VIDEO_PARAM) {
-            d->fail("the video's format changes partway through");
+            d->fail({FAILURE_FILE_UNSUITED, "the video's format changes partway through"});
             return false;
         }
         if (status < MFX_ERR_NONE) {
@@ -677,6 +675,8 @@ NVF_API void nvf_close(void *handle) {
 NVF_API int nvf_error(void *handle, char *out, int size) {
     return static_cast<Decoder *>(handle)->error_text(out, size);
 }
+
+NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
 
 NVF_API void nvf_info(void *handle, Info *out) {
     Decoder *d = static_cast<Decoder *>(handle);

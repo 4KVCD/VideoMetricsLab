@@ -90,7 +90,8 @@ public:
     void fed(long long pts, bool discard, bool optional = false);
 
     // Checks the picture stamped `pts` as it comes out. Returns whether it
-    // is one to drop. Throws GpuDecodeFailedError.
+    // is one to drop. Throws GpuDecodeFailedError, which says so where
+    // repeated timestamps are why (DecodeFailure::timestamps_repeat).
     bool take(long long pts);
 
     // The smallest timestamp of the packets fed whose pictures have not come

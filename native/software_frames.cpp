@@ -491,6 +491,8 @@ NVF_API int nvf_error(void *handle, char *out, int size) {
     return static_cast<Decoder *>(handle)->error_text(out, size);
 }
 
+NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
+
 NVF_API void nvf_info(void *handle, Info *out) {
     Decoder *d = static_cast<Decoder *>(handle);
     std::lock_guard<std::mutex> guard(d->mutex);

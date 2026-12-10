@@ -240,6 +240,14 @@ std::optional<std::vector<std::string>> feed_input_options(const VideoInfo& info
     return options;
 }
 
+namespace {
+
+// The feeding process's message that its decoding failed over repeated timestamps (DecodeFailure), sent before
+// its refusal, which says it in words only.
+constexpr const char* timestamps_repeat_message = "timestamps_repeat";
+
+}  // namespace
+
 struct PictureFeed::State {
     std::string file_name;  // for the log
     std::string pipe_path;
@@ -255,13 +263,17 @@ struct PictureFeed::State {
     bool vvdec_used = false;  // the feeding process opened vvdec-vulkan (its vvdec_used status)
     std::string gpu_decoder;  // the GPU's decoder the video is decoded by, or nothing for the app's own
     bool gpu_wrong = false;   // that decoder failed (its gpu_decoder_failed status): the GPU is not to be trusted
+    DecodeFailure failure_kind = DecodeFailure::other;  // what the feeding process said of its decoding's failure
 
-    // A message of the feeding process's: its pipe is there, or a status.
+    // A message of the feeding process's: its pipe is there, why its decoding failed, or a status.
     void take(const nlohmann::json& message) {
         if (message.value("ready", false)) {
             const std::lock_guard lock(mutex);
             ready = true;
             changed.notify_all();
+        } else if (message.value(timestamps_repeat_message, false)) {
+            const std::lock_guard lock(mutex);
+            failure_kind = DecodeFailure::timestamps_repeat;
         } else if (const auto status = message.find("status"); status != message.end()) {
             const RunStatus taken = status_from_json(*status);
             if (taken.kind == StatusKind::gpu_decoder_failed) {
@@ -286,14 +298,15 @@ struct PictureFeed::State {
                 throw GpuFeedFailed(std::string("the feeding process crashed: ") + error.what(), gpu_decoder, true);
             } catch (const FilmGrainRefusal& error) {
                 // The feeding's own failure (picture_feed_task's), final only for the app's own decoder: refused,
-                // or failed decoding, the GPU wrong where it said so (gpu_wrong, read after the feeding has ended)
-                throw GpuFeedFailed(error.what(), gpu_decoder, gpu_wrong);
+                // or failed decoding, the GPU wrong where it said so (gpu_wrong and failure_kind, read after the
+                // feeding has ended)
+                throw GpuFeedFailed(error.what(), gpu_decoder, gpu_wrong, failure_kind);
             } catch (const std::exception& error) {
                 if (ends_the_run(error)) {
                     throw;  // no other decoding would go on
                 }
                 // It failed to start, say
-                throw GpuFeedFailed(error.what(), gpu_decoder, gpu_wrong);
+                throw GpuFeedFailed(error.what(), gpu_decoder, gpu_wrong, failure_kind);
             }
         }
         if (vvdec_used && !vvdec_turned_off()) {
@@ -672,6 +685,9 @@ nlohmann::json picture_feed_task(const nlohmann::json& request,
         }
         return result(!pipe.finish());
     } catch (const GpuDecodeFailedError& error) {
+        if (error.kind() == DecodeFailure::timestamps_repeat) {
+            send({{timestamps_repeat_message, true}});
+        }
         if (decoder != software_decoder && error.gpu_decoder()) {
             // The GPU's decoder fed (not vvdec-vulkan, which has its own fallback) was found wrong, not the file's
             // reading: the parent distrusts it (take_child_status)

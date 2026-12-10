@@ -73,3 +73,38 @@ struct FrameQueue {
         return static_cast<int>(error.size());
     }
 };
+
+// What is wrong with a video or a picture of it: for the app (its kind) and for people.
+struct Failure {
+    FailureKind kind;
+    std::string text;
+};
+
+// A picture of `width` x `height` in the video of `p`, opened as one of another size.
+inline Failure wrong_size(int width, int height, const Params &p) {
+    return {FAILURE_SIZE_CHANGES, "a picture is " + std::to_string(width) + "x" + std::to_string(height) + ", not " +
+                                      std::to_string(p.width) + "x" + std::to_string(p.height)};
+}
+
+// A FrameQueue whose failures say their kind (nvf_failure_kind); one failed with a text alone is
+// FAILURE_OTHER. Apart from FrameQueue while AMD's libraries, built on that, do not say theirs.
+struct KindedFrameQueue : FrameQueue {
+    FailureKind failure_kind = FAILURE_OTHER;  // the first failure's, as `error`
+
+    using FrameQueue::fail;
+    void fail(const Failure &failure) {
+        std::lock_guard<std::mutex> guard(mutex);
+        if (!failed) {
+            error = failure.text;
+            failure_kind = failure.kind;
+        }
+        failed = true;
+        changed.notify_all();
+    }
+
+    // nvf_failure_kind
+    int kind() {
+        std::lock_guard<std::mutex> guard(mutex);
+        return failure_kind;
+    }
+};

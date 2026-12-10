@@ -203,10 +203,6 @@ bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::
     return repeats;
 }
 
-bool says_timestamps_repeat(std::string_view message) {
-    return message.find("packets repeat timestamps") != std::string_view::npos;
-}
-
 void note_app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted) {
     std::pair identities{file_identity(source), file_identity(distorted)};
     const std::lock_guard lock(refused_mutex);

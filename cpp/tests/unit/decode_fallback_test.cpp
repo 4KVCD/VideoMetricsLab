@@ -31,7 +31,8 @@ TEST(DecodeFallback, FallingBackToFfmpegRefusesAPairWhosePacketsRepeatTimestamps
     };
     const app_log::Logger log("vml.decode_fallback_test");
     const std::pair videos(std::filesystem::path("fallback-source.mkv"), std::filesystem::path("fallback-test.mkv"));
-    const GpuDecodeFailedError repeats("the video's packets repeat timestamps.", std::string(nvidia_decoder), true);
+    const GpuDecodeFailedError repeats("the video's packets repeat timestamps.", std::string(nvidia_decoder), true,
+                                       DecodeFailure::timestamps_repeat);
     fall_back_to_ffmpeg(repeats, "Decoding for VMAF on the GPU failed", log, on_status, &videos);
     EXPECT_EQ(statuses, (Statuses{{"fallback-source.mkv\nfallback-test.mkv", StatusKind::app_decoding_refused},
                                   {"GPU decoding failed (the video's packets repeat timestamps); decoding through "

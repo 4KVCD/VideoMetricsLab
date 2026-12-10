@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "decoder_abi.h"
 #include "vml/app_log.h"
@@ -43,8 +44,9 @@ struct DecoderLibrary {
     // The Apple decoder is VideoToolbox's engine in the software decoder's
     // library (native/videotoolbox_frames.h), opened and asked by names of
     // its own; the rest of its calls are the library's.
-    DecoderLibrary(const std::filesystem::path& path, std::string_view backend)
-        : library(path),
+    // Throws platform::LibraryError for a function the library has not.
+    DecoderLibrary(platform::DynamicLibrary&& opened, std::string_view backend)
+        : library(std::move(opened)),
           open(library.function<decltype(open)>(backend == apple_decoder ? "nvf_open_videotoolbox" : "nvf_open")),
           push(library.function<decltype(push)>("nvf_push")),
           finish(library.function<decltype(finish)>("nvf_finish")),
@@ -57,6 +59,7 @@ struct DecoderLibrary {
           error(library.function<decltype(error)>("nvf_error")),
           supports(library.function<decltype(supports)>(backend == apple_decoder ? "nvf_supports_videotoolbox"
                                                                                  : "nvf_supports")) {
+        failure_kind = optional_function<decltype(failure_kind)>(library, "nvf_failure_kind");
         const bool amd = backend == amd_decoder || backend == media_foundation_decoder;
         if (backend == nvidia_decoder || amd) {  // pictures handed over with no CPU copy
             unimport = library.function<decltype(unimport)>("nvf_unimport");
@@ -115,6 +118,8 @@ struct DecoderLibrary {
     decltype(&::nvf_close) close;
     decltype(&::nvf_error) error;
     decltype(&::nvf_supports) supports;
+    // Not AMD's nor vvdec-vulkan's, and not in older builds (GpuFrameStream::State::failure_kind).
+    decltype(&::nvf_failure_kind) failure_kind = nullptr;
     // NVIDIA's and AMD's, whose pictures can stay on the GPU: GPU memory
     // another API allocated, as memory copy_luma writes into (NVIDIA's
     // through CUDA, AMD's through a Vulkan device of its own, which must be
@@ -171,6 +176,10 @@ std::filesystem::path library_path(std::string_view backend);
 const DecoderLibrary& load_decoder(std::string_view backend);
 void keep_decoder_loaded(const DecoderLibrary& library);
 bool close_decoder(const DecoderLibrary& library, void* handle);
+
+// gpu_frames.cpp: the kind of a decoder's failure by its text, `said`, for a library without
+// nvf_failure_kind: AMD's two (the fail() texts of amf_frames and mf_frames) and older builds.
+FailureKind failure_kind_of_text(std::string_view said);
 
 // The software decoder's libraries: FFmpeg's libavutil and libavcodec with
 // only the decoders it needs (LGPL, built by

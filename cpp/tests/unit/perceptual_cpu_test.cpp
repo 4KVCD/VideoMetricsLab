@@ -742,7 +742,8 @@ TEST(PerceptualRouting, EachDecodingFailureOfAVshipPassHasItsStatusesAndSwitches
     EXPECT_FALSE(vvdec_turned_off());
 
     static_cast<void>(run(std::make_exception_ptr(GpuDecodeFailedError(
-        "the video's packets repeat timestamps", std::string(software_decoder), false))));
+        "the video's packets repeat timestamps", std::string(software_decoder), false,
+        DecodeFailure::timestamps_repeat))));
     EXPECT_EQ(natives, (std::vector<bool>{true, false}));
     EXPECT_EQ(statuses,
               (std::vector<std::pair<std::string, StatusKind>>{

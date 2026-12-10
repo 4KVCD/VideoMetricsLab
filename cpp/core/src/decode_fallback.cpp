@@ -26,7 +26,7 @@ void fall_back_to_ffmpeg(const GpuDecodeFailedError& error, std::string_view fai
                          const StatusCallback& on_status,
                          const std::pair<std::filesystem::path, std::filesystem::path>* repeating) {
     log.warning(std::string(failed) + "; decoding through FFmpeg instead: " + error.what());
-    if (repeating != nullptr && says_timestamps_repeat(error.what())) {
+    if (repeating != nullptr && error.kind() == DecodeFailure::timestamps_repeat) {
         refuse_app_decoding(repeating->first, repeating->second, on_status);
     }
     if (on_status) {

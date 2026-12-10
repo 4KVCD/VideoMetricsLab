@@ -641,6 +641,9 @@ TEST(GpuFrames, PicturesThatDoNotMatchThePacketsFailTheRun) {
         try {
             call();
         } catch (const GpuDecodeFailedError& error) {
+            // The reason is for people; the kind is what the app goes by
+            EXPECT_EQ(error.kind() == DecodeFailure::timestamps_repeat,
+                      std::string_view(error.what()).find("packets repeat timestamps") != std::string_view::npos);
             return std::string(error.what());
         }
         return std::string();
@@ -687,6 +690,26 @@ TEST(GpuFrames, PicturesThatDoNotMatchThePacketsFailTheRun) {
     }
     later.take(0);
     EXPECT_EQ(message([&] { later.take(2000); }), "the software decoder gave 1 pictures for 2 packets");
+}
+
+// What AMD's decoders, and older builds of the others, say in words alone (amf_frames.cpp, mf_frames.cpp,
+// nvdec_frames.cpp, vpl_frames.cpp): a picture of another depth is the decoder's failure, not a change of size.
+TEST(GpuFrames, AFailuresKindIsReadFromTheTextOfADecoderThatDoesNotSayIt) {
+    using frames_parts::failure_kind_of_text;
+    for (const char* text : {"a picture is 1280x720, not 1920x1080",
+                             "the video's picture size changes partway through (1920x1080 -> 1280x720)",
+                             "the decoder's picture (1920x1088, showing 0,0-1920,1080) is not the 1920x1036 video"}) {
+        EXPECT_EQ(failure_kind_of_text(text), FAILURE_SIZE_CHANGES) << text;
+    }
+    for (const char* text : {"the video is interlaced", "the video is not 4:2:0", "the video decodes at 10 bits, not 8",
+                             "the video's format changes partway through",
+                             "this GPU's decoder cannot decode this video (8192x8192, 8-bit)"}) {
+        EXPECT_EQ(failure_kind_of_text(text), FAILURE_FILE_UNSUITED) << text;
+    }
+    for (const char* text : {"", "a picture is not 4:2:0 at the video's depth",
+                             "the GPU's decoder found an error in the video"}) {
+        EXPECT_EQ(failure_kind_of_text(text), FAILURE_OTHER) << text;
+    }
 }
 
 // A pass's own process takes its parent's answer to whether a video repeats timestamps (the request's

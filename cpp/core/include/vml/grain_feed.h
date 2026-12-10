@@ -48,8 +48,9 @@ void report_vvdec_feed_failed(const VvdecFeedFailed& error, const StatusCallback
 // decoding is then not to be trusted again in the run: distrust_failed_decoder); otherwise it did not start.
 class GpuFeedFailed : public GpuDecodeFailedError {
 public:
-    GpuFeedFailed(const std::string& message, const std::string& decoder, bool started)
-        : GpuDecodeFailedError(message, decoder, started) {}
+    GpuFeedFailed(const std::string& message, const std::string& decoder, bool started,
+                  DecodeFailure kind = DecodeFailure::other)
+        : GpuDecodeFailedError(message, decoder, started, kind) {}
 };
 
 // Whether FFmpeg gets `info`'s pictures from the app (its film grain only the

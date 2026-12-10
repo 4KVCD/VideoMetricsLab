@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -62,28 +63,27 @@ bool error_reported(Decoder *d) {
 // nvf_pop. False when decoding has stopped.
 bool deliver_frame(Decoder *d) {
     AVFrame *f = d->frame;
-    char text[200];
     if (error_reported(d)) {
         g_av.av_frame_unref(f);
         return false;
     }
     if (f->width != d->params.width || f->height != d->params.height) {
-        snprintf(text, sizeof text, "a picture is %dx%d, not %dx%d", f->width, f->height, d->params.width,
-                 d->params.height);
+        const Failure wrong = wrong_size(f->width, f->height, d->params);
         g_av.av_frame_unref(f);
-        d->fail(text);
+        d->fail(wrong);
         return false;
     }
     if (d->engine == Engine::videotoolbox) {
 #ifdef __APPLE__
         // Not decoded by VideoToolbox (libavcodec turned to software), or
         // not as the video is scored: FFmpeg decodes it instead.
-        const char *wrong = f->format != AV_PIX_FMT_VIDEOTOOLBOX || f->data[3] == nullptr
-                                ? "VideoToolbox did not decode a picture"
-                                : vt_picture_wrong(reinterpret_cast<CVPixelBufferRef>(f->data[3]), d->params, text);
-        if (wrong != nullptr) {
+        const std::optional<Failure> wrong =
+            f->format != AV_PIX_FMT_VIDEOTOOLBOX || f->data[3] == nullptr
+                ? Failure{FAILURE_OTHER, "VideoToolbox did not decode a picture"}
+                : vt_picture_wrong(reinterpret_cast<CVPixelBufferRef>(f->data[3]), d->params);
+        if (wrong) {
             g_av.av_frame_unref(f);
-            d->fail(wrong);
+            d->fail(*wrong);
             return false;
         }
 #endif
@@ -148,7 +148,7 @@ bool send_packet(Decoder *d, const AVPacket *packet) {
     }
 }
 
-// libavcodec's decoders by the codec numbers of gpu_frames.h.
+// libavcodec's decoders by the codec numbers of decoder_abi.h.
 const char *decoder_name(int codec) {
     switch (codec) {
     case CODEC_H264: return "h264";
@@ -162,7 +162,7 @@ const char *decoder_name(int codec) {
 }
 
 // libavcodec's decoders VideoToolbox decodes through on a Mac, by the codec
-// numbers of gpu_frames.h (vt_codec_type's).
+// numbers of decoder_abi.h (vt_codec_type's).
 const char *videotoolbox_decoder_name(int codec) {
     switch (codec) {
     case CODEC_H264: return "h264";

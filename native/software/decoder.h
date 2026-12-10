@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -46,7 +47,7 @@ struct Slot {
 // Mac, with VideoToolbox (videotoolbox_frames.h); dav1d; splot.
 enum class Engine { libavcodec, dav1d, splot, videotoolbox };
 
-struct Decoder : FrameQueue {
+struct Decoder : KindedFrameQueue {
     Params params{};
     Info info{};
     Engine engine = Engine::libavcodec;
@@ -190,15 +191,12 @@ bool held_planes(Decoder *d, int slot, uint8_t *planes[3], ptrdiff_t pitches[3])
 }
 
 // What is wrong with a picture of `width` x `height`, `layout` and `depth`
-// for this decoder's video; nullptr when nothing. `text` holds the words.
-const char *picture_wrong(const Decoder *d, int width, int height, int layout, int depth, char (&text)[200]) {
-    if (width != d->params.width || height != d->params.height) {
-        snprintf(text, sizeof text, "a picture is %dx%d, not %dx%d", width, height, d->params.width,
-                 d->params.height);
-        return text;
-    }
-    if (layout != kDav1dI420 || depth != d->params.bit_depth) return "a picture is not 4:2:0 at the video's depth";
-    return nullptr;
+// for this decoder's video, or nothing.
+std::optional<Failure> picture_wrong(const Decoder *d, int width, int height, int layout, int depth) {
+    if (width != d->params.width || height != d->params.height) return wrong_size(width, height, d->params);
+    if (layout != kDav1dI420 || depth != d->params.bit_depth)
+        return Failure{FAILURE_OTHER, "a picture is not 4:2:0 at the video's depth"};
+    return std::nullopt;
 }
 
 // A decoder of `params` by `engine`, not yet started: its info as the

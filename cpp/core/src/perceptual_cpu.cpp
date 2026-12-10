@@ -862,7 +862,7 @@ namespace {
 // so (logged, and a status where the GPU's decoder itself failed), and notes what the pass's later runs are to know.
 void report_gpu_feed_failed(const GpuFeedFailed& error, const VideoInfo& source, const VideoInfo& distorted,
                             const HardwareDecoding& fed, const StatusCallback& on_status) {
-    if (says_timestamps_repeat(error.what())) {
+    if (error.kind() == DecodeFailure::timestamps_repeat) {
         refuse_app_decoding(source.path, distorted.path, on_status);  // the pair's later passes too
     }
     if (!error.gpu_decoder()) {

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 
 #include "dav1d/dav1d_api.h"
@@ -22,12 +23,12 @@ Dav1dPicture &held_picture(Slot &slot, const Dav1d &) { return slot.picture; }
 // A picture dav1d has decoded, checked and queued. False when decoding has stopped.
 template <typename Api>
 bool deliver_picture(Decoder *d, const Api &api, typename Api::Picture &picture) {
-    char text[200];
-    const char *wrong = picture_wrong(d, picture.p.w, picture.p.h, picture.p.layout, picture.p.bpc, text);
+    const std::optional<Failure> wrong =
+        picture_wrong(d, picture.p.w, picture.p.h, picture.p.layout, picture.p.bpc);
     const long long pts = picture.m.timestamp;
     if (wrong) {
         api.picture_unref(&picture);
-        d->fail(wrong);
+        d->fail(*wrong);
         return false;
     }
     int slot = take_slot(d);

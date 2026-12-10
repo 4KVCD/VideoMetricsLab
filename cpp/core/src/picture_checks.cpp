@@ -145,15 +145,16 @@ namespace {
 
 // `failure`, with why when the video's packets repeat timestamps
 // (`repeat_involved`: the failure is over one of them).
-std::string failed(const std::string& failure, bool repeat_involved) {
+GpuDecodeFailedError failed(const std::string& failure, bool repeat_involved) {
     if (!repeat_involved) {
-        return failure;
+        return GpuDecodeFailedError(failure);
     }
     // No timestamp named: these are on the decoder's own timeline (a seek's
     // start is its zero), which is not the file's.
-    return failure +
-           ": the video's packets repeat timestamps, so its pictures cannot be matched to them. Its file's "
-           "timestamps are broken, as a stream copy can leave them: cut it again from the original";
+    return GpuDecodeFailedError(
+        failure + ": the video's packets repeat timestamps, so its pictures cannot be matched to them. Its file's "
+                  "timestamps are broken, as a stream copy can leave them: cut it again from the original",
+        "", false, DecodeFailure::timestamps_repeat);
 }
 
 }  // namespace
@@ -178,8 +179,8 @@ bool PictureChecks::take(long long pts) {
     {
         const std::lock_guard lock(mutex_);
         if (last_shown_ && pts <= *last_shown_) {
-            throw GpuDecodeFailedError(failed(decoder_ + " gave pictures out of order",
-                                              repeated_.contains(pts) || repeated_.contains(*last_shown_)));
+            throw failed(decoder_ + " gave pictures out of order",
+                         repeated_.contains(pts) || repeated_.contains(*last_shown_));
         }
         // A repeated timestamp at or below this picture's is still waiting
         // (the second picture of one fails above), so it is why the
@@ -195,12 +196,12 @@ bool PictureChecks::take(long long pts) {
         // picture was due before this one. A packet fed after this picture
         // came out would come out of order, which fails above.
         if (!waiting_.empty() && *waiting_.begin() < pts) {
-            throw GpuDecodeFailedError(failed(decoder_ + " gave " + std::to_string(shown_count_) + " pictures for " +
-                                                  std::to_string(shown_count_ + 1) + " packets",
-                                              repeat_involved));
+            throw failed(decoder_ + " gave " + std::to_string(shown_count_) + " pictures for " +
+                             std::to_string(shown_count_ + 1) + " packets",
+                         repeat_involved);
         }
         if (waiting_.empty() || *waiting_.begin() != pts) {
-            throw GpuDecodeFailedError(failed(decoder_ + " gave pictures the packets do not have", repeat_involved));
+            throw failed(decoder_ + " gave pictures the packets do not have", repeat_involved);
         }
         waiting_.erase(waiting_.begin());  // one of them: erase(pts) would take every packet of a repeated one
         if (const auto found = optional_.find(pts); found != optional_.end()) {
@@ -224,9 +225,9 @@ void PictureChecks::check_end() {
     if (shown_count_ + dropped_count_ + static_cast<long long>(optional_.size()) != fed_count_) {
         // A repeated timestamp's packets cannot all have had their pictures
         // (the second fails take), so one is among those missing.
-        throw GpuDecodeFailedError(failed(decoder_ + " gave " + std::to_string(shown_count_) + " pictures for " +
-                                              std::to_string(fed_count_) + " packets",
-                                          !repeated_.empty()));
+        throw failed(decoder_ + " gave " + std::to_string(shown_count_) + " pictures for " +
+                         std::to_string(fed_count_) + " packets",
+                     !repeated_.empty());
     }
 }
 
