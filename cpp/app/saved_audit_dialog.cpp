@@ -24,6 +24,7 @@
 #include "dialogs.h"
 #include "i18n.h"
 #include "stay_open_menu.h"
+#include "table_widgets.h"
 #include "theme.h"
 #include "window_helpers.h"
 #include "vml/metrics.h"
@@ -111,6 +112,7 @@ QTableWidget* make_table(const QString& name) {
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     // The list's order (newest first) until a heading is clicked.
     table->horizontalHeader()->setSortIndicator(-1, Qt::AscendingOrder);
+    quick_clicks_count(table->horizontalHeader());
     table->setMinimumSize(theme::scaled(860), theme::scaled(320));
     return table;
 }
