@@ -516,7 +516,7 @@ bool no_gpu_decoder_adds(const FilmGrainScoring& grain) {
 }
 
 // Whether `video` is AV1 scored without its grain and `hwaccel` is D3D11VA,
-// which a run decodes with AMD's decoders in the app too (gpu_frames.cpp:
+// which a run decodes with AMD's decoders in the app too (decoder_choice.cpp:
 // Windows' and AMF's). Neither can leave the grain out: on a Radeon 8060S
 // they add it whatever they are told, though FFmpeg's D3D11VA leaves it out.
 bool apps_amd_decoders_add_av1_grain(const VideoInfo& video, const std::string& hwaccel) {

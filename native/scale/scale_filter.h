@@ -231,7 +231,7 @@ struct PlaneRounding {
 };
 
 // How the FFmpeg the app runs rounds the pictures it scales: as its x86
-// builds, its C code or its arm64 builds do (gpu_frames.cpp's scale check
+// builds, its C code or its arm64 builds do (decode_plan.cpp's scale check
 // finds which).
 enum Rounding { ROUNDING_X86 = 0, ROUNDING_C = 1, ROUNDING_ARM64 = 2 };
 

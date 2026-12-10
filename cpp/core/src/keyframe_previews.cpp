@@ -1,14 +1,23 @@
 // The software decoder's keyframe previews and packet listing:
 // a keyframe's luma, a preview's frames' lumas and a video's packets, read
-// by the software decoder's library with libavformat handed to it.
+// by the software decoder's library with libavformat handed to it; and an AV2
+// keyframe's luma, read by the app's AV2 reader.
 
 #include "vml/keyframe_previews.h"
 
 #include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <mutex>
 
+#include "decode_plan_parts.h"
 #include "gpu_frames_parts.h"
+#include "packet_reader.h"
+#include "vml/av2_stream.h"
 #include "vml/decode_errors.h"
+#include "vml/frame_sync.h"
 #include "vml/packet_listing.h"
 #include "vml/platform/library.h"
 #include "vml/platform/system.h"
@@ -119,6 +128,130 @@ int packets_sink(void* context, const PacketFacts* packets, int count) {
     }
 }
 
+// A software decoder closed (close_decoder) when it goes, the picture it
+// lent given back first.
+class OpenDecoder {
+public:
+    OpenDecoder(const DecoderLibrary& library, void* handle) : library_(library), handle_(handle) {}
+    ~OpenDecoder() {
+        if (slot_) {
+            library_.release(handle_, *slot_);
+        }
+        close_decoder(library_, handle_);
+    }
+    OpenDecoder(const OpenDecoder&) = delete;
+    OpenDecoder& operator=(const OpenDecoder&) = delete;
+
+    void* handle() const { return handle_; }
+    void lent(int slot) { slot_ = slot; }
+    std::string error() const {
+        std::array<char, 512> said{};
+        library_.error(handle_, said.data(), static_cast<int>(said.size()));
+        const std::string text = buffer_text(said.data(), said.size());
+        return text.empty() ? "the software decoder failed" : text;
+    }
+
+private:
+    const DecoderLibrary& library_;
+    void* handle_;
+    std::optional<int> slot_;
+};
+
+// Writes the luma plane `plane` (rows `pitch` bytes apart) of a picture of
+// `depth` bits into `luma` at 8 bits, as the software decoder's FFmpeg writes
+// a keyframe's (write_plane_luma in native/software_frames.cpp): deeper
+// samples (16-bit words, the value in the low bits) shifted down.
+void write_luma_bytes(const std::uint8_t* plane, std::ptrdiff_t pitch, int width, int height, int depth,
+                      unsigned char* luma) {
+    const auto row_samples = static_cast<std::size_t>(width);
+    for (int row = 0; row < height; ++row) {
+        const std::uint8_t* const source = plane + static_cast<std::ptrdiff_t>(row) * pitch;
+        unsigned char* const out = luma + static_cast<std::size_t>(row) * row_samples;
+        if (depth == 8) {
+            std::memcpy(out, source, row_samples);
+            continue;
+        }
+        for (std::size_t at = 0; at < row_samples; ++at) {
+            const unsigned value = source[2 * at] | (unsigned{source[2 * at + 1]} << 8);
+            out[at] = static_cast<unsigned char>(value >> (depth - 8));
+        }
+    }
+}
+
+// av2_keyframe_luma's work, which may throw what plan_decode, the AV2
+// reader and the decoder throw.
+KeyframeLuma decode_av2_keyframe(const VideoInfo& info, double start, const std::function<bool()>& stop,
+                                 const std::function<unsigned char*(int, int, std::string_view)>& target,
+                                 std::string& why) {
+    const Rational rate = frame_rate(info);
+    const long long picture =
+        std::llround(start * static_cast<double>(rate.numerator) / static_cast<double>(rate.denominator));
+    const std::optional<av2::TemporalUnit> keyframe = av2_keyframe_at_or_before(info.path, picture);
+    if (!keyframe) {
+        return KeyframeLuma::none;
+    }
+    // The coded picture, without its grain, at the video's own size: as the
+    // previews fed to the decoder were (run_fed_previews), and in the layout
+    // the scorer's planes are lent in (shift 6: 10 bits in the low bits)
+    VideoInfo coded = info;
+    coded.with_film_grain = false;
+    coded.resample_via.reset();
+    const DecodePlan plan = plan_decode(coded, std::nullopt, 6, true, std::nullopt, "");
+    const DecoderLibrary& library = load_decoder(software_decoder);
+    av2::Reader reader(info.path);
+    reader.seek(*keyframe);  // the settings it carries put in after its sequence header
+    const std::optional<av2::TemporalUnit> unit = reader.next();
+    if (!unit) {
+        why = "its keyframe could not be read";
+        return KeyframeLuma::refused;
+    }
+    if (stop()) {
+        return KeyframeLuma::stopped;
+    }
+    // Two slots: the picture is queued by finish, on this thread, before any is taken
+    const NativeParams params = native_params(plan, ROUNDING_X86, 0, 2, {});
+    std::array<char, 1024> said{};
+    void* const handle = library.open(&params, said.data(), static_cast<int>(said.size()));
+    if (handle == nullptr) {
+        why = buffer_text(said.data(), said.size());
+        return KeyframeLuma::refused;
+    }
+    OpenDecoder decoder(library, handle);
+    if (library.push(handle, unit->data.data(), static_cast<int>(unit->data.size()), 0) != 0 ||
+        library.finish(handle) != 0) {
+        why = decoder.error();
+        return KeyframeLuma::refused;
+    }
+    int slot = 0;
+    long long pts = 0;
+    int code = 0;
+    while ((code = library.pop(handle, 100, &slot, &pts)) == nvf_timeout) {
+        if (stop()) {
+            return KeyframeLuma::stopped;
+        }
+    }
+    if (code != nvf_frame) {
+        why = code == nvf_end ? "its keyframe gave no picture to show" : decoder.error();
+        return KeyframeLuma::refused;
+    }
+    decoder.lent(slot);
+    std::array<const void*, 3> planes{};
+    std::array<long long, 3> pitches{};
+    if (library.slot_planes(handle, slot, planes.data(), pitches.data()) != 0) {
+        why = decoder.error();
+        return KeyframeLuma::refused;
+    }
+    const auto [width, height] = plan.output_size();
+    unsigned char* const luma = target(width, height, plan.bit_depth > 8 ? "yuv420p10le" : "yuv420p");
+    if (luma == nullptr) {
+        why = "its luma is not taken as it is";
+        return KeyframeLuma::refused;
+    }
+    write_luma_bytes(static_cast<const std::uint8_t*>(planes[0]), static_cast<std::ptrdiff_t>(pitches[0]), width,
+                     height, plan.bit_depth, luma);
+    return KeyframeLuma::picture;
+}
+
 }  // namespace
 
 PacketsRead software_list_packets(const std::filesystem::path& path, const std::string& format_name,
@@ -182,6 +315,21 @@ KeyframeLuma software_frames_luma(const std::filesystem::path& path, long long s
                                             keyframe_target, &calls, said.data(), static_cast<int>(said.size()));
     why = buffer_text(said.data(), said.size());
     return keyframe_luma_result(result);
+}
+
+KeyframeLuma av2_keyframe_luma(const VideoInfo& info, double start, const std::function<bool()>& stop,
+                               const std::function<unsigned char*(int, int, std::string_view)>& target,
+                               std::string& why) {
+    try {
+        return decode_av2_keyframe(info, start, stop, target, why);
+    } catch (const GpuDecodeUnavailableError& error) {  // a layout, depth or size the decoder does not take
+        why = error.what();
+    } catch (const GpuDecodeFailedError& error) {
+        why = error.what();
+    } catch (const av2::Av2StreamError& error) {
+        why = std::string("the AV2 video could not be read: ") + error.what();
+    }
+    return KeyframeLuma::refused;
 }
 
 }  // namespace vml

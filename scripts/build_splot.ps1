@@ -1,7 +1,7 @@
 # Builds splot, the AV2 decoder the app decodes AV2 with (the software frame
 # decoder, native/software_frames.cpp, the AV2 probe and Video Compare's
 # playback), into resources/tools/ffmpeg beside FFmpeg's libraries and dav1d,
-# where the app looks for it (splot_library_path in gpu_frames.cpp):
+# where the app looks for it (splot_library_path in decoder_choice.cpp):
 #   splot.dll                     for CPUs that run x86-64-v3 code (AVX2: Intel
 #                                 since 2013, AMD since 2015)
 #   splot-x86-64-v2.dll           the same for older CPUs (SSE4.2), slower

@@ -1,6 +1,6 @@
 // H.264's NAL units read from an Annex B packet (annex_b.h): its
-// recovery points, whether a picture opens cleanly, and what kind of
-// keyframe a packet holds.
+// recovery points, whether a picture opens cleanly, what kind of keyframe a
+// packet holds, and the parameter sets of a configuration.
 
 #include "vml/annex_b.h"
 
@@ -8,7 +8,11 @@
 #include <cstdint>
 #include <cstring>
 
+#include "packet_reader.h"
+
 namespace vml {
+
+using namespace frames_parts;
 
 namespace {
 
@@ -186,6 +190,41 @@ bool h264_opens_cleanly(const std::vector<std::uint8_t>& packet) {
         }
     }
     return false;
+}
+
+std::vector<unsigned char> h264_parameter_sets(const std::vector<unsigned char>& extradata) {
+    if (is_annex_b(extradata)) {
+        return extradata;  // a raw or MPEG-TS stream's
+    }
+    // avcC (ISO 14496-15): version 1, profile, compatibility, level, length
+    // size; then a count of SPS (low 5 bits), each a 2-byte length and its
+    // bytes; then a count of PPS, each the same.
+    if (extradata.size() < 6 || extradata[0] != 1) {
+        return {};
+    }
+    std::vector<unsigned char> sets;
+    std::size_t at = 5;
+    for (const int count_mask : {0x1F, 0xFF}) {  // the SPS, then the PPS
+        if (at >= extradata.size()) {
+            return {};
+        }
+        const int count = extradata[at++] & count_mask;
+        for (int i = 0; i < count; ++i) {
+            if (at + 2 > extradata.size()) {
+                return {};
+            }
+            const std::size_t size = std::size_t{extradata[at]} << 8 | extradata[at + 1];
+            at += 2;
+            if (size == 0 || at + size > extradata.size()) {
+                return {};
+            }
+            sets.insert(sets.end(), {0, 0, 0, 1});
+            sets.insert(sets.end(), extradata.begin() + static_cast<std::ptrdiff_t>(at),
+                        extradata.begin() + static_cast<std::ptrdiff_t>(at + size));
+            at += size;
+        }
+    }
+    return sets;
 }
 
 }  // namespace vml

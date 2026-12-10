@@ -446,7 +446,7 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
 // the bytes from one row to the next, valid until nvf_release. Only for a
 // picture nvf_download would only copy (convert_planar's memcpy: neither
 // scaled nor widened, 10-bit samples kept in the low bits); NVF_ERROR
-// otherwise. The app's gpu_frames.cpp can_lend_planes has the same rule.
+// otherwise. The app's decoder_choice.cpp can_lend_planes has the same rule.
 NVF_API int nvf_slot_planes(void *handle, int slot, const void **planes, long long *pitches) {
     Decoder *d = static_cast<Decoder *>(handle);
     const Params &p = d->params;

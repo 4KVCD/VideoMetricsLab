@@ -23,6 +23,9 @@ add_library(vml_core
     src/cvvdp.cpp
     src/decoder_library.cpp
     src/decode_facts.cpp
+    src/decode_plan.cpp
+    src/decoder_choice.cpp
+    src/decoding_trust.cpp
     src/decode_fallback.cpp
     src/difference.cpp
     src/export_csv.cpp
@@ -210,7 +213,7 @@ add_custom_target(vml_build_commit
     VERBATIM)
 target_sources(vml_core PRIVATE ${vml_build_commit_file})
 add_dependencies(vml_core vml_build_commit)
-# The decoders' scaler (native/scale/scale_filter.h), which gpu_frames.cpp
+# The decoders' scaler (native/scale/scale_filter.h), which decode_plan.cpp
 # checks FFmpeg's scale filter against.
 target_include_directories(vml_core PRIVATE ../../native/scale)
 # The film grain rule the scoring decoder and Video Compare's decode by

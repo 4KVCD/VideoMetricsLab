@@ -115,7 +115,7 @@ int stand_in_for_a_task(const std::string& task, const std::filesystem::path& re
     return 0;
 }
 
-// The app's check that FFmpeg scales as its decoders do (gpu_frames.cpp's check_picture) is FFmpeg's own to answer:
+// The app's check that FFmpeg scales as its decoders do (decode_plan.cpp's check_picture) is FFmpeg's own to answer:
 // without its picture, no scaled comparison and no resolution test would take the app's route.
 bool is_scale_check(const Words& arguments) {
     return std::any_of(arguments.begin(), arguments.end(), [](const std::string& word) {

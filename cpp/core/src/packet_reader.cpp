@@ -8,8 +8,15 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
+#include <memory>
+#include <stdexcept>
 
+#include "decode_plan_parts.h"
 #include "vml/annex_b.h"
+#include "vml/append.h"
+#include "vml/av2_stream.h"
+#include "vml/decode_errors.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
 #include "vml/hevc.h"
@@ -17,6 +24,8 @@
 #include "vml/python_text.h"
 
 namespace vml {
+
+using namespace frames_parts;
 
 namespace frames_parts {
 
@@ -120,6 +129,54 @@ std::vector<unsigned char> configuration(const std::string& ffprobe, const std::
     return codec == "ffv1" ? extradata(ffprobe, video) : std::vector<unsigned char>();
 }
 
+// The last closed-loop keyframe of AV2 video `video` at or before picture
+// `picture` (a unit's number, av2_stream.h): where a decoding that must give
+// that picture starts. No form indexes its keyframes: av2::closed_keyframes
+// scans for them. The units come in decoding order, but a closed-loop
+// keyframe's picture is shown before any later unit's, so its number is its
+// picture's. Nothing where none is; throws GpuDecodeFailedError where the
+// video cannot be read.
+std::optional<av2::TemporalUnit> av2_keyframe_at_or_before(const std::filesystem::path& video, long long picture) {
+    std::shared_ptr<const std::vector<av2::TemporalUnit>> keyframes;
+    try {
+        keyframes = av2::closed_keyframes(video);
+    } catch (const av2::Av2StreamError& error) {
+        throw GpuDecodeFailedError(std::string("the AV2 video could not be read: ") + error.what());
+    }
+    const auto after =
+        std::upper_bound(keyframes->begin(), keyframes->end(), picture,
+                         [](long long number, const av2::TemporalUnit& unit) { return number < unit.number; });
+    if (after == keyframes->begin()) {
+        return std::nullopt;
+    }
+    return *std::prev(after);
+}
+
 }  // namespace frames_parts
+
+std::vector<std::string> packet_reader_command(const std::string& ffmpeg, const std::filesystem::path& video,
+                                               std::string_view codec, const std::string& listing_pipe,
+                                               const std::vector<std::string>& input_options) {
+    const Codec* found = find_codec(codec);
+    if (found == nullptr) {
+        throw std::invalid_argument(std::string(codec) + " is not decoded here");
+    }
+    std::vector<std::string> filters;
+    if (!found->filters.empty()) {
+        filters = {"-bsf:v", std::string(found->filters)};
+    }
+    const std::string stream = "0:" + std::string(video_stream);
+    // -y: the listing's pipe already exists (this process serves it).
+    // -copyinkf copies every packet, as a decoder would be given them (the
+    // reader checks that the first is a keyframe).
+    std::vector<std::string> command{ffmpeg, "-hide_banner", "-nostdin", "-y", "-loglevel", "warning"};
+    append(command, input_options);
+    command.insert(command.end(), {"-i", input_path(video), "-map", stream, "-c:v", "copy", "-copyinkf"});
+    append(command, filters);
+    command.insert(command.end(), {"-f", "data", "pipe:1", "-map", stream, "-c:v", "copy", "-copyinkf"});
+    append(command, filters);
+    command.insert(command.end(), {"-flush_packets", "1", "-f", "framecrc", listing_pipe});
+    return command;
+}
 
 }  // namespace vml

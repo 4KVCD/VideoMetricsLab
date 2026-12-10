@@ -1,0 +1,377 @@
+// The plan of a video's decoding in the app (decode_plan.h), as the decoders' libraries are given it, and
+// the check that FFmpeg's scale filter gives the pictures the decoders' scaling does.
+
+#include "vml/decode_plan.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <iterator>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "decode_plan_parts.h"
+#include "vml/decode_errors.h"
+#include "vml/ffmpeg_log.h"
+#include "vml/film_grain_scoring.h"
+#include "vml/pair_scorer.h"
+#include "vml/platform/process.h"
+#include "vml/python_text.h"
+
+namespace vml {
+
+using namespace frames_parts;
+
+namespace {
+
+// The bit depths of the pixel formats FFmpeg decodes these codecs to: 4:2:0
+// only, as 4:2:2 and 4:4:4 are not decoded here. 0 for any other.
+int depth_of(std::string_view pix_fmt) {
+    if (pix_fmt == "yuv420p" || pix_fmt == "yuvj420p") {
+        return 8;
+    }
+    if (pix_fmt == "yuv420p10le" || pix_fmt == "yuv420p10be") {
+        return 10;
+    }
+    return 0;
+}
+
+// The app's scaling algorithms, as the decoders' filters number them
+// (native/scale/scale_filter.h).
+int scaler_number(std::string_view algorithm) {
+    if (algorithm == "bilinear") {
+        return 0;
+    }
+    if (algorithm == "lanczos") {
+        return 2;
+    }
+    if (algorithm == "spline") {
+        return 3;
+    }
+    return 1;  // bicubic
+}
+
+// The scale check's picture, and the sizes it is scaled to: up (the widest)
+// and down. Each makes bicubic row filters of another tap count (4, 8, 12),
+// the counts FFmpeg's arm64 builds pick their row code by. All even, so
+// their chroma planes stack whole.
+constexpr int check_width = 96, check_height = 64;
+constexpr std::array<std::pair<int, int>, 3> check_sizes{{{150, 100}, {52, 34}, {40, 26}}};
+constexpr int stack_width = check_sizes[0].first;
+constexpr int stack_height = check_height + check_sizes[0].second + check_sizes[1].second + check_sizes[2].second;
+
+// FFmpeg's own made-up 4:2:0 picture at `depth` bits and the check sizes'
+// scales of it, as `ffmpeg`'s scale filter makes them, in one frame, one
+// above the other, each padded to the widest; nothing if FFmpeg did not
+// make it (`why` says why). The picture is left-sited, as H.264's and
+// HEVC's are by default: FFmpeg 9's scale filter scales chroma centred
+// whatever the siting (it sets each picture's to its in_chroma_loc option,
+// unspecified), as the decoders do, while an FFmpeg that kept the siting
+// would scale it otherwise and fail the check.
+std::optional<std::string> check_picture(const std::string& ffmpeg, const std::string& algorithm, int depth,
+                                         std::string& why) {
+    const std::string format = depth > 8 ? "yuv420p10le" : "yuv420p";
+    const std::string top = std::to_string(1 << depth);  // every value, with hard steps between them
+    const auto size = [](int width, int height) { return std::to_string(width) + ":" + std::to_string(height); };
+    const std::string flags = ":flags=" + algorithm;
+    std::string graph =
+        "color=c=black:s=" + std::to_string(check_width) + "x" + std::to_string(check_height) + ":r=1:d=1,format=" +
+        format + ",geq=lum='mod(X*X*7+Y*13+X*Y*3," + top + ")':cb='mod(X*29+Y*Y*5," + top + ")':cr='mod((X+Y)*(X+3)," +
+        top + ")',setparams=chroma_location=left,split=" + std::to_string(check_sizes.size() + 1) + "[in]";
+    std::string stack = "[in]pad=" + size(stack_width, check_height) + "[in2];";
+    std::string stacked = "[in2]";
+    for (std::size_t i = 0; i < check_sizes.size(); ++i) {
+        const auto [width, height] = check_sizes[i];
+        const std::string name = "s" + std::to_string(i);
+        graph += "[" + name + "]";
+        stack += "[" + name + "]scale=" + size(width, height) + flags + ",pad=" + size(stack_width, height) + "[" +
+                 name + "p];";
+        stacked += "[" + name + "p]";
+    }
+    graph += ";" + stack + stacked + "vstack=" + std::to_string(check_sizes.size() + 1) + "[out]";
+    // The picture as the bytes FFmpeg writes (run_program reads lines), read
+    // on a thread of its own, as run_program reads.
+    platform::ChildProcess child = platform::ChildProcess::start(
+        {ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-filter_complex", graph, "-map", "[out]", "-frames:v", "1",
+         "-f", "rawvideo", "-pix_fmt", format, "pipe:1"});
+    std::string made;
+    std::thread reader([&child, &made] { made = platform::read_to_end(child); });
+    if (!child.wait_for(std::chrono::seconds(30))) {
+        child.terminate();
+    }
+    const int exit_code = child.wait();
+    reader.join();
+    const std::size_t luma = static_cast<std::size_t>(stack_width) * stack_height * bytes_per_sample(depth);
+    if (exit_code != 0 || made.size() != luma * 3 / 2) {
+        why = "FFmpeg did not make the check's picture (" + std::to_string(made.size()) + " bytes, exit code " +
+              platform::exit_code_text(exit_code) + "): " + repeatable_ffmpeg_text(child.standard_error());
+        return std::nullopt;
+    }
+    return made;
+}
+
+// Whether `made`, check_picture's frame at `depth` bits, holds the pictures
+// the decoders' scaler makes with `algorithm`, rounded as `rounding` says
+// (scale_filter.h). `why` says where they first differ.
+bool scaled_as_decoders(const std::string& made, const std::string& algorithm, int depth, Rounding rounding,
+                        std::string& why) {
+    const std::size_t sample = bytes_per_sample(depth);
+    const std::size_t luma = static_cast<std::size_t>(stack_width) * stack_height * sample;
+    const auto* frame = reinterpret_cast<const std::uint8_t*>(made.data());
+    const int scaler = scaler_number(algorithm);
+    for (int plane = 0; plane < 3; ++plane) {
+        const bool chroma = plane > 0;
+        const int sub = chroma ? 1 : 0;
+        const std::size_t pitch = static_cast<std::size_t>(stack_width >> sub) * sample;
+        const std::uint8_t* start = frame + (plane == 0 ? 0 : luma + (plane - 1) * luma / 4);
+        const int width = check_width >> sub, height = check_height >> sub;
+        int row = height;
+        for (const auto& [out_w, out_h] : check_sizes) {
+            const int ow = (out_w + sub) >> sub, oh = (out_h + sub) >> sub;
+            const Filter along = plane_filter(width, ow, scaler, false), down = plane_filter(height, oh, scaler, true);
+            std::vector<std::uint8_t> ours(static_cast<std::size_t>(ow) * oh * sample);
+            ScaleScratch scratch;
+            scale_plane(start, pitch, sample, depth > 8, 0, WIDEN_NONE, width, height, along, down,
+                        plane_rounding(rounding, out_h, chroma), ours.data(), ow, oh, 0, scratch);
+            for (int y = 0; y < oh; ++y) {
+                const std::uint8_t* theirs = start + static_cast<std::size_t>(row + y) * pitch;
+                if (std::memcmp(theirs, ours.data() + static_cast<std::size_t>(y) * ow * sample, ow * sample) != 0) {
+                    why = std::to_string(depth) + "-bit " + "YUV"[plane] + " plane scaled to " +
+                          std::to_string(out_w) + "x" + std::to_string(out_h) + ", from row " + std::to_string(y);
+                    return false;
+                }
+            }
+            row += oh;
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+namespace frames_parts {
+
+const Codec* find_codec(std::string_view name) {
+    const auto found =
+        std::find_if(std::begin(codecs), std::end(codecs), [&](const Codec& codec) { return codec.name == name; });
+    return found == std::end(codecs) ? nullptr : found;
+}
+
+// How `ffmpeg`'s scale filter rounds the pictures the decoders give when
+// they scale with `algorithm` (native/scale/scale_filter.h: swscale's own
+// arithmetic, as FFmpeg 9's x86 and arm64 builds and its C code run it); nothing where
+// it scales otherwise, say a later version whose scaler changed: FFmpeg then
+// scales. Found once for each FFmpeg and algorithm, at 8 and 10 bits.
+std::optional<Rounding> ffmpeg_column_rounding(const std::string& ffmpeg, const std::string& algorithm) {
+    static std::mutex mutex;
+    static std::map<std::pair<std::string, std::string>, std::optional<Rounding>> found;
+    const std::lock_guard<std::mutex> lock(mutex);
+    const auto key = std::pair(ffmpeg, algorithm);
+    if (const auto known = found.find(key); known != found.end()) {
+        return known->second;
+    }
+    std::string why;
+    std::optional<Rounding> rounding;
+    try {
+        if (const std::optional<std::string> eight = check_picture(ffmpeg, algorithm, 8, why)) {
+            std::string why_not_c;
+            if (scaled_as_decoders(*eight, algorithm, 8, ROUNDING_X86, why)) {
+                rounding = ROUNDING_X86;
+            } else if (scaled_as_decoders(*eight, algorithm, 8, ROUNDING_C, why_not_c)) {
+                rounding = ROUNDING_C;  // or arm64's, the same at 8 bits
+            }
+        }
+        if (rounding) {
+            const std::optional<std::string> ten = check_picture(ffmpeg, algorithm, 10, why);
+            std::string why_not_arm64;
+            if (!ten) {
+                rounding.reset();
+            } else if (!scaled_as_decoders(*ten, algorithm, 10, *rounding, why)) {
+                if (rounding == ROUNDING_C && scaled_as_decoders(*ten, algorithm, 10, ROUNDING_ARM64, why_not_arm64)) {
+                    rounding = ROUNDING_ARM64;
+                } else {
+                    rounding.reset();
+                }
+            }
+        }
+    } catch (const platform::ProcessError& error) {
+        rounding.reset();
+        why = error.what();
+    }
+    if (rounding == ROUNDING_X86) {
+        logger.info("The decoders scale as this FFmpeg's scale filter does (" + algorithm + ")");
+    } else if (rounding == ROUNDING_C) {
+        logger.info("The decoders scale as this FFmpeg's scale filter does (" + algorithm +
+                    ", 8-bit pictures rounded as swscale's C code rounds them)");
+    } else if (rounding == ROUNDING_ARM64) {
+        logger.info("The decoders scale as this FFmpeg's scale filter does (" + algorithm +
+                    ", pictures rounded as swscale's arm64 code rounds them)");
+    } else {
+        logger.warning("This FFmpeg's scale filter scales differently from the decoders (" + algorithm + ": " + why +
+                       "), so it scales the videos the decoders would");
+    }
+    found.emplace(key, rounding);
+    return rounding;
+}
+
+// The plan as the decoder libraries take it, `rounding` how the FFmpeg the
+// app runs rounds a scaled picture; `handover` asks AMD's decoder to keep
+// its pictures on the GPU (NVIDIA's always does).
+NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device, int pool,
+                           const std::vector<unsigned char>& extradata, bool handover) {
+    const auto [out_w, out_h] = plan.output_size();
+    return NativeParams{device,
+                        find_codec(plan.codec)->number,
+                        plan.bit_depth,
+                        plan.width,
+                        plan.height,
+                        plan.crop_x,
+                        plan.crop_y,
+                        plan.crop_w,
+                        plan.crop_h,
+                        plan.shift,
+                        plan.luma_only ? 1 : 0,
+                        pool,
+                        extradata.empty() ? nullptr : extradata.data(),
+                        static_cast<int>(extradata.size()),
+                        out_w,
+                        out_h,
+                        scaler_number(plan.scaler),
+                        plan.widen,
+                        0,  // cpu_scaling: Intel's and AMD's tests only
+                        handover ? 1 : 0,
+                        plan.film_grain,
+                        static_cast<int>(plan.film_grain_kinds),
+                        plan.via_w,
+                        plan.via_h,
+                        rounding};
+}
+
+}  // namespace frames_parts
+
+std::size_t DecodePlan::frame_bytes() const {
+    const auto [columns, rows] = output_size();
+    const auto sample = static_cast<std::size_t>(bytes_per_sample());
+    const auto w = static_cast<std::size_t>(columns), h = static_cast<std::size_t>(rows);
+    const std::size_t luma = w * h * sample;
+    if (luma_only) {
+        return luma;
+    }
+    return luma + 2 * ((w + 1) / 2) * ((h + 1) / 2) * sample;
+}
+
+DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop, int shift, bool luma_only,
+                       const std::optional<std::pair<int, int>>& size, const std::string& algorithm) {
+    const std::string codec = ascii_lower(info.codec_name);
+    if (find_codec(codec) == nullptr) {
+        throw GpuDecodeUnavailableError((info.codec_name.empty() ? "this codec" : info.codec_name) +
+                                        " is decoded by FFmpeg");
+    }
+    const FilmGrainScoring grain = effective_film_grain(info);
+    const bool software_only = only_the_app_adds(grain);
+    if (info.is_raw_stream() && !decoded_by_the_app(info)) {
+        // A raw stream's packets have no timestamps to check the pictures
+        // by, only their count (DecodePlan::untimed); FFmpeg decodes it,
+        // but VVC, which VVdeC decodes.
+        throw GpuDecodeUnavailableError("a raw stream is decoded by FFmpeg");
+    }
+    const int depth = depth_of(ascii_lower(info.pix_fmt));
+    if (depth == 0) {
+        throw GpuDecodeUnavailableError((info.pix_fmt.empty() ? "this pixel format" : info.pix_fmt) +
+                                        " is decoded by FFmpeg");
+    }
+    if (info.width <= 0 || info.height <= 0) {
+        throw GpuDecodeUnavailableError("the video's size is unknown");
+    }
+    if (info.width % 2 != 0 || info.height % 2 != 0) {
+        // The decoders refuse it only once started (NVIDIA's decodes to an
+        // even size), so the pass would start, fail and be made again.
+        throw GpuDecodeUnavailableError("an odd-sized video is decoded by FFmpeg");
+    }
+    DecodePlan plan;
+    plan.codec = codec;
+    plan.bit_depth = depth;
+    plan.width = info.width;
+    plan.height = info.height;
+    if (!crop || crop->is_noop(info.width, info.height)) {
+        plan.crop_w = info.width;
+        plan.crop_h = info.height;
+    } else {
+        // FFmpeg's crop filter keeps a 4:2:0 crop on whole chroma samples:
+        // its left and top edges move to the even sample at or before them,
+        // and an odd width or height loses its last column or row.
+        plan.crop_x = crop->x & ~1;
+        plan.crop_y = crop->y & ~1;
+        plan.crop_w = crop->w & ~1;
+        plan.crop_h = crop->h & ~1;
+    }
+    if (plan.crop_w <= 0 || plan.crop_h <= 0 || plan.crop_x + plan.crop_w > info.width ||
+        plan.crop_y + plan.crop_h > info.height) {
+        throw GpuDecodeUnavailableError("the crop is outside the picture");
+    }
+    std::tie(plan.out_w, plan.out_h) = size.value_or(std::pair(plan.crop_w, plan.crop_h));
+    if (plan.out_w <= 0 || plan.out_h <= 0) {
+        throw GpuDecodeUnavailableError("the size it is scaled to is empty");
+    }
+    if (info.resample_via) {
+        std::tie(plan.via_w, plan.via_h) = *info.resample_via;
+        if (plan.via_w <= 0 || plan.via_h <= 0) {
+            throw GpuDecodeUnavailableError("the size it is scaled to first is empty");
+        }
+        // The decoders keep a crop on even samples; FFmpeg scales back to the crop's own size.
+        if (crop && !crop->is_noop(info.width, info.height) && ((crop->x | crop->y | crop->w | crop->h) & 1) != 0) {
+            throw GpuDecodeUnavailableError("a resolution test with an odd crop is scaled by FFmpeg");
+        }
+    }
+    plan.shift = depth > 8 ? shift : 0;
+    plan.luma_only = luma_only;
+    plan.scaler = is_scaler(algorithm) ? algorithm : std::string(default_scaler);
+    plan.film_grain = decoder_film_grain(grain);
+    plan.film_grain_kinds = grain.kinds;
+    plan.software_only = software_only;
+    plan.untimed = info.is_raw_stream();
+    return plan;
+}
+
+std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::string& ffmpeg) {
+    if (!plan.scaled()) {
+        return std::nullopt;
+    }
+    // The filters the decoders would make for each step (luma along and
+    // down, then chroma); none where swscale would cascade.
+    const int scaler = scaler_number(plan.scaler);
+    std::vector<std::pair<int, int>> sizes{{plan.crop_w, plan.crop_h}};
+    if (plan.via_w > 0) {
+        sizes.emplace_back(plan.via_w, plan.via_h);
+    }
+    sizes.push_back(plan.output_size());
+    for (std::size_t step = 0; step + 1 < sizes.size(); ++step) {
+        const auto [w, h] = sizes[step];
+        const auto [out_w, out_h] = sizes[step + 1];
+        const std::array<std::array<int, 3>, 4> filters{{{w, out_w, 0},
+                                                         {h, out_h, 1},
+                                                         {(w + 1) / 2, (out_w + 1) / 2, 0},
+                                                         {(h + 1) / 2, (out_h + 1) / 2, 1}}};
+        for (const auto& [from, to, vertical] : filters) {
+            if (plane_filter(from, to, scaler, vertical != 0).taps == 0) {
+                return "so large a downscale is left to FFmpeg, which makes it in two steps";
+            }
+        }
+    }
+    if (!ffmpeg_column_rounding(ffmpeg, plan.scaler)) {
+        return "this FFmpeg's scale filter scales differently from the decoders";
+    }
+    return std::nullopt;
+}
+
+}  // namespace vml

@@ -4,7 +4,7 @@
 // unit that coded it, or showed it) is not needed: every temporal unit
 // decodes one picture that is shown once, so the k-th picture shown is due at
 // the k-th smallest stamp fed, and each picture is given the smallest stamp
-// not yet given. With the units stamped by their number (gpu_frames.cpp's
+// not yet given. With the units stamped by their number (packet_reader.h's
 // Av2PacketSource, native_decoder.cpp), a picture's stamp is then its place
 // in display order.
 #pragma once

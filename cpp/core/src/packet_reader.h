@@ -10,6 +10,7 @@
 #include <charconv>
 #include <chrono>
 #include <climits>
+#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +31,7 @@
 #include <vector>
 
 #include "gpu_frames_parts.h"
+#include "vml/av2_stream.h"
 #include "vml/cancel.h"
 #include "vml/decode_errors.h"
 #include "vml/ffmpeg_log.h"
@@ -575,6 +577,76 @@ private:
     std::optional<platform::ChildProcess> ffmpeg_;
     std::optional<CancelToken::Attached> within_run_;  // after FFmpeg, so that it goes first
     std::thread listing_thread_;
+};
+
+// packet_reader.cpp: the last closed-loop keyframe of an AV2 video at or before a
+// picture, none where there is none.
+std::optional<av2::TemporalUnit> av2_keyframe_at_or_before(const std::filesystem::path& video, long long picture);
+
+// An AV2 video's temporal units, read by the app (av2_stream.h): FFmpeg 9
+// names no AV2 codec and marks none of its pictures as a keyframe. Each unit
+// decodes one picture and is stamped with its number; the decoder gives the
+// k-th picture it shows the k-th smallest stamp (av2/display_order.h), so a
+// picture's stamp is its place, timed at the video's frame rate (`frame_time`
+// a frame's time, as the time base): avmenc's IVF frames and WebM blocks hold
+// several units and time only their first. As FFmpeg's -ss with a stream
+// copy gives a window: from the last closed-loop keyframe at or before
+// `start`, the units stamped from `start` (those before it below 0).
+class Av2PacketSource : public PacketSource {
+public:
+    Av2PacketSource(const std::filesystem::path& video, Rational frame_time, std::optional<double> start)
+        : video_(video), time_base_(frame_time), start_(start) {}
+
+    void start() override {
+        try {
+            reader_.emplace(video_);
+        } catch (const av2::Av2StreamError& error) {
+            throw GpuDecodeFailedError(std::string("the AV2 video could not be read: ") + error.what());
+        }
+        if (start_ && *start_ > 0) {
+            seek(*start_);
+        }
+    }
+
+    bool next(std::vector<std::uint8_t>& data, long long& pts, int& flags) override {
+        if (closed_ || !reader_) {
+            return false;
+        }
+        std::optional<av2::TemporalUnit> unit = reader_->next();
+        if (!unit) {
+            return false;
+        }
+        if (first_ && !unit->kind.closed_key) {
+            throw GpuDecodeFailedError("the video does not start with a keyframe");
+        }
+        first_ = false;
+        data = std::move(unit->data);
+        pts = unit->number - start_ticks_;
+        flags = unit->kind.closed_key ? key_flag : 0;
+        return true;
+    }
+
+    void close() override { closed_ = true; }
+
+    std::optional<Rational> wait_time_base(const CancelToken&) override { return time_base_; }
+
+private:
+    // To the last closed-loop keyframe at or before the start.
+    void seek(double seconds) {
+        start_ticks_ = std::llround(seconds * static_cast<double>(time_base_.denominator) /
+                                    static_cast<double>(time_base_.numerator));
+        if (const std::optional<av2::TemporalUnit> keyframe = av2_keyframe_at_or_before(video_, start_ticks_)) {
+            reader_->seek(*keyframe);
+        }
+    }
+
+    std::filesystem::path video_;
+    Rational time_base_;  // a frame's time: a picture's stamp is its time
+    std::optional<double> start_;
+    std::optional<av2::Reader> reader_;
+    long long start_ticks_ = 0;
+    bool first_ = true;
+    std::atomic<bool> closed_{false};
 };
 
 }  // namespace vml::frames_parts
