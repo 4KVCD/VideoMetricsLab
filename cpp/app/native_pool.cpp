@@ -5,7 +5,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QThread>
-
+#include <QWindow>
 
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -59,6 +59,11 @@ private:
 }  // namespace
 
 // ---------------------------------------------------------- the paired frame
+
+QRect place_in_native_parent(const QWidget& widget) {
+    const QWidget* parent = widget.nativeParentWidget();
+    return parent == nullptr ? widget.geometry() : QRect(widget.mapTo(parent, QPoint()), widget.size());
+}
 
 PairedFrameWidget::PairedFrameWidget(VideoCompareView* view)
     : QWidget(view),
@@ -794,6 +799,11 @@ playback::Native NativePool::status() const {
 
 void NativePool::resize() {
     surface_->setGeometry(view_.rect());
+    if (QWindow* window = surface_->windowHandle()) {
+        // Its window too: on a screen of another scaling the widget keeps its
+        // size, and Qt its window's pixels, smaller or larger than the view.
+        window->setGeometry(place_in_native_parent(*surface_));
+    }
     place();
 }
 

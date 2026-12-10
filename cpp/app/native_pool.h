@@ -32,6 +32,11 @@ namespace vml::app {
 class NativeDevice;
 class VideoCompareView;
 
+// Where the window of `widget` (one with a window of its own) belongs: a
+// window is placed in the nearest window around it, which need not be the
+// widget's parent (the view has none of its own, the main window has).
+QRect place_in_native_parent(const QWidget& widget);
+
 // A native window the presenter's window sits in, painted dark by Qt, which
 // shows until the presenter draws its first frame; a zoomed frame is dragged
 // on it (the view's zoom).

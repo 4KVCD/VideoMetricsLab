@@ -8,6 +8,7 @@
 
 #include <QCoreApplication>
 #include <QTest>
+#include <QWindow>
 
 #include <condition_variable>
 #include <deque>
@@ -240,6 +241,25 @@ protected:
     bool source_native_ = true;
     NativePool* pool_ = nullptr;
 };
+
+// Where Qt itself puts a native child's window, two widgets without one of
+// their own between it and the main window: placed at the widget's place in
+// its parent, the video was drawn over the tabs after a resize.
+TEST(NativePlace, AWidgetsWindowBelongsInTheNearestWindowAroundIt) {
+    QWidget window;
+    QWidget page(&window);
+    QWidget view(&page);
+    page.move(10, 40);
+    view.move(5, 130);
+    QWidget surface(&view);
+    surface.setAttribute(Qt::WA_DontCreateNativeAncestors);
+    surface.setAttribute(Qt::WA_NativeWindow);
+    surface.setGeometry(0, 0, 300, 200);
+    window.show();
+    ASSERT_NE(surface.windowHandle(), nullptr);
+    EXPECT_EQ(place_in_native_parent(surface), QRect(15, 170, 300, 200));
+    EXPECT_EQ(place_in_native_parent(surface), surface.windowHandle()->geometry());
+}
 
 // A source decoded ahead of its test video never runs past the frame both
 // have: the pair goes on frame by frame, the test video's frame drawn.

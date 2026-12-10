@@ -269,8 +269,15 @@ void VideoCompareView::resizeEvent(QResizeEvent* event) {
 
 bool VideoCompareView::event(QEvent* event) {
     // Moved to a screen of another scaling: other device pixels, as a resize.
-    if (event->type() == QEvent::DevicePixelRatioChange && pool_active_) {
-        resize_timer_->start();
+    if (event->type() == QEvent::DevicePixelRatioChange) {
+        if (pool_active_) {
+            resize_timer_->start();
+        }
+#ifdef VML_NATIVE_PLAYBACK
+        if (native_pool_) {
+            native_pool_->resize();
+        }
+#endif
     }
 #ifdef VML_NATIVE_PLAYBACK
     if (event->type() == QEvent::Paint && reveal_after_paint_) {
