@@ -129,57 +129,63 @@ std::span<const IsolatedTask> isolated_test_tasks() { return test_tasks; }
 
 namespace {
 
-// The program the tests' own tasks run in: this one (main() runs them).
-std::filesystem::path this_program() { return platform::executable_path(); }
-
-// Sets an environment variable for this process and the children it starts;
-// an empty value removes it.
-void set_variable(const char* name, const std::string& value) {
-#ifdef _WIN32
-    _putenv_s(name, value.c_str());
-#else
-    if (value.empty()) {
-        unsetenv(name);
-    } else {
-        setenv(name, value.c_str(), 1);
+// The tests' own tasks run in this program (main() runs them). It, and how long a child's end is waited for, are the
+// whole program's: put back however a test ends.
+class Isolated : public ::testing::Test {
+protected:
+    Isolated() { set_isolation_program(platform::executable_path()); }
+    ~Isolated() override {
+        set_isolation_program(std::nullopt);
+        set_child_end_waits({});
     }
-#endif
-}
+};
+
+// vml-cli's Vship probe on a stand-in for Vship's library with the GPUs given, as "<name>|<integrated>;...".
+// No Vulkan driver: the probe lists the GPUs Vulkan sees as it ends, which would load this PC's.
+class IsolatedVshipProbe {
+public:
+    explicit IsolatedVshipProbe(const std::string& gpus)
+        : resources_("VML_RESOURCES", platform::path_text(folder_ / "resources")),
+          gpus_("VML_FAKE_VSHIP_GPUS", gpus),
+          no_vulkan_("VK_DRIVER_FILES", platform::path_text(folder_ / "none.json")) {
+        const std::filesystem::path hip = folder_ / "resources" / "tools" / "vship" / "hip";
+        std::filesystem::create_directories(hip);
+        const std::filesystem::path fake(VML_FAKE_VSHIP);
+        std::filesystem::copy_file(fake, hip / fake.filename());
+        set_isolation_program(std::filesystem::path(VML_CLI));
+    }
+
+    // The GPU the probe takes; those it checked, in turn, in `checked`.
+    std::optional<VshipDevice> run(const nlohmann::json& request) {
+        const nlohmann::json result = run_isolated(
+            "vship-probe", "the test", request,
+            [this](const nlohmann::json& message) { checked.push_back(message.at("checking").at(0).get<int>()); },
+            CancelToken());
+        return vship_device_from(result.at("device"));
+    }
+
+    std::vector<int> checked;
+
+private:
+    const test::Folder folder_;
+    const test::ScopedVariable resources_, gpus_, no_vulkan_;
+};
 
 // Vship's GPU probe, in its own process, on a stand-in for Vship's library:
 // the GPUs are checked one at a time, a discrete one first, and the first that
 // passes is used, so a GPU after it is never touched; a GPU the probe is told
 // to skip (one whose check crashed an earlier probe) is not checked, and a
 // GPU whose check fails gives way to the next.
-TEST(Isolated, VshipsProbeChecksTheGpusInTurnSkippingOneThatCrashed) {
+TEST_F(Isolated, VshipsProbeChecksTheGpusInTurnSkippingOneThatCrashed) {
 #ifndef _WIN32
     GTEST_SKIP() << "the stand-in is laid out as Windows' HIP build";
 #endif
-    const test::Folder folder;
-    const std::filesystem::path hip = folder / "resources" / "tools" / "vship" / "hip";
-    std::filesystem::create_directories(hip);
-    const std::filesystem::path fake(VML_FAKE_VSHIP);
-    std::filesystem::copy_file(fake, hip / fake.filename());
-    set_variable("VML_RESOURCES", platform::path_text(folder / "resources"));
-    set_variable("VML_FAKE_VSHIP_GPUS", "Integrated|1;Crashed|0;Discrete|0;Spare|1");
-    set_variable("VML_FAKE_VSHIP_FAILS", "2");
-    // No Vulkan driver: the probe lists the GPUs Vulkan sees as it ends, which would load this PC's
-    set_variable("VK_DRIVER_FILES", platform::path_text(folder / "none.json"));
-    set_isolation_program(std::filesystem::path(VML_CLI));
-    std::vector<int> checked;
-    const nlohmann::json result = run_isolated(
-        "vship-probe", "the test",
-        {{"vship_build", "vship-hip"}, {"skip", nlohmann::json::array({{1, "HIP GPU 1 (Crashed): its check crashed"}})}},
-        [&checked](const nlohmann::json& message) { checked.push_back(message.at("checking").at(0).get<int>()); },
-        CancelToken());
-    set_isolation_program(std::nullopt);
-    set_variable("VML_FAKE_VSHIP_FAILS", "");
-    set_variable("VK_DRIVER_FILES", "");
-    set_variable("VML_FAKE_VSHIP_GPUS", "");
-    set_variable("VML_RESOURCES", "");
-    EXPECT_EQ(checked, (std::vector<int>{2, 0}));  // the discrete one, which fails, then the first integrated one
-    const std::optional<VshipDevice> device = vship_device_from(result.at("device"));
-    ASSERT_TRUE(device.has_value()) << result.dump();
+    const test::ScopedVariable fails("VML_FAKE_VSHIP_FAILS", "2");
+    IsolatedVshipProbe probe("Integrated|1;Crashed|0;Discrete|0;Spare|1");
+    const std::optional<VshipDevice> device = probe.run(
+        {{"vship_build", "vship-hip"}, {"skip", nlohmann::json::array({{1, "HIP GPU 1 (Crashed): its check crashed"}})}});
+    EXPECT_EQ(probe.checked, (std::vector<int>{2, 0}));  // the discrete one, which fails, then the first integrated one
+    ASSERT_TRUE(device.has_value());
     EXPECT_EQ(device->gpu_id, 0);
     EXPECT_EQ(device->name, "Integrated");
 }
@@ -187,40 +193,21 @@ TEST(Isolated, VshipsProbeChecksTheGpusInTurnSkippingOneThatCrashed) {
 // With a GPU chosen (gpu_choice.h), Vship's probe checks that one alone, here
 // an integrated one where a discrete one would come first: a GPU it cannot use
 // leaves the build no GPU rather than taking another.
-TEST(Isolated, VshipsProbeChecksOnlyTheGpuChosen) {
+TEST_F(Isolated, VshipsProbeChecksOnlyTheGpuChosen) {
 #ifndef _WIN32
     GTEST_SKIP() << "the stand-in is laid out as Windows' HIP build";
 #endif
-    const test::Folder folder;
-    const std::filesystem::path hip = folder / "resources" / "tools" / "vship" / "hip";
-    std::filesystem::create_directories(hip);
-    const std::filesystem::path fake(VML_FAKE_VSHIP);
-    std::filesystem::copy_file(fake, hip / fake.filename());
-    set_variable("VML_RESOURCES", platform::path_text(folder / "resources"));
-    set_variable("VML_FAKE_VSHIP_GPUS", "Integrated|1;Discrete|0;Spare|1");
-    set_variable("VK_DRIVER_FILES", platform::path_text(folder / "none.json"));
-    set_variable("VML_GPU", "spare");
-    set_isolation_program(std::filesystem::path(VML_CLI));
-    std::vector<int> checked;
-    const nlohmann::json result = run_isolated(
-        "vship-probe", "the test", {{"vship_build", "vship-hip"}},
-        [&checked](const nlohmann::json& message) { checked.push_back(message.at("checking").at(0).get<int>()); },
-        CancelToken());
-    set_isolation_program(std::nullopt);
-    set_variable("VML_GPU", "");
-    set_variable("VK_DRIVER_FILES", "");
-    set_variable("VML_FAKE_VSHIP_GPUS", "");
-    set_variable("VML_RESOURCES", "");
-    EXPECT_EQ(checked, std::vector<int>{2});
-    const std::optional<VshipDevice> device = vship_device_from(result.at("device"));
-    ASSERT_TRUE(device.has_value()) << result.dump();
+    const test::ScopedVariable chosen("VML_GPU", "spare");
+    IsolatedVshipProbe probe("Integrated|1;Discrete|0;Spare|1");
+    const std::optional<VshipDevice> device = probe.run({{"vship_build", "vship-hip"}});
+    EXPECT_EQ(probe.checked, std::vector<int>{2});
+    ASSERT_TRUE(device.has_value());
     EXPECT_EQ(device->name, "Spare");
 }
 
 // A FilmGrainRefusal from the child is one here, saying whether the app's decoder began and failed
 // (FailureCause::decode_failed) or declined the video.
-TEST(Isolated, AFilmGrainRefusalSaysWhetherDecodingFailed) {
-    set_isolation_program(this_program());
+TEST_F(Isolated, AFilmGrainRefusalSaysWhetherDecodingFailed) {
     {  // false is the default, and goes the same way
         const bool decode_failed = true;
         try {
@@ -232,13 +219,11 @@ TEST(Isolated, AFilmGrainRefusalSaysWhetherDecodingFailed) {
             EXPECT_EQ(refusal.decode_failed(), decode_failed);
         }
     }
-    set_isolation_program(std::nullopt);
 }
 
 // A video's size changing in the child is one here, with the video and the new size, which the run answers by
 // making the run again.
-TEST(Isolated, AVideoSizeChangeComesBackWithTheVideoAndTheSize) {
-    set_isolation_program(this_program());
+TEST_F(Isolated, AVideoSizeChangeComesBackWithTheVideoAndTheSize) {
     try {
         run_isolated("test-size-changed", "the test", nlohmann::json{{"video", "test.mkv"}, {"size", {1280, 536}}}, {},
                      CancelToken());
@@ -248,12 +233,10 @@ TEST(Isolated, AVideoSizeChangeComesBackWithTheVideoAndTheSize) {
         EXPECT_EQ(changed.video(), std::optional(std::filesystem::path("test.mkv")));
         EXPECT_EQ(changed.new_size(), std::optional(std::pair(1280, 536)));
     }
-    set_isolation_program(std::nullopt);
 }
 
 // A pass whose metrics did not fit in the PC's memory is a MemoryShort here, of the PC's memory.
-TEST(Isolated, AMemoryShortComesBackSayingWhichMemory) {
-    set_isolation_program(this_program());
+TEST_F(Isolated, AMemoryShortComesBackSayingWhichMemory) {
     try {
         run_isolated("test-memory-short", "the test", nlohmann::json::object(), {}, CancelToken());
         ADD_FAILURE() << "no memory short";
@@ -261,14 +244,12 @@ TEST(Isolated, AMemoryShortComesBackSayingWhichMemory) {
         EXPECT_STREQ(short_of_memory.what(), "the PC's memory is short");
         EXPECT_FALSE(short_of_memory.gpu());
     }
-    set_isolation_program(std::nullopt);
 }
 
 // The child's messages come back in order, then its result and the file it
 // left; an error the child reports is thrown here as that error, not as a
 // crash.
-TEST(Isolated, RunsWorkInAProcessOfItsOwn) {
-    set_isolation_program(this_program());
+TEST_F(Isolated, RunsWorkInAProcessOfItsOwn) {
     std::vector<nlohmann::json> messages;
     std::string echoed;
     std::string working_folder;
@@ -296,14 +277,13 @@ TEST(Isolated, RunsWorkInAProcessOfItsOwn) {
     } catch (const std::runtime_error& error) {
         EXPECT_STREQ(error.what(), "there is no task no-such-task");
     }
-    set_isolation_program(std::nullopt);
 }
 
 // Cancel ends the child and what it started. A program the child started
 // can still have a file in the child's folder open for a moment after that
 // (FFmpeg, a file it writes): the folder goes all the same.
-TEST(Isolated, ItsFolderGoesWhenAProgramItStartedHadAFileThereOpen) {
-    set_isolation_program(this_program());
+TEST_F(Isolated, ItsFolderGoesWhenAProgramItStartedHadAFileThereOpen) {
+    set_child_end_waits({.end = std::chrono::seconds(30)});  // its end waited for here: its folder goes after it
     std::filesystem::path folder;
     CancelToken cancel;
     EXPECT_THROW(run_isolated(
@@ -314,7 +294,6 @@ TEST(Isolated, ItsFolderGoesWhenAProgramItStartedHadAFileThereOpen) {
                      },
                      cancel),
                  Cancelled);
-    set_isolation_program(std::nullopt);
     ASSERT_FALSE(folder.empty());
     EXPECT_FALSE(std::filesystem::exists(folder));
 }
@@ -322,13 +301,10 @@ TEST(Isolated, ItsFolderGoesWhenAProgramItStartedHadAFileThereOpen) {
 // A child that has answered is not waited for to end (nor one ended by a Cancel, the same wait): a process that held
 // a GPU can take seconds to go, which a run does not wait for. Its answer comes back while it still runs; it is left
 // to end on its own (ended once `answered` has passed, or with this program).
-TEST(Isolated, AChildIsNotWaitedForToEndOnceItAnswered) {
-    set_isolation_program(this_program());
+TEST_F(Isolated, AChildIsNotWaitedForToEndOnceItAnswered) {
     set_child_end_waits({.end = std::chrono::milliseconds(0), .answered = std::chrono::minutes(10)});
     const nlohmann::json result =
         run_isolated("test-answer-then-stay", "the test", nlohmann::json::object(), {}, CancelToken());
-    set_child_end_waits({});
-    set_isolation_program(std::nullopt);
     ASSERT_TRUE(result.is_number_integer());
     EXPECT_TRUE(platform::process_running(result.get<int>()));
 }
@@ -336,8 +312,7 @@ TEST(Isolated, AChildIsNotWaitedForToEndOnceItAnswered) {
 // A Cancel asks a child holding GPU state to stop rather than ending it: it closes its work (an NVIDIA GPU logs an
 // error for a process ended mid-work) and ends on its own. One that ends within the run's wait for it is not counted
 // as still ending: nothing then waits for it.
-TEST(Isolated, ACancelAsksAChildHoldingAGpuToStopAndItClosesItsWork) {
-    set_isolation_program(this_program());
+TEST_F(Isolated, ACancelAsksAChildHoldingAGpuToStopAndItClosesItsWork) {
     set_child_end_waits({.end = std::chrono::seconds(30)});  // its end waited for here, whenever it comes
     const test::Folder folder;
     const std::filesystem::path closed = folder / "closed.txt";
@@ -346,15 +321,12 @@ TEST(Isolated, ACancelAsksAChildHoldingAGpuToStopAndItClosesItsWork) {
                      "test-stop-when-asked", "the test", {{"closed", platform::path_text(closed)}},
                      [&](const nlohmann::json&) { cancel.cancel(); }, cancel, {}, ChildGpu::decoder),
                  Cancelled);
-    set_child_end_waits({});
-    set_isolation_program(std::nullopt);
     EXPECT_TRUE(std::filesystem::exists(closed));  // it closed its work: it was not ended
     EXPECT_EQ(asked_children_ending(), 0);
 }
 
 // A Cancel of a paused run lets the child it asks to stop run again: held, it could not stop on its own.
-TEST(Isolated, ACancelWhilePausedLetsTheChildAskedRunToStop) {
-    set_isolation_program(this_program());
+TEST_F(Isolated, ACancelWhilePausedLetsTheChildAskedRunToStop) {
     set_child_end_waits({.end = std::chrono::seconds(30)});
     const test::Folder folder;
     const std::filesystem::path closed = folder / "closed.txt";
@@ -367,16 +339,13 @@ TEST(Isolated, ACancelWhilePausedLetsTheChildAskedRunToStop) {
                      },
                      cancel, {}, ChildGpu::pass),
                  Cancelled);
-    set_child_end_waits({});
-    set_isolation_program(std::nullopt);
     cancel.resume();
     EXPECT_TRUE(std::filesystem::exists(closed));
 }
 
 // A child asked to stop that has not answered within the grace is ended: one stuck in its GPU's driver must not run on.
 // Counted as still ending until then (the app's end waits for it), and as ended GPU work until it is gone.
-TEST(Isolated, AChildAskedToStopIsEndedWhenItDoesNotWithinTheGrace) {
-    set_isolation_program(this_program());
+TEST_F(Isolated, AChildAskedToStopIsEndedWhenItDoesNotWithinTheGrace) {
     set_child_end_waits({.end = std::chrono::milliseconds(0), .grace = std::chrono::milliseconds(0)});
     int id = 0;
     CancelToken cancel;
@@ -388,8 +357,6 @@ TEST(Isolated, AChildAskedToStopIsEndedWhenItDoesNotWithinTheGrace) {
                      },
                      cancel, {}, ChildGpu::pass),
                  Cancelled);
-    set_child_end_waits({});
-    set_isolation_program(std::nullopt);
     const auto guard = std::chrono::seconds(30);  // a failure's bound only
     EXPECT_TRUE(wait_for_asked_children(std::chrono::steady_clock::now() + guard));
     EXPECT_TRUE(wait_for_ended_gpu_work(CancelToken(), guard));
@@ -400,7 +367,7 @@ TEST(Isolated, AChildAskedToStopIsEndedWhenItDoesNotWithinTheGrace) {
 // Each GPU check runs under the token it is given (inside a run, the run's):
 // cancelled, it throws Cancelled and keeps no answer, so a later caller asks
 // again.
-TEST(Isolated, AGpuCheckUnderACancelledTokenThrowsAndKeepsNoAnswer) {
+TEST_F(Isolated, AGpuCheckUnderACancelledTokenThrowsAndKeepsNoAnswer) {
     set_isolation_program(std::filesystem::path(VML_CLI));
     CancelToken run;
     run.cancel();
@@ -411,34 +378,30 @@ TEST(Isolated, AGpuCheckUnderACancelledTokenThrowsAndKeepsNoAnswer) {
     EXPECT_FALSE(known_vship_device(VshipBuild::fast).has_value());
     EXPECT_THROW(v1_available(run), Cancelled);
     EXPECT_FALSE(v1_probe_ready());
-    set_isolation_program(std::nullopt);
 }
 
 // A real crash of the child: the app's log says where it happened, from the
 // child's own report, as the Python app logs its threads at the crash.
-TEST(Isolated, ACrashIsReportedInTheLogWithWhereItHappened) {
+TEST_F(Isolated, ACrashIsReportedInTheLogWithWhereItHappened) {
     const test::Folder folder;
     const std::filesystem::path logs = folder / "logs";
     ASSERT_TRUE(app_log::start_logging(logs).has_value());
-    set_isolation_program(this_program());
     EXPECT_THROW(run_isolated("test-fault", "the test", nlohmann::json::object(), {}, CancelToken()),
                  IsolatedCrashError);
-    set_isolation_program(std::nullopt);
     app_log::stop_logging();
     const std::string log = platform::read_file(logs / "VideoMetricsLab.log").value_or("");
     EXPECT_NE(log.find("the test crashed"), std::string::npos) << log;
     EXPECT_NE(log.find("; its stack at the crash:"), std::string::npos) << log;
 #ifdef _WIN32
     EXPECT_NE(log.find("the test crashed (exit code 0xC0000005); its stack at the crash:"), std::string::npos) << log;
-    EXPECT_NE(log.find("Fatal exception 0xC0000005 at " + platform::path_text(this_program().filename()) + "+0x"),
-              std::string::npos)
-        << log;
+    const std::string program = platform::path_text(platform::executable_path().filename());
+    EXPECT_NE(log.find("Fatal exception 0xC0000005 at " + program + "+0x"), std::string::npos) << log;
 #else
     EXPECT_NE(log.find("Aborted\nStack:\n"), std::string::npos) << log;
 #endif
 }
 
-TEST(Isolated, DescribesExitCodesAsThePythonAppDoes) {
+TEST_F(Isolated, DescribesExitCodesAsThePythonAppDoes) {
     EXPECT_EQ(describe_exit_code(0), "exit code 0");
     EXPECT_EQ(describe_exit_code(3), "exit code 3");
     EXPECT_EQ(describe_exit_code(65535), "exit code 65535");

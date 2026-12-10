@@ -42,6 +42,7 @@
 
 #include "metric_cache_parts.h"
 #include "reference.h"
+#include "saved_scores.h"
 #include "test_videos.h"
 #include "vml/build_info.h"
 #include "vml/cpu_pair_scorer.h"
@@ -67,40 +68,6 @@
 namespace vml {
 namespace {
 
-VmafOptions options_from(const nlohmann::json& fields) {
-    VmafOptions options;
-    options.n_subsample = fields.at("n_subsample").get<int>();
-    options.model_choice = fields.at("model_choice").get<std::string>();
-    options.model_choice_v1 = fields.at("model_choice_v1").get<std::string>();
-    options.crop_mode = fields.at("crop_mode") == "none"     ? CropMode::none
-                        : fields.at("crop_mode") == "source" ? CropMode::source_only
-                                                             : CropMode::automatic;
-    options.scale_direction = fields.at("scale_direction") == "distorted_to_source" ? ScaleDirection::distorted_to_source
-                                                                                    : ScaleDirection::source_to_distorted;
-    options.scale_algorithm = fields.at("scale_algorithm").get<std::string>();
-    options.range_end = static_cast<long long>(*test::reference_number(fields.at("duration_limit")));
-    if (const nlohmann::json& target = fields.at("resample_test"); !target.is_null()) {
-        options.resample_test = ResampleTarget{target.at("width"), target.at("label")};
-    }
-    options.vship_build = vship_build_from(fields.value("vship_build", std::string("vship-fast")));
-    return options;
-}
-
-AnalysisRequest request_from(const nlohmann::json& item) {
-    std::vector<std::string> keys = item.at("metrics");
-    PerceptualBackends backends = item.at("backends");
-    const CvvdpSettings cvvdp =
-        item.at("cvvdp").is_null() ? CvvdpSettings{} : CvvdpSettings::from_parameters(item.at("cvvdp"));
-    return analysis_request(options_from(item.at("options")), keys, backends, cvvdp, VideoInfo{}, VideoInfo{});
-}
-
-// `request` with VMAF only, for a test of saved comparisons rather than of
-// their metrics: each metric saved is a file written (a few ms on Windows).
-AnalysisRequest one_metric(AnalysisRequest request) {
-    std::erase_if(request.metrics, [](const MetricRequestSpec& spec) { return spec.key != "vmaf"; });
-    return request;
-}
-
 // The fixture's "gpu" or "cpu", or nothing (null).
 std::optional<Device> device_or_none(const nlohmann::json& data) {
     if (data.is_null()) {
@@ -118,20 +85,6 @@ void copy_keeping_time(const std::filesystem::path& from, const std::filesystem:
     std::filesystem::copy_file(from, to);
     std::filesystem::last_write_time(to, std::filesystem::last_write_time(from));
 }
-
-// Both fingerprinters off at the end of the test that set one, however it
-// ends: they are the whole program's, and after a failed ASSERT one that
-// holds the test's own variables was called by the tests after it. Declared
-// after what they hold.
-struct FingerprintersOff {
-    FingerprintersOff() = default;
-    ~FingerprintersOff() {
-        set_video_fingerprinter(nullptr);
-        set_stream_fingerprinter(nullptr);
-    }
-    FingerprintersOff(const FingerprintersOff&) = delete;
-    FingerprintersOff& operator=(const FingerprintersOff&) = delete;
-};
 
 // The bitrate saved for the file at `path` now, as the Bitrate tab asks for it.
 std::optional<SavedBitrate> saved_bitrate_of_file(const std::filesystem::path& base, const std::string& hash,
@@ -222,17 +175,13 @@ void expect_loaded(const std::optional<std::pair<ComparisonResult, std::string>>
     }
 }
 
-CvvdpSettings cvvdp_from(const nlohmann::json& item) {
-    return item.at("cvvdp").is_null() ? CvvdpSettings{} : CvvdpSettings::from_parameters(item.at("cvvdp"));
-}
-
 // Every request's identity and hash, and the recipe's, are the Python app's
 // to the byte: a saved score is found by them.
 TEST(MetricCache, FilesRequestsAndRecipesAsThePythonApp) {
     const nlohmann::json reference = test::load_reference("metric_cache.json");
     for (const nlohmann::json& item : reference.at("requests")) {
         SCOPED_TRACE(item.at("name").get<std::string>());
-        const AnalysisRequest request = request_from(item);
+        const AnalysisRequest request = test::request_from(item);
         const nlohmann::json identity = request.recipe.identity();
         EXPECT_EQ(python_json_compact(identity), item.at("recipe").get<std::string>());
         Sha256 hash;
@@ -542,7 +491,7 @@ TEST(MetricCache, AYuvMetricsYIsSavedOnceAsItsPlainMetricWithItsExactScores) {
     const test::Folder folder;
     touch(folder / "s.mp4", "s");
     touch(folder / "t.mp4", "t");
-    const AnalysisRequest request = request_from(stored);
+    const AnalysisRequest request = test::request_from(stored);
     ComparisonResult result = test::result_from(stored.at("result"));
     FrameMetricResult psnr = *result.metric_results.frame("psnr");
     psnr.exact.assign(psnr.values.begin(), psnr.values.end());
@@ -598,13 +547,9 @@ TEST(MetricCache, AYuvMetricsYIsSavedOnceAsItsPlainMetricWithItsExactScores) {
 // (#40) is made on load from the saved lengths and scores, as the run makes
 // it, rather than reading as "only part of the videos was compared".
 TEST(MetricCache, AFramePairingVerdictIsSavedOrMadeOnLoad) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mp4", "s");
-    touch(folder / "t.mp4", "t");
-    const AnalysisRequest request = request_from(stored);
-    ASSERT_TRUE(request.recipe.compared_range().whole());
-    ComparisonResult result = test::result_from(stored.at("result"));
+    test::SavedScores scores({"psnr"});
+    ASSERT_TRUE(scores.request.recipe.compared_range().whole());
+    ComparisonResult& result = scores.result;
     const FrameMetricResult psnr = *result.metric_results.frame("psnr");
     result.metric_results = MetricResultSet();
     result.metric_results.add(psnr);
@@ -616,22 +561,13 @@ TEST(MetricCache, AFramePairingVerdictIsSavedOrMadeOnLoad) {
     result.frames_short = frames_short_of_lengths(result, true, 1);
     ASSERT_TRUE(result.frames_short);
     result.frames_short->counts_refused = true;
-    const std::filesystem::path base = folder / "cache";
-    const MetricRequestSpec psnr_spec = *request.metric("psnr");
-    const std::filesystem::path directory =
-        store_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t", {psnr_spec});
-    const auto load = [&] {
-        return load_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe, {psnr_spec},
-                           request.perceptual_backends);
-    };
-    std::optional<std::pair<ComparisonResult, std::string>> loaded = load();
+    const std::filesystem::path directory = scores.save("t.mp4");
+    std::optional<std::pair<ComparisonResult, std::string>> loaded = scores.load("t.mp4");
     ASSERT_TRUE(loaded.has_value());
     EXPECT_EQ(loaded->first.frames_short, result.frames_short);
 
-    nlohmann::json context = nlohmann::json::parse(platform::read_file(directory / "context.json").value_or(""));
-    context.erase("frames_short");
-    std::ofstream(directory / "context.json", std::ios::binary) << context.dump();
-    loaded = load();
+    test::edit_json(directory / "context.json", [](nlohmann::json& context) { context.erase("frames_short"); });
+    loaded = scores.load("t.mp4");
     ASSERT_TRUE(loaded.has_value());
     ASSERT_TRUE(loaded->first.frames_short);
     EXPECT_EQ(loaded->first.frames_short->scored_pairs, pairs);
@@ -647,37 +583,23 @@ TEST(MetricCache, AFramePairingVerdictIsSavedOrMadeOnLoad) {
 // load, to be counted again, unless both videos are MP4s, whose counting is
 // unchanged: a damaged MP4 stays out of sync.
 TEST(MetricCache, FrameCountsOfAnEarlierRuleStandOnlyForMp4sOnLoad) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const MetricRequestSpec psnr_spec = *request.metric("psnr");
+    test::SavedScores scores;
     const FramesShort undecoded{200, 240, 240, 240, 240, 240};
     // The verdict loaded from a pair saved with `verdict` under `rule` (none: no marker).
     int pair = 0;
     const auto reloaded = [&](const std::string& extension, const FramesShort& verdict, std::optional<int> rule) {
-        const std::string name = std::to_string(++pair);
-        const std::filesystem::path source = folder / ("s" + name + extension);
-        const std::filesystem::path test = folder / ("t" + name + extension);
-        touch(source, "s");
-        touch(test, "t");
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = source;
-        result.distorted = test;
-        result.frames_short = verdict;
-        const std::filesystem::path base = folder / ("cache" + name);
-        const std::filesystem::path directory =
-            store_result(base, source, test, request.recipe, result, "t", {psnr_spec});
-        nlohmann::json context = nlohmann::json::parse(platform::read_file(directory / "context.json").value_or(""));
-        EXPECT_TRUE(context.at("frames_short").contains("counts_rule"));
-        if (rule != context["frames_short"]["counts_rule"].get<int>()) {
+        const std::string name = std::to_string(++pair) + extension;
+        scores.result.frames_short = verdict;
+        const std::filesystem::path directory = scores.save("t" + name, "s" + name);
+        test::edit_json(directory / "context.json", [rule](nlohmann::json& context) {
+            EXPECT_TRUE(context.at("frames_short").contains("counts_rule"));
             if (rule) {
                 context["frames_short"]["counts_rule"] = *rule;
             } else {
                 context["frames_short"].erase("counts_rule");
             }
-            std::ofstream(directory / "context.json", std::ios::binary) << context.dump();
-        }
-        const auto loaded = load_result(base, source, test, request.recipe, {psnr_spec}, request.perceptual_backends);
+        });
+        const auto loaded = scores.load("t" + name, "s" + name);
         EXPECT_TRUE(loaded && loaded->first.frames_short);
         return loaded && loaded->first.frames_short ? *loaded->first.frames_short : FramesShort{};
     };
@@ -707,7 +629,7 @@ TEST(MetricCache, ADurationLimitsScoresAnswerTheRangeFromZeroWhenTheyReachItsEnd
     const test::Folder folder;
     touch(folder / "s.mp4", "s");
     touch(folder / "t.mp4", "t");
-    const AnalysisRequest request = request_from(stored);
+    const AnalysisRequest request = test::request_from(stored);
     ComparisonResult four = test::result_from(stored.at("result"));  // frames 0 to 3
     for (VideoInfo* info : {&four.source_info, &four.distorted_info}) {
         info->fps = 2.0;
@@ -787,7 +709,7 @@ TEST(MetricCache, ARangeTakesTheWholeVideosScoresCutToIt) {
     const test::Folder folder;
     touch(folder / "s.mp4", "s");
     touch(folder / "t.mp4", "t");
-    const AnalysisRequest request = request_from(stored);
+    const AnalysisRequest request = test::request_from(stored);
     ComparisonResult whole = test::result_from(stored.at("result"));  // frames 0 to 3
     for (VideoInfo* info : {&whole.source_info, &whole.distorted_info}) {
         info->fps = 2.0;
@@ -929,7 +851,7 @@ protected:
 
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
     const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
+    const AnalysisRequest request = test::request_from(stored);
     const ComparisonRecipe automatic = request.recipe;  // Auto: the reference's
     ComparisonRecipe source_only = request.recipe;
     const ComparisonResult made = test::result_from(stored.at("result"));  // the source cropped
@@ -1136,10 +1058,11 @@ TEST_F(ScoresUnderAnotherScaler, AnswerForTheirOwnAloneAndGoBackAtASave) {
     for (const ComparisonRecipe& asked : {automatic, range, source_only}) {
         EXPECT_FALSE(load("cache", asked));
     }
-    CvvdpSettings other_display = cvvdp_from(stored);
+    CvvdpSettings other_display = test::cvvdp_from(stored);
     other_display.resize_to_display = !other_display.resize_to_display;
     const AnalysisRequest other_request =
-        analysis_request(options_from(stored.at("options")), {"cvvdp"}, {}, other_display, VideoInfo{}, VideoInfo{});
+        analysis_request(test::options_from(stored.at("options")), {"cvvdp"}, {}, other_display, VideoInfo{},
+                         VideoInfo{});
     const auto displays = [&](const ComparisonRecipe& asked) {
         return other_cvvdp_scores(folder / "cache", folder / "s.mp4", folder / "t.mp4", asked, other_request.metrics)
             ->scores.size();
@@ -1287,9 +1210,9 @@ TEST_F(SourceOnlyReuse, AutosScoresRankAndListAsOneFolders) {
     EXPECT_EQ(ranked({}), "gpu");
     EXPECT_EQ(ranked({"ssimulacra2"}), "cpu");
 
-    CvvdpSettings other_display = cvvdp_from(stored);
+    CvvdpSettings other_display = test::cvvdp_from(stored);
     other_display.resize_to_display = !other_display.resize_to_display;
-    const AnalysisRequest other_request = analysis_request(options_from(stored.at("options")), {"cvvdp"}, {},
+    const AnalysisRequest other_request = analysis_request(test::options_from(stored.at("options")), {"cvvdp"}, {},
                                                            other_display, VideoInfo{}, VideoInfo{});
     const auto others = [&](const std::set<std::string>& asked_again) {
         const auto listed = other_cvvdp_scores(folder / "whole", folder / "s.mp4", folder / "t.mp4", source_only,
@@ -1329,13 +1252,13 @@ TEST(MetricCache, StoresAResultAsThePythonApp) {
         const test::Folder folder;
         touch(folder / "s.mp4", "s");
         touch(folder / "t.mp4", "t");
-        const AnalysisRequest request = request_from(stored);
+        const AnalysisRequest request = test::request_from(stored);
         const ComparisonResult result = test::result_from(stored.at("result"));
         const std::filesystem::path directory = store_result(folder / "cache", folder / "s.mp4", folder / "t.mp4",
                                                              request.recipe, result, stored.at("label"), request.metrics);
         // As the Python app's but for the build that saved it and the black-bar
         // rule, which it did not say
-        nlohmann::json context = nlohmann::json::parse(platform::read_file(directory / "context.json").value_or(""));
+        nlohmann::json context = test::read_json(directory / "context.json");
         EXPECT_EQ(context.value("saved_by", ""), build_stamp());
         EXPECT_EQ(context.value("black_bars_rule", 0), black_bars_rule_version);
         context.erase("saved_by");
@@ -1361,36 +1284,27 @@ TEST(MetricCache, StoresAResultAsThePythonApp) {
     }
 }
 
-// The build that made a score comes back with it, saved again unchanged
-// (not as the build that saves it); a score saved before builds said, none.
-// The saved results browsed (saved_results.h): every comparison listed,
-// newest first, with its label, files and score files by metric; read back
-// without a request (a metric's newest file, or the one chosen; an
-// unreadable one passed over for the next); and deleted, only a folder of
-// its own under the cache's v2 folder.
 // A comparison whose reference is no longer where its scores were saved from
 // (gone, or another file there now) has the only scores there are: listed as
 // such. One touched since (the same bytes, another time) is still there,
 // known by its sampled hash as the lookup knows it.
 TEST(MetricCache, AComparisonsReferenceIsFoundWhereItWasSavedFrom) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = one_metric(request_from(stored));
-    const std::filesystem::path cache = folder / "cache";
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
     std::map<std::string, std::filesystem::path> saved;
-    for (const char* name : {"here", "gone", "touched", "replaced"}) {
-        const std::filesystem::path reference = folder / (std::string(name) + ".mp4");
-        touch(reference, name);
-        touch(folder / "t.mp4", "t");
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = reference;
-        result.distorted = folder / "t.mp4";
-        saved[name] = store_result(cache, reference, folder / "t.mp4", request.recipe, result, name, request.metrics);
+    const auto move_time = [](const std::filesystem::path& file, int hours) {
+        std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::hours(hours));
+    };
+    for (const std::string name : {"here", "gone", "touched", "replaced"}) {
+        saved[name] = scores.save("t.mp4", name + ".mp4", name);
+        if (name == "here") {
+            move_time(folder / "t.mp4", 1);  // written again since
+        }
     }
     std::filesystem::remove(folder / "gone.mp4");
     touch(folder / "replaced.mp4", "another file, of another size");
-    const std::filesystem::path touched = folder / "touched.mp4";
-    std::filesystem::last_write_time(touched, std::filesystem::last_write_time(touched) - std::chrono::hours(1));
+    move_time(folder / "touched.mp4", -1);
     EXPECT_TRUE(reference_where_saved(saved["here"]));
     EXPECT_TRUE(reference_where_saved(saved["touched"]));
     EXPECT_FALSE(reference_where_saved(saved["gone"]));
@@ -1425,19 +1339,12 @@ TEST(MetricCache, AComparisonsReferenceIsFoundWhereItWasSavedFrom) {
 // this app can't read, as Settings counted it (#246's review: counted, then
 // left); newer ones left.
 TEST(MetricCache, ComparisonsSavedInARangeAreDeletedThoseWithoutTheirReferenceToo) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
     std::map<std::string, std::filesystem::path> saved;
-    for (const char* name : {"old", "old_gone", "old_unreadable", "new"}) {
-        const std::filesystem::path reference = folder / (std::string(name) + ".mp4");
-        touch(reference, name);
-        touch(folder / "t.mp4", "t");
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = reference;
-        result.distorted = folder / "t.mp4";
-        saved[name] = store_result(cache, reference, folder / "t.mp4", request.recipe, result, name, request.metrics);
+    for (const std::string name : {"old", "old_gone", "old_unreadable", "new"}) {
+        saved[name] = scores.save("t.mp4", name + ".mp4", name);
     }
     std::filesystem::remove(folder / "old_gone.mp4");
     touch(saved["old_unreadable"] / "context.json", "{");
@@ -1482,21 +1389,10 @@ TEST(MetricCache, ComparisonsSavedInARangeAreDeletedThoseWithoutTheirReferenceTo
 // no save: the comparison keeps its time (its place in the list, and in
 // Settings' date range).
 TEST(MetricCache, AComparisonsIdentityRecordDoesNotDateIt) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mp4", "s");
-    touch(folder / "t.mp4", "t");
-    touch(folder / "u.mp4", "u");
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mp4";
-    result.distorted = folder / "t.mp4";
-    const std::filesystem::path cache = folder / "cache";
-    const std::filesystem::path newer =
-        store_result(cache, folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t", request.metrics);
-    result.distorted = folder / "u.mp4";
-    const std::filesystem::path older =
-        store_result(cache, folder / "s.mp4", folder / "u.mp4", request.recipe, result, "u", request.metrics);
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    const std::filesystem::path newer = scores.save("t.mp4");
+    const std::filesystem::path older = scores.save("u.mp4");
     for (const auto& entry : std::filesystem::directory_iterator(newer)) {
         std::filesystem::last_write_time(entry.path(), std::filesystem::last_write_time(entry.path()) +
                                                            std::chrono::minutes(1));
@@ -1515,22 +1411,19 @@ TEST(MetricCache, AComparisonsIdentityRecordDoesNotDateIt) {
     EXPECT_EQ(summary.saved.front().folder, newer);
 }
 
+// The saved results browsed (saved_results.h): every comparison listed,
+// newest first, with its label, files and score files by metric; read back
+// without a request (a metric's newest file, or the one chosen; an
+// unreadable one passed over for the next); and deleted, only a folder of
+// its own under the cache's v2 folder.
 TEST(MetricCache, SavedComparisonsAreListedReadAndDeleted) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mp4", "s");
-    touch(folder / "t.mp4", "t");
-    touch(folder / "u.mp4", "u");
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mp4";  // as a run gives them: the files' own paths
-    result.distorted = folder / "t.mp4";
-    const std::filesystem::path cache = folder / "cache";
-    const std::filesystem::path first =
-        store_result(cache, folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t", request.metrics);
-    result.distorted = folder / "u.mp4";
-    const std::filesystem::path second =
-        store_result(cache, folder / "s.mp4", folder / "u.mp4", request.recipe, result, "u", request.metrics);
+    // Every metric: all of them listed, read back and deleted.
+    const test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    const ComparisonResult& result = scores.result;
+    const std::filesystem::path first = scores.save("t.mp4", "s.mp4", "t");
+    const std::filesystem::path second = scores.save("u.mp4", "s.mp4", "u");
     // The first comparison newest: its files a minute later.
     for (const auto& entry : std::filesystem::directory_iterator(first)) {
         std::filesystem::last_write_time(entry.path(), std::filesystem::last_write_time(entry.path()) +
@@ -1667,18 +1560,11 @@ TEST(MetricCache, AMetricsSavedFilesAreLoadedTheChosenOneFirst) {
 // folder: asked to stop, it ends at the next folder, and the next listing
 // goes on from there.
 TEST(MetricCache, AFirstReadingOfTheSavedComparisonsStopsWhenAsked) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    for (const char* name : {"a.mp4", "b.mp4", "c.mp4"}) {
-        touch(folder / name, name);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / "s.mp4";
-        result.distorted = folder / name;
-        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
-    }
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    scores.save("a.mp4");
+    scores.save("b.mp4");
+    scores.save("c.mp4");
     ASSERT_FALSE(std::filesystem::exists(saved_index::file(cache)));  // none made by saving
     int asked = 0;
     EXPECT_TRUE(list_saved_comparisons(cache, [&asked] { return ++asked > 1; }).empty());
@@ -1692,19 +1578,12 @@ TEST(MetricCache, AFirstReadingOfTheSavedComparisonsStopsWhenAsked) {
 // for (on a share, a cold start took seconds), then each reference looked
 // for once, the comparisons of one gone marked; asked to stop, nothing.
 TEST(MetricCache, SavedComparisonsReferencesAreLookedForAfterTheListing) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    touch(folder / "r.mp4", "r");
-    for (const char* name : {"a.mp4", "b.mp4", "c.mp4"}) {
-        touch(folder / name, name);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / (name[0] == 'c' ? "r.mp4" : "s.mp4");
-        result.distorted = folder / name;
-        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
-    }
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    scores.save("a.mp4");
+    scores.save("b.mp4");
+    scores.save("c.mp4", "r.mp4");
     std::filesystem::remove(folder / "s.mp4");
     const std::vector<SavedComparison> later = list_saved_comparisons(cache, {}, ReferenceCheck::later);
     ASSERT_EQ(later.size(), 3U);
@@ -1731,20 +1610,9 @@ TEST(MetricCache, SavedComparisonsReferencesAreLookedForAfterTheListing) {
 // another program saves or deletes (an older version, a folder copied or
 // deleted by hand) is found or dropped at the next listing.
 TEST(MetricCache, TheSavedResultsIndexFollowsTheFolders) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = one_metric(request_from(stored));
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    std::vector<std::filesystem::path> saved;
-    for (const char* name : {"a.mp4", "b.mp4"}) {
-        touch(folder / name, name);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / "s.mp4";
-        result.distorted = folder / name;
-        saved.push_back(
-            store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics));
-    }
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    const std::vector<std::filesystem::path> saved{scores.save("a.mp4"), scores.save("b.mp4")};
     const auto labels = [&cache] {
         std::set<std::string> found;
         for (const SavedComparison& comparison : list_saved_comparisons(cache)) {
@@ -1752,23 +1620,18 @@ TEST(MetricCache, TheSavedResultsIndexFollowsTheFolders) {
         }
         return found;
     };
-    const std::string scores = std::to_string(list_saved_comparisons(cache).front().scores.size());
-    EXPECT_EQ(labels(), (std::set<std::string>{"a.mp4:" + scores, "b.mp4:" + scores}));
+    EXPECT_EQ(labels(), (std::set<std::string>{"a.mp4:1", "b.mp4:1"}));
     ASSERT_TRUE(std::filesystem::exists(saved_index::file(cache)));
 
     // Saved by this app after the index was made: in it at once.
-    touch(folder / "c.mp4", "c");
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mp4";
-    result.distorted = folder / "c.mp4";
-    store_result(cache, result.source, result.distorted, request.recipe, result, "c.mp4", request.metrics);
+    scores.save("c.mp4");
     EXPECT_EQ(labels().size(), 3U);
 
     // Copied in and deleted by hand.
     const std::filesystem::path copy = cache / "v2" / "copied";
     std::filesystem::copy(saved[0], copy);
     std::filesystem::remove_all(saved[1]);
-    EXPECT_EQ(labels(), (std::set<std::string>{"a.mp4:" + scores, "c.mp4:" + scores}));
+    EXPECT_EQ(labels(), (std::set<std::string>{"a.mp4:1", "c.mp4:1"}));
     EXPECT_EQ(list_saved_comparisons(cache).size(), 3U);  // a.mp4 twice: its copy
 }
 
@@ -1782,7 +1645,7 @@ TEST(MetricCache, TheSavedResultsIndexListsAYuvMetricsPlanes) {
     const test::Folder folder;
     touch(folder / "s.mp4", "s");
     touch(folder / "t.mp4", "t");
-    const AnalysisRequest request = request_from(stored);
+    const AnalysisRequest request = test::request_from(stored);
     ComparisonResult result = test::result_from(stored.at("result"));
     const FrameMetricResult psnr = *result.metric_results.frame("psnr");
     const MetricRequestSpec psnr_spec = *request.metric("psnr");
@@ -1843,33 +1706,24 @@ TEST(MetricCache, TheSavedResultsIndexListsAYuvMetricsPlanes) {
 // written its own. The change is made from `stopped`, which the reading asks
 // between folders: after the first folder is read, before the second.
 void change_during_reading(bool first_listing) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    for (const char* name : {"a.mp4", "b.mp4"}) {
-        touch(folder / name, name);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / "s.mp4";
-        result.distorted = folder / name;
-        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
-    }
+    const test::SavedScores scores({"vmaf", "psnr"});
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    scores.save("a.mp4");
+    scores.save("b.mp4");
     ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
-    const MetricRequestSpec psnr = *request.metric("psnr");
+    const MetricRequestSpec psnr = *scores.request.metric("psnr");
     int calls = 0;
     const auto stopped = [&] {
         if (++calls == 2) {
             for (const char* name : {"a.mp4", "b.mp4"}) {
-                clear_metrics(cache, folder / "s.mp4", folder / name, request.recipe, {psnr});
+                clear_metrics(cache, folder / "s.mp4", folder / name, scores.request.recipe, {psnr});
             }
         }
         return false;
     };
     if (first_listing) {
-        for (const char* end : {"", "-wal", "-shm", "-journal"}) {
-            std::filesystem::remove(saved_index::file(cache).string() + end);
-        }
+        test::remove_index(cache);
         ASSERT_TRUE(saved_index::comparisons(cache, stopped).has_value());
     } else {
         ASSERT_TRUE(saved_index::rebuild(cache, stopped).has_value());
@@ -1890,25 +1744,15 @@ TEST(MetricCache, AChangeDuringAFirstListingIsKept) { change_during_reading(true
 // listing's older reading: no row before, none after, the stamps the same.
 // The listing does not write a folder gone by then.
 TEST(MetricCache, ADeleteDuringAFirstListingLeavesNoGhost) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    for (const char* name : {"a.mp4", "b.mp4"}) {
-        touch(folder / name, name);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / "s.mp4";
-        result.distorted = folder / name;
-        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
-    }
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    scores.save("a.mp4");
+    scores.save("b.mp4");
     std::vector<SavedComparison> listed = list_saved_comparisons(cache);
     ASSERT_EQ(listed.size(), 2U);
     // The first read (folders are read in name order).
     std::sort(listed.begin(), listed.end(), [](const auto& a, const auto& b) { return a.folder < b.folder; });
-    for (const char* end : {"", "-wal", "-shm", "-journal"}) {
-        std::filesystem::remove(saved_index::file(cache).string() + end);
-    }
+    test::remove_index(cache);
     int calls = 0;
     const auto stopped = [&] {
         if (++calls == 2) {  // the first folder read, the second not yet
@@ -1928,27 +1772,19 @@ TEST(MetricCache, ADeleteDuringAFirstListingLeavesNoGhost) {
 // telling the index (a crash) left the half-saved row for good. The mark
 // stays until the save tells the index.
 TEST(MetricCache, AListingDuringASaveKeepsItsMark) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    touch(folder / "a.mp4", "a");
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mp4";
-    result.distorted = folder / "a.mp4";
-    const std::filesystem::path saved =
-        store_result(cache, result.source, result.distorted, request.recipe, result, "a", request.metrics);
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    const std::filesystem::path saved = scores.save("a.mp4");
     const std::vector<SavedComparison> before = list_saved_comparisons(cache);
     ASSERT_EQ(before.size(), 1U);
-    const std::size_t scores = before.front().scores.size();
+    const std::size_t score_files = before.front().scores.size();
     const std::filesystem::path a_score = before.front().scores.front().file;
 
     saved_index::changing(saved);  // a save begins
     std::filesystem::copy_file(a_score, saved / "vmaf_0001.npz");
-    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), scores + 1);  // read half-saved
+    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), score_files + 1);  // read half-saved
     std::filesystem::copy_file(a_score, saved / "vmaf_0002.npz");  // goes on, then the process ends
-    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), scores + 2);
+    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), score_files + 2);
 }
 
 // #286's bug check: a cache reached both through its local path and over
@@ -1960,16 +1796,9 @@ TEST(MetricCache, AListingDuringASaveKeepsItsMark) {
 // are read instead). The file's header says which (bytes 18 and 19: 1, a
 // rollback journal; 2, a write-ahead log).
 TEST(MetricCache, TheSavedResultsIndexKeepsOneJournal) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    touch(folder / "a.mp4", "a");
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mp4";
-    result.distorted = folder / "a.mp4";
-    store_result(cache, result.source, result.distorted, request.recipe, result, "a", request.metrics);
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    scores.save("a.mp4");
     ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
     const auto journal = [&cache] {
         std::ifstream file(saved_index::file(cache), std::ios::binary);
@@ -1995,18 +1824,10 @@ TEST(MetricCache, TheSavedResultsIndexKeepsOneJournal) {
 // from the index, which then read every folder again at the next listing. It
 // keeps the index as it is, as for a listing cut short.
 TEST(MetricCache, AListingThatCannotOpenTheFolderKeepsTheIndex) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    for (const char* name : {"a.mp4", "b.mp4"}) {
-        touch(folder / name, name);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / "s.mp4";
-        result.distorted = folder / name;
-        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
-    }
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    scores.save("a.mp4");
+    scores.save("b.mp4");
     ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
     const std::filesystem::path v2 = cache / "v2";
     const auto set_access = [&v2](const wchar_t* sddl) {
@@ -2040,18 +1861,10 @@ TEST(MetricCache, AListingThatCannotOpenTheFolderKeepsTheIndex) {
 // too. Damage found by any statement now deletes the file, which is made
 // again from the folders.
 TEST(MetricCache, DamageInsideTheSavedResultsIndexIsRepaired) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    for (const char* name : {"a.mp4", "b.mp4"}) {
-        touch(folder / name, name);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / "s.mp4";
-        result.distorted = folder / name;
-        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
-    }
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    scores.save("a.mp4");
+    scores.save("b.mp4");
     ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
     const auto damage = [&cache] {
         // Its first page (the header and the schema) kept, the rest overwritten.
@@ -2078,20 +1891,9 @@ TEST(MetricCache, DamageInsideTheSavedResultsIndexIsRepaired) {
 // at that path was "found". A folder with a file there but not read is read
 // again at the next listing instead.
 TEST(MetricCache, AFileHeldOpenIsReadAgainLater) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    std::vector<std::filesystem::path> saved;
-    for (const char* name : {"a.mp4", "b.mp4"}) {
-        touch(folder / name, name);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / "s.mp4";
-        result.distorted = folder / name;
-        saved.push_back(
-            store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics));
-    }
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    const std::vector<std::filesystem::path> saved{scores.save("a.mp4"), scores.save("b.mp4")};
     ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
     const auto held_during_rebuild = [&cache](const std::filesystem::path& file) {
         // Opened sharing nothing, as a scan or a backup can.
@@ -2117,23 +1919,15 @@ TEST(MetricCache, AFileHeldOpenIsReadAgainLater) {
 // while context.json is held, the row stays as it was (not dropped as
 // unreadable), and is read again once the file is free.
 TEST(MetricCache, AFileHeldOpenDuringAChangeIsReadAgainLater) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    touch(folder / "a.mp4", "a");
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mp4";
-    result.distorted = folder / "a.mp4";
-    const std::filesystem::path saved =
-        store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    const test::SavedScores scores({"vmaf", "psnr"});
+    const std::filesystem::path& cache = scores.cache;
+    const std::filesystem::path saved = scores.save("a.mp4");
     ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
     int held = -1;
     ASSERT_EQ(_wsopen_s(&held, (saved / "context.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
     {
         const saved_index::Change change(saved);
-        std::filesystem::remove(saved / ("psnr_" + metric_identity_hash(*request.metric("psnr")) + ".npz"));
+        std::filesystem::remove(saved / ("psnr_" + metric_identity_hash(*scores.request.metric("psnr")) + ".npz"));
     }
     const std::size_t listed_while_held = list_saved_comparisons(cache).size();
     _close(held);
@@ -2149,21 +1943,12 @@ TEST(MetricCache, AFileHeldOpenDuringAChangeIsReadAgainLater) {
 // open: the folder was not written, the marker went, and its row stayed as
 // it was before the change for good. It is marked instead, and read again.
 TEST(MetricCache, AFolderHeldDuringAReadingOfEveryFolderIsReadAgain) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    touch(folder / "a.mp4", "a");
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mp4";
-    result.distorted = folder / "a.mp4";
-    const std::filesystem::path saved =
-        store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    const std::filesystem::path saved = scores.save("a.mp4");
     ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
-    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
-    identity["source"]["path"] = "Y:/elsewhere/s.mp4";
-    touch(saved / "identity.json", identity.dump());
+    test::edit_json(saved / "identity.json",
+                    [](nlohmann::json& identity) { identity["source"]["path"] = "Y:/elsewhere/s.mp4"; });
     touch(cache / "saved_results.stale", "");  // as a change the index could not take leaves it
     int held = -1;
     ASSERT_EQ(_wsopen_s(&held, (saved / "context.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
@@ -2182,21 +1967,12 @@ TEST(MetricCache, AFolderHeldDuringAReadingOfEveryFolderIsReadAgain) {
 // and removes it (and the fixed name of before). Two listings once shared
 // one name, and each removed the marker the other was reading for.
 TEST(MetricCache, AStoppedListingsReadingMarkerIsReadForAndRemoved) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    touch(folder / "a.mp4", "a");
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mp4";
-    result.distorted = folder / "a.mp4";
-    const std::filesystem::path saved =
-        store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    const std::filesystem::path saved = scores.save("a.mp4");
     ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
-    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
-    identity["source"]["path"] = "Y:/elsewhere/s.mp4";
-    touch(saved / "identity.json", identity.dump());  // a change the index was not told of
+    test::edit_json(saved / "identity.json",  // a change the index was not told of
+                    [](nlohmann::json& identity) { identity["source"]["path"] = "Y:/elsewhere/s.mp4"; });
     touch(cache / "saved_results.stale.reading.1-2", "");
     touch(cache / "saved_results.stale.reading", "");
     const std::optional<std::vector<IndexedComparison>> listed = saved_index::comparisons(cache);
@@ -2211,16 +1987,9 @@ TEST(MetricCache, AStoppedListingsReadingMarkerIsReadForAndRemoved) {
 // marker keeps it (under its reading marker's name), and only a listing that
 // reads them all removes it.
 TEST(MetricCache, AStoppedListingKeepsTheMarkerItReadFor) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    touch(folder / "a.mp4", "a");
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mp4";
-    result.distorted = folder / "a.mp4";
-    store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    scores.save("a.mp4");
     ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
     const auto markers = [&cache] {
         std::vector<std::string> names;
@@ -2248,16 +2017,10 @@ TEST(MetricCache, AStoppedListingKeepsTheMarkerItReadFor) {
 // that can use it reads every folder; a read-only index is not used (the
 // folders are read).
 TEST(MetricCache, AChangeTheIndexCannotTakeIsReadLater) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    touch(folder / "a.mp4", "a");
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mp4";
-    result.distorted = folder / "a.mp4";
-    store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    const test::SavedScores scores({"vmaf", "psnr"});
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    scores.save("a.mp4");
     ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
     const std::filesystem::path index = saved_index::file(cache);
     const auto lists_psnr = [&cache] {
@@ -2266,7 +2029,7 @@ TEST(MetricCache, AChangeTheIndexCannotTakeIsReadLater) {
         return std::count(keys.begin(), keys.end(), "psnr") > 0;
     };
     ASSERT_TRUE(SetFileAttributesW(index.c_str(), FILE_ATTRIBUTE_READONLY));
-    clear_metrics(cache, folder / "s.mp4", folder / "a.mp4", request.recipe, {*request.metric("psnr")});
+    clear_metrics(cache, folder / "s.mp4", folder / "a.mp4", scores.request.recipe, {*scores.request.metric("psnr")});
     EXPECT_FALSE(lists_psnr()) << "while the index file is read-only";
     ASSERT_TRUE(SetFileAttributesW(index.c_str(), FILE_ATTRIBUTE_NORMAL));
     EXPECT_FALSE(lists_psnr()) << "once it can be written again";
@@ -2281,20 +2044,10 @@ TEST(MetricCache, AChangeTheIndexCannotTakeIsReadLater) {
 // context.json went and what was left was listed by nothing; and the index
 // told nothing listed one that was gone. One gone already is not counted.
 TEST(MetricCache, ADeleteAllLeavesOneInUseWholeAndSaysSo) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    std::vector<std::filesystem::path> saved;
-    for (const char* name : {"a.mp4", "b.mp4"}) {
-        touch(folder / name, name);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / "s.mp4";
-        result.distorted = folder / name;
-        saved.push_back(
-            store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics));
-    }
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    const std::vector<std::filesystem::path> saved{scores.save("a.mp4"), scores.save("b.mp4")};
     ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
     SavedBitrate bitrate;
     bitrate.data = bitrate_data(folder / "a.mp4", {0.0}, {1 / 24.0}, {1000}, {true});
@@ -2348,18 +2101,11 @@ TEST(MetricCache, ADeleteAllLeavesOneInUseWholeAndSaysSo) {
 // was emptied, to read every folder again once it was back. Only a v2 that
 // is not there at all empties it.
 TEST(MetricCache, AJunctionAwayForOneListingKeepsTheIndex) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    for (const char* name : {"a.mp4", "b.mp4"}) {
-        touch(folder / name, name);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / "s.mp4";
-        result.distorted = folder / name;
-        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
-    }
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    scores.save("a.mp4");
+    scores.save("b.mp4");
     const std::filesystem::path target = folder / "elsewhere";
     std::filesystem::rename(cache / "v2", target);
     const std::string link =
@@ -2387,18 +2133,10 @@ TEST(MetricCache, AJunctionAwayForOneListingKeepsTheIndex) {
 // Asked to stop, it reads no further and counts nothing (not falling back to
 // walking every folder); the next count goes on from what was read.
 TEST(MetricCache, SettingsCountStopsWhenAsked) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    for (const char* name : {"a.mp4", "b.mp4"}) {
-        touch(folder / name, name);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / "s.mp4";
-        result.distorted = folder / name;
-        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
-    }
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    scores.save("a.mp4");
+    scores.save("b.mp4");
     int asked = 0;
     const CacheSummary stopped = cache_summary(cache, [&asked] {
         ++asked;
@@ -2414,18 +2152,12 @@ TEST(MetricCache, SettingsCountStopsWhenAsked) {
 // one each: 25 ms a comparison on a VM runner's disk); what it lists after
 // is what is left, read from the index.
 TEST(MetricCache, ManySavedComparisonsAreDeletedAtOnce) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = one_metric(request_from(stored));
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    for (const char* name : {"a.mp4", "b.mp4", "c.mp4"}) {
-        touch(folder / name, name);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / "s.mp4";
-        result.distorted = folder / name;
-        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
-    }
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    scores.save("a.mp4");
+    scores.save("b.mp4");
+    scores.save("c.mp4");
     std::vector<SavedComparison> list = list_saved_comparisons(cache);
     ASSERT_EQ(list.size(), 3U);
     ASSERT_TRUE(std::filesystem::exists(saved_index::file(cache)));
@@ -2444,24 +2176,16 @@ TEST(MetricCache, ManySavedComparisonsAreDeletedAtOnce) {
 // what another program changed inside one, and on its own where its file is
 // damaged (it holds nothing the folders do not).
 TEST(MetricCache, TheSavedResultsIndexIsMadeAgain) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    touch(folder / "a.mp4", "a");
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mp4";
-    result.distorted = folder / "a.mp4";
-    const std::filesystem::path saved =
-        store_result(cache, result.source, result.distorted, request.recipe, result, "a", request.metrics);
-    const std::size_t scores = list_saved_comparisons(cache).front().scores.size();
+    const test::SavedScores scores({"vmaf", "psnr"});
+    const std::filesystem::path& cache = scores.cache;
+    const std::filesystem::path saved = scores.save("a.mp4");
+    const std::size_t score_files = list_saved_comparisons(cache).front().scores.size();
 
     // Changed inside by hand: seen once the index is made again.
     std::filesystem::remove(list_saved_comparisons(cache).front().scores.front().file);
-    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), scores);
+    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), score_files);
     EXPECT_EQ(saved_index::rebuild(cache), 1);
-    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), scores - 1);
+    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), score_files - 1);
 
     // Damaged: made again from the folders.
     {
@@ -2514,18 +2238,13 @@ TEST(MetricCache, FilesAreKnownByTheirContent) {
 // paths as they are now, its videos' details too (Video Compare decodes
 // those, and a run file exported from the row keeps them).
 TEST(MetricCache, ScoresFollowRenamedAndRemuxedFiles) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mkv", std::string(5000, 's'));
-    touch(folder / "t.mkv", std::string(4000, 't'));
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
-    result.source_info.path = result.source;
-    result.distorted_info.path = result.distorted;
+    test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    scores.result.source_info.path = folder / "s.mkv";
+    scores.result.distorted_info.path = folder / "t.mkv";
     int fingerprinted = 0;
-    const FingerprintersOff off_at_the_end;
+    const test::FingerprintersOff off_at_the_end;
     set_video_fingerprinter([&fingerprinted](const std::filesystem::path& file,
                                              const CancelToken&) -> std::optional<std::string> {
         ++fingerprinted;
@@ -2533,32 +2252,26 @@ TEST(MetricCache, ScoresFollowRenamedAndRemuxedFiles) {
         const std::string name = platform::path_text(file.filename());
         return name == "other.mp4" ? std::string("another stream") : std::string("the reference's stream");
     });
-    const std::filesystem::path cache = folder / "cache";
-    const std::filesystem::path saved =
-        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
+    const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
     EXPECT_TRUE(std::filesystem::exists(saved / "identity.json"));
-    const auto load = [&](const std::string& source, const std::string& distorted) {
-        return load_result(cache, folder / source, folder / distorted, request.recipe, request.metrics,
-                           request.perceptual_backends);
-    };
 
     // Copied and renamed: the same bytes.
     copy_keeping_time(folder / "s.mkv", folder / "s copy.mkv");
     copy_keeping_time(folder / "t.mkv", folder / "t renamed.mkv");
-    const auto copied = load("s copy.mkv", "t renamed.mkv");
+    const auto copied = scores.load("t renamed.mkv", "s copy.mkv");
     ASSERT_TRUE(copied);
     EXPECT_EQ(copied->first.source, folder / "s copy.mkv");
     EXPECT_EQ(copied->first.distorted, folder / "t renamed.mkv");
     EXPECT_EQ(copied->first.source_info.path, folder / "s copy.mkv");
     EXPECT_EQ(copied->first.distorted_info.path, folder / "t renamed.mkv");
-    EXPECT_EQ(recipe_directory(cache, folder / "s copy.mkv", folder / "t renamed.mkv", request.recipe), saved);
+    EXPECT_EQ(recipe_directory(cache, folder / "s copy.mkv", folder / "t renamed.mkv", scores.request.recipe), saved);
 
     // Saved by an older version, without identity.json: the lookup leaves
     // the recording, which decodes, to record_saved_files, called after.
     std::filesystem::remove(saved / "identity.json");
-    ASSERT_TRUE(load("s.mkv", "t.mkv"));
+    ASSERT_TRUE(scores.load("t.mkv", "s.mkv"));
     EXPECT_FALSE(std::filesystem::exists(saved / "identity.json"));
-    record_saved_files(cache, folder / "s.mkv", folder / "t.mkv", request.recipe);
+    record_saved_files(cache, folder / "s.mkv", folder / "t.mkv", scores.request.recipe);
     EXPECT_TRUE(std::filesystem::exists(saved / "identity.json"));
 }
 
@@ -2570,17 +2283,12 @@ TEST(MetricCache, ScoresFollowRenamedAndRemuxedFiles) {
 // for one comparison is so for every comparison of it: a master moved once
 // is not read whole again for each.
 TEST(MetricCache, ARemuxedReferenceIsKnownByItsWholeStream) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mkv", std::string(5000, 's'));
-    touch(folder / "t.mkv", std::string(4000, 't'));
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
     int fingerprinted = 0;
     std::map<std::string, int> reads;
-    const FingerprintersOff off_at_the_end;
+    const test::FingerprintersOff off_at_the_end;
     set_video_fingerprinter([&fingerprinted](const std::filesystem::path& file,
                                              const CancelToken&) -> std::optional<std::string> {
         ++fingerprinted;
@@ -2588,20 +2296,14 @@ TEST(MetricCache, ARemuxedReferenceIsKnownByItsWholeStream) {
         const std::string name = platform::path_text(file.filename());
         return name == "other.mp4" ? std::string("another stream") : std::string("the reference's stream");
     });
-    const std::filesystem::path cache = folder / "cache";
-    const std::filesystem::path saved =
-        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
-    const auto load = [&](const std::string& source, const std::string& distorted) {
-        return load_result(cache, folder / source, folder / distorted, request.recipe, request.metrics,
-                           request.perceptual_backends);
-    };
+    const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
 
     // A remuxed reference: other bytes, the same stream. Not by its five
     // pictures alone: only once its stream is recorded (record_streams, after
     // the save, with streams read), and read whole by a lookup allowed to.
     touch(folder / "remux.mp4", std::string(5100, 'm'));
     const int before = fingerprinted;
-    EXPECT_FALSE(load("remux.mp4", "t.mkv"));
+    EXPECT_FALSE(scores.load("t.mkv", "remux.mp4"));
     set_stream_fingerprinter([&reads](const std::filesystem::path& file, int packets,
                                       const CancelToken&) -> std::optional<std::string> {
         const std::string name = platform::path_text(file.filename());
@@ -2611,48 +2313,44 @@ TEST(MetricCache, ARemuxedReferenceIsKnownByItsWholeStream) {
     EXPECT_TRUE(streams_wanted(cache, folder / "t.mkv"));
     EXPECT_TRUE(record_streams(cache, folder / "t.mkv"));
     EXPECT_FALSE(streams_wanted(cache, folder / "t.mkv"));
-    EXPECT_EQ(nlohmann::json::parse(*platform::read_file(saved / "identity.json"))["source"]["stream"],
+    EXPECT_EQ(test::read_json(saved / "identity.json")["source"]["stream"],
               "the reference's stream");
-    EXPECT_FALSE(load("remux.mp4", "t.mkv"));  // a lookup that may not read whole streams
+    EXPECT_FALSE(scores.load("t.mkv", "remux.mp4"));  // a lookup that may not read whole streams
     EXPECT_TRUE(take_whole_stream_wanted());
     {
         const StreamReads whole(CancelToken(), true);
-        ASSERT_TRUE(load("remux.mp4", "t.mkv"));
+        ASSERT_TRUE(scores.load("t.mkv", "remux.mp4"));
         // The same five pictures, another stream: not this comparison's.
         touch(folder / "re-exported.mkv", std::string(5100, 'e'));
-        EXPECT_FALSE(load("re-exported.mkv", "t.mkv"));
+        EXPECT_FALSE(scores.load("t.mkv", "re-exported.mkv"));
     }
     EXPECT_GT(fingerprinted, before);
 
     // Found by its stream for that comparison, and recorded with it
     // (record_saved_files): another comparison of it takes that, unread.
-    record_saved_files(cache, folder / "remux.mp4", folder / "t.mkv", request.recipe);
-    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
-    ASSERT_EQ(identity["source"]["confirmed"].size(), 1u);
+    record_saved_files(cache, folder / "remux.mp4", folder / "t.mkv", scores.request.recipe);
+    ASSERT_EQ(test::read_json(saved / "identity.json")["source"]["confirmed"].size(), 1u);
     // Another file confirmed so (by another process): a new comparison of
     // it takes its stream from there, without reading it.
     touch(folder / "remux moved.mp4", std::string(5100, 'm'));
-    identity["source"]["confirmed"] = nlohmann::json::array({file_identity(folder / "remux moved.mp4")});
-    touch(saved / "identity.json", identity.dump());
+    test::edit_json(saved / "identity.json", [&folder](nlohmann::json& identity) {
+        identity["source"]["confirmed"] = nlohmann::json::array({file_identity(folder / "remux moved.mp4")});
+    });
     saved_comparison_deleted(saved);  // its identity.json read again
-    touch(folder / "u.mkv", std::string(4200, 'u'));
-    result.distorted = folder / "u.mkv";
-    const std::filesystem::path other =
-        store_result(cache, folder / "remux moved.mp4", folder / "u.mkv", request.recipe, result, "u",
-                     request.metrics);
-    EXPECT_EQ(nlohmann::json::parse(*platform::read_file(other / "identity.json"))["source"]["stream"],
+    const std::filesystem::path other = scores.save("u.mkv", "remux moved.mp4");
+    EXPECT_EQ(test::read_json(other / "identity.json")["source"]["stream"],
               "the reference's stream");
     EXPECT_EQ(reads["remux moved.mp4"], 0);
     set_stream_fingerprinter(nullptr);
 
     // Another reference: not this comparison's.
     touch(folder / "other.mp4", std::string(5100, 'o'));
-    EXPECT_FALSE(load("other.mp4", "t.mkv"));
+    EXPECT_FALSE(scores.load("t.mkv", "other.mp4"));
 
     // A new test video: nothing saved for it, nothing decoded to find out.
     touch(folder / "new.mkv", std::string(4100, 'n'));
     const int asked = fingerprinted;
-    EXPECT_FALSE(load("remux.mp4", "new.mkv"));
+    EXPECT_FALSE(scores.load("new.mkv", "remux.mp4"));
     EXPECT_EQ(fingerprinted, asked);
 }
 
@@ -2663,22 +2361,10 @@ TEST(MetricCache, ARemuxedReferenceIsKnownByItsWholeStream) {
 // size and its hash, not its time: it took the old file's scores. The test
 // video and the reference alike.
 TEST(MetricCache, AFileKnownByItsSamplesAloneIsConfirmed) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mkv", std::string(5000, 's'));
-    touch(folder / "t.mkv", std::string(4000, 't'));
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
-    const std::filesystem::path cache = folder / "cache";
-    const std::filesystem::path saved =
-        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
-    const auto load = [&](const std::string& source, const std::string& distorted) {
-        return load_result(cache, folder / source, folder / distorted, request.recipe, request.metrics,
-                           request.perceptual_backends)
-            .has_value();
-    };
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
     // Its bytes as the samples see them, written since: another time.
     const auto written_since = [&](const std::string& from, const std::string& to) {
         std::filesystem::copy_file(folder / from, folder / to);
@@ -2689,16 +2375,16 @@ TEST(MetricCache, AFileKnownByItsSamplesAloneIsConfirmed) {
     // No stream recorded: moved or copied keeping its time, found; written since, scored again.
     copy_keeping_time(folder / "t.mkv", folder / "t moved.mkv");
     copy_keeping_time(folder / "s.mkv", folder / "s moved.mkv");
-    EXPECT_TRUE(load("s moved.mkv", "t moved.mkv"));
+    EXPECT_TRUE(scores.load("t moved.mkv", "s moved.mkv"));
     written_since("t.mkv", "t touched.mkv");
     written_since("s.mkv", "s touched.mkv");
-    EXPECT_FALSE(load("s.mkv", "t touched.mkv"));
-    EXPECT_FALSE(load("s touched.mkv", "t.mkv"));
+    EXPECT_FALSE(scores.load("t touched.mkv", "s.mkv"));
+    EXPECT_FALSE(scores.load("t.mkv", "s touched.mkv"));
 
     // Its streams recorded (after the save, streams read): the whole stream
     // decides, read by a lookup allowed to; one changed between the samples
     // has another.
-    const FingerprintersOff off_at_the_end;
+    const test::FingerprintersOff off_at_the_end;
     set_stream_fingerprinter([](const std::filesystem::path& file, int,
                                 const CancelToken&) -> std::optional<std::string> {
         const std::string name = platform::path_text(file.filename());
@@ -2707,25 +2393,25 @@ TEST(MetricCache, AFileKnownByItsSamplesAloneIsConfirmed) {
     ASSERT_TRUE(record_streams(cache, folder / "t.mkv"));
     written_since("t.mkv", "t changed.mkv");
     take_whole_stream_wanted();
-    EXPECT_FALSE(load("s.mkv", "t touched.mkv"));
+    EXPECT_FALSE(scores.load("t touched.mkv", "s.mkv"));
     EXPECT_TRUE(take_whole_stream_wanted());
     {
         const StreamReads whole(CancelToken(), true);
-        EXPECT_TRUE(load("s.mkv", "t touched.mkv"));
-        EXPECT_TRUE(load("s touched.mkv", "t.mkv"));
-        EXPECT_FALSE(load("s.mkv", "t changed.mkv"));
+        EXPECT_TRUE(scores.load("t touched.mkv", "s.mkv"));
+        EXPECT_TRUE(scores.load("t.mkv", "s touched.mkv"));
+        EXPECT_FALSE(scores.load("t changed.mkv", "s.mkv"));
     }
     EXPECT_TRUE(std::filesystem::exists(saved));
 
     // Found by its stream: recorded with the comparison (record_saved_files,
     // after the scores are shown), so that the next process finds it by its
     // path without reading it (here: with streams no longer read).
-    record_saved_files(cache, folder / "s.mkv", folder / "t touched.mkv", request.recipe);
-    EXPECT_EQ(nlohmann::json::parse(*platform::read_file(saved / "identity.json"))["distorted"]["confirmed"],
+    record_saved_files(cache, folder / "s.mkv", folder / "t touched.mkv", scores.request.recipe);
+    EXPECT_EQ(test::read_json(saved / "identity.json")["distorted"]["confirmed"],
               nlohmann::json::array({file_identity(folder / "t touched.mkv")}));
     set_stream_fingerprinter(nullptr);
-    EXPECT_TRUE(load("s.mkv", "t touched.mkv"));
-    EXPECT_FALSE(load("s.mkv", "t changed.mkv"));
+    EXPECT_TRUE(scores.load("t touched.mkv", "s.mkv"));
+    EXPECT_FALSE(scores.load("t changed.mkv", "s.mkv"));
 }
 
 // A file found by its sampled hash with no stream to tell: its size and its
@@ -2737,27 +2423,19 @@ TEST(MetricCache, AFileKnownByItsSamplesAloneIsConfirmed) {
 // where none was recorded, or where the file's could not be read (a share
 // that dropped): not another file for that.
 TEST(MetricCache, AFileKnownByItsSamplesKeepsItsTimeToTwoSeconds) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mkv", std::string(5000, 's'));
-    touch(folder / "t.mkv", std::string(4000, 't'));
-    const std::filesystem::file_time_type scored = fine_time(folder / "t.mkv");
-    const std::filesystem::file_time_type reference_scored = fine_time(folder / "s.mkv");
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
-    const std::filesystem::path cache = folder / "cache";
-    store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", {*request.metric("psnr")});
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    const std::filesystem::file_time_type scored = fine_time(folder.write("t.mkv", "the test video"));
+    const std::filesystem::file_time_type reference_scored = fine_time(folder.write("s.mkv", "the reference"));
+    scores.save("t.mkv", "s.mkv");
     const auto copy_at = [&](const std::string& name, std::filesystem::file_time_type time) {
         std::filesystem::copy_file(folder / "t.mkv", folder / name);
         std::filesystem::last_write_time(folder / name, time);
     };
     const auto load = [&](const std::string& distorted) {
         const StreamReads whole(CancelToken(), true);
-        return load_result(cache, folder / "s.mkv", folder / distorted, request.recipe,
-                           {*request.metric("psnr")}, request.perceptual_backends)
-            .has_value();
+        return scores.load(distorted, "s.mkv");
     };
     copy_at("on fat.mkv", on_fat(scored));
     copy_at("a second later.mkv", scored + std::chrono::seconds(1));
@@ -2767,9 +2445,7 @@ TEST(MetricCache, AFileKnownByItsSamplesKeepsItsTimeToTwoSeconds) {
     EXPECT_FALSE(load("on fat later.mkv"));
     // That copy a second later scored too (its own comparison): a file on the
     // FAT grain is near both, so which it is is not known. Scored again.
-    result.distorted = folder / "a second later.mkv";
-    store_result(cache, folder / "s.mkv", result.distorted, request.recipe, result, "later",
-                 {*request.metric("psnr")});
+    scores.save("a second later.mkv", "s.mkv");
     EXPECT_FALSE(load("on fat.mkv"));
     // The same for the reference: one a second later scored against t.mkv
     // too, and a copy on the FAT grain near both.
@@ -2779,19 +2455,11 @@ TEST(MetricCache, AFileKnownByItsSamplesKeepsItsTimeToTwoSeconds) {
     };
     reference_at("s later.mkv", reference_scored + std::chrono::seconds(1));
     reference_at("s on fat.mkv", on_fat(reference_scored));
-    const auto load_with = [&](const std::string& source) {
-        return load_result(cache, folder / source, folder / "t.mkv", request.recipe, {*request.metric("psnr")},
-                           request.perceptual_backends)
-            .has_value();
-    };
-    EXPECT_TRUE(load_with("s on fat.mkv"));
-    result.source = folder / "s later.mkv";
-    result.distorted = folder / "t.mkv";
-    store_result(cache, result.source, result.distorted, request.recipe, result, "s later",
-                 {*request.metric("psnr")});
-    EXPECT_FALSE(load_with("s on fat.mkv"));
+    EXPECT_TRUE(scores.load("t.mkv", "s on fat.mkv"));
+    scores.save("t.mkv", "s later.mkv");
+    EXPECT_FALSE(scores.load("t.mkv", "s on fat.mkv"));
     // Streams read, none recorded; then one recorded, and the file's read fails.
-    const FingerprintersOff off_at_the_end;
+    const test::FingerprintersOff off_at_the_end;
     set_stream_fingerprinter([](const std::filesystem::path& file, int,
                                 const CancelToken&) -> std::optional<std::string> {
         const std::string name = platform::path_text(file.filename());
@@ -2814,25 +2482,20 @@ TEST(MetricCache, AFileKnownByItsSamplesKeepsItsTimeToTwoSeconds) {
 // the lookup up (it waited the index's 30 s, to bring it in line first,
 // then read the files: the second Fable pass).
 TEST(MetricCache, LookupsByContentReadTheIndex) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mkv", std::string(5000, 's'));
-    touch(folder / "t.mkv", std::string(4000, 't'));
+    test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    folder.write("t.mkv", "the test video");
     copy_keeping_time(folder / "t.mkv", folder / "t renamed.mkv");
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
-    const auto saved_in = [&](const std::filesystem::path& cache, bool listed) {
-        const std::filesystem::path saved =
-            store_result(cache, result.source, result.distorted, request.recipe, result, "t", {*request.metric("psnr")});
+    const auto saved_in = [&scores](const std::filesystem::path& cache, bool listed) {
+        scores.cache = cache;
+        const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
         if (listed) {
             EXPECT_EQ(saved_index::comparisons(cache).value_or(std::vector<IndexedComparison>{}).size(), 1U);
         }
         // Its test video's sampled hash changed by hand, the index not told.
-        nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
-        identity["distorted"]["sampled"] = "changed by hand";
-        touch(saved / "identity.json", identity.dump());
+        test::edit_json(saved / "identity.json", [](nlohmann::json& identity) {
+            identity["distorted"]["sampled"] = "changed by hand";
+        });
         return saved;
     };
     const std::filesystem::path indexed = folder / "indexed";
@@ -2844,7 +2507,7 @@ TEST(MetricCache, LookupsByContentReadTheIndex) {
     ASSERT_EQ(sqlite3_open(platform::path_text(saved_index::file(indexed)).c_str(), &writer), SQLITE_OK);
     ASSERT_EQ(sqlite3_exec(writer, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
     const std::filesystem::path found_while_written =
-        recipe_directory(indexed, folder / "s.mkv", folder / "t renamed.mkv", request.recipe);
+        recipe_directory(indexed, folder / "s.mkv", folder / "t renamed.mkv", scores.request.recipe);
     sqlite3_exec(writer, "ROLLBACK", nullptr, nullptr, nullptr);
     sqlite3_close(writer);
     EXPECT_EQ(found_while_written, in_index);
@@ -2852,7 +2515,7 @@ TEST(MetricCache, LookupsByContentReadTheIndex) {
     const std::filesystem::path unindexed = folder / "unindexed";
     const std::filesystem::path in_files = saved_in(unindexed, false);
     EXPECT_FALSE(std::filesystem::exists(saved_index::file(unindexed)));
-    EXPECT_NE(recipe_directory(unindexed, folder / "s.mkv", folder / "t renamed.mkv", request.recipe), in_files);
+    EXPECT_NE(recipe_directory(unindexed, folder / "s.mkv", folder / "t renamed.mkv", scores.request.recipe), in_files);
 }
 
 // #285: comparisons saved for files then renamed, moved or copied, a
@@ -2886,7 +2549,7 @@ public:
         set_stream_fingerprinter(nullptr);
     }
 
-    SameFilesSaved() : request_(request_from(stored_)) {
+    SameFilesSaved() : request_(test::request_from(stored_)) {
         touch(folder / "s.mkv", std::string(5000, 's'));
         touch(folder / "s2.mkv", std::string(5200, '2'));
         touch(folder / "t.mkv", std::string(4000, 't'));
@@ -3023,10 +2686,10 @@ TEST_F(SavedLookups, ReadTheFilesWhereTheIndexCannotSay) {
     // (nothing to know it by).
     const std::filesystem::path a = saved->held / "v2" / saved->a;
     saved_index::changing(a);
-    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(a / "identity.json"));
-    identity["distorted"]["path"] = "elsewhere.mkv:1:1";
-    identity["distorted"]["sampled"] = "another";
-    touch(a / "identity.json", identity.dump());
+    test::edit_json(a / "identity.json", [](nlohmann::json& identity) {
+        identity["distorted"]["path"] = "elsewhere.mkv:1:1";
+        identity["distorted"]["sampled"] = "another";
+    });
     int file = -1;
     ASSERT_EQ(_wsopen_s(&file, (a / "identity.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0),
               0);
@@ -3043,17 +2706,9 @@ TEST_F(SavedLookups, ReadTheFilesWhereTheIndexCannotSay) {
 // a change going on, and its comparison stayed listed for good. The next
 // listing drops both, under the write lock.
 TEST(MetricCache, ALeftoverMarkOfAFolderRemovedByHandIsDropped) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
-    const std::filesystem::path cache = folder / "cache";
-    touch(folder / "s.mp4", "s");
-    touch(folder / "a.mp4", "a");
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mp4";
-    result.distorted = folder / "a.mp4";
-    const std::filesystem::path indexed =
-        store_result(cache, result.source, result.distorted, request.recipe, result, "a", {*request.metric("psnr")});
+    const test::SavedScores scores;
+    const std::filesystem::path& cache = scores.cache;
+    const std::filesystem::path indexed = scores.save("a.mp4");
     ASSERT_EQ(saved_index::comparisons(cache).value_or(std::vector<IndexedComparison>{}).size(), 1U);
     const std::filesystem::path unindexed = cache / "v2" / "0000 made by another program";
     std::filesystem::copy(indexed, unindexed);
@@ -3091,38 +2746,28 @@ TEST(MetricCache, ALeftoverMarkOfAFolderRemovedByHandIsDropped) {
 // a while for), though the folder's identity.json recorded it for this same
 // file. It is taken from there.
 TEST(MetricCache, ASaveTakesTheReferencesRecordedFingerprint) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mkv", std::string(5000, 's'));
-    touch(folder / "t.mkv", std::string(4000, 't'));
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
-    const std::filesystem::path cache = folder / "cache";
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
     set_video_fingerprinter(nullptr);  // none worked out in this process
-    const std::filesystem::path saved =
-        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
+    const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
     // As another process recorded it.
-    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
-    ASSERT_EQ(identity["source"]["path"], file_identity(folder / "s.mkv"));
-    identity["source"]["video"] = "recorded";
-    std::ofstream(saved / "identity.json") << identity.dump();
+    ASSERT_EQ(test::read_json(saved / "identity.json")["source"]["path"], file_identity(folder / "s.mkv"));
+    test::edit_json(saved / "identity.json",
+                    [](nlohmann::json& identity) { identity["source"]["video"] = "recorded"; });
 
     int decoded = 0;
-    const FingerprintersOff off_at_the_end;
+    const test::FingerprintersOff off_at_the_end;
     set_video_fingerprinter([&decoded](const std::filesystem::path&, const CancelToken&) -> std::optional<std::string> {
         ++decoded;
         return std::string("decoded");
     });
-    store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
+    scores.save("t.mkv", "s.mkv");
     EXPECT_EQ(decoded, 0);
-    identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
-    EXPECT_EQ(identity["source"]["video"], "recorded");
+    EXPECT_EQ(test::read_json(saved / "identity.json")["source"]["video"], "recorded");
 
     // Another reference at that path since: worked out again.
     touch(folder / "s.mkv", std::string(6000, 'S'));
-    store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
+    scores.save("t.mkv", "s.mkv");
     EXPECT_EQ(decoded, 1);
 }
 
@@ -3133,22 +2778,13 @@ TEST(MetricCache, ASaveTakesTheReferencesRecordedFingerprint) {
 // every folder again), and the lookup of a renamed copy. Such a side reads
 // as not recorded, and the next save writes the file whole.
 TEST(MetricCache, AnIdentitySideThatIsNotAnObjectReadsAsNotRecorded) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mkv", std::string(5000, 's'));
-    touch(folder / "t.mkv", std::string(4000, 't'));
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
-    const std::filesystem::path cache = folder / "cache";
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
     set_video_fingerprinter(nullptr);
-    const std::filesystem::path saved =
-        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
+    const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
     ASSERT_TRUE(saved_index::comparisons(cache).has_value());  // the index made
-    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
-    identity["source"] = nullptr;
-    touch(saved / "identity.json", identity.dump());
+    test::edit_json(saved / "identity.json", [](nlohmann::json& identity) { identity["source"] = nullptr; });
 
     saved_index::changed(saved);
     EXPECT_FALSE(std::filesystem::exists(cache / "saved_results.stale"));
@@ -3158,14 +2794,12 @@ TEST(MetricCache, AnIdentitySideThatIsNotAnObjectReadsAsNotRecorded) {
     // The reference not recorded: a copy of it is not known as it.
     copy_keeping_time(folder / "s.mkv", folder / "s copy.mkv");
     std::optional<std::pair<ComparisonResult, std::string>> copied;
-    EXPECT_NO_THROW(copied = load_result(cache, folder / "s copy.mkv", folder / "t.mkv", request.recipe,
-                                         request.metrics, request.perceptual_backends));
+    EXPECT_NO_THROW(copied = scores.load("t.mkv", "s copy.mkv"));
     EXPECT_FALSE(copied.has_value());
 
-    EXPECT_NO_THROW(
-        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics));
-    identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
-    EXPECT_EQ(identity["source"].value("path", std::string()), file_identity(folder / "s.mkv"));
+    EXPECT_NO_THROW(scores.save("t.mkv", "s.mkv"));
+    EXPECT_EQ(test::read_json(saved / "identity.json")["source"].value("path", std::string()),
+              file_identity(folder / "s.mkv"));
 }
 
 // A damaged field of a saved comparison's context.json reads as what was
@@ -3176,35 +2810,26 @@ TEST(MetricCache, AnIdentitySideThatIsNotAnObjectReadsAsNotRecorded) {
 // Its own scale direction damaged: its recipe's, which every save writes too.
 // Its frame count damaged: not read, never 0.
 TEST(MetricCache, ADamagedSavedFieldReadsAsSavedOrNotAtAll) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mkv", std::string(5000, 's'));
-    touch(folder / "t.mkv", std::string(4000, 't'));
-    AnalysisRequest request = request_from(stored);
-    request.recipe.source_lead = 36;
-    request.recipe.scale_direction = ScaleDirection::distorted_to_source;
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
-    result.source_lead_frames = 36;
-    result.scale_direction = ScaleDirection::distorted_to_source;
-    const std::filesystem::path cache = folder / "cache";
+    test::SavedScores scores;
+    scores.request.recipe.source_lead = 36;
+    scores.request.recipe.scale_direction = ScaleDirection::distorted_to_source;
+    scores.result.source_lead_frames = 36;
+    scores.result.scale_direction = ScaleDirection::distorted_to_source;
     set_video_fingerprinter(nullptr);
-    const std::filesystem::path saved =
-        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
-    const nlohmann::json context = nlohmann::json::parse(*platform::read_file(saved / "context.json"));
+    const std::filesystem::path saved = scores.save("t.mp4");
+    const nlohmann::json context = test::read_json(saved / "context.json");
     ASSERT_TRUE(context.at("recipe").contains("lead_frames"));
     // The comparison with its context.json changed by `damage` (told to the
     // index), as the list (then Saved Results) and a lookup read it.
     const auto read_with = [&](const std::function<void(nlohmann::json&)>& damage) {
-        nlohmann::json changed = context;
-        damage(changed);
-        touch(saved / "context.json", changed.dump());
+        test::edit_json(saved / "context.json", [&](nlohmann::json& changed) {
+            changed = context;
+            damage(changed);
+        });
         saved_index::changed(saved);
-        const std::vector<SavedComparison> list = list_saved_comparisons(cache);
+        const std::vector<SavedComparison> list = list_saved_comparisons(scores.cache);
         return std::pair{list.empty() ? std::nullopt : load_saved_comparison(list.front()),
-                         load_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, request.metrics,
-                                     request.perceptual_backends)};
+                         scores.load("t.mp4")};
     };
 
     const auto [listed, found] = read_with([](nlohmann::json&) {});
@@ -3240,39 +2865,29 @@ TEST(MetricCache, ADamagedSavedFieldReadsAsSavedOrNotAtAll) {
 // the read of that path throwing out of record_saved_files: the command
 // line's video failed with it, its scores found.
 TEST(MetricCache, AConfirmedFileIsRecordedBesideAPathThatIsNotAText) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mkv", std::string(5000, 's'));
-    touch(folder / "t.mkv", std::string(4000, 't'));
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
     // The remux holds the reference's pictures and stream.
-    const FingerprintersOff off_at_the_end;
+    const test::FingerprintersOff off_at_the_end;
     set_video_fingerprinter([](const std::filesystem::path&, const CancelToken&) -> std::optional<std::string> {
         return "the reference's pictures";
     });
     set_stream_fingerprinter([](const std::filesystem::path&, int, const CancelToken&) -> std::optional<std::string> {
         return "the reference's stream";
     });
-    const std::filesystem::path cache = folder / "cache";
-    const std::filesystem::path saved =
-        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
+    const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
     ASSERT_TRUE(record_streams(cache, folder / "t.mkv"));
     touch(folder / "remux.mp4", std::string(5100, 'm'));
     {
         const StreamReads whole(CancelToken(), true);
-        ASSERT_TRUE(load_result(cache, folder / "remux.mp4", folder / "t.mkv", request.recipe, request.metrics,
-                                request.perceptual_backends));
+        ASSERT_TRUE(scores.load("t.mkv", "remux.mp4"));
     }
-    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
-    identity["source"]["path"] = 5;
-    touch(saved / "identity.json", identity.dump());
+    test::edit_json(saved / "identity.json", [](nlohmann::json& identity) { identity["source"]["path"] = 5; });
 
-    EXPECT_NO_THROW(record_saved_files(cache, folder / "remux.mp4", folder / "t.mkv", request.recipe));
-    identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
-    EXPECT_EQ(identity["source"]["confirmed"], nlohmann::json::array({file_identity(folder / "remux.mp4")}));
+    EXPECT_NO_THROW(record_saved_files(cache, folder / "remux.mp4", folder / "t.mkv", scores.request.recipe));
+    EXPECT_EQ(test::read_json(saved / "identity.json")["source"]["confirmed"],
+              nlohmann::json::array({file_identity(folder / "remux.mp4")}));
 }
 
 // The command line makes the reference's fingerprint as its run starts
@@ -3280,15 +2895,15 @@ TEST(MetricCache, AConfirmedFileIsRecordedBesideAPathThatIsNotAText) {
 // scores: a save asking for it meanwhile waits for that one instead of
 // decoding the reference again, and one stopped by its cancel is not kept.
 TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mkv", std::string(5000, 's'));
-    touch(folder / "t.mkv", std::string(4000, 't'));
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    folder.write("s.mkv", "the reference");
     std::mutex mutex;
     std::condition_variable changed;
     int decoded = 0;
     bool release = false;
-    const FingerprintersOff off_at_the_end;
+    const test::FingerprintersOff off_at_the_end;
     set_video_fingerprinter([&](const std::filesystem::path&,
                                 const CancelToken& cancel) -> std::optional<std::string> {
         std::unique_lock lock(mutex);
@@ -3303,7 +2918,7 @@ TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
     };
 
     CancelToken stopped;
-    std::thread first([&] { fingerprint_ahead(folder / "s.mkv", folder / "cache", stopped); });
+    std::thread first([&] { fingerprint_ahead(folder / "s.mkv", cache, stopped); });
     EXPECT_TRUE(decodes_reach(1));
     {
         const std::lock_guard lock(mutex);
@@ -3313,9 +2928,9 @@ TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
     first.join();
 
     // Not kept: made again, once for two asking.
-    std::thread second([&] { fingerprint_ahead(folder / "s.mkv", folder / "cache", CancelToken()); });
+    std::thread second([&] { fingerprint_ahead(folder / "s.mkv", cache, CancelToken()); });
     EXPECT_TRUE(decodes_reach(2));
-    std::thread third([&] { fingerprint_ahead(folder / "s.mkv", folder / "cache", CancelToken()); });
+    std::thread third([&] { fingerprint_ahead(folder / "s.mkv", cache, CancelToken()); });
     {
         const std::lock_guard lock(mutex);
         release = true;
@@ -3326,29 +2941,21 @@ TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
     EXPECT_EQ(decoded, 2);
 
     // The save records the one made, without decoding.
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
-    const std::filesystem::path saved = store_result(folder / "cache", folder / "s.mkv", folder / "t.mkv",
-                                                     request.recipe, result, "t", request.metrics);
+    const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
     EXPECT_EQ(decoded, 2);
-    const nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
-    EXPECT_EQ(identity["source"]["video"], "made");
+    EXPECT_EQ(test::read_json(saved / "identity.json")["source"]["video"], "made");
 }
 
 // A run on a reference scored in an earlier one takes the fingerprint saved
 // then: the five decodes behind it, begun while the saved ones are looked
 // through, are stopped, and not begun once they are known.
 TEST(MetricCache, AFingerprintAnEarlierRunSavedStopsTheOneMadeAhead) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mkv", std::string(5000, 's'));
-    touch(folder / "t.mkv", std::string(4000, 't'));
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
     touch(folder / "scored before.mkv", std::string(5100, 'b'));
     touch(folder / "new.mkv", std::string(5200, 'n'));
     std::vector<std::string> made;
-    const FingerprintersOff off_at_the_end;
+    const test::FingerprintersOff off_at_the_end;
     set_video_fingerprinter([&made](const std::filesystem::path& file,
                                     const CancelToken& cancel) -> std::optional<std::string> {
         const std::string name = platform::path_text(file.filename());
@@ -3362,19 +2969,14 @@ TEST(MetricCache, AFingerprintAnEarlierRunSavedStopsTheOneMadeAhead) {
         made.push_back(name);
         return "made";
     });
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
-    const std::filesystem::path saved =
-        store_result(folder / "cache", result.source, result.distorted, request.recipe, result, "t", request.metrics);
+    const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
     // Another process's saved scores, of a file this one has not looked at.
     const std::filesystem::path theirs = folder / "theirs" / saved.parent_path().filename() / saved.filename();
     std::filesystem::create_directories(theirs.parent_path());
     std::filesystem::copy(saved, theirs, std::filesystem::copy_options::recursive);
-    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(theirs / "identity.json"));
-    identity["source"]["path"] = file_identity(folder / "scored before.mkv");
-    touch(theirs / "identity.json", identity.dump());
+    test::edit_json(theirs / "identity.json", [&folder](nlohmann::json& identity) {
+        identity["source"]["path"] = file_identity(folder / "scored before.mkv");
+    });
 
     made.clear();
     fingerprint_ahead(folder / "scored before.mkv", folder / "theirs", CancelToken());
@@ -3387,20 +2989,13 @@ TEST(MetricCache, AFingerprintAnEarlierRunSavedStopsTheOneMadeAhead) {
 // comparison is read again only where its folder's time changed: a file
 // rewritten in place, which leaves it as it was, is not looked at.
 TEST(MetricCache, ComparisonsAreReadAgainOnlyWhereTheirFolderChanged) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mkv", std::string(5000, 's'));
-    touch(folder / "t.mkv", std::string(4000, 't'));
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
-    const std::filesystem::path cache = folder / "cache";
-    const std::filesystem::path saved =
-        store_result(cache, result.source, result.distorted, request.recipe, result, "t", request.metrics);
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
     copy_keeping_time(folder / "t.mkv", folder / "t renamed.mkv");
     const auto folder_of = [&](const std::string& distorted) {
-        return recipe_directory(cache, folder / "s.mkv", folder / distorted, request.recipe);
+        return recipe_directory(cache, folder / "s.mkv", folder / distorted, scores.request.recipe);
     };
     ASSERT_EQ(folder_of("t renamed.mkv"), saved);
 
@@ -3421,29 +3016,23 @@ TEST(MetricCache, ComparisonsAreReadAgainOnlyWhereTheirFolderChanged) {
 // The folder's time is set by hand, as NTFS would set it and as a RAM
 // drive or FAT would not.
 TEST(MetricCache, SavedComparisonsAreListedOnceAndKept) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mkv", std::string(5000, 's'));
+    test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path cache = scores.cache;
     for (const std::string name : {"t", "u", "w"}) {
-        touch(folder / (name + ".mkv"), std::string(4000 + name[0], name[0]));
+        folder.write(name + ".mkv", name);
         copy_keeping_time(folder / (name + ".mkv"), folder / (name + " renamed.mkv"));
     }
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    const std::filesystem::path cache = folder / "cache";
-    const auto save = [&](const std::filesystem::path& base, const std::string& name) {
-        result.distorted = folder / (name + ".mkv");
-        return store_result(base, result.source, result.distorted, request.recipe, result, name, request.metrics);
-    };
     const auto folder_of = [&](const std::string& name) {
-        return recipe_directory(cache, folder / "s.mkv", folder / (name + " renamed.mkv"), request.recipe);
+        return recipe_directory(cache, folder / "s.mkv", folder / (name + " renamed.mkv"), scores.request.recipe);
     };
     const std::filesystem::path v2 = cache / "v2";
-    const std::filesystem::path t = save(cache, "t");
+    const std::filesystem::path t = scores.save("t.mkv", "s.mkv");
     // As another process would (saved here before the lookup, which takes
     // what this process saves).
-    const std::filesystem::path elsewhere = save(folder / "other process", "u");
+    scores.cache = folder / "other process";
+    const std::filesystem::path elsewhere = scores.save("u.mkv", "s.mkv");
+    scores.cache = cache;
     ASSERT_EQ(folder_of("t"), t);
     const std::filesystem::file_time_type listed = std::filesystem::last_write_time(v2);
 
@@ -3457,7 +3046,7 @@ TEST(MetricCache, SavedComparisonsAreListedOnceAndKept) {
     EXPECT_EQ(folder_of("u"), u);
 
     // Saved by this process: found without a listing.
-    const std::filesystem::path w = save(cache, "w");
+    const std::filesystem::path w = scores.save("w.mkv", "s.mkv");
     std::filesystem::last_write_time(v2, listed + std::chrono::seconds(1));
     EXPECT_EQ(folder_of("w"), w);
 
@@ -3477,20 +3066,19 @@ TEST(MetricCache, SavedComparisonsAreListedOnceAndKept) {
 // packets, not the stream; a raw stream read at another rate is another
 // comparison; a lookup cancelled reads nothing.
 TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
+    // Every metric: a remux has all of them.
+    test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
     touch(folder / "s.mkv", std::string(5000, 's'));
     // "<first packets>/<rest>|<container bytes>": the fake fingerprinter's
     // stream, which a remux keeps and its container's bytes do not.
     touch(folder / "t.mkv", "A/a|" + std::string(4000, 'k'));
-    AnalysisRequest request = request_from(stored);
-    request.recipe.test_rate = 24000.0 / 1001.0;
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
+    ComparisonRecipe& recipe = scores.request.recipe;
+    recipe.test_rate = 24000.0 / 1001.0;
     int heads = 0;
     int wholes = 0;
-    const FingerprintersOff off_at_the_end;
+    const test::FingerprintersOff off_at_the_end;
     set_stream_fingerprinter([&](const std::filesystem::path& file, int packets,
                                  const CancelToken&) -> std::optional<std::string> {
         std::ifstream in(file, std::ios::binary);
@@ -3499,16 +3087,10 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
         ++(packets > 0 ? heads : wholes);
         return packets > 0 ? stream.substr(0, stream.find('/')) : stream;
     });
-    const std::filesystem::path cache = folder / "cache";
-    const std::filesystem::path saved =
-        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
-    const auto identity_of = [&saved] {
-        std::ifstream file(saved / "identity.json");
-        return nlohmann::json::parse(file);
-    };
+    const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
     // The save reads no stream: recorded after it, once.
     EXPECT_EQ(heads + wholes, 0);
-    EXPECT_FALSE(identity_of()["distorted"].contains("stream"));
+    EXPECT_FALSE(test::read_json(saved / "identity.json")["distorted"].contains("stream"));
     EXPECT_TRUE(streams_wanted(cache, folder / "t.mkv"));
     const auto saved_time = std::filesystem::last_write_time(saved / "identity.json");
     EXPECT_TRUE(record_streams(cache, folder / "t.mkv"));
@@ -3521,22 +3103,23 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
     EXPECT_FALSE(record_streams(cache, folder / "t.mkv"));
     EXPECT_EQ(wholes, 2);
     EXPECT_FALSE(streams_wanted(cache, folder / "never saved.mkv"));
-    const nlohmann::json identity = identity_of();
+    const nlohmann::json identity = test::read_json(saved / "identity.json");
     EXPECT_EQ(identity["distorted"]["rate"], "23.98");
     EXPECT_EQ(identity["distorted"]["stream_head"], "A");
     EXPECT_EQ(identity["distorted"]["stream"], "A/a");
     EXPECT_EQ(identity["source"]["stream"], std::string(5000, 's'));
     EXPECT_EQ(identity["source"]["stream_format"], stream_fingerprint_format);
-    ComparisonRecipe raw = request.recipe;
+    ComparisonRecipe raw = recipe;
     raw.test_raw = true;
-    EXPECT_FALSE(request.recipe.identity().contains("test_rate"));
+    EXPECT_FALSE(recipe.identity().contains("test_rate"));
     EXPECT_DOUBLE_EQ(raw.identity()["test_rate"].get<double>(), 23.976);
     std::vector<std::filesystem::path> announced;
-    const auto load = [&](const std::string& source, const std::string& distorted, const ComparisonRecipe& recipe) {
+    const auto load_as = [&](const ComparisonRecipe& asked, const std::string& test,
+                             const std::string& reference = "s.mkv") {
         const StreamReads whole(CancelToken(), true,
                                 [&announced](const std::filesystem::path& file) { announced.push_back(file); });
-        return load_result(cache, folder / source, folder / distorted, recipe, request.metrics,
-                           request.perceptual_backends);
+        return load_result(cache, folder / reference, folder / test, asked, scores.request.metrics,
+                           scores.request.perceptual_backends);
     };
 
     // The raw stream it was muxed from, given the same rate: its scores. Not
@@ -3546,8 +3129,8 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
     touch(folder / "t.265", "A/a|" + std::string(3900, 'r'));
     take_whole_stream_wanted();
     const int wholes_before = wholes;
-    EXPECT_FALSE(load_result(cache, folder / "s.mkv", folder / "t.265", raw, request.metrics,
-                             request.perceptual_backends));
+    EXPECT_FALSE(load_result(cache, folder / "s.mkv", folder / "t.265", raw, scores.request.metrics,
+                             scores.request.perceptual_backends));
     EXPECT_NE(recipe_directory(cache, folder / "s.mkv", folder / "t.265", raw), saved);
     EXPECT_EQ(wholes, wholes_before);
     EXPECT_TRUE(take_whole_stream_wanted());
@@ -3557,12 +3140,13 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
         cancelled.cancel();
         const StreamReads stop(cancelled, true);
         const int before = heads + wholes;
-        EXPECT_FALSE(load_result(cache, folder / "s.mkv", folder / "t.265", raw, request.metrics,
-                                 request.perceptual_backends));
+        EXPECT_FALSE(load_result(cache, folder / "s.mkv", folder / "t.265", raw, scores.request.metrics,
+                                 scores.request.perceptual_backends));
         EXPECT_EQ(heads + wholes, before);
     }
-    const auto found = load("s.mkv", "t.265", raw);
+    const auto found = load_as(raw, "t.265");
     ASSERT_TRUE(found);
+    EXPECT_EQ(found->first.metric_results.keys().size(), scores.request.metrics.size());
     EXPECT_EQ(found->first.distorted, folder / "t.265");
     EXPECT_EQ(announced, std::vector<std::filesystem::path>{folder / "t.265"});
     EXPECT_EQ(wholes, wholes_before + 1);
@@ -3573,42 +3157,39 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
     ComparisonRecipe at_25 = raw;
     at_25.test_rate = 25.0;
     int read = heads + wholes;
-    EXPECT_FALSE(load("s.mkv", "t.265", at_25));
+    EXPECT_FALSE(load_as(at_25, "t.265"));
     EXPECT_EQ(heads + wholes, read);
 
     // Re-encoded in its later scenes only: the same first packets, another
     // stream. Another encode: told apart by its first packets alone.
     touch(folder / "zoned.mkv", "A/b|" + std::string(4000, 'z'));
-    EXPECT_FALSE(load("s.mkv", "zoned.mkv", request.recipe));
+    EXPECT_FALSE(load_as(recipe, "zoned.mkv"));
     touch(folder / "other.mkv", "B/b|" + std::string(4000, 'o'));
     read = wholes;
-    EXPECT_FALSE(load("s.mkv", "other.mkv", request.recipe));
+    EXPECT_FALSE(load_as(recipe, "other.mkv"));
     EXPECT_EQ(wholes, read);
 
     // The same stream against another reference: not this comparison's.
     touch(folder / "other reference.mkv", std::string(5100, 'x'));
     touch(folder / "t.mp4", "A/a|" + std::string(4100, 'p'));
-    EXPECT_FALSE(load("other reference.mkv", "t.mp4", request.recipe));
-    EXPECT_TRUE(load("s.mkv", "t.mp4", request.recipe));
+    EXPECT_FALSE(load_as(recipe, "t.mp4", "other reference.mkv"));
+    EXPECT_TRUE(load_as(recipe, "t.mp4"));
 
     // Saved by an older version: no identity.json, so no stream. Found by
     // its path, its files are recorded (record_saved_files) without one,
     // and its stream is wanted until read: then a remux of it is found too.
     touch(folder / "old.mkv", "O/o|" + std::string(4200, 'k'));
-    ComparisonResult old_result = result;
-    old_result.distorted = folder / "old.mkv";
-    const std::filesystem::path old_saved =
-        store_result(cache, folder / "s.mkv", folder / "old.mkv", request.recipe, old_result, "old", request.metrics);
+    const std::filesystem::path old_saved = scores.save("old.mkv", "s.mkv");
     std::filesystem::remove(old_saved / "identity.json");
     EXPECT_FALSE(streams_wanted(cache, folder / "old.mkv"));  // nothing recorded of it yet
-    ASSERT_TRUE(load("s.mkv", "old.mkv", request.recipe));
-    record_saved_files(cache, folder / "s.mkv", folder / "old.mkv", request.recipe);
+    ASSERT_TRUE(load_as(recipe, "old.mkv"));
+    record_saved_files(cache, folder / "s.mkv", folder / "old.mkv", recipe);
     EXPECT_TRUE(streams_wanted(cache, folder / "old.mkv"));
     touch(folder / "old.mp4", "O/o|" + std::string(4300, 'p'));
-    EXPECT_FALSE(load("s.mkv", "old.mp4", request.recipe));  // its remux, before the stream is read
+    EXPECT_FALSE(load_as(recipe, "old.mp4"));  // its remux, before the stream is read
     EXPECT_TRUE(record_streams(cache, folder / "old.mkv"));
     EXPECT_FALSE(streams_wanted(cache, folder / "old.mkv"));
-    EXPECT_TRUE(load("s.mkv", "old.mp4", request.recipe));
+    EXPECT_TRUE(load_as(recipe, "old.mp4"));
 }
 
 // Comparisons saved for the stream tests below, with a stream fingerprinter
@@ -3644,13 +3225,13 @@ struct StreamsSaved {
                             {*request.metric("psnr")});
     }
     static nlohmann::json identity_of(const std::filesystem::path& saved) {
-        return nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
+        return test::read_json(saved / "identity.json");
     }
 
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
     const test::Folder folder;
     const std::filesystem::path cache = folder / "cache";
-    const AnalysisRequest request = request_from(stored);
+    const AnalysisRequest request = test::request_from(stored);
     std::map<std::string, int> reads;
 };
 
@@ -3660,10 +3241,10 @@ struct StreamsSaved {
 TEST(MetricCache, AReferenceStreamRecordedElsewhereIsNotReadAgain) {
     StreamsSaved saved;
     const std::filesystem::path first = saved.store("s.mkv", "t1.mkv");
-    nlohmann::json identity = StreamsSaved::identity_of(first);
-    identity["source"]["stream"] = "recorded elsewhere";
-    identity["source"]["stream_format"] = stream_fingerprint_format;
-    touch(first / "identity.json", identity.dump());
+    test::edit_json(first / "identity.json", [](nlohmann::json& identity) {
+        identity["source"]["stream"] = "recorded elsewhere";
+        identity["source"]["stream_format"] = stream_fingerprint_format;
+    });
     const std::filesystem::path second = saved.store("s.mkv", "t2.mkv");
     EXPECT_TRUE(record_streams(saved.cache, saved.folder / "t2.mkv"));
     EXPECT_EQ(StreamsSaved::identity_of(second)["source"]["stream"], "recorded elsewhere");
@@ -3699,14 +3280,14 @@ TEST(MetricCache, ConfirmationsGoWithTheStreamTheyWereMadeAgainst) {
     StreamsSaved saved;
     const std::filesystem::path folder = saved.store("s.mkv", "t.mkv");
     const auto confirm = [&](const std::optional<std::string>& stream) {
-        nlohmann::json identity = StreamsSaved::identity_of(folder);
-        identity["distorted"]["confirmed"] = nlohmann::json::array({file_identity(saved.folder / "s.mkv")});
-        if (stream) {
-            identity["distorted"]["stream"] = *stream;
-            identity["distorted"]["stream_head"] = *stream;
-            identity["distorted"]["stream_format"] = stream_fingerprint_format;
-        }
-        touch(folder / "identity.json", identity.dump());
+        test::edit_json(folder / "identity.json", [&](nlohmann::json& identity) {
+            identity["distorted"]["confirmed"] = nlohmann::json::array({file_identity(saved.folder / "s.mkv")});
+            if (stream) {
+                identity["distorted"]["stream"] = *stream;
+                identity["distorted"]["stream_head"] = *stream;
+                identity["distorted"]["stream_format"] = stream_fingerprint_format;
+            }
+        });
         saved_comparison_deleted(folder);  // read again
     };
     confirm(std::nullopt);
@@ -3732,21 +3313,19 @@ TEST(MetricCache, AStreamThatMayBeACoversIsNotTrusted) {
     const std::filesystem::path folder = saved.store("s.mkv", "a.mp4");
     const std::filesystem::path other = saved.folder / "b.mp4";
     touch(other, std::string(3000, 'b'));
-    nlohmann::json context = nlohmann::json::parse(*platform::read_file(folder / "context.json"));
-    const nlohmann::json stored_identity = StreamsSaved::identity_of(folder);
     const auto finds_other = [&](const std::string& codec, const std::string& stream) {
-        context["distorted_info"]["codec_name"] = codec;
-        touch(folder / "context.json", context.dump());
-        nlohmann::json identity = stored_identity;
-        identity["distorted"].update({{"stream", stream},
-                                      {"stream_head", stream},
-                                      {"stream_format", stream_fingerprint_format},
-                                      {"confirmed", {file_identity(other)}}});
-        touch(folder / "identity.json", identity.dump());
+        test::edit_json(folder / "context.json",
+                        [&codec](nlohmann::json& context) { context["distorted_info"]["codec_name"] = codec; });
+        test::edit_json(folder / "identity.json", [&](nlohmann::json& identity) {
+            identity["distorted"].update({{"stream", stream},
+                                          {"stream_head", stream},
+                                          {"stream_format", stream_fingerprint_format},
+                                          {"confirmed", {file_identity(other)}}});
+        });
         saved_comparison_deleted(folder);  // read again
         return recipe_directory(saved.cache, saved.folder / "s.mkv", other, saved.request.recipe) == folder;
     };
-    VideoInfo info = video_info_from_dict(context["distorted_info"]);
+    VideoInfo info = video_info_from_dict(test::read_json(folder / "context.json")["distorted_info"]);
     info.codec_name = "av1";
     EXPECT_FALSE(finds_other("av1", stream_fingerprint_of(std::string(digest_of_nothing), info, 0)));
     EXPECT_TRUE(finds_other("av1", "a stream of its own"));
@@ -3767,10 +3346,11 @@ TEST(MetricCache, AStreamThatMayBeACoversIsNotTrusted) {
 TEST(MetricCache, AStreamIsKeptWhileItsContextCannotBeRead) {
     StreamsSaved saved;
     const std::filesystem::path folder = saved.store("s.mkv", "a.mp4");
-    nlohmann::json identity = StreamsSaved::identity_of(folder);
-    identity["distorted"].update(
-        {{"stream", "a stream"}, {"stream_head", "a stream"}, {"stream_format", stream_fingerprint_format}});
-    touch(folder / "identity.json", identity.dump());
+    test::edit_json(folder / "identity.json", [](nlohmann::json& identity) {
+        identity["distorted"].update(
+            {{"stream", "a stream"}, {"stream_head", "a stream"}, {"stream_format", stream_fingerprint_format}});
+    });
+    const nlohmann::json identity = StreamsSaved::identity_of(folder);
     int held = -1;
     ASSERT_EQ(_wsopen_s(&held, (folder / "context.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
     cache_parts::record_identity(folder, saved.folder / "s.mkv", saved.folder / "a.mp4", saved.request.recipe, false);
@@ -3795,17 +3375,14 @@ TEST(MetricCache, AStreamRecordedInAnotherFormIsReadAgainAndNotMatched) {
     EXPECT_NE(std::find(command.begin(), command.end(), "0:V:0"), command.end());  // never a cover
     EXPECT_EQ(*(bsf + 1), "noise=drop=lt(pts\\,0)*gt(pts\\,nopts),h264_mp4toannexb,filter_units=pass_types=1-5");
 
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
+    test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
     touch(folder / "s.mkv", std::string(5000, 's'));
     touch(folder / "t.mkv", "A/a|" + std::string(4000, 'k'));
     touch(folder / "t.mp4", "A/a|" + std::string(4100, 'p'));
-    AnalysisRequest request = request_from(stored);
-    request.recipe.test_rate = 24.0;
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
-    const FingerprintersOff off_at_the_end;
+    scores.request.recipe.test_rate = 24.0;
+    const test::FingerprintersOff off_at_the_end;
     set_stream_fingerprinter([](const std::filesystem::path& file, int packets,
                                 const CancelToken&) -> std::optional<std::string> {
         std::ifstream in(file, std::ios::binary);
@@ -3813,23 +3390,18 @@ TEST(MetricCache, AStreamRecordedInAnotherFormIsReadAgainAndNotMatched) {
         std::getline(in, stream, '|');
         return packets > 0 ? stream.substr(0, stream.find('/')) : stream;
     });
-    const std::filesystem::path cache = folder / "cache";
-    const std::filesystem::path saved =
-        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
+    const std::filesystem::path saved = scores.save("t.mkv", "s.mkv");
     ASSERT_TRUE(record_streams(cache, folder / "t.mkv"));
-    nlohmann::json identity = nlohmann::json::parse(std::ifstream(saved / "identity.json"));
-    EXPECT_EQ(identity["distorted"]["stream_format"], stream_fingerprint_format);
+    EXPECT_EQ(test::read_json(saved / "identity.json")["distorted"]["stream_format"], stream_fingerprint_format);
     const auto load = [&] {
         const StreamReads whole(CancelToken(), true);
-        return load_result(cache, folder / "s.mkv", folder / "t.mp4", request.recipe, request.metrics,
-                           request.perceptual_backends);
+        return scores.load("t.mp4", "s.mkv");
     };
     EXPECT_TRUE(load());
 
-    identity["distorted"].erase("stream_format");  // as recorded before
-    {
-        std::ofstream(saved / "identity.json") << identity.dump();
-    }
+    test::edit_json(saved / "identity.json", [](nlohmann::json& identity) {
+        identity["distorted"].erase("stream_format");  // as recorded before
+    });
     // Read again as a record of an earlier version is: its folder's time
     // changed (a lookup that would take it reads it again where it did: as_read).
     std::filesystem::last_write_time(saved, std::filesystem::last_write_time(saved) + std::chrono::seconds(2));
@@ -3844,16 +3416,13 @@ TEST(MetricCache, AStreamRecordedInAnotherFormIsReadAgainAndNotMatched) {
 // up while it is off is read once it is on again, not left unread until a
 // restart.
 TEST(MetricCache, TestVideosAreReadOnlyWhileRecognisingRemuxesIsOn) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
+    test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
     touch(folder / "s.mkv", std::string(5000, 's'));
     touch(folder / "t.mkv", "A/a|" + std::string(4000, 'k'));
     touch(folder / "t.mp4", "A/a|" + std::string(4100, 'p'));
-    AnalysisRequest request = request_from(stored);
-    request.recipe.test_rate = 24.0;
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mkv";
-    result.distorted = folder / "t.mkv";
+    scores.request.recipe.test_rate = 24.0;
     const StreamFingerprinter reader = [](const std::filesystem::path& file, int packets,
                                           const CancelToken&) -> std::optional<std::string> {
         std::ifstream in(file, std::ios::binary);
@@ -3861,15 +3430,12 @@ TEST(MetricCache, TestVideosAreReadOnlyWhileRecognisingRemuxesIsOn) {
         std::getline(in, stream, '|');
         return packets > 0 ? stream.substr(0, stream.find('/')) : stream;
     };
-    const std::filesystem::path cache = folder / "cache";
-    store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
+    scores.save("t.mkv", "s.mkv");
     const auto load = [&] {
         const StreamReads whole(CancelToken(), true);
-        return load_result(cache, folder / "s.mkv", folder / "t.mp4", request.recipe, request.metrics,
-                           request.perceptual_backends)
-            .has_value();
+        return scores.load("t.mp4", "s.mkv");
     };
-    const FingerprintersOff off_at_the_end;
+    const test::FingerprintersOff off_at_the_end;
     set_stream_fingerprinter(nullptr);  // off
     EXPECT_FALSE(record_streams(cache, folder / "t.mkv"));
     set_stream_fingerprinter(reader);  // turned on
@@ -4002,17 +3568,10 @@ TEST(MetricCache, BitrateIsSavedByContent) {
 // saved later from another file of the same sampled hash (changed between
 // its samples). Saved Results' statistics the same.
 TEST(MetricCache, AComparisonsSavedBitrateIsOfItsOwnFile) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mp4", "s");
-    touch(folder / "t.mp4", "t");
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "s.mp4";
-    result.distorted = folder / "t.mp4";
-    const std::filesystem::path cache = folder / "cache";
-    const std::filesystem::path saved =
-        store_result(cache, result.source, result.distorted, request.recipe, result, "t", {*request.metric("psnr")});
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    const std::filesystem::path saved = scores.save("t.mp4");
     const std::string hash = saved_content_hash(saved, false);
     SavedBitrate bitrate;
     bitrate.info.path = folder / "t.mp4";
@@ -4037,34 +3596,30 @@ TEST(MetricCache, AComparisonsSavedBitrateIsOfItsOwnFile) {
     // That file confirmed since by its stream to be the one scored (a copy
     // with another time): its reading is the comparison's, and the file at the
     // path is its own for an export.
-    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
-    identity["distorted"]["confirmed"] = nlohmann::json::array({file_identity(folder / "t.mp4")});
-    touch(saved / "identity.json", identity.dump());
+    test::edit_json(saved / "identity.json", [&folder](nlohmann::json& identity) {
+        identity["distorted"]["confirmed"] = nlohmann::json::array({file_identity(folder / "t.mp4")});
+    });
     EXPECT_TRUE(saved_file_at(saved, false, folder / "t.mp4"));
     EXPECT_TRUE(exported());
 }
 
+// The build that made a score comes back with it, saved again unchanged
+// (not as the build that saves it); a score saved before builds said, none.
 TEST(MetricCache, AScoreKeepsTheBuildThatMadeIt) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mp4", "s");
-    touch(folder / "t.mp4", "t");
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
+    test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
+    ComparisonResult& result = scores.result;
     ASSERT_TRUE(result.metric_results.frame("vmaf"));
     FrameMetricResult vmaf = *result.metric_results.frame("vmaf");
     vmaf.provenance.made_by = "2.3 (0123456789ab)";
     vmaf.provenance.implementation_build = "9.1-full_build-www.gyan.dev";  // and FFmpeg's
     result.metric_results.add(vmaf);
-    const auto stored_and_loaded = [&](const ComparisonResult& saved) {
-        store_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe, saved, "t", request.metrics);
-        return load_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe, request.metrics,
-                           request.perceptual_backends);
-    };
-    const auto loaded = stored_and_loaded(result);
+    scores.save("t.mp4");
+    const auto loaded = scores.load("t.mp4");
     ASSERT_TRUE(loaded.has_value());
     EXPECT_EQ(loaded->first.metric_results.frame("vmaf")->provenance.made_by, "2.3 (0123456789ab)");
-    const auto again = stored_and_loaded(loaded->first);
+    result = loaded->first;
+    scores.save("t.mp4");
+    const auto again = scores.load("t.mp4");
     ASSERT_TRUE(again.has_value());
     EXPECT_EQ(again->first.metric_results.frame("vmaf")->provenance.made_by, "2.3 (0123456789ab)");
     EXPECT_EQ(again->first.metric_results.frame("vmaf")->provenance.implementation_build,
@@ -4083,27 +3638,18 @@ TEST(MetricCache, AScoreKeepsTheBuildThatMadeIt) {
 // decoded in software, not those saved before (as an HEVC pair's are saved);
 // other pairs load every score.
 TEST(MetricCache, AnMpegPairsScoresSavedBeforeSoftwareDecodingAreCalculatedAgain) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mp4", "s");
-    touch(folder / "t.mp4", "t");
-    const AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
+    test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
     // How many scores load when the test video was saved as `saved_as` and
     // the comparison's context then says `now`.
     const auto loaded_after = [&](const std::string& saved_as, const std::string& now) {
-        result.distorted_info.codec_name = saved_as;
-        const std::filesystem::path directory = store_result(folder / "cache", folder / "s.mp4", folder / "t.mp4",
-                                                             request.recipe, result, "t", request.metrics);
-        nlohmann::json context = nlohmann::json::parse(*platform::read_file(directory / "context.json"));
-        context["distorted_info"]["codec_name"] = now;
-        touch(directory / "context.json", context.dump());
-        const auto loaded = load_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe,
-                                        request.metrics, request.perceptual_backends);
+        scores.result.distorted_info.codec_name = saved_as;
+        test::edit_json(scores.save("t.mp4") / "context.json",
+                        [&now](nlohmann::json& context) { context["distorted_info"]["codec_name"] = now; });
+        const auto loaded = scores.load("t.mp4");
         return loaded ? loaded->first.metric_results.keys().size() : 0;
     };
     const std::size_t all = loaded_after("hevc", "hevc");
-    EXPECT_EQ(all, request.metrics.size());
+    EXPECT_EQ(all, scores.request.metrics.size());
     EXPECT_EQ(loaded_after("hevc", "mpeg2video"), 0U);
     EXPECT_EQ(loaded_after("mpeg2video", "mpeg2video"), all);
     EXPECT_EQ(loaded_after("hevc", "mpeg4"), 0U);
@@ -4114,46 +3660,44 @@ TEST(MetricCache, AnMpegPairsScoresSavedBeforeSoftwareDecodingAreCalculatedAgain
 // again: a rule change applies to new calculations only. Their files go only
 // when new scores with other crops are saved there.
 TEST(MetricCache, ScoresOfAnOlderBlackBarRuleAreReadAsSaved) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mp4", "s");
-    touch(folder / "t.mp4", "t");
-    AnalysisRequest request = request_from(stored);
+    test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
+    AnalysisRequest& request = scores.request;
     request.recipe.crop_mode = CropMode::automatic;
-    ComparisonResult result = test::result_from(stored.at("result"));
-    const auto [width, height] = result.source_info.frame_size();
+    const std::vector<MetricRequestSpec> every_metric = request.metrics;
+    const auto [width, height] = scores.result.source_info.frame_size();
     const CropBox letterbox{width, height - 40, 0, 20};
     // Saved with `crop` by `rule` (nothing: rule 1, which wrote none)
     const auto store = [&](const std::optional<CropBox>& crop, std::optional<int> rule,
                            const std::vector<MetricRequestSpec>& metrics) {
-        result.source_crop = crop;
-        const std::filesystem::path directory =
-            store_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t", metrics);
-        nlohmann::json context = nlohmann::json::parse(*platform::read_file(directory / "context.json"));
-        if (rule) {
-            context["black_bars_rule"] = *rule;
-        } else {
-            context.erase("black_bars_rule");
-        }
-        touch(directory / "context.json", context.dump());
+        scores.result.source_crop = crop;
+        request.metrics = metrics;
+        const std::filesystem::path directory = scores.save("t.mp4");
+        request.metrics = every_metric;
+        test::edit_json(directory / "context.json", [&rule](nlohmann::json& context) {
+            if (rule) {
+                context["black_bars_rule"] = *rule;
+            } else {
+                context.erase("black_bars_rule");
+            }
+        });
     };
     const auto loaded = [&] {
-        const auto found = load_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe,
-                                       request.metrics, request.perceptual_backends);
+        const auto found = scores.load("t.mp4");
         return found ? found->first.metric_results.keys().size() : 0;
     };
-    CvvdpSettings other_display = cvvdp_from(stored);
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    CvvdpSettings other_display = test::cvvdp_from(stored);
     other_display.resize_to_display = !other_display.resize_to_display;
-    const AnalysisRequest other_request = analysis_request(options_from(stored.at("options")), {"cvvdp"}, {},
+    const AnalysisRequest other_request = analysis_request(test::options_from(stored.at("options")), {"cvvdp"}, {},
                                                            other_display, VideoInfo{}, VideoInfo{});
     const auto other_displays = [&] {
-        const auto listed = other_cvvdp_scores(folder / "cache", folder / "s.mp4", folder / "t.mp4",
+        const auto listed = other_cvvdp_scores(scores.cache, scores.folder / "s.mp4", scores.folder / "t.mp4",
                                                request.recipe, other_request.metrics);
         return listed ? listed->scores.size() : 0U;
     };
-    const std::size_t all = request.metrics.size();
+    const std::size_t all = every_metric.size();
     for (const std::optional<int> rule : {std::optional<int>(), std::optional<int>(2)}) {
-        store(letterbox, rule, request.metrics);
+        store(letterbox, rule, every_metric);
         EXPECT_EQ(loaded(), all);
         EXPECT_EQ(other_displays(), 1U);
     }
@@ -4252,7 +3796,7 @@ protected:
     static constexpr unsigned av1 = film_grain_av1;
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
     const test::Folder folder;
-    AnalysisRequest request = request_from(stored);
+    AnalysisRequest request = test::request_from(stored);
     const ComparisonResult reference = test::result_from(stored.at("result"));
 };
 
@@ -4314,9 +3858,8 @@ TEST_F(Av1GrainMark, OnlyMarkedOnesCountOutsideWindows) {
     // A context saved before 2.3 (no film grain written) asks for the mark
     // outside Windows: the same unmarked scores no longer load there.
     const std::filesystem::path directory = store(made("hevc", std::nullopt, false, std::nullopt));
-    nlohmann::json context = nlohmann::json::parse(*platform::read_file(directory / "context.json"));
-    context["distorted_info"]["codec_name"] = "av1";
-    touch(directory / "context.json", context.dump());
+    test::edit_json(directory / "context.json",
+                    [](nlohmann::json& context) { context["distorted_info"]["codec_name"] = "av1"; });
     EXPECT_EQ(loaded(), marks_count ? 0 : all);
     // An AV1 video's grain in another shape: not known either. A video with no
     // codec named makes the context unreadable on every system
@@ -4325,9 +3868,8 @@ TEST_F(Av1GrainMark, OnlyMarkedOnesCountOutsideWindows) {
          std::vector<std::pair<std::function<void(nlohmann::json&)>, std::size_t>>{
              {[](nlohmann::json& info) { info["film_grain"] = "av1"; }, marks_count ? 0 : all},
              {[](nlohmann::json& info) { info.erase("codec_name"); }, 0}}) {
-        nlohmann::json odd = context;
-        change(odd["distorted_info"]);
-        touch(directory / "context.json", odd.dump());
+        test::edit_json(directory / "context.json",
+                        [&change](nlohmann::json& context) { change(context["distorted_info"]); });
         EXPECT_EQ(loaded(), expected);
     }
 
@@ -4352,35 +3894,27 @@ TEST_F(Av1GrainMark, OnlyMarkedOnesCountOutsideWindows) {
 // either, loads only the scores saved since; one with other H.264 loads
 // every score, also from a context that has no profile.
 TEST(MetricCache, ALosslessH264PairsScoresSavedBeforeExactDecodingAreCalculatedAgain) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mp4", "s");
-    touch(folder / "t.mp4", "t");
-    AnalysisRequest request = request_from(stored);
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.distorted_info.codec_name = "h264";
+    test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
+    scores.result.distorted_info.codec_name = "h264";
     // How many scores load when the test video's profile was `saved_as` and
     // the comparison's context then says `now` (nothing: not recorded), with
     // the video read now as `read_now`.
     const auto loaded_after = [&](const std::string& saved_as, const std::optional<std::string>& now,
                                   const std::string& read_now = "") {
-        request.recipe.distorted_profile = read_now;
-        result.distorted_info.profile = saved_as;
-        const std::filesystem::path directory = store_result(folder / "cache", folder / "s.mp4", folder / "t.mp4",
-                                                             request.recipe, result, "t", request.metrics);
-        nlohmann::json context = nlohmann::json::parse(*platform::read_file(directory / "context.json"));
-        if (now) {
-            context["distorted_info"]["profile"] = *now;
-        } else {
-            context["distorted_info"].erase("profile");
-        }
-        touch(directory / "context.json", context.dump());
-        const auto loaded = load_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe,
-                                        request.metrics, request.perceptual_backends);
+        scores.request.recipe.distorted_profile = read_now;
+        scores.result.distorted_info.profile = saved_as;
+        test::edit_json(scores.save("t.mp4") / "context.json", [&now](nlohmann::json& context) {
+            if (now) {
+                context["distorted_info"]["profile"] = *now;
+            } else {
+                context["distorted_info"].erase("profile");
+            }
+        });
+        const auto loaded = scores.load("t.mp4");
         return loaded ? loaded->first.metric_results.keys().size() : 0;
     };
     const std::size_t all = loaded_after("High", "High");
-    EXPECT_EQ(all, request.metrics.size());
+    EXPECT_EQ(all, scores.request.metrics.size());
     EXPECT_EQ(loaded_after("High", "High 4:4:4 Predictive"), 0U);  // saved as by a build without the mark
     EXPECT_EQ(loaded_after("High", std::nullopt), 0U);
     EXPECT_EQ(loaded_after("High", std::nullopt, "High 10"), all);  // the Python app's context
@@ -4417,7 +3951,7 @@ TEST(MetricCache, AnswersAsThePythonApp) {
     }
     const ComparisonResult result = test::result_from(reference.at("reusable").at("result"));
     for (const nlohmann::json& item : reference.at("reusable").at("cases")) {
-        const AnalysisRequest asked = request_from(item);
+        const AnalysisRequest asked = test::request_from(item);
         const bool can = item.at("gpu_can_score");
         const MetricResultSet kept = reusable(result, asked.metrics, item.at("backends"),
                                               [can](const std::string&) { return can; },
@@ -4579,10 +4113,10 @@ TEST(MetricCache, LoadsThePythonAppsSavedScores) {
     const nlohmann::json saved = test::load_reference("metric_cache.json").at("saved");
     const test::Folder folder;
     const std::filesystem::path base = folder / "cache";
-    lay_saved_scores(folder, base, request_from(saved.at("loads").at(0)).recipe);
+    lay_saved_scores(folder, base, test::request_from(saved.at("loads").at(0)).recipe);
     for (const nlohmann::json& item : saved.at("loads")) {
         SCOPED_TRACE(item.at("name").get<std::string>());
-        const AnalysisRequest request = request_from(item);
+        const AnalysisRequest request = test::request_from(item);
         expect_loaded(load_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe, request.metrics,
                                   request.perceptual_backends),
                       item.at("loaded"), saved.at("label"));
@@ -4596,12 +4130,12 @@ TEST(MetricCache, FindsWhatTheWindowShowsAsThePythonApp) {
     const nlohmann::json saved = test::load_reference("metric_cache.json").at("saved");
     const test::Folder folder;
     const std::filesystem::path base = folder / "cache";
-    lay_saved_scores(folder, base, request_from(saved.at("window_loads").at(0)).recipe);
+    lay_saved_scores(folder, base, test::request_from(saved.at("window_loads").at(0)).recipe);
     for (const nlohmann::json& item : saved.at("window_loads")) {
         SCOPED_TRACE(item.at("name").get<std::string>());
-        const AnalysisRequest request = request_from(item);
+        const AnalysisRequest request = test::request_from(item);
         const std::vector<MetricRequestSpec> shown =
-            displayable_metric_specs(options_from(item.at("options")), cvvdp_from(item));
+            displayable_metric_specs(test::options_from(item.at("options")), test::cvvdp_from(item));
         std::vector<std::string> identities;
         for (const MetricRequestSpec& spec : shown) {
             identities.push_back(python_json_compact(spec.identity()));
@@ -4635,7 +4169,7 @@ TEST(MetricCache, ClearsAsThePythonApp) {
         SCOPED_TRACE(item.at("name").get<std::string>());
         const test::Folder folder;
         const std::filesystem::path base = folder / "cache";
-        const AnalysisRequest request = request_from(item);
+        const AnalysisRequest request = test::request_from(item);
         lay_saved_scores(folder, base, request.recipe);
         EXPECT_EQ(clear_metrics(base, folder / "s.mp4", folder / "t.mp4", request.recipe, request.metrics),
                   item.at("removed").get<int>());
@@ -4919,23 +4453,14 @@ TEST(MetricCache, ARelocatedPathTakesTheNewFolderForTheOld) {
 // date, is listed with its reference found at its new path, and its scores
 // are found by the new paths.
 TEST(MetricCache, RelocatedResultsFollowTheirFilesWhereTheyAreTheSame) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = one_metric(request_from(stored));
-    const std::filesystem::path cache = folder / "cache";
+    // Every metric: none is left behind.
+    const test::SavedScores scores({"vmaf", "psnr", "ssimulacra2", "cvvdp"});
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
     const std::filesystem::path old_folder = folder / "old";
     const std::filesystem::path new_folder = folder / "new";
-    std::filesystem::create_directories(old_folder);
-    touch(old_folder / "r.mp4", "the reference");
-    std::map<std::string, std::filesystem::path> saved;
-    for (const char* name : {"a.mp4", "b.mp4"}) {
-        touch(old_folder / name, name);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = old_folder / "r.mp4";
-        result.distorted = old_folder / name;
-        saved[name] = store_result(cache, result.source, result.distorted, request.recipe, result, name,
-                                   request.metrics);
-    }
+    scores.save("old/a.mp4", "old/r.mp4", "a.mp4");
+    scores.save("old/b.mp4", "old/r.mp4", "b.mp4");
     std::filesystem::create_directories(new_folder);
     for (const char* name : {"r.mp4", "a.mp4"}) {
         copy_keeping_time(old_folder / name, new_folder / name);
@@ -4979,29 +4504,23 @@ TEST(MetricCache, RelocatedResultsFollowTheirFilesWhereTheyAreTheSame) {
             EXPECT_FALSE(listed.reference_found);
         }
     }
-    EXPECT_TRUE(load_result(cache, new_folder / "r.mp4", new_folder / "a.mp4", request.recipe, request.metrics,
-                            request.perceptual_backends));
+    const auto moved = scores.load("new/a.mp4", "new/r.mp4");
+    ASSERT_TRUE(moved);
+    EXPECT_EQ(moved->first.metric_results.keys().size(), scores.request.metrics.size());
 }
 
 // The break-it pass (2026-12-02): a relative new folder is of the current
 // folder, never written into the saved results as it is; and a file
 // replaced between the preview and the rewrite is not vouched for.
 TEST(MetricCache, ARelocationWritesAbsolutePathsOfTheFilesItChecked) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = one_metric(request_from(stored));
-    const std::filesystem::path cache = folder / "cache";
-    std::filesystem::create_directories(folder / "old");
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
+    scores.save("old/a.mp4", "old/r.mp4", "a.mp4");
+    scores.save("old/b.mp4", "old/r.mp4", "b.mp4");
     std::filesystem::create_directories(folder / "new");
     for (const char* name : {"r.mp4", "a.mp4", "b.mp4"}) {
-        touch(folder / "old" / name, name);
         copy_keeping_time(folder / "old" / name, folder / "new" / name);
-    }
-    for (const char* name : {"a.mp4", "b.mp4"}) {
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / "old" / "r.mp4";
-        result.distorted = folder / "old" / name;
-        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
     }
     const std::filesystem::path was = std::filesystem::current_path();
     std::filesystem::current_path(folder.path());
@@ -5029,18 +4548,10 @@ TEST(MetricCache, ARelocationWritesAbsolutePathsOfTheFilesItChecked) {
 // The Relocate dialog's Stop cancels its preview's token: a plan whose
 // token is cancelled ends with nothing planned.
 TEST(MetricCache, ARelocationPlanCancelledPlansNothing) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = one_metric(request_from(stored));
-    const std::filesystem::path cache = folder / "cache";
-    std::filesystem::create_directories(folder / "old");
-    touch(folder / "old" / "r.mp4", "r");
-    touch(folder / "old" / "a.mp4", "a");
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = folder / "old" / "r.mp4";
-    result.distorted = folder / "old" / "a.mp4";
-    store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
-    const std::vector<SavedComparison> saved = list_saved_comparisons(cache);
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    scores.save("old/a.mp4", "old/r.mp4");
+    const std::vector<SavedComparison> saved = list_saved_comparisons(scores.cache);
     EXPECT_EQ(plan_relocation(saved, folder / "old", folder / "new").size(), 1u);
     CancelToken cancel;
     cancel.cancel();
@@ -5053,21 +4564,14 @@ TEST(MetricCache, ARelocationPlanCancelledPlansNothing) {
 // recorded. One with the same samples written since (another time, no
 // stream to tell) is not rewritten: it may be changed between them.
 TEST(MetricCache, RelocateVouchesOnlyForAFileAsScored) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = one_metric(request_from(stored));
-    const std::filesystem::path cache = folder / "cache";
+    const test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
     const std::filesystem::path old_folder = folder / "old";
     const std::filesystem::path new_folder = folder / "new";
-    std::filesystem::create_directories(old_folder);
+    const std::filesystem::file_time_type scored = fine_time(folder.write("old/a.mp4", "the test video"));
+    scores.save("old/a.mp4", "old/r.mp4");
     std::filesystem::create_directories(new_folder);
-    touch(old_folder / "r.mp4", "the reference");
-    touch(old_folder / "a.mp4", "a");
-    const std::filesystem::file_time_type scored = fine_time(old_folder / "a.mp4");
-    ComparisonResult result = test::result_from(stored.at("result"));
-    result.source = old_folder / "r.mp4";
-    result.distorted = old_folder / "a.mp4";
-    store_result(cache, result.source, result.distorted, request.recipe, result, "a", request.metrics);
     copy_keeping_time(old_folder / "r.mp4", new_folder / "r.mp4");
     copy_keeping_time(old_folder / "a.mp4", new_folder / "a.mp4");
     const auto test_check = [&] {
@@ -5087,7 +4591,7 @@ TEST(MetricCache, RelocateVouchesOnlyForAFileAsScored) {
     // Its stream recorded, and streams read: the stream decides, another
     // stream being another file.
     bool same_stream = true;
-    const FingerprintersOff off_at_the_end;
+    const test::FingerprintersOff off_at_the_end;
     set_stream_fingerprinter([&same_stream](const std::filesystem::path& file, int,
                                             const CancelToken&) -> std::optional<std::string> {
         const std::string name = platform::path_text(file.filename());
@@ -5107,25 +4611,24 @@ TEST(MetricCache, RelocateVouchesOnlyForAFileAsScored) {
 // it is written as a new save writes it (the reference's file as the test
 // video's, not the made-up path's "no file" identity).
 TEST(MetricCache, ARelocatedResolutionTestFollowsItsReference) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    AnalysisRequest request = one_metric(request_from(stored));
+    test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
+    const std::filesystem::path& cache = scores.cache;
     ResampleTarget target{1280, "720p"};
     target.scaler = "lanczos";
-    request.recipe.resample_test = target;
-    const std::filesystem::path cache = folder / "cache";
+    scores.request.recipe.resample_test = target;
     const std::filesystem::path old_folder = folder / "old";
     const std::filesystem::path new_folder = folder / "new";
-    std::filesystem::create_directories(old_folder);
-    touch(old_folder / "r.mp4", "the reference");
-    ComparisonResult result = test::result_from(stored.at("result"));
+    folder.write("old/r.mp4", "the reference");
+    ComparisonResult& result = scores.result;
     result.source = old_folder / "r.mp4";
     result.distorted = synthetic_resample_distorted_path(result.source, target);
     result.distorted_info.path = result.source;
     result.resample_target = target;
     result.scale_algorithm = target.scaler;
     // As a run saves it (SaveTarget::test): the reference's file for the test's.
-    store_result(cache, result.source, result.source, request.recipe, result, "r [720p]", request.metrics);
+    store_result(cache, result.source, result.source, scores.request.recipe, result, "r [720p]",
+                 scores.request.metrics);
     std::filesystem::create_directories(new_folder);
     copy_keeping_time(old_folder / "r.mp4", new_folder / "r.mp4");
     std::filesystem::remove_all(old_folder);
@@ -5147,13 +4650,12 @@ TEST(MetricCache, ARelocatedResolutionTestFollowsItsReference) {
     EXPECT_EQ(after[0].source, new_folder / "r.mp4");
     EXPECT_EQ(after[0].distorted, test_path);
     EXPECT_TRUE(after[0].reference_found);
-    const nlohmann::json identity = nlohmann::json::parse(std::ifstream(after[0].folder / "identity.json"));
+    const nlohmann::json identity = test::read_json(after[0].folder / "identity.json");
     EXPECT_EQ(identity["distorted"]["path"], file_identity(new_folder / "r.mp4"));
     EXPECT_EQ(identity["distorted"]["path"], identity["source"]["path"]);
-    const nlohmann::json context = nlohmann::json::parse(std::ifstream(after[0].folder / "context.json"));
+    const nlohmann::json context = test::read_json(after[0].folder / "context.json");
     EXPECT_EQ(platform::path_from_text(context["distorted_info"]["path"].get<std::string>()), new_folder / "r.mp4");
-    EXPECT_TRUE(load_result(cache, new_folder / "r.mp4", new_folder / "r.mp4", request.recipe, request.metrics,
-                            request.perceptual_backends));
+    EXPECT_TRUE(scores.load("new/r.mp4", "new/r.mp4"));
 }
 
 // Saved Results' reports: a comparison whose files are as scored is healthy;
@@ -5166,26 +4668,14 @@ TEST(MetricCache, ARelocatedResolutionTestFollowsItsReference) {
 // time to score what is missing comes from the speeds given, and is unknown
 // for a metric with none.
 TEST(MetricCache, ReportsTellEachSavedComparisonsHealthAndGaps) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    const AnalysisRequest request = one_metric(request_from(stored));
-    const std::filesystem::path cache = folder / "cache";
+    test::SavedScores scores;
+    const test::Folder& folder = scores.folder;
     std::map<std::string, std::filesystem::path> saved;
-    const auto save = [&](const std::string& name, const std::string& test, ComparisonRecipe recipe) {
-        touch(folder / (name + "_ref.mp4"), name);
-        touch(folder / test, test);
-        ComparisonResult result = test::result_from(stored.at("result"));
-        result.source = folder / (name + "_ref.mp4");
-        result.distorted = folder / test;
-        saved[name] = store_result(cache, result.source, result.distorted, recipe, result, name, request.metrics);
-    };
-    for (const char* name : {"healthy", "stale", "lost"}) {
-        save(name, std::string(name) + ".mp4", request.recipe);
+    for (const std::string name : {"healthy", "stale", "lost", "twice"}) {
+        saved[name] = scores.save(name + ".mp4", name + "_ref.mp4", name);
     }
-    save("twice", "twice.mp4", request.recipe);
-    ComparisonRecipe ranged = request.recipe;
-    ranged.range_end = 30;
-    save("twice", "twice.mp4", ranged);
+    scores.request.recipe.range_end = 30;
+    scores.save("twice.mp4", "twice_ref.mp4", "twice");
     touch(folder / "stale.mp4", "written again since, at another size");
     std::filesystem::remove(folder / "lost_ref.mp4");
     std::filesystem::remove(folder / "lost.mp4");
@@ -5208,7 +4698,7 @@ TEST(MetricCache, ReportsTellEachSavedComparisonsHealthAndGaps) {
     options.wanted = {"vmaf", "psnr", "ssim"};
     options.speeds = &speeds;
     options.device_of = [](const std::string& key) { return key == "vmaf" ? Device::gpu : Device::cpu; };
-    const SavedAudit audit = audit_saved(list_saved_comparisons(cache), options);
+    const SavedAudit audit = audit_saved(list_saved_comparisons(scores.cache), options);
     ASSERT_EQ(audit.health.size(), 5U);
     std::map<std::string, const HealthRow*> health;
     std::map<std::string, const CardRow*> card;

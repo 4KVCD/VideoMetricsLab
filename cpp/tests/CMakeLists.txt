@@ -86,6 +86,7 @@ add_executable(vml_tests
     unit/vship_test.cpp
     unit/write_queue_test.cpp
     unit/reference.cpp
+    unit/saved_scores.cpp
     unit/test_videos.cpp
 )
 target_link_libraries(vml_tests PRIVATE vml_cli vml_core vml_compile_options vml_miniz vml_sqlite nlohmann_json gtest)  # its own main (unit/main.cpp)
