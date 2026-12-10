@@ -386,7 +386,8 @@ TEST_F(GraphPanelTest, DrawsTheDifferenceOfTwoShownLines) {
 // line's scores): with Difference on, the statistics' menu offers the
 // difference the band shows, <first>_minus_<second>.csv after the two test
 // videos rather than their lines' " (saved)" labels, of three runs shown the
-// two with the page's metric; with it off, not.
+// two with the page's metric; with it off, not. The difference is of the lines
+// asked about, though one goes while the file is picked.
 TEST_F(GraphPanelTest, ExportsTheDifferenceTheBandShows) {
     ComparisonResult c;  // PSNR only: not on VMAF's page
     add_frames(c, "psnr", {0, 1, 2}, {40.0F, 40.0F, 40.0F});
@@ -430,6 +431,16 @@ TEST_F(GraphPanelTest, ExportsTheDifferenceTheBandShows) {
     suggested.clear();
     export_difference(panel);
     EXPECT_TRUE(suggested.isEmpty());
+
+    // On again, one of the two gone while the file is picked.
+    difference_box(panel).setChecked(true);
+    panel.dialogs.save_file = [&](const QString&, const QString&, const QString&) {
+        panel.remove_runs({id_of(panel, "b (saved)")});
+        return QString::fromStdString(platform::path_text(folder / "gone.csv"));
+    };
+    export_difference(panel);
+    ASSERT_TRUE(test_session().writes().wait_until_idle(std::chrono::seconds(10)));
+    EXPECT_TRUE(std::filesystem::exists(folder / "gone.csv"));
 }
 
 // Issue #19: an export's dialog starts in Settings' Export folder, read at

@@ -3087,10 +3087,14 @@ void GraphPanel::on_export_difference() {
     if (!pair) {
         return;
     }
+    // The two lines' scores, held while the file is picked: a line can go
+    // meanwhile (its video calculated again, another reference read).
+    const std::shared_ptr<const ComparisonResult> first = entries_.at(pair->first).result;
+    const std::shared_ptr<const ComparisonResult> second = entries_.at(pair->second).result;
     const QString path =
         dialogs.save_file(app::tr("Export the difference"), difference_name(*pair), app::tr("CSV file (*.csv)"));
     if (!path.isEmpty()) {
-        write_difference(*pair, path);
+        write_difference(first, second, path);
     }
 }
 
@@ -3109,13 +3113,14 @@ QString GraphPanel::difference_name(const std::pair<int, int>& pair) const {
         ".csv");
 }
 
-void GraphPanel::write_difference(const std::pair<int, int>& pair, const QString& path) {
+void GraphPanel::write_difference(std::shared_ptr<const ComparisonResult> first,
+                                  std::shared_ptr<const ComparisonResult> second, const QString& path) {
     // Off the window's thread (a feature-length run's is big), said on the
     // indicator once written.
     const QString description = app::tr("export {name}", {{"name", name_of(path_of(path))}});
     file_writes_->submit(
         description,
-        [first = entries_.at(pair.first).result, second = entries_.at(pair.second).result, out = path_of(path)] {
+        [first = std::move(first), second = std::move(second), out = path_of(path)] {
             export_difference_csv(*first, *second, out);
         },
         [this, path, description](const QString& error) {

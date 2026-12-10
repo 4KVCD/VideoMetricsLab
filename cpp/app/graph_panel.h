@@ -615,10 +615,11 @@ private:
     QString png_name() const;
     // The exported image's own title: the metric shown, with its notes.
     QString export_title() const;
-    // The difference of the lines `pair`: its file's name, and its writing
-    // to `path`, said with the files `with` once written.
+    // The difference of two lines: its file's name, and its writing to
+    // `path`, said once written.
     QString difference_name(const std::pair<int, int>& pair) const;
-    void write_difference(const std::pair<int, int>& pair, const QString& path);
+    void write_difference(std::shared_ptr<const ComparisonResult> first, std::shared_ptr<const ComparisonResult> second,
+                          const QString& path);
 
     VideoColors* colors_;
     // By series: ids rise as runs are added, and are given again in the
