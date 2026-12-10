@@ -564,12 +564,14 @@ int ChildProcess::wait_untold() {
 }
 
 bool ChildProcess::wait_for(std::chrono::milliseconds timeout) {
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    const auto start = std::chrono::steady_clock::now();
     while (!state_->reap(false)) {
-        if (std::chrono::steady_clock::now() >= deadline) {
+        const auto waited = std::chrono::steady_clock::now() - start;
+        if (waited >= timeout) {
             return false;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        // Looked at closely at first: most are waited for as they end (ffprobe's answer read whole).
+        std::this_thread::sleep_for(std::chrono::milliseconds(waited < std::chrono::milliseconds(20) ? 1 : 10));
     }
     return true;
 }
