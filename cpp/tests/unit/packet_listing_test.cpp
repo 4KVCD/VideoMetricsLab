@@ -6,6 +6,7 @@
 #include <string>
 
 #include "vml/bitrate.h"
+#include "vml/frame_sync.h"
 
 namespace vml {
 namespace {
@@ -37,6 +38,19 @@ TEST(PacketListing, ReadsTheAppsIntervalsAsFfprobeDoes) {
     listing.read_intervals.clear();
     listing.entries = {"pts", "side_data"};
     EXPECT_FALSE(packet_query(listing));
+}
+
+// Text FFmpeg does not take as seconds ("", ".5") is refused, and a sign, which would otherwise be lost before the
+// decimals of "-0.25".
+TEST(PacketListing, SecondsAreReadToTheMicrosecondOrRefused) {
+    EXPECT_EQ(microseconds_of("2.042"), 2'042'000);
+    EXPECT_EQ(microseconds_of("1.9999999"), 1'999'999);
+    EXPECT_EQ(microseconds_of("5."), 5'000'000);
+    EXPECT_EQ(microseconds_of("0.000000001"), 0);
+    for (const char* refused : {"", ".", ".5", "-0.25", "-0", "+1", "1.2.3", "1.5s", "1:02", " 1",
+                                "9223372036855", "inf"}) {
+        EXPECT_EQ(microseconds_of(refused), std::nullopt) << refused;
+    }
 }
 
 // A packet's line, entries in show_packet's order whatever the command's

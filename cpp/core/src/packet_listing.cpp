@@ -2,9 +2,9 @@
 
 #include <array>
 #include <charconv>
-#include <cstdint>
 
 #include "vml/app_log.h"
+#include "vml/frame_sync.h"
 #include "vml/platform/system.h"
 
 namespace vml {
@@ -31,34 +31,6 @@ std::optional<unsigned> entry_bits(const std::vector<std::string>& entries) {
         bits |= 1U << bit;
     }
     return bits == 0 ? std::nullopt : std::optional(bits);
-}
-
-// Seconds as av_parse_time reads a duration the app writes ("53",
-// "2.042"): whole seconds and up to 6 decimals, further ones dropped, in
-// microseconds. Nothing for anything else (a sign, minutes, units).
-std::optional<long long> microseconds(std::string_view text) {
-    long long whole = 0;
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), whole);
-    if (error != std::errc() || end == text.data() || whole < 0 || whole > INT64_MAX / 1'000'000) {
-        return std::nullopt;
-    }
-    std::string_view rest(end, static_cast<std::size_t>(text.data() + text.size() - end));
-    long long fraction = 0;
-    if (!rest.empty()) {
-        if (rest.front() != '.') {
-            return std::nullopt;
-        }
-        rest.remove_prefix(1);
-        long long digit_value = 100'000;
-        for (const char c : rest) {
-            if (c < '0' || c > '9') {
-                return std::nullopt;
-            }
-            fraction += digit_value * (c - '0');
-            digit_value /= 10;
-        }
-    }
-    return whole * 1'000'000 + fraction;
 }
 
 // A time as print_time prints it: `ts` in the stream's time base, as "%f"
@@ -107,7 +79,7 @@ std::optional<PacketQuery> packet_query(const PacketListing& listing) {
         return std::nullopt;
     }
     if (split > 0) {
-        const std::optional<long long> start = microseconds(interval.substr(0, split));
+        const std::optional<long long> start = microseconds_of(interval.substr(0, split));
         if (!start) {
             return std::nullopt;
         }
@@ -134,7 +106,7 @@ std::optional<PacketQuery> packet_query(const PacketListing& listing) {
             return query;
         }
     }
-    const std::optional<long long> time = microseconds(end);
+    const std::optional<long long> time = microseconds_of(end);
     if (!time) {
         return std::nullopt;
     }

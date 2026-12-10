@@ -1,8 +1,11 @@
 #include "vml/frame_sync.h"
 
-#include <cctype>
+#include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
+#include <system_error>
 
 namespace vml {
 
@@ -51,25 +54,22 @@ unsigned long long multiply_add_divide(unsigned long long a, unsigned long long 
     return quotient;
 }
 
-long long duration_microseconds(const std::string& duration) {
+std::optional<long long> microseconds_of(std::string_view seconds) {
+    const std::size_t point = std::min(seconds.find('.'), seconds.size());
+    const std::string_view digits = seconds.substr(0, point);
+    const std::string_view decimals = point < seconds.size() ? seconds.substr(point + 1) : std::string_view();
+    const auto all_digits = [](std::string_view text) {
+        return std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
+    };
     long long whole = 0;
-    long long fraction = 0;
-    int fraction_digits = 0;
-    bool in_fraction = false;
-    for (const char c : duration) {
-        if (c == '.' && !in_fraction) {
-            in_fraction = true;
-        } else if (std::isdigit(static_cast<unsigned char>(c)) == 0) {
-            throw std::invalid_argument("not a duration: " + duration);
-        } else if (!in_fraction) {
-            whole = whole * 10 + (c - '0');
-        } else if (fraction_digits < 6) {
-            fraction = fraction * 10 + (c - '0');
-            ++fraction_digits;
-        }
+    const std::errc error = std::from_chars(digits.data(), digits.data() + digits.size(), whole).ec;
+    if (!all_digits(digits) || !all_digits(decimals) || error != std::errc() ||
+        whole >= std::numeric_limits<long long>::max() / 1'000'000) {
+        return std::nullopt;
     }
-    for (; fraction_digits < 6; ++fraction_digits) {
-        fraction *= 10;
+    long long fraction = 0;
+    for (std::size_t i = 0; i < 6; ++i) {
+        fraction = fraction * 10 + (i < decimals.size() ? decimals[i] - '0' : 0);
     }
     return whole * 1'000'000 + fraction;
 }
@@ -146,12 +146,15 @@ std::optional<long long> frames_within(const std::optional<std::string>& duratio
     }
     // Frame N is kept while N * 1000000 / rate < the limit, to the
     // microsecond: the count is limit * rate / 1000000, rounded up.
-    const long long limit_us = duration_microseconds(*duration_limit);
-    if (limit_us <= 0) {
+    const std::optional<long long> limit_us = microseconds_of(*duration_limit);
+    if (!limit_us) {
+        throw std::invalid_argument("not a duration: " + *duration_limit);
+    }
+    if (*limit_us <= 0) {
         return 0;
     }
     const Whole per_second = 1'000'000ULL * static_cast<Whole>(rate.denominator);
-    return static_cast<long long>(multiply_add_divide(static_cast<Whole>(limit_us),
+    return static_cast<long long>(multiply_add_divide(static_cast<Whole>(*limit_us),
                                                       static_cast<Whole>(rate.numerator), per_second - 1, per_second));
 }
 

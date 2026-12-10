@@ -29,6 +29,7 @@
 #include "vml/cancel.h"
 #include "vml/crop_detect.h"
 #include "vml/ffmpeg_tools.h"
+#include "vml/frame_sync.h"
 #include "vml/joining_thread.h"
 #include "vml/keyframe_previews.h"
 #include "vml/number_format.h"
@@ -56,15 +57,6 @@ inline std::vector<std::string> keyframe_preview_command(const std::string& ffmp
                                    "0:" + std::string(video_stream), "-frames:v", "1", "-vf", before.luma({})});
     append(command, luma_output);
     return command;
-}
-
-// The time FFmpeg reads from -ss's `seconds` (format_fixed's "12.345"), in
-// microseconds, exactly: from its digits, as no double would give it.
-inline long long ffmpeg_microseconds(const std::string& seconds) {
-    const std::size_t dot = seconds.find('.');
-    std::string fraction = dot == std::string::npos ? std::string() : seconds.substr(dot + 1);
-    fraction.resize(6, '0');
-    return std::stoll(seconds.substr(0, dot)) * 1'000'000 + std::stoll(fraction);
 }
 
 // How many of a video's keyframe previews are decoded at once: a keyframe's
@@ -319,7 +311,7 @@ private:
         };
         const std::string about = "Black bars in " + platform::path_text(file_.filename()) + ": ";
         std::string why;
-        const KeyframeLuma decoded = software_frames_luma(file_, ffmpeg_microseconds(own.start), 2, threads,
+        const KeyframeLuma decoded = software_frames_luma(file_, microseconds_of(own.start).value(), 2, threads,
                                                           stopper(own.cancel, own_frames_limit), target, why);
         switch (decoded) {
         case KeyframeLuma::picture:
@@ -381,7 +373,7 @@ private:
         };
         const std::string about = "Black bars in " + platform::path_text(file_.filename()) + ": ";
         std::string why;
-        const long long start_us = ffmpeg_microseconds(slot.start);
+        const long long start_us = microseconds_of(slot.start).value();  // as FFmpeg reads -ss's text
         const KeyframeLuma decoded =
             av2_ ? av2_keyframe_luma(*av2_, static_cast<double>(start_us) / 1e6, stop, target, why)
                  : software_keyframe_luma(file_, start_us, stop, target, why);

@@ -11,6 +11,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "vml/video.h"
@@ -47,10 +48,11 @@ std::vector<std::string> numbering_filters(Rational rate);
 // ranges, whose runs cut the videos so (metric_cache_load.cpp's fit_seconds).
 std::optional<long long> frames_within(const std::optional<std::string>& duration_limit, Rational rate);
 
-// A duration as -t takes it ("30.042") in whole microseconds, read as FFmpeg
-// reads it: exactly, with any digits past the sixth decimal dropped. Throws
-// std::invalid_argument for text that is not one.
-long long duration_microseconds(const std::string& duration);
+// Seconds as the app writes them for -ss, -t, trim and -read_intervals ("53",
+// "30.042") in whole microseconds, read as FFmpeg's av_parse_time reads them:
+// exactly, with any digits past the sixth decimal dropped. Nothing for any
+// other text, such as a time with minutes or a unit, or one with a sign.
+std::optional<long long> microseconds_of(std::string_view seconds);
 
 // (a * b + add) / c, rounded down, exactly: the product of two 64-bit
 // numbers can need 128 bits (a long limit at a frame rate with a big

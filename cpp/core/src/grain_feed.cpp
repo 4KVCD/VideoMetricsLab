@@ -169,15 +169,9 @@ std::optional<std::string> unfed_failure(const VideoInfo& info, const FilmGrainR
 
 namespace {
 
-// `seconds` as FFmpeg reads the text seek_timing.cpp's trim_filter gives it
-// (9 decimals; av_parse_time keeps 6 of them, cutting the rest): microseconds.
-long long trim_microseconds(double seconds) {
-    const std::string text = format_fixed(seconds, 9);
-    const std::size_t point = text.find('.');
-    const long long whole = std::stoll(text.substr(0, point));
-    const std::string fraction = point == std::string::npos ? "" : (text.substr(point + 1) + "000000").substr(0, 6);
-    return whole * 1'000'000 + (fraction.empty() ? 0 : std::stoll(fraction));
-}
+// `seconds` (0 or more) as FFmpeg reads the text seek_timing.cpp's trim_filter
+// gives it: microseconds.
+long long trim_microseconds(double seconds) { return microseconds_of(format_fixed(seconds, 9)).value(); }
 
 // `microseconds` in ticks of `time_base`, to the nearest, halves away from 0,
 // as av_rescale_q gives trim's start.
