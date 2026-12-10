@@ -370,90 +370,94 @@ HeldPixelBuffer NativeDevice::take_buffer(int width, int height, bool ten_bit) {
 }
 
 HeldPixelBuffer NativeDevice::scale(PixelBuffer picture, const std::array<int, 4>& crop, std::pair<int, int> size) {
-    const std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> formats = plane_formats(picture);
-    if (!formats || size.first <= 0 || size.second <= 0) {
-        return nullptr;
-    }
-    const bool ten_bit = formats->first == MTLPixelFormatR16Unorm;
-    HeldPixelBuffer output = take_buffer((size.first + 1) & ~1, (size.second + 1) & ~1, ten_bit);
-    if (!output) {
-        return nullptr;
-    }
-    id<MTLDevice> device = (__bridge id<MTLDevice>)metal_;
-    NSError* error = nil;
-    id<MTLLibrary> library = native_metal_library(device, &error);
-    if (library == nil) {
-        return nullptr;
-    }
-    const std::lock_guard lock(mutex_);
-    const auto pipeline = [&](MTLPixelFormat format) -> id<MTLRenderPipelineState> {
-        __strong id<MTLRenderPipelineState>& made = pools_->scalers[format];
-        if (made == nil) {
-            MTLRenderPipelineDescriptor* description = [MTLRenderPipelineDescriptor new];
-            description.vertexFunction = [library newFunctionWithName:@"scale_vertex"];
-            description.fragmentFunction = [library newFunctionWithName:@"scale_fragment"];
-            description.colorAttachments[0].pixelFormat = format;
-            made = [device newRenderPipelineStateWithDescriptor:description error:nil];
-        }
-        return made;
-    };
-    auto* cache = static_cast<CVMetalTextureCacheRef>(texture_cache_);
-    std::vector<CVMetalTextureRef> held;
-    const auto release_held = [&held] {
-        for (CVMetalTextureRef texture : held) {
-            CFRelease(texture);
-        }
-    };
-    id<MTLCommandBuffer> commands = [pools_->queue commandBuffer];
-    for (size_t plane = 0; plane < 2; ++plane) {
-        const MTLPixelFormat format = plane == 0 ? formats->first : formats->second;
-        auto [source, source_held] = plane_texture(cache, picture, plane, format);
-        auto [target, target_held] = plane_texture(cache, output.get(), plane, format);
-        if (source_held != nullptr) {
-            held.push_back(source_held);
-        }
-        if (target_held != nullptr) {
-            held.push_back(target_held);
-        }
-        id<MTLRenderPipelineState> state = pipeline(format);
-        if (source == nil || target == nil || state == nil) {
-            release_held();
+    // Metal's commands and passes are autoreleased, and a decoder's thread has
+    // no pool of its own: they would last as long as the thread.
+    @autoreleasepool {
+        const std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> formats = plane_formats(picture);
+        if (!formats || size.first <= 0 || size.second <= 0) {
             return nullptr;
         }
-        // The chroma plane has half the luma's pixels each way.
-        const float shrink = plane == 0 ? 1.0f : 2.0f;
-        const float width = static_cast<float>(CVPixelBufferGetWidthOfPlane(picture, plane));
-        const float height = static_cast<float>(CVPixelBufferGetHeightOfPlane(picture, plane));
-        const float out_width = static_cast<float>(target.width);
-        const float out_height = static_cast<float>(target.height);
-        struct {
-            float source[4];
-            float output[2];
-            float taps[2];
-        } constants{{static_cast<float>(crop[0]) / shrink / width, static_cast<float>(crop[1]) / shrink / height,
-                     static_cast<float>(crop[2]) / shrink / width, static_cast<float>(crop[3]) / shrink / height},
-                    {out_width, out_height},
-                    {std::clamp(std::ceil(static_cast<float>(crop[2]) / shrink / out_width), 1.0f, 16.0f),
-                     std::clamp(std::ceil(static_cast<float>(crop[3]) / shrink / out_height), 1.0f, 16.0f)}};
-        MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        pass.colorAttachments[0].texture = target;
-        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-        id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
-        [encoder setRenderPipelineState:state];
-        [encoder setFragmentBytes:&constants length:sizeof constants atIndex:0];
-        [encoder setFragmentTexture:source atIndex:0];
-        [encoder setFragmentSamplerState:pools_->sampler atIndex:0];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
-        [encoder endEncoding];
+        const bool ten_bit = formats->first == MTLPixelFormatR16Unorm;
+        HeldPixelBuffer output = take_buffer((size.first + 1) & ~1, (size.second + 1) & ~1, ten_bit);
+        if (!output) {
+            return nullptr;
+        }
+        id<MTLDevice> device = (__bridge id<MTLDevice>)metal_;
+        NSError* error = nil;
+        id<MTLLibrary> library = native_metal_library(device, &error);
+        if (library == nil) {
+            return nullptr;
+        }
+        const std::lock_guard lock(mutex_);
+        const auto pipeline = [&](MTLPixelFormat format) -> id<MTLRenderPipelineState> {
+            __strong id<MTLRenderPipelineState>& made = pools_->scalers[format];
+            if (made == nil) {
+                MTLRenderPipelineDescriptor* description = [MTLRenderPipelineDescriptor new];
+                description.vertexFunction = [library newFunctionWithName:@"scale_vertex"];
+                description.fragmentFunction = [library newFunctionWithName:@"scale_fragment"];
+                description.colorAttachments[0].pixelFormat = format;
+                made = [device newRenderPipelineStateWithDescriptor:description error:nil];
+            }
+            return made;
+        };
+        auto* cache = static_cast<CVMetalTextureCacheRef>(texture_cache_);
+        std::vector<CVMetalTextureRef> held;
+        const auto release_held = [&held] {
+            for (CVMetalTextureRef texture : held) {
+                CFRelease(texture);
+            }
+        };
+        id<MTLCommandBuffer> commands = [pools_->queue commandBuffer];
+        for (size_t plane = 0; plane < 2; ++plane) {
+            const MTLPixelFormat format = plane == 0 ? formats->first : formats->second;
+            auto [source, source_held] = plane_texture(cache, picture, plane, format);
+            auto [target, target_held] = plane_texture(cache, output.get(), plane, format);
+            if (source_held != nullptr) {
+                held.push_back(source_held);
+            }
+            if (target_held != nullptr) {
+                held.push_back(target_held);
+            }
+            id<MTLRenderPipelineState> state = pipeline(format);
+            if (source == nil || target == nil || state == nil) {
+                release_held();
+                return nullptr;
+            }
+            // The chroma plane has half the luma's pixels each way.
+            const float shrink = plane == 0 ? 1.0f : 2.0f;
+            const float width = static_cast<float>(CVPixelBufferGetWidthOfPlane(picture, plane));
+            const float height = static_cast<float>(CVPixelBufferGetHeightOfPlane(picture, plane));
+            const float out_width = static_cast<float>(target.width);
+            const float out_height = static_cast<float>(target.height);
+            struct {
+                float source[4];
+                float output[2];
+                float taps[2];
+            } constants{{static_cast<float>(crop[0]) / shrink / width, static_cast<float>(crop[1]) / shrink / height,
+                         static_cast<float>(crop[2]) / shrink / width, static_cast<float>(crop[3]) / shrink / height},
+                        {out_width, out_height},
+                        {std::clamp(std::ceil(static_cast<float>(crop[2]) / shrink / out_width), 1.0f, 16.0f),
+                         std::clamp(std::ceil(static_cast<float>(crop[3]) / shrink / out_height), 1.0f, 16.0f)}};
+            MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            pass.colorAttachments[0].texture = target;
+            pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
+            [encoder setRenderPipelineState:state];
+            [encoder setFragmentBytes:&constants length:sizeof constants atIndex:0];
+            [encoder setFragmentTexture:source atIndex:0];
+            [encoder setFragmentSamplerState:pools_->sampler atIndex:0];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+            [encoder endEncoding];
+        }
+        [commands commit];
+        [commands waitUntilCompleted];
+        release_held();
+        if (commands.status != MTLCommandBufferStatusCompleted) {
+            return nullptr;
+        }
+        return output;
     }
-    [commands commit];
-    [commands waitUntilCompleted];
-    release_held();
-    if (commands.status != MTLCommandBufferStatusCompleted) {
-        return nullptr;
-    }
-    return output;
 }
 
 }  // namespace vml::app
