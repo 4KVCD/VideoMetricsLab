@@ -223,27 +223,6 @@ bool keep_system_awake(bool /*awake*/) { return false; }
 std::vector<unsigned> gpu_vendor_ids() { return {}; }
 
 #ifdef __APPLE__
-std::string chip_name() {
-    char name[256] = {};
-    std::size_t size = sizeof name;
-    if (sysctlbyname("machdep.cpu.brand_string", name, &size, nullptr, 0) != 0) {
-        return {};
-    }
-    return std::string(name, strnlen(name, sizeof name));
-}
-#endif
-
-bool lists_gpus() { return false; }
-
-bool file_pickers_keep_links() { return true; }
-
-std::optional<unsigned> first_gpu_adapter() { return 0; }
-
-std::vector<GpuAdapter> gpu_adapters() { return {}; }
-
-std::optional<std::set<std::string>> d3d11va_codecs(std::optional<unsigned>) { return std::nullopt; }
-
-#ifdef __APPLE__
 namespace {
 
 // A sysctl text value, or "" where there is none.
@@ -258,6 +237,20 @@ std::string sysctl_text(const char* name) {
 
 }  // namespace
 
+std::string chip_name() { return sysctl_text("machdep.cpu.brand_string"); }
+#endif
+
+bool lists_gpus() { return false; }
+
+bool file_pickers_keep_links() { return true; }
+
+std::optional<unsigned> first_gpu_adapter() { return 0; }
+
+std::vector<GpuAdapter> gpu_adapters() { return {}; }
+
+std::optional<std::set<std::string>> d3d11va_codecs(std::optional<unsigned>) { return std::nullopt; }
+
+#ifdef __APPLE__
 std::optional<GpuDriverFacts> gpu_driver_facts() {
     // The GPU drivers come with macOS, and MoltenVK with the app: the
     // system's build and the Mac's model tell them apart.

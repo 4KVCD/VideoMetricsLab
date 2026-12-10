@@ -28,6 +28,12 @@ extern "C" void on_signal(int) {
     [[maybe_unused]] const ssize_t written = write(interrupt_pipe[1], &byte, 1);
 }
 
+bool is_ignored(int signal) {
+    struct sigaction now {};
+    sigaction(signal, nullptr, &now);
+    return now.sa_handler == SIG_IGN;
+}
+
 }  // namespace
 
 bool write_text(Stream stream, std::string_view text) {
@@ -88,20 +94,8 @@ void on_interrupt(std::function<void()> handler) {
     // running with no one to read them.
     // A signal ignored as the program started stays ignored: `nohup` ignores
     // SIGHUP, and a shell its background jobs' SIGINT.
-    static const bool ignored_at_start[] = {[] {
-        struct sigaction now {};
-        sigaction(SIGINT, nullptr, &now);
-        return now.sa_handler == SIG_IGN;
-    }(), [] {
-        struct sigaction now {};
-        sigaction(SIGHUP, nullptr, &now);
-        return now.sa_handler == SIG_IGN;
-    }(), [] {
-        struct sigaction now {};
-        sigaction(SIGTERM, nullptr, &now);
-        return now.sa_handler == SIG_IGN;
-    }()};
-    const int signals[] = {SIGINT, SIGHUP, SIGTERM};
+    constexpr int signals[] = {SIGINT, SIGHUP, SIGTERM};
+    static const bool ignored_at_start[] = {is_ignored(signals[0]), is_ignored(signals[1]), is_ignored(signals[2])};
     for (int i = 0; i < 3; ++i) {
         if (!ignored_at_start[i]) {
             sigaction(signals[i], &action, nullptr);
