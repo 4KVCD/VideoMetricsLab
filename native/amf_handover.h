@@ -1297,6 +1297,10 @@ struct Slots {
         }
         const Source &source = sources[static_cast<size_t>(held[static_cast<size_t>(slot)].source)];
         c.begin();  // (a batch of the ring: once its last one is done)
+        if (c.broken) {  // it never was: the GPU may still own the buffer
+            error = "copying a picture on the GPU failed";
+            return false;
+        }
         source_barrier(source, true);
         for (int i = 0; i < (params.luma_only ? 1 : 3); ++i) {
             if (!buffers[i]) continue;
