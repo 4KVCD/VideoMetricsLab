@@ -1,7 +1,8 @@
 // What the files of the compare command (compare.h) share: compare.cpp, the
-// command, comparison_planner.cpp, which plans each reference's
-// comparisons, and compare_outputs.cpp, the files the command reads and
-// writes and the results it gives. Private to vml_cli.
+// command; compare_options.cpp, what its options mean;
+// comparison_planner.cpp, which plans each reference's comparisons;
+// compare_run.cpp, the run; and compare_outputs.cpp, the files the command
+// reads and writes and the results it gives. Private to vml_cli.
 #pragma once
 
 #include "compare.h"
@@ -21,15 +22,14 @@
 #include "arguments.h"
 #include "batch_file.h"
 #include "common.h"
+#include "compare_options.h"
 #include "file_names.h"
 #include "stills.h"
 #include "test_video.h"
 #include "watch.h"
 #include "vml/cancel.h"
 #include "vml/comparison_list.h"
-#include "vml/cvvdp.h"
 #include "vml/job_runner.h"
-#include "vml/pair_job.h"
 #include "vml/run_record.h"
 #include "vml/session.h"
 #include "vml/settings.h"
@@ -42,11 +42,6 @@ struct CommandRead {
     std::optional<VideoInfo> info;
     std::string wrong;
 };
-
-// Where SSIMULACRA2 and Butteraugli run: as the window runs them, on the GPU
-// where one can and on the CPU without one (so that a score of theirs saved
-// from the CPU is calculated again where the GPU can); on the CPU with --cpu.
-PerceptualBackends perceptual_backends(const CompareArguments& arguments);
 
 // Plans each test video's comparison with the reference: the metrics it can
 // be compared on, notes on what the reader should know, and the jobs that
@@ -218,13 +213,11 @@ using Comparisons = std::vector<std::unique_ptr<Comparison>>;
 VideoInfo with_assumed_colour(VideoInfo info, const std::optional<std::string>& colour);
 std::optional<std::string> near_miss_note(const TestVideo& video);
 
-// compare.cpp: the note on HDR video scored for an SDR display, and the job
-// that calculates what a video asks for less what is saved.
-std::optional<std::string> sdr_display_note(const CompareArguments& arguments, const VideoInfo& source,
-                                            const TestVideo& video, const std::vector<CvvdpDisplayChoice>& displays);
-std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, PairSetup setup,
-                                 const PerceptualBackends& backends, const CvvdpSettings& cvvdp, bool use_saved,
-                                 bool save, const std::filesystem::path& cache_folder, std::vector<VmafJob>& jobs);
+// compare_options.cpp: what the command asks for that this version cannot do
+// yet, and why --model's file cannot be VMAF's model.
+std::optional<std::string> not_yet(const CompareArguments& arguments, const Settings& settings,
+                                   const std::vector<std::string>& asked);
+std::optional<std::string> model_file_wrong(const CompareArguments& arguments, const std::vector<std::string>& asked);
 
 // compare.cpp: the comparisons the command asks for, their test videos found.
 Comparisons comparisons_asked(const CompareArguments& arguments, const Settings& settings,
@@ -249,5 +242,12 @@ std::optional<std::string> name_paths(CompareArguments& arguments, const Compari
 bool start_log_file(const std::filesystem::path& file, const std::vector<std::string>& command_line,
                     Progress& progress);
 bool save_list(const std::filesystem::path& file, const Comparison& comparison);
+
+// compare_outputs.cpp: the files' bitrate statistics, read for the reports that
+// write them, and after the results the streams of the test videos saved.
+void read_bitrate_stats(const std::vector<std::unique_ptr<Comparison>>& comparisons, const std::string& ffprobe,
+                        const SavedScoresUse& saved, Progress& progress, const CancelToken& cancel);
+void record_test_streams(const std::vector<std::unique_ptr<Comparison>>& comparisons,
+                         const std::filesystem::path& cache_folder, Progress& progress, const CancelToken& cancel);
 
 }  // namespace vml::cli

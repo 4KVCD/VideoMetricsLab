@@ -12,7 +12,9 @@ add_library(vml_cli STATIC
     common.cpp
     describe.cpp
     compare.cpp
+    compare_options.cpp
     compare_outputs.cpp
+    compare_run.cpp
     comparison_planner.cpp
     devices.cpp
     exit_codes.cpp
@@ -21,6 +23,7 @@ add_library(vml_cli STATIC
     inspect.cpp
     loop.cpp
     notify.cpp
+    path_arguments.cpp
     report.cpp
     rules.cpp
     saved.cpp

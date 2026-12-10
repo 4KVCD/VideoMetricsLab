@@ -10,10 +10,13 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 #include "batch_file.h"
+#include "codes.h"
 #include "common.h"
 #include "file_names.h"
 #include "notify.h"
@@ -23,10 +26,16 @@
 #include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/bd_rate_report.h"
+#include "vml/bitrate_stats.h"
+#include "vml/bitrate_store.h"
+#include "vml/cancel.h"
 #include "vml/comparison_list.h"
 #include "vml/comparison_list_file.h"
+#include "vml/ffprobe.h"
+#include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
+#include "vml/number_format.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
 #include "vml/settings.h"
@@ -90,6 +99,22 @@ std::vector<std::string> unused_argument_notes(const Comparisons& comparisons) {
         }
     }
     return unused.value_or(std::vector<std::string>{});
+}
+
+std::optional<std::string> not_in_scores_file(const std::string& video, const ComparisonResult& result) {
+    const RateRefusal refusal = rate_refusal(result);
+    if (refusal == RateRefusal::none) {
+        return std::nullopt;
+    }
+    return video + ": not in the scores file: " + rate_refusal_reason(refusal);
+}
+
+std::optional<std::string> another_take_left_out(const TestVideo& video) {
+    if (video.variant.empty()) {
+        return std::nullopt;
+    }
+    return video.name() + ": not in the scores file: another take of " + platform::path_text(video.path.filename()) +
+           ", one point per file";
 }
 
 namespace {
@@ -540,6 +565,137 @@ void write_error_json(const CompareArguments& given, const std::string& error, c
     } else if (const std::optional<std::string> failure =
                    write_json_file(python_path(*arguments.json_path), document)) {
         print_error("The JSON file could not be written: " + *failure);
+    }
+}
+
+// The bitrate statistics of each test video compared and of its reference
+// (bitrate_stats.h), for the reports that write them (--json,
+// --score-summary, --run-dir): set on each result, as a saved run keeps
+// them. Read as the Bitrate Viewer reads a file, its packets as saved
+// with the saved scores first, and saved there once read
+// (saved_or_read_bitrate); each file once. A resolution test has no test
+// file of its own. One that cannot be read is null, with a note; Ctrl+C
+// stops the reading, and what is left is null.
+void read_bitrate_stats(const std::vector<std::unique_ptr<Comparison>>& comparisons, const std::string& ffprobe,
+                        const SavedScoresUse& saved, Progress& progress, const CancelToken& cancel) {
+    struct Read {
+        std::optional<BitrateStats> stats;
+        std::string why;  // why not, where it could not be read
+    };
+    std::map<std::filesystem::path, Read> read;
+    const Read none;
+    bool said = false;
+    const auto stats_of = [&](const VideoInfo& info) -> const Read& {
+        auto found = read.find(info.path);
+        if (found != read.end()) {
+            return found->second;
+        }
+        Read file;
+        if (cancel.cancelled()) {
+            return read.emplace(info.path, file).first->second;  // not read, nor said to have failed
+        }
+        if (!said) {
+            progress.message(
+                "Reading the bitrate of each video for its statistics (--bitrate-stats off skips "
+                "this; Ctrl+C stops it):");
+            said = true;
+        }
+        const auto started = std::chrono::steady_clock::now();
+        try {
+            const StoredBitrate stored =
+                saved_or_read_bitrate(ffprobe, info, saved.folder, saved.read, saved.save, cancel);
+            file.stats = bitrate_stats(stored.data);
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+            progress.message("  " + platform::path_text(info.path.filename()) + ": " +
+                             (stored.from_saved ? std::string("saved before") : format_fixed(seconds, 1) + " s"));
+        } catch (const Cancelled&) {
+            progress.message("  " + platform::path_text(info.path.filename()) + ": stopped");
+        } catch (const std::exception& error) {
+            file.why = error.what();
+            progress.problem(platform::path_text(info.path.filename()) +
+                             ": its bitrate could not be read: " + file.why);
+        }
+        return read.emplace(info.path, std::move(file)).first->second;
+    };
+    const auto take = [&](TestVideo& video, const VideoInfo& source) {
+        if (!video.result) {
+            return;
+        }
+        const Read& reference = is_raw_yuv(source.path) ? none : stats_of(source);
+        video.result->source_bitrate = reference.stats;
+        if (!reference.why.empty()) {
+            video.note(codes::bitrate_unreadable, "The reference's bitrate could not be read: " + reference.why);
+        }
+        // A raw YUV file has pictures and no encoded packets, so no bitrate: null, as nothing failed.
+        if (video.resample_test || !video.info || is_raw_yuv(video.path)) {
+            return;
+        }
+        VideoInfo test = *video.info;
+        test.path = video.path;
+        const Read& own = stats_of(test);
+        video.result->distorted_bitrate = own.stats;
+        if (!own.why.empty()) {
+            video.note(codes::bitrate_unreadable, "Its bitrate could not be read: " + own.why);
+        }
+    };
+    for (const std::unique_ptr<Comparison>& comparison : comparisons) {
+        if (!comparison->planner) {
+            continue;
+        }
+        for (TestVideo& video : comparison->planner->videos) {
+            take(video, comparison->source);
+            for (TestVideo& other : video.other_displays) {
+                take(other, comparison->source);
+            }
+        }
+    }
+}
+
+// With --test-remuxes on (or Settings'), each test video calculated and
+// saved, its stream and its reference's read once more after the results are
+// written, for a remux of either to keep its scores and a reference to be
+// told from another with the same pictures (record_streams): said first, as
+// it takes as long as reading the files (each once), and stopped by Ctrl+C.
+// So is each one whose saved scores were found without those streams
+// recorded (saved by an older version: streams_wanted).
+void record_test_streams(const std::vector<std::unique_ptr<Comparison>>& comparisons,
+                         const std::filesystem::path& cache_folder, Progress& progress, const CancelToken& cancel) {
+    std::vector<const TestVideo*> recorded;
+    std::set<std::filesystem::path> paths;
+    for (const std::unique_ptr<Comparison>& comparison : comparisons) {
+        if (comparison->planner) {
+            for (const TestVideo& video : comparison->planner->videos) {
+                const bool calculated = video.save_scores && video.result && !video.from_cache;
+                const bool found_without_one = video.result && video.from_cache &&
+                                               streams_wanted(cache_folder, video.saved_path());
+                if ((calculated || found_without_one) && paths.insert(video.saved_path()).second) {
+                    recorded.push_back(&video);
+                }
+            }
+        }
+    }
+    if (recorded.empty()) {
+        return;
+    }
+    progress.message("Reading the stream of each test video calculated, or scored by an older version, and of its "
+                     "reference, so that a remux of either keeps its saved scores (--test-remuxes off skips this; "
+                     "Ctrl+C stops it):");
+    for (const TestVideo* video : recorded) {
+        if (cancel.cancelled()) {
+            return;
+        }
+        const auto started = std::chrono::steady_clock::now();
+        bool read = false;
+        try {
+            read = record_streams(cache_folder, video->saved_path(), cancel);
+        } catch (const std::exception&) {
+            // a record only: the scores are saved
+        }
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        progress.message("  " + platform::path_text(video->saved_path().filename()) + ": " +
+                         (cancel.cancelled() ? std::string("stopped")
+                          : read             ? format_fixed(seconds, 1) + " s"
+                                             : std::string("recorded before")));
     }
 }
 

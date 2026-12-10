@@ -5,6 +5,7 @@
 #include <ctime>
 #include <cstdio>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -17,8 +18,11 @@
 #include "report.h"
 #include "watch.h"
 #include "vml/cancel.h"
+#include "vml/analysis_request.h"
+#include "vml/append.h"
 #include "vml/comparison_list.h"
 #include "vml/metric_availability.h"
+#include "vml/metric_cache.h"
 #include "vml/colour.h"
 #include "vml/crop_detect.h"
 #include "vml/cvvdp.h"
@@ -31,9 +35,11 @@
 #include "vml/gpu_frames.h"
 #include "vml/isolated.h"
 #include "vml/pair_job.h"
+#include "vml/perceptual.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 #include "vml/settings.h"
+#include "vml/time_format.h"
 #include "vml/vship.h"
 #include "vml/vship_run.h"
 
@@ -61,6 +67,145 @@ std::string guessed_colour_note(const VideoInfo& info, const std::string& which,
     return which + " has no colour tags, so it was read as SDR (" + guess +
            "): HDR10 without its tags is read as SDR too, which changes CVVDP, SSIMULACRA2 and Butteraugli. If it "
            "is HDR10, give --colour pq-bt2020.";
+}
+
+// The note for HDR video whose CVVDP modelled the SDR display chosen as the
+// app's default in Settings, or nothing.
+std::optional<std::string> sdr_display_note(const CompareArguments& arguments, const VideoInfo& source,
+                                            const TestVideo& video, const std::vector<CvvdpDisplayChoice>& displays) {
+    const std::optional<VideoColour> colour = colour_of(source);
+    // (a list names its displays: nothing to advise)
+    if (std::find(video.metrics.begin(), video.metrics.end(), "cvvdp") == video.metrics.end() || arguments.list ||
+        !arguments.cvvdp_displays.empty() || displays.empty() || displays.front().second.display.hdr || !colour ||
+        !colour->hdr()) {
+        return std::nullopt;
+    }
+    return "the video is HDR, and CVVDP modelled the SDR display chosen as the app's default, " +
+           python_string_repr(displays.front().first) + ". --cvvdp-display " +
+           python_string_repr(std::string(hdr_cvvdp_preset)) +
+           " (or another HDR preset, or Automatic in the app's Settings) models an HDR one.";
+}
+
+// What this C++ version cannot do yet of a video's VMAF on the GPU (a task
+// of its own, plan_tasks), or nothing.
+std::optional<std::string> gpu_not_yet(const std::vector<MetricTask>& tasks) {
+    // VMAF's task alone: Vship's, in the GPU's queue too, pairs its frames
+    // itself whatever VML_VMAF_PIPES says.
+    if (std::none_of(tasks.begin(), tasks.end(),
+                     [](const MetricTask& task) { return task.kind == TaskKind::gpu_vmaf; })) {
+        return std::nullopt;
+    }
+    if (ascii_lower(platform::environment_variable("VML_VMAF_PIPES").value_or("")) == "canvas") {
+        return "VMAF on the GPU with FFmpeg pairing the frames (VML_VMAF_PIPES=canvas)";
+    }
+    return std::nullopt;
+}
+
+// The window's warning before SSIMULACRA2 or Butteraugli on the CPU for a
+// long video (MainWindow::confirm_long_cpu_perceptual), as a note: the run
+// goes on, as nothing is asked on the command line.
+std::string long_cpu_run_note(const LongCpuRun& run) {
+    std::string metrics;
+    for (const std::string& key : run.keys) {
+        metrics += (metrics.empty() ? "" : " and ") + std::string(metric_definition(key).label);
+    }
+    const auto [count, unit] = rough_time(run.scoring_seconds);
+    return metrics + " on the CPU (no GPU found for " + (run.keys.size() == 1 ? "it" : "them") + ") for " +
+           format_hms(run.video_seconds) +
+           " of video: about " + std::to_string(count) + " " + std::string(unit) + (count == 1 ? "" : "s") +
+           " of scoring on a 24-core CPU. Not recommended for over 10 minutes; --range scores a part.";
+}
+
+// Adds the job that calculates what `video` asks for, less what is saved
+// under `cache_folder` (when `use_saved`; a saved comparison's files are
+// recorded there when `save`); with everything saved, takes the
+// saved result and adds none (the Python app's cli._queue). `setup` is
+// pair_setup's (pair_job.h). Returns what this version cannot do yet of the
+// job's VMAF on the GPU (gpu_not_yet), or nothing.
+std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, PairSetup setup,
+                                 const PerceptualBackends& backends, const CvvdpSettings& cvvdp, bool use_saved,
+                                 bool save, const std::filesystem::path& cache_folder, std::vector<VmafJob>& jobs) {
+    // The request the window makes for a row: what the saved scores are
+    // looked up and saved under, so that the window and vml-cli find each other's.
+    const auto asks = [&video](std::string_view key) {
+        return std::find(video.metrics.begin(), video.metrics.end(), key) != video.metrics.end();
+    };
+    const auto on_gpu = [&asks, &backends](const char* key) {
+        const auto chosen = backends.find(key);
+        return asks(key) && (chosen == backends.end() || chosen->second == Device::gpu);
+    };
+    if (video.options.vship_build == VshipBuild::fast && vship_build_bundled(VshipBuild::stock) &&
+        (asks("cvvdp") || on_gpu("ssimulacra2") || on_gpu("butteraugli"))) {
+        // Vship-fast's probe, started with the run (start_gpu_checks),
+        // answered first: where only 5.1.2 found a GPU, the request asks for
+        // 5.1.2's scores (vship_build_in_use), which is what is calculated.
+        detect_vship_device(VshipBuild::fast, gpu_probes_token());
+    }
+    video.request = analysis_request(video.options, video.metrics, backends, cvvdp, source, *video.info);
+    video.saved_metrics =
+        analysis_request(video.options, with_planes(video.metrics), backends, cvvdp, source, *video.info).metrics;
+    std::optional<ComparisonResult> saved;
+    if (use_saved) {
+        // With PSNR YUV's and SSIM YUV's Y, which let them calculate their U and V alone (keep_exact_lumas).
+        std::vector<MetricRequestSpec> lumas;
+        std::copy_if(video.saved_metrics.begin(), video.saved_metrics.end(), std::back_inserter(lumas),
+                     [](const MetricRequestSpec& spec) { return spec.key == "psnr_yuv_y" || spec.key == "ssim_yuv_y"; });
+        if (auto found = load_result(cache_folder, source.path, video.saved_path(), video.request.recipe,
+                                     video.request.metrics, video.request.perceptual_backends, lumas)) {
+            saved = std::move(found->first);
+            // The videos as read now, as the window takes them
+            // (on_saved_found): saved scores keep fewer details (the lead-in
+            // the frame counts follow from), and an older version may have
+            // taken the whole file's bitrate. A resolution test's test video
+            // is the reference.
+            saved->source_info.take_current_reading(source);
+            saved->distorted_info.take_current_reading(*video.info);
+            // Saved by an older version: its files recorded now, so that it
+            // is found when they move (not with --no-save).
+            if (save) {
+                record_saved_files(cache_folder, source.path, video.saved_path(), video.request.recipe);
+            }
+        }
+    }
+    // The saved scores the run keeps, by the window's rule.
+    MetricResultSet kept;
+    if (saved) {
+        // A metric set to the GPU keeps a CPU score only without a GPU the
+        // video's Vship build can use; the probe runs only if a score needs
+        // that answer.
+        const VshipBuild build = video.options.vship_build;
+        kept = kept_scores(
+            *saved, video.request.metrics, video.metrics, backends,
+            [build](const std::string&) { return detect_vship_device(build, gpu_probes_token()).first.has_value(); },
+            colour_tags(source, *video.info));
+    }
+    if (std::all_of(video.metrics.begin(), video.metrics.end(), [&kept](const std::string& key) { return kept.has(key); })) {
+        // Everything asked for is saved: nothing to run, as the window runs
+        // nothing for a row that has its scores.
+        video.result = std::move(saved);
+        drop_planes_not_in(video.result->metric_results, video.metrics);  // a Y loaded for keep_exact_lumas
+        video.from_cache = true;
+        RunFacts facts;
+        facts.settings = VideoSettings{source, *video.info, setup.options, video.metrics, backends, cvvdp};
+        for (const std::string& key : video.metrics) {
+            facts.metrics.emplace_back(key, MetricOutcome{metric_saved, ""});
+        }
+        append(facts.metrics, video.not_applicable);
+        video.facts = std::move(facts);
+        return std::nullopt;
+    }
+    std::vector<std::string> calculated = video.metrics;
+    std::erase_if(calculated, [&kept](const std::string& key) { return kept.has(key); });
+    if (const std::optional<LongCpuRun> run = long_cpu_run(calculated, source, *video.info, setup.options);
+        run && !detect_vship_device(setup.options.vship_build, gpu_probes_token()).first.has_value()) {
+        video.note(codes::long_cpu_run, long_cpu_run_note(*run));
+    }
+    if (kept.empty()) {
+        saved.reset();
+    }
+    jobs.push_back(pair_job(source, *video.info, std::move(setup), video.metrics, backends, cvvdp, std::move(saved),
+                            std::move(kept), video.path));
+    return gpu_not_yet(jobs.back().tasks);
 }
 
 }  // namespace

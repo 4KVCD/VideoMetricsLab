@@ -29,6 +29,8 @@ set(allowed
     "ffprobe cli/arguments.cpp"
     "ffprobe cli/bitrate.cpp"
     "ffprobe cli/compare.cpp"
+    "ffprobe cli/compare_outputs.cpp"
+    "ffprobe cli/compare_reads.h"
     "ffprobe cli/comparison_planner.cpp"
     "ffprobe cli/inspect.cpp"
     "film_grain_detect app/formatting.cpp"
@@ -51,6 +53,8 @@ set(allowed
     "metric_cache cli/bitrate.cpp"
     "metric_cache cli/common.cpp"
     "metric_cache cli/compare.cpp"
+    "metric_cache cli/compare_outputs.cpp"
+    "metric_cache cli/comparison_planner.cpp"
     "metric_cache cli/saved.cpp"
     "saved_index app/settings_panel.cpp"
     "saved_index cli/saved.cpp")
