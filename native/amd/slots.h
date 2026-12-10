@@ -73,6 +73,15 @@ struct Source {
     VkDescriptorSet set = VK_NULL_HANDLE;  // the views', of Slots::direct_descriptors
 };
 
+// The commands that copy a held picture (Slots::direct_copy), with a
+// descriptor set for each plane's destination, written anew for every copy.
+// Don't keep a set for a buffer: imports and pins come and go while the
+// decoder lives, and Vulkan may give a new buffer a destroyed one's handle.
+struct DirectBatch {
+    Commands commands;
+    VkDescriptorSet outputs[3] = {};  // Y, U, V; of Slots::direct_descriptors
+};
+
 // One decoder's slots and commands. Before they are destroyed, the copies still under way are waited for
 // (finish_copies), and the textures they read are still there.
 struct Slots {
@@ -108,13 +117,11 @@ struct Slots {
         uint64_t copied = 0;  // the timeline's value once its last copy not waited for is done (0: none)
     };
     std::vector<Held> held;  // per slot
-    static constexpr uint32_t kMaxSources = 64, kMaxOutputs = 64;
-    // The descriptor pool `direct_descriptors`'s sets are made under this, by
-    // the decoding thread (source_of) and the copies (output_set). Vulkan
-    // requires a pool's allocations to be made one at a time.
-    std::mutex descriptor_lock;
+    static constexpr uint32_t kMaxSources = 64;
+    // The sets of `sources` and of the DirectBatches. Only the decoding thread
+    // makes sets in it (can_hold, source_of): Vulkan requires a pool's
+    // allocations to be made one at a time.
     OwnedDescriptorPool direct_descriptors;
-    std::vector<std::pair<VkBuffer, VkDescriptorSet>> outputs;  // the buffers direct_plane has written, and their sets
     // Added to by the decoding thread (source_of) while the copies read the
     // ones before (direct_copy), so they stay in place, never moved. Don't
     // use a vector: growing moves them under a copy reading one, which then
@@ -125,10 +132,10 @@ struct Slots {
     // The copies not waited for (Device::timeline), taken in turn; `active`:
     // the batch direct_plane records into.
     static constexpr int kRing = 8;
-    Commands ring[kRing];
+    DirectBatch ring[kRing];
     int next_ring = 0;
-    Commands direct;  // direct_plane's (on the queue that computes; one caller at a time: `copy_lock`)
-    Commands *active = &direct;
+    DirectBatch direct;  // the copies waited for (on the queue that computes; one caller at a time: `copy_lock`)
+    DirectBatch *active = &direct;
     Commands copying;  // nvf_copy_luma / nvf_download*'s (one caller at a time: `copy_lock`)
     Commands converting[2];  // a picture of `pictures` on into its slot (the decoding thread's)
 
@@ -289,16 +296,28 @@ struct Slots {
         if (!g.direct_pipelines[0] || !g.direct_pipelines[1]) return false;
         if (direct_descriptors) return true;
         held.assign(slots.size(), Held{});
+        if (!direct.commands.make()) return false;
+        for (DirectBatch &batch : ring)
+            if (!batch.commands.make()) return false;
+        constexpr uint32_t outputs = 3 * (kRing + 1);  // every batch's
         VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * kMaxSources},
-                                         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * kMaxOutputs}};
+                                         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * outputs}};
         VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        pool_info.maxSets = kMaxSources + kMaxOutputs;
+        pool_info.maxSets = kMaxSources + outputs;
         pool_info.poolSizeCount = 2;
         pool_info.pPoolSizes = sizes;
-        if (!direct.make()) return false;
-        for (Commands &c : ring)
-            if (!c.make()) return false;
-        return g.vkCreateDescriptorPool(g.device, &pool_info, nullptr, direct_descriptors.put()) == VK_SUCCESS;
+        OwnedDescriptorPool pool;
+        if (g.vkCreateDescriptorPool(g.device, &pool_info, nullptr, pool.put()) != VK_SUCCESS) return false;
+        const VkDescriptorSetLayout layouts[3] = {g.direct_layouts[1], g.direct_layouts[1], g.direct_layouts[1]};
+        VkDescriptorSetAllocateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        set_info.descriptorPool = pool.get();
+        set_info.descriptorSetCount = 3;
+        set_info.pSetLayouts = layouts;
+        if (g.vkAllocateDescriptorSets(g.device, &set_info, direct.outputs) != VK_SUCCESS) return false;
+        for (DirectBatch &batch : ring)
+            if (g.vkAllocateDescriptorSets(g.device, &set_info, batch.outputs) != VK_SUCCESS) return false;
+        direct_descriptors = std::move(pool);
+        return true;
     }
 
     // AMF's texture `handle` (KMT), `width` x `height` in `format`, as one of
@@ -339,7 +358,6 @@ struct Slots {
         set_info.descriptorPool = direct_descriptors.get();
         set_info.descriptorSetCount = 1;
         set_info.pSetLayouts = &g.direct_layouts[0];
-        std::lock_guard<std::mutex> pool_lock(descriptor_lock);
         if (g.vkAllocateDescriptorSets(g.device, &set_info, &source.set) != VK_SUCCESS) {
             why = "making the hand-over's descriptors failed";
             return -1;
@@ -381,7 +399,7 @@ struct Slots {
     // Every copy not waited for, done.
     void finish_copies() {
         std::lock_guard<std::mutex> lock(copy_lock);
-        for (Commands &c : ring) c.finish();
+        for (DirectBatch &batch : ring) batch.commands.finish();
     }
 
     // Whether a picture not held is in its slot buffer, which a decoder that
@@ -396,19 +414,8 @@ struct Slots {
         return static_cast<size_t>(slot) < held.size() && held[static_cast<size_t>(slot)].source >= 0;
     }
 
-    // The descriptor set of `buffer` as amf_direct.slang's output; null if none can be made.
-    VkDescriptorSet output_set(VkBuffer buffer) {
-        for (const auto &known : outputs)
-            if (known.first == buffer) return known.second;
-        Device &g = g_device;
-        if (outputs.size() >= kMaxOutputs) return VK_NULL_HANDLE;
-        std::lock_guard<std::mutex> pool_lock(descriptor_lock);
-        VkDescriptorSetAllocateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        set_info.descriptorPool = direct_descriptors.get();
-        set_info.descriptorSetCount = 1;
-        set_info.pSetLayouts = &g.direct_layouts[1];
-        VkDescriptorSet set = VK_NULL_HANDLE;
-        if (g.vkAllocateDescriptorSets(g.device, &set_info, &set) != VK_SUCCESS) return VK_NULL_HANDLE;
+    // `buffer` as amf_direct.slang's output, in the descriptor set `set`.
+    static void write_output(VkDescriptorSet set, VkBuffer buffer) {
         VkDescriptorBufferInfo info{buffer, 0, VK_WHOLE_SIZE};
         VkWriteDescriptorSet writes[2] = {};
         for (uint32_t b = 0; b < 2; ++b) {  // as samples, and as 16 bytes at a time
@@ -419,13 +426,11 @@ struct Slots {
             writes[b].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             writes[b].pBufferInfo = &info;
         }
-        g.vkUpdateDescriptorSets(g.device, 2, writes, 0, nullptr);
-        outputs.emplace_back(buffer, set);
-        return set;
+        g_device.vkUpdateDescriptorSets(g_device.device, 2, writes, 0, nullptr);
     }
 
     // The held picture's texture taken from Direct3D 11 (the external queue
-    // family) before `direct`'s reads, or given back after them.
+    // family) before `active`'s reads, or given back after them.
     void source_barrier(const Source &source, bool acquire) {
         Device &g = g_device;
         VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -437,7 +442,7 @@ struct Slots {
         barrier.dstQueueFamilyIndex = acquire ? g.family : VK_QUEUE_FAMILY_EXTERNAL;
         barrier.image = source.texture.image.get();
         barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        g.vkCmdPipelineBarrier(active->buffer,
+        g.vkCmdPipelineBarrier(active->commands.buffer,
                                acquire ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                acquire ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
                                nullptr, 0, nullptr, 1, &barrier);
@@ -445,12 +450,15 @@ struct Slots {
 
     // Plane `index` (0 Y, 1 U, 2 V) of the held picture of `slot` into
     // `buffer` at `offset` bytes, rows `pitch` bytes apart, recorded into
-    // `direct` (begun, the texture acquired). False if `buffer` cannot be written.
+    // `active` (begun, the texture acquired), whose last batch is done, so that
+    // its set may be written. False if the shader cannot write there.
     bool direct_plane(int slot, int index, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize pitch) {
         Device &g = g_device;
         const Held &h = held[static_cast<size_t>(slot)];
-        const VkDescriptorSet output = output_set(buffer);
-        if (!output || offset % sample || pitch % sample) return false;
+        if (offset % sample || pitch % sample) return false;
+        const VkCommandBuffer commands = active->commands.buffer;
+        const VkDescriptorSet output = active->outputs[index];
+        write_output(output, buffer);
         const Plane p = plane(index);
         const uint32_t width = static_cast<uint32_t>(p.row_bytes / sample), height = static_cast<uint32_t>(p.rows);
         const bool wide = offset % 16 == 0 && pitch % 16 == 0;  // rows starting on 16 bytes: written 16 bytes at a time
@@ -463,10 +471,10 @@ struct Slots {
         const uint32_t across = wide ? (width + static_cast<uint32_t>(16 / sample) - 1) / static_cast<uint32_t>(16 / sample)
                                      : width;  // threads across a row
         const VkDescriptorSet sets_[2] = {sources[static_cast<size_t>(h.source)].set, output};
-        g.vkCmdBindPipeline(active->buffer, VK_PIPELINE_BIND_POINT_COMPUTE, g.direct_pipelines[sample == 2 ? 1 : 0]);
-        g.vkCmdBindDescriptorSets(active->buffer, VK_PIPELINE_BIND_POINT_COMPUTE, g.direct_layout, 0, 2, sets_, 0, nullptr);
-        g.vkCmdPushConstants(active->buffer, g.direct_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof constants, constants);
-        g.vkCmdDispatch(active->buffer, (across + 15) / 16, (height + 15) / 16, 1);
+        g.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, g.direct_pipelines[sample == 2 ? 1 : 0]);
+        g.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, g.direct_layout, 0, 2, sets_, 0, nullptr);
+        g.vkCmdPushConstants(commands, g.direct_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof constants, constants);
+        g.vkCmdDispatch(commands, (across + 15) / 16, (height + 15) / 16, 1);
         return true;
     }
 
@@ -476,7 +484,7 @@ struct Slots {
     bool direct_copy(int slot, const VkBuffer *buffers, const VkDeviceSize *offsets, const VkDeviceSize *pitches,
                      uint64_t *signal = nullptr) {
         active = signal ? &ring[next_ring++ % kRing] : &direct;
-        Commands &c = *active;
+        Commands &c = active->commands;
         if (c.broken) {
             error = "copying a picture on the GPU failed";
             return false;
