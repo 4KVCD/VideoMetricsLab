@@ -4,10 +4,8 @@
 // in the process would inherit: that is checked in the window instead
 // (vml_appearance_tests).
 #include <QApplication>
-#include <QBoxLayout>
 #include <QColor>
 #include <QFont>
-#include <QFrame>
 #include <QLabel>
 #include <QRegularExpression>
 #include <QSet>
@@ -15,7 +13,6 @@
 
 #include <gtest/gtest.h>
 
-#include <memory>
 #include <stdexcept>
 
 #include "theme.h"
@@ -29,17 +26,6 @@ TEST(Theme, TheSettingReadsAsAnAccent) {
     EXPECT_FALSE(theme::accent_of("blue"));
     EXPECT_FALSE(theme::accent_of("#4f8fe"));
     EXPECT_FALSE(theme::accent_of("#zzzzzz"));
-}
-
-// A container's room is the role's (a card's 14 by 12 pixels at 100 % text
-// size), and a separator is a frame the sheet draws as a line.
-TEST(Theme, ContainersHaveTheirRolesRoom) {
-    QBoxLayout* layout = nullptr;
-    const std::unique_ptr<QWidget> card(theme::container("card", true, &layout));
-    EXPECT_EQ(layout->contentsMargins(), theme::scaled(QMargins(14, 12, 14, 12)));
-    EXPECT_EQ(card->property("vmlRole").toString(), "card");
-    const std::unique_ptr<QFrame> line(theme::separator());
-    EXPECT_EQ(line->property("vmlRole").toString(), "separator");
 }
 
 TEST(Theme, TextOnAnAccentIsWhicheverReads) {

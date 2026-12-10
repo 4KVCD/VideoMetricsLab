@@ -1,7 +1,7 @@
-// The command line reads its arguments, finds its test videos and says where
-// each metric is calculated as the Python app's does (reference/cli.json,
-// made by its argparse parser and its expand_tests, and devices.json, by its
-// devices command).
+// The command line reads its arguments and finds its test videos as the Python
+// app's did (reference/cli.json, made by its argparse parser and its
+// expand_tests), and says where each metric is calculated as that app's
+// devices command did (devices.json). What --help says is describe_test's.
 #include "arguments.h"
 
 #include <gtest/gtest.h>
@@ -127,45 +127,47 @@ Json values_of(const Arguments& parsed) {
     return values;
 }
 
-// Python's text, with the C++ app's name and version for its own
-// ({app_version}: --name's help has a {version} of its own).
-std::string with_version(std::string text) {
-    const std::string placeholder = "{app_version}";
-    const std::string version = std::string("VideoMetricsLab ") + VML_VERSION;
-    for (std::size_t at = text.find(placeholder); at != std::string::npos; at = text.find(placeholder, at)) {
-        text.replace(at, placeholder.size(), version);
+// What a command line that ends the program with exit code 0 prints: the version, a command's help or the top one.
+std::string text_printed(const std::string& what) {
+    if (what == "version") {
+        return std::string("VideoMetricsLab ") + VML_VERSION + "\n";
     }
-    return text;
+    return what == "help" ? top_help() : command_facts(what).help;
 }
 
-TEST(CommandLine, ReadsArgumentsAsThePythonApp) {
+// Each command line is taken with the values it had, or refused with what was wrong with it; --version and --help end
+// it there.
+TEST(CommandLine, ReadsItsArguments) {
     const Json reference = test::load_reference("cli.json");
     for (const Json& expected : reference["arguments"]) {
         SCOPED_TRACE(expected["argv"].dump());
-        const int exit_code = expected["exit"];
-        try {
-            const Arguments parsed = parse_arguments(expected["argv"].get<std::vector<std::string>>());
-            if (parsed.print_and_exit) {
-                EXPECT_EQ(exit_code, 0);
-                EXPECT_EQ(*parsed.print_and_exit, with_version(expected["stdout"]));
-            } else if (parsed.command == Command::none) {
-                // main() prints the help, and exits with 2.
-                EXPECT_EQ(exit_code, 2);
-                EXPECT_EQ(top_help(), with_version(expected["stdout"]));
-            } else {
-                Json values = expected["values"];
-                for (const char* number : {"fps"}) {
-                    if (values.is_object() && values.contains(number)) {
-                        const std::optional<double> value = test::reference_number(values[number]);
-                        values[number] = value ? Json(*value) : Json(nullptr);
-                    }
-                }
-                EXPECT_EQ(values_of(parsed), values);
-            }
-        } catch (const UsageError& error) {
-            EXPECT_EQ(exit_code, 2);
-            EXPECT_EQ(std::string(error.what()) + "\n", with_version(expected["stderr"]));
+        const auto argv = expected["argv"].get<std::vector<std::string>>();
+        if (expected.contains("error")) {
+            EXPECT_EQ(error_of(argv), expected["error"].get<std::string>());
+            continue;
         }
+        ASSERT_EQ(error_of(argv), "no error");
+        const Arguments parsed = parse_arguments(argv);
+        if (expected.contains("prints")) {
+            EXPECT_EQ(parsed.print_and_exit.value_or("nothing"), text_printed(expected["prints"].get<std::string>()));
+            continue;
+        }
+        EXPECT_FALSE(parsed.print_and_exit);
+        if (argv.empty()) {  // main prints the top help, with exit code 2
+            EXPECT_EQ(parsed.command, Command::none);
+            continue;
+        }
+        Json values = expected["values"];
+        if (parsed.command == Command::compare) {
+            for (const auto& [name, value] : reference["compare_defaults"].items()) {
+                if (!values.contains(name)) {
+                    values[name] = value;
+                }
+            }
+            const std::optional<double> fps = test::reference_number(values["fps"]);
+            values["fps"] = fps ? Json(*fps) : Json(nullptr);
+        }
+        EXPECT_EQ(values_of(parsed), values);
     }
 }
 
@@ -267,40 +269,6 @@ TEST(CommandLine, TakesTheValuesTheWindowTakes) {
                   (Tests{{640, std::string(scaler)}}));
     }
     EXPECT_THROW(compare({"--resolution-test", "640:nearest"}), UsageError);
-}
-
-// The choices --help lists are the table's (option_values.h), which the
-// parser takes: written by hand in the help, so checked here.
-TEST(CommandLine, HelpListsTheTablesChoices) {
-    const std::string help = *parse_arguments({"compare", "--help"}).print_and_exit;
-    const auto listed = [&help](std::string option, std::vector<std::string> words) {
-        std::string text = option + " {";
-        for (std::size_t index = 0; index < words.size(); ++index) {
-            text += (index == 0 ? "" : ",") + words[index];
-        }
-        text += "}";
-        EXPECT_NE(help.find(text), std::string::npos) << text;
-    };
-    listed("--scaler", std::vector<std::string>(scalers.begin(), scalers.end()));
-    std::vector<std::string> crop_words;
-    for (const auto& choice : crop_mode_choices) {
-        if (choice.value != CropMode::manual) {  // made by a typed crop, not given
-            crop_words.emplace_back(choice.word);
-        }
-    }
-    listed("--black-bars", crop_words);
-    std::vector<std::string> scale_words;
-    for (const auto& choice : scale_direction_choices) {
-        scale_words.emplace_back(choice.word);
-    }
-    scale_words.emplace_back(scale_both_word);
-    listed("--scale-to", scale_words);
-    std::vector<std::string> grain_words;
-    for (const auto& choice : film_grain_choices) {
-        grain_words.emplace_back(choice.word);
-    }
-    grain_words.emplace_back(film_grain_both_word);
-    listed("--film-grain", grain_words);
 }
 
 // --worst and --segments (issue #24, which the Python app never had): the

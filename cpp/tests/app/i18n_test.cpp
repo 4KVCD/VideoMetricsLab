@@ -164,37 +164,25 @@ TEST(I18n, PlaceholdersAreFilledInAsPythonsStrFormatFillsThem) {
     }
 }
 
-// Every text with placeholders, every counted text, and the engine's
-// messages, in each kind of catalog: plural forms of two, three and six,
-// right to left, ideographic full stops, no spaces.
-TEST(I18n, TheWindowsTextIsThePythonAppsInEachLanguage) {
+// The engine's messages, taken apart to find their templates and put together again in the language, and a counted
+// text in the catalog's form for the count: in plural forms of two, three and six, right to left, with ideographic full
+// stops, and with no spaces. That every text of the window has its translation is the report's above.
+TEST(I18n, TheEnginesMessagesAndACountAreSaidInEachLanguage) {
     const Json reference = test::load_reference("i18n.json");
     const InEnglishAfter english;
     Differences differences;
     ASSERT_FALSE(reference["languages"].empty());
+    const std::string singular = reference["counted"]["singular"].get<std::string>();
+    const std::string plural = reference["counted"]["plural"].get<std::string>();
     for (const auto& item : reference["languages"].items()) {
         const std::string& code = item.key();
         const Json& expected = item.value();
         ASSERT_EQ(set_language(QString::fromStdString(code)).toStdString(), code);
-        const Json& fielded = reference["fielded"];
-        for (std::size_t i = 0; i < fielded.size(); ++i) {
-            const std::string text = fielded[i]["text"].get<std::string>();
-            differences.check(expected["fielded"][i].get<std::string>(),
-                              tr(QString::fromStdString(text), Values(fielded[i]["values"]).list()),
-                              code + ": " + text);
-        }
-        const Json& counted = reference["counted"];
         const Json& counts = reference["counted_counts"];
-        for (std::size_t i = 0; i < counted.size(); ++i) {
-            const std::string singular = counted[i]["singular"].get<std::string>();
-            const std::string plural = counted[i]["plural"].get<std::string>();
-            const Values values(counted[i]["values"]);
-            for (std::size_t j = 0; j < counts.size(); ++j) {
-                const long long count = counts[j].get<long long>();
-                differences.check(expected["counted"][i][j].get<std::string>(),
-                                  ntr(singular.c_str(), plural.c_str(), count, values.list()),
-                                  code + ": " + singular + " for " + std::to_string(count));
-            }
+        for (std::size_t i = 0; i < counts.size(); ++i) {
+            const long long count = counts[i].get<long long>();
+            differences.check(expected["counted"][i].get<std::string>(), ntr(singular.c_str(), plural.c_str(), count),
+                              code + ": " + singular + " for " + std::to_string(count));
         }
         const Json& messages = reference["messages"];
         for (std::size_t i = 0; i < messages.size(); ++i) {

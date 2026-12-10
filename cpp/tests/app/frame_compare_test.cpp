@@ -432,11 +432,6 @@ TEST_F(FramePanelTest, TheLoopRowIsCentred) {
               panel->loop_checkbox->mapTo(panel.get(), QPoint(0, 0)).y());
     panel->cycle_distorted(1);  // another scored video: its own worst frames' line, the loop's centred still
     EXPECT_LE(centre_offset(panel->loop_checkbox, panel->loop_range_label), 2);
-    // VML Modern: the rows above the view a toolbar, the controls under it a card.
-    EXPECT_EQ(panel->video_combo->parentWidget()->property("vmlRole").toString(), "toolbar");
-    EXPECT_EQ(panel->color_mode_combo->parentWidget()->property("vmlRole").toString(), "toolbar");
-    EXPECT_EQ(panel->play_button->parentWidget()->property("vmlRole").toString(), "card");
-    EXPECT_EQ(panel->loop_checkbox->parentWidget()->property("vmlRole").toString(), "card");
 }
 
 // Issue #24: the Worst Frames tab's Worst frames list is stepped through

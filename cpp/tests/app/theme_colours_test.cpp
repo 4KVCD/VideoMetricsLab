@@ -4,13 +4,11 @@
 // VML Modern's style sheet has, did that to the Videos footer's note.)
 #include <gtest/gtest.h>
 
-#include <filesystem>
-#include <fstream>
 #include <set>
-#include <sstream>
 #include <string>
 #include <string_view>
 
+#include "source_files.h"
 #include "theme.h"
 
 namespace vml::app {
@@ -19,14 +17,7 @@ namespace {
 TEST(ThemeColours, EveryNameTheWindowAsksForIsOneTheThemeHas) {
     constexpr std::string_view asked = "theme::color(\"";
     std::set<std::string> names;
-    for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(VML_SOURCE_DIR) / "app")) {
-        if (!entry.is_regular_file() || entry.path().extension() != ".cpp") {
-            continue;
-        }
-        std::ifstream file(entry.path(), std::ios::binary);
-        std::stringstream text;
-        text << file.rdbuf();
-        const std::string code = text.str();
+    for (const auto& [file, code] : test::source_files("app")) {
         for (std::size_t at = code.find(asked); at != std::string::npos; at = code.find(asked, at)) {
             at += asked.size();
             names.insert(code.substr(at, code.find('"', at) - at));

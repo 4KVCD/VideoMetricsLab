@@ -8,12 +8,12 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <regex>
 #include <set>
-#include <sstream>
 #include <string>
 #include <vector>
+
+#include "source_files.h"
 
 namespace {
 
@@ -95,23 +95,13 @@ TEST(DialogRules, TheFinderFindsWhatTheRulesForbid) {
 }
 
 TEST(DialogRules, EveryDialogIsTheAppsOwn) {
-    const std::filesystem::path folder = std::filesystem::path(VML_SOURCE_DIR) / "app";
-    std::size_t files = 0;
-    for (const auto& entry : std::filesystem::directory_iterator(folder)) {
-        const std::filesystem::path& path = entry.path();
-        if (!entry.is_regular_file() ||
-            (path.extension() != ".cpp" && path.extension() != ".h" && path.extension() != ".mm")) {
-            continue;
-        }
-        std::ifstream file(path, std::ios::binary);
-        std::stringstream text;
-        text << file.rdbuf();
-        ++files;
-        for (const std::string& broken : broken_rules(path.filename().string(), text.str(), rules())) {
-            ADD_FAILURE() << path.filename().string() << ":" << broken;
+    const std::vector<vml::test::SourceFile>& files = vml::test::source_files("app");
+    EXPECT_GT(files.size(), 50u);  // the folder was found
+    for (const auto& [name, text] : files) {
+        for (const std::string& broken : broken_rules(std::filesystem::path(name).filename().string(), text, rules())) {
+            ADD_FAILURE() << name << ":" << broken;
         }
     }
-    EXPECT_GT(files, 50u);  // the folder was found
 }
 
 }  // namespace

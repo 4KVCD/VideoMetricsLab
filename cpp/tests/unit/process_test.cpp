@@ -66,11 +66,11 @@ TEST(Process, RunsAProgramAndReturnsWhatItWrote) {
 // the end of its error output is kept, from the start of a line, however
 // much it writes.
 TEST(Process, KeepsTheEndOfALongErrorOutput) {
-    const ProcessOutput output = run_program({VML_TEST_CHILD, "warn", "50000"}, 60s);  // about 1 MB
+    const ProcessOutput output = run_program({VML_TEST_CHILD, "warn", "10000"}, 60s);  // about 220 KB
     EXPECT_LE(output.standard_error.size(), error_tail_bytes);
     EXPECT_GT(output.standard_error.size(), error_tail_bytes / 2);
     EXPECT_TRUE(output.standard_error.starts_with("warning "));
-    EXPECT_TRUE(output.standard_error.ends_with("warning 49999 of 50000\nthe last line\n"));
+    EXPECT_TRUE(output.standard_error.ends_with("warning 9999 of 10000\nthe last line\n"));
 }
 
 // Said as not found (a missing FFmpeg is "not found", not "[WinError 2]

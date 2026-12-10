@@ -48,50 +48,53 @@ TEST(MetricSwitches, EachSwitchIsItsOwn) {
     }
 }
 
-// The child process's request keeps its words: every metric's option written, on or off, and a plane's only
-// when it is on.
-TEST(MetricSwitches, TheChildRequestKeepsItsKeys) {
-    VmafOptions options;
-    options.set_metric_enabled("vmaf", false);
-    for (const std::string_view key : {"vmaf_v1", "xpsnr", "psnr_yuv", "psnr_yuv_u", "cambi", "vmaf_yuv_v"}) {
-        options.set_metric_enabled(key, true);
-    }
-    options.set_metric_enabled("psnr", true);  // a libvmaf feature: in extra_features
-    EXPECT_EQ(options_json(options).dump(),
-              R"({"cambi_on_gpu":true,"ciede2000_on_gpu":true,"compute_cambi":true,"compute_ciede2000":false,)"
-              R"("compute_ms_ssim":false,"compute_ms_ssim_yuv":false,"compute_psnr_hvs":false,)"
-              R"("compute_psnr_yuv":true,"compute_psnr_yuv_mse":false,"compute_psnr_yuv_u":true,)"
-              R"("compute_ssim_yuv":false,"compute_vmaf":false,"compute_vmaf_hdr":false,"compute_vmaf_neg":false,)"
-              R"("compute_vmaf_v1":true,"compute_vmaf_yuv":false,"compute_vmaf_yuv_v":true,"compute_xpsnr":true,)"
-              R"("crop_mode":0,"custom_model_path":"","extra_features":["name=psnr"],"gpu_decode":true,)"
-              R"("gpu_vendor":0,"manual_source_crop":[0,0,0,0],"manual_test_crop":[0,0,0,0],)"
-              R"("model":"version=vmaf_v0.6.1","model_choice":"__auto__","model_choice_hdr":"__auto__",)"
-              R"("model_choice_v1":"__auto__","model_hdr":"","model_v1":"","ms_ssim_on_gpu":true,"n_subsample":1,)"
-              R"("n_threads":0,"range_end":0,"range_in_frames":false,"range_in_milliseconds":false,"range_start":0,)"
-              R"("scale_algorithm":"bicubic","scale_direction":0,"vmaf_on_gpu":true,"vship_build":0,)"
-              R"("vvc_on_gpu":false})");
-}
-
-// VMAF's, NEG's, v1's and XPSNR's options are in every request; the others may be missing, as off.
-TEST(MetricSwitches, TheChildRequestNeedsTheFirstFour) {
+// The child process scores by the options asked for: each, set to a value of its own, comes back from the request as it
+// went in. One the request has and this test leaves at its default is refused below; one that neither the request nor
+// this test has is not seen.
+TEST(MetricSwitches, TheChildsRequestGivesEveryOptionBack) {
     VmafOptions options;
     for (const std::string_view key : switched_keys()) {
-        options.set_metric_enabled(key, true);
+        options.set_metric_enabled(key, !options.metric_enabled(key));
     }
+    options.model = "version=vmaf_4k_v0.6.1";
+    options.model_choice = "4k";
+    options.custom_model_path = "C:/models/own.json";
+    options.extra_features = {"name=psnr"};
+    options.n_threads = 3;
+    options.n_subsample = 2;
+    options.scale_algorithm = "lanczos";
+    options.scale_direction = ScaleDirection::distorted_to_source;
+    options.model_choice_v1 = "v1 4k";
+    options.model_v1 = "path=v1.json";
+    options.model_choice_hdr = "hdr 4k";
+    options.model_hdr = "path=hdr.json";
+    options.range_start = 4;
+    options.range_end = 9;
+    options.range_unit = RangeUnit::frames;
+    options.gpu_decode = !options.gpu_decode;
+    options.vvc_on_gpu = !options.vvc_on_gpu;
+    options.gpu_vendor = GpuVendor::intel;
+    options.vmaf_on_gpu = !options.vmaf_on_gpu;
+    options.cambi_on_gpu = !options.cambi_on_gpu;
+    options.ciede2000_on_gpu = !options.ciede2000_on_gpu;
+    options.ms_ssim_on_gpu = !options.ms_ssim_on_gpu;
+    options.vship_build = VshipBuild::stock;
+    options.crop_mode = CropMode::manual;
+    options.manual_source_crop = {2, 4, 6, 8};
+    options.manual_test_crop = {10, 12, 14, 16};
+    options.leads = {5, 7};
+    options.source_lead_near = 1.5;
+    options.test_lead_near = 2.5;
+    options.resample_test = resample_target_of_width(1002);
     const nlohmann::json request = options_json(options);
-    for (const std::string_view key : switched_keys()) {
-        SCOPED_TRACE(std::string(key));
-        nlohmann::json without = request;
-        const std::string name = "compute_" + std::string(key);
-        ASSERT_EQ(without.erase(name), 1U);
-        if (key == "vmaf" || key == "vmaf_neg" || key == "vmaf_v1" || key == "xpsnr") {
-            EXPECT_THROW(options_from(without), nlohmann::json::exception);
-        } else {
-            VmafOptions expected = options;
-            expected.set_metric_enabled(key, false);
-            EXPECT_EQ(options_from(without), expected);
-        }
+    EXPECT_EQ(options_from(request), options);
+    // Every word of the request has another value than the defaults' request has.
+    const nlohmann::json plain = options_json(VmafOptions{});
+    for (const auto& [name, value] : request.items()) {
+        EXPECT_TRUE(!plain.contains(name) || plain[name] != value || name == "range_in_milliseconds") << name;
     }
+    options.range_unit = RangeUnit::milliseconds;
+    EXPECT_EQ(options_from(options_json(options)), options);
 }
 
 // Settings' default ticks (their own default_compute_<key> fields) switch the same metrics on and off.

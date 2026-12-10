@@ -8,6 +8,7 @@
 // stand-in, CVVDP's seconds at their middles, one line per run, a removed
 // line kept away, an image to export.
 #include "dev_tools.h"
+#include "graph_fixtures.h"
 #include "graph_panel.h"
 #include "theme.h"
 #include "fake_hosts.h"
@@ -16,7 +17,6 @@
 
 #include <QFrame>
 #include <QHeaderView>
-#include <QPalette>
 #include <QTest>
 #include <QCheckBox>
 #include <QComboBox>
@@ -35,11 +35,8 @@
 #include <QVBoxLayout>
 #include <QMouseEvent>
 #include <QPushButton>
-#include <QResizeEvent>
 #include <QScrollBar>
 #include <QSignalSpy>
-#include <QSpinBox>
-#include <QTabWidget>
 #include <QTableWidget>
 
 #include <gtest/gtest.h>
@@ -74,234 +71,6 @@
 #include "test_session.h"
 
 namespace vml::app {
-
-// The graph shown, of `size` where one is given, with what the window gives
-// it.
-struct GraphRig {
-    explicit GraphRig(QSize size = {}) {
-        if (size.isValid()) {
-            panel.resize(size);
-        }
-        panel.show();
-    }
-
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel{&colors, test_session().writes(), exports, host};
-};
-
-// The graph's parts, for its tests: the class GraphPanel, MetricPage and
-// ChartWidget let in.
-class GraphPanelTest : public ::testing::Test {
-protected:
-    static QTableWidget& table(GraphPanel& panel) { return *panel.stats_table_; }
-    static QTabWidget& tabs(GraphPanel& panel) { return *panel.tabs_; }
-    // The metrics with a tab (and a mean column), in order.
-    static std::vector<std::string> shown_metrics(const GraphPanel& panel) {
-        std::vector<std::string> keys;
-        for (const MetricDefinition* metric : panel.shown_metrics_) {
-            keys.emplace_back(metric->key);
-        }
-        return keys;
-    }
-    static int details_column(const GraphPanel& panel) { return panel.stats_table_->details_column(); }
-    static QSpinBox& frame_spin(GraphPanel& panel) { return *panel.frame_controls_->frame_spin; }
-    static QCheckBox& difference_box(GraphPanel& panel) { return *panel.difference_box_; }
-    static QSpinBox& range_start_spin(GraphPanel& panel) { return *panel.frame_controls_->range_start_spin; }
-    static QSpinBox& range_end_spin(GraphPanel& panel) { return *panel.frame_controls_->range_end_spin; }
-    static QPushButton& clear_range_button(GraphPanel& panel) { return *panel.frame_controls_->clear_range_button; }
-    static FrameControls& frame_controls(GraphPanel& panel) { return *panel.frame_controls_; }
-    // A time typed into a time box, then Enter.
-    static void type_time(QLineEdit& box, const QString& text) {
-        box.setText(text);
-        box.setModified(true);
-        emit box.returnPressed();
-        emit box.editingFinished();
-    }
-    static QString stats_hint(const GraphPanel& panel) { return panel.stats_hint_->text(); }
-    static QLabel& stats_hint_label(GraphPanel& panel) { return *panel.stats_hint_; }
-    static QString metric_hint(const GraphPanel& panel) { return panel.metric_hint_->full_text(); }
-    // A page's note under its graph that no line has its metric's data.
-    static const QLabel& no_data_note(const MetricPage& page) { return *page.no_data_label_; }
-    static const ElidedLabel& metric_hint_label(const GraphPanel& panel) { return *panel.metric_hint_; }
-    static void export_statistics(GraphPanel& panel, bool json) { panel.export_statistics(json); }
-    // The statistics' right-click menu for the line labelled `label`: its
-    // items' texts, in order, and those it offers disabled.
-    static QStringList stats_menu(GraphPanel& panel, const QString& label, QStringList* disabled = nullptr) {
-        int row = -1;
-        for (int each = 0; each < panel.stats_table_->rowCount(); ++each) {
-            if (panel.stats_table_->item(each, 0) != nullptr && panel.stats_table_->item(each, 0)->text() == label) {
-                row = each;
-            }
-        }
-        QMenu menu;
-        panel.fill_stats_menu(menu, row);
-        QStringList texts;
-        for (const QAction* action : menu.actions()) {
-            if (!action->isSeparator()) {
-                texts << action->text();
-                if (disabled != nullptr && !action->isEnabled()) {
-                    *disabled << action->text();
-                }
-            }
-        }
-        return texts;
-    }
-    // The graph's right-click menu at `at` on `page`'s chart, filled into
-    // `menu`: its items' texts, a submenu's as "submenu > item".
-    static QStringList graph_menu(GraphPanel& panel, MetricPage& page, QPoint at, QMenu& menu) {
-        panel.fill_graph_menu(menu, page, at);
-        QStringList texts;
-        for (const QAction* action : menu.actions()) {
-            if (action->menu() != nullptr) {
-                for (const QAction* item : action->menu()->actions()) {
-                    texts << action->text() + " > " + item->text();
-                }
-            } else if (!action->isSeparator()) {
-                texts << action->text();
-            }
-        }
-        return texts;
-    }
-    // Every cell's text, row by row.
-    static std::vector<QStringList> cell_texts(GraphPanel& panel) {
-        std::vector<QStringList> rows;
-        const QTableWidget& stats = *panel.stats_table_;
-        for (int row = 0; row < stats.rowCount(); ++row) {
-            QStringList cells;
-            for (int column = 0; column < stats.columnCount(); ++column) {
-                cells.append(stats.item(row, column) != nullptr ? stats.item(row, column)->text() : QString());
-            }
-            rows.push_back(cells);
-        }
-        return rows;
-    }
-    // The values of every line a page's chart draws, in the order the lines were added.
-    static std::vector<std::vector<float>> line_values(MetricPage& page) {
-        std::vector<std::vector<float>> lines;
-        for (const auto& [id, series] : page.chart_->series_) {
-            lines.emplace_back(series.values.begin(), series.values.end());
-        }
-        return lines;
-    }
-    // The difference a page's chart draws under its lines, if any.
-    static std::optional<std::vector<float>> band_values(MetricPage& page) {
-        const std::optional<ChartBand>& band = page.chart_->band_;
-        if (!band) {
-            return std::nullopt;
-        }
-        return std::vector<float>(band->series.values.begin(), band->series.values.end());
-    }
-    // Ticks or unticks a line's box in the table, as a click does.
-    static void tick_row(GraphPanel& panel, int series_id, bool checked) {
-        QTableWidget& stats = *panel.stats_table_;
-        for (int row = 0; row < stats.rowCount(); ++row) {
-            QTableWidgetItem* item = stats.item(row, 0);
-            if (item != nullptr && item->data(Qt::UserRole).toInt() == series_id) {
-                item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
-                return;
-            }
-        }
-        ADD_FAILURE() << "no row for line " << series_id;
-    }
-    static const std::map<int, SeriesEntry>& entries(const GraphPanel& panel) { return panel.entries_; }
-    // A metric's page, shown (and so built).
-    static MetricPage& page(GraphPanel& panel, const std::string& key) {
-        const std::vector<std::string> shown = shown_metrics(panel);
-        const auto at = std::find(shown.begin(), shown.end(), key);
-        EXPECT_NE(at, shown.end()) << "no tab for " << key;
-        panel.tabs_->setCurrentIndex(static_cast<int>(at - shown.begin()));
-        return *panel.pages_.at(key);
-    }
-    // The readout's text, each line on one row, and as shown.
-    static QString readout(const MetricPage& page) {
-        static const QRegularExpression spaces_at_end(QStringLiteral(" +$"));
-        QStringList rows;
-        for (const ReadoutLine& line : page.readout_->lines_) {
-            rows.append(line.fields.isEmpty() ? line.text
-                                              : (line.text + line.fields.join(QStringLiteral("  "))).remove(spaces_at_end));
-        }
-        return rows.join(QLatin1Char('\n'));
-    }
-    static QString shown_readout(const MetricPage& page) { return page.readout_->label_->text(); }
-    // The chart as wide as a readout of `characters` a row needs: its text's indent and margins, its panel's edge, and
-    // that panel's distance from the plot's sides.
-    static void give_room(MetricPage& page, int characters) {
-        ChartWidget& chart = page.chart();
-        const qreal advance = QFontMetricsF(shown_font(page)).horizontalAdvance(QLatin1Char('x'));
-        const int room = static_cast<int>(std::ceil((characters + 1) * advance)) + 2 * 6 + 2 * 3 + 2 * 8;
-        // Tall enough for every row of the readout twice (FloatingReadout::fitted_text).
-        chart.resize(room + chart.width() - chart.plot_rect().width(), 2000);
-        QResizeEvent resized(chart.size(), QSize());  // resize() sends none to a hidden widget
-        QCoreApplication::sendEvent(&chart, &resized);
-    }
-    // Whether the readout's panel is as large as its text.
-    static bool readout_whole(const MetricPage& page) {
-        const QSize text = page.readout_->label_->sizeHint();
-        return page.readout_->width() >= text.width() + 2 * 3 && page.readout_->height() >= text.height() + 2 * 3;
-    }
-    // The width the readout has for its text, in the chart's pixels.
-    static int readout_room(const MetricPage& page) { return page.readout_->label_->contentsRect().width(); }
-    static int readout_height(const MetricPage& page) { return page.readout_->label_->maximumHeight(); }
-    static QFont shown_font(const MetricPage& page) { return page.readout_->label_->font(); }
-    // The readout's panel over the chart, and the chart's plotting area, in the chart's pixels.
-    static QFrame& readout_panel(MetricPage& page) { return *page.readout_; }
-    static QRect plot(MetricPage& page) { return page.chart_->plot_rect(); }
-    // The crosshair's pixel column on a page's chart, if shown.
-    static std::optional<int> cursor_x(MetricPage& page) { return page.chart_->cursor_pixel(); }
-    // A page's chart zoomed to `span` seconds from `start`, and the seconds in view.
-    static void zoom(MetricPage& page, double start, double span) { page.chart_->view_ = ChartWidget::View{start, span}; }
-    static std::pair<double, double> in_view(MetricPage& page) { return page.chart_->x_range(); }
-    // What a page's chart draws for a line.
-    static const ChartSeries& drawn(MetricPage& page, int series_id) { return page.chart_->series_.at(series_id); }
-    static void export_png(GraphPanel& panel) { panel.on_export_png(); }
-    static ExportTable export_table_of(GraphPanel& panel) { return panel.export_table(); }
-    static void export_difference(GraphPanel& panel) { panel.on_export_difference(); }
-    // What the exported image's table says: its headings, and each line's
-    // label, colour and cells.
-    static auto export_table(GraphPanel& panel) { return panel.export_table(); }
-
-    // The run whose label is `label`.
-    static int id_of(const GraphPanel& panel, const QString& label) {
-        for (const auto& [id, entry] : panel.entries_) {
-            if (entry.label == label) {
-                return id;
-            }
-        }
-        ADD_FAILURE() << "no line " << label.toStdString();
-        return -1;
-    }
-
-    static std::shared_ptr<const ComparisonResult> shared(ComparisonResult result) {
-        return std::make_shared<const ComparisonResult>(std::move(result));
-    }
-
-    // A result with VMAF's `values`, a frame each at 30 a second.
-    static ComparisonResult vmaf_result(const std::string& name, const std::vector<float>& values) {
-        ComparisonResult result;
-        result.source = "source.mkv";
-        result.distorted = name;
-        result.fps = 30.0;
-        FrameMetricResult vmaf{"vmaf", {}, {}, values, current_ffmpeg_provenance("vmaf", "9.0.1")};
-        for (std::size_t i = 0; i < values.size(); ++i) {
-            vmaf.frame.push_back(static_cast<int>(i));
-            vmaf.time.push_back(static_cast<double>(i) / 30.0);
-        }
-        result.metric_results.add(std::move(vmaf));
-        return result;
-    }
-
-    // `metric`'s `values` at `frames` (`fps` a second) added to `result`.
-    static void add_frames(ComparisonResult& result, const std::string& metric, const std::vector<int>& frames,
-                           const std::vector<float>& values, double fps = 30.0) {
-        FrameMetricResult scores{metric, frames, {}, values, current_ffmpeg_provenance(metric, "9.0.1")};
-        for (const int frame : frames) {
-            scores.time.push_back(frame / fps);
-        }
-        result.metric_results.add(std::move(scores));
-    }
-};
 
 namespace {
 
@@ -636,191 +405,6 @@ TEST_F(GraphPanelTest, TheExportIsInTheColoursAskedFor) {
     EXPECT_EQ(panel.render_export_image().toImage().pixelColor(1, 1), theme::chart_colours(true).background);
 }
 
-// The readout pairs two lines by frame, as the Difference band does: every
-// line at the frame the pointer picked, and the Δ row only for the same
-// frame. (graph.json's Python app paired by time.)
-TEST_F(GraphPanelTest, TheReadoutPairsTheLinesByFrame) {
-    // 25 and 24 frames a second: at 0.8 s, the 24 fps run's nearest frame is
-    // 19 (0.792 s), not 20.
-    std::vector<int> frames(30);
-    std::vector<float> frame_numbers(30);
-    for (int i = 0; i < 30; ++i) {
-        frames[static_cast<std::size_t>(i)] = i;
-        frame_numbers[static_cast<std::size_t>(i)] = static_cast<float>(i);
-    }
-    ComparisonResult at_25;
-    at_25.fps = 25.0;
-    add_frames(at_25, "vmaf", frames, std::vector<float>(30, 90.0F), 25.0);
-    ComparisonResult at_24;
-    at_24.fps = 24.0;
-    add_frames(at_24, "vmaf", frames, frame_numbers, 24.0);
-    {
-        GraphRig rig;
-        GraphPanel& panel = rig.panel;
-        panel.add_runs({{shared(at_25), "p25", "p25"}, {shared(at_24), "p24", "p24"}});
-        MetricPage& vmaf = page(panel, "vmaf");
-        vmaf.on_hover(0.8, 1000.0);  // every point at or below: the nearest in time, p25's frame 20
-        const QString text = readout(vmaf);
-        EXPECT_EQ(text.count(QStringLiteral("frame     20")), 2) << text.toStdString();
-        EXPECT_TRUE(text.contains(QStringLiteral("Δ (p25 − p24) = +70.00"))) << text.toStdString();
-    }
-
-    // A shorter line first: the other's dip, at a frame it lacks, keeps its
-    // own row, and there is no Δ of two different frames.
-    std::vector<float> dip(10, 95.0F);
-    dip[5] = 30.0F;
-    GraphRig rig;
-    GraphPanel& panel = rig.panel;
-    panel.add_runs({{shared(vmaf_result("short.mkv", {80.0F, 80.0F, 80.0F})), "short", {}},
-                    {shared(vmaf_result("a.mkv", dip)), "a", {}}});
-    MetricPage& vmaf = page(panel, "vmaf");
-    vmaf.chart().resize(800, 400);
-    vmaf.on_hover(5 / 30.0, 60.0);
-    const QString text = readout(vmaf);
-    EXPECT_TRUE(text.contains(QStringLiteral("frame      5   t=0:00:00.17   VMAF v0.6.1=30.00"))) << text.toStdString();
-    EXPECT_FALSE(text.contains(QStringLiteral("Δ"))) << text.toStdString();
-    // The crosshair on the dip picked, not on the first line's point.
-    EXPECT_EQ(cursor_x(vmaf), vmaf.chart().pixel_for_time(5 / 30.0));
-
-    // Three lines, one without a score there: no Δ of the other two.
-    std::vector<float> unscored(10, 90.0F);
-    unscored[5] = std::numeric_limits<float>::quiet_NaN();
-    panel.add_run({shared(vmaf_result("c.mkv", unscored)), "c", {}});
-    vmaf.on_hover(5 / 30.0, 60.0);
-    EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("Δ"))) << readout(vmaf).toStdString();
-}
-
-// Settings > Appearance > Readout: the compact readout gives the metric shown
-// alone (the time once, then each line's frame and score); the panel sits in
-// the corner asked for; with flipping on, it moves to the other side while
-// the pointer is over its own place, and back after. A readout not shown
-// stays hidden when the style changes.
-TEST_F(GraphPanelTest, TheReadoutsStyleSetsItsMetricsCornerAndFlip) {
-    using Corner = ReadoutStyle::Corner;
-    EXPECT_EQ(readout_style("compact", "lower_right", true),
-              (ReadoutStyle{.compact = true, .corner = Corner::lower_right, .flip = true}));
-    EXPECT_EQ(readout_style("", "nowhere", false),
-              (ReadoutStyle{.compact = false, .corner = Corner::upper_left, .flip = false}));  // unknown: the defaults
-
-    const std::vector<int> frames{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
-    ComparisonResult a = vmaf_result("a.mkv", std::vector<float>(10, 90.0F));
-    add_frames(a, "psnr", frames, std::vector<float>(10, 40.0F));
-    ComparisonResult b = vmaf_result("b.mkv", std::vector<float>(10, 80.0F));
-    add_frames(b, "psnr", frames, std::vector<float>(10, 38.0F));
-    GraphRig rig({1000, 700});
-    GraphPanel& panel = rig.panel;
-    panel.add_runs({{shared(std::move(a)), "a", {}}, {shared(std::move(b)), "b", {}}});
-    MetricPage& vmaf = page(panel, "vmaf");
-    vmaf.chart().resize(800, 400);
-
-    vmaf.show_frame(5);
-    QString text = readout(vmaf);
-    EXPECT_TRUE(text.contains(QStringLiteral("PSNR"))) << text.toStdString();  // every metric
-    EXPECT_TRUE(text.contains(QStringLiteral("t=0:00:00.17"))) << text.toStdString();
-
-    // Compact: rewritten at once, as it is shown.
-    panel.set_readout_style({.compact = true, .corner = Corner::upper_left, .flip = false});
-    text = readout(vmaf);
-    EXPECT_TRUE(text.startsWith(QStringLiteral("Frame 5   Time: 0:00:00.17\n"))) << text.toStdString();
-    EXPECT_FALSE(text.contains(QStringLiteral("PSNR"))) << text.toStdString();
-    EXPECT_FALSE(text.contains(QStringLiteral("t="))) << text.toStdString();
-    EXPECT_TRUE(text.contains(QStringLiteral("[a]  frame      5   VMAF v0.6.1=90.00"))) << text.toStdString();
-    EXPECT_TRUE(text.contains(QStringLiteral("Δ (a − b) = +10.00"))) << text.toStdString();
-
-    // Each corner, inside the plot by its margin.
-    const QRect area = plot(vmaf);
-    const QPoint middle = area.center();
-    for (const Corner corner : {Corner::upper_left, Corner::upper_right, Corner::lower_left, Corner::lower_right}) {
-        panel.set_readout_style({.compact = true, .corner = corner, .flip = false});
-        const QRect at = readout_panel(vmaf).geometry();
-        const bool right = corner == Corner::upper_right || corner == Corner::lower_right;
-        const bool lower = corner == Corner::lower_left || corner == Corner::lower_right;
-        EXPECT_EQ(at.center().x() > middle.x(), right) << static_cast<int>(corner);
-        EXPECT_EQ(at.center().y() > middle.y(), lower) << static_cast<int>(corner);
-        EXPECT_TRUE(area.contains(at)) << static_cast<int>(corner);
-    }
-
-    // Flipping: over its place, it goes to the other side, at the same
-    // height; away from it, it comes back. Off, it stays put. On a chart
-    // wide enough for the panel's two sides to leave a gap (the offscreen
-    // stand-in font is wide).
-    vmaf.chart().resize(1600, 400);
-    const QPoint middle_wide = plot(vmaf).center();
-    const QRect area_wide = plot(vmaf);
-    const auto move_to = [&vmaf](QPoint at) {
-        QMouseEvent move(QEvent::MouseMove, at, vmaf.chart().mapToGlobal(at), Qt::NoButton, Qt::NoButton,
-                         Qt::NoModifier);
-        QApplication::sendEvent(&vmaf.chart(), &move);
-    };
-    panel.set_readout_style({.compact = true, .corner = Corner::upper_left, .flip = true});
-    vmaf.show_frame(5);
-    const QRect home = readout_panel(vmaf).geometry();
-    move_to(home.center());
-    EXPECT_GT(readout_panel(vmaf).geometry().center().x(), middle_wide.x());
-    EXPECT_EQ(readout_panel(vmaf).geometry().top(), home.top());
-    move_to(QPoint(middle_wide.x(), area_wide.bottom() - 2));  // off its own place
-    EXPECT_EQ(readout_panel(vmaf).geometry(), home);
-    // A flip moves the panel and never resizes it: measured again, the same
-    // text can come out a pixel apart (fractional advances, as on macOS), and
-    // the panel came back a pixel off its home. A panel a pixel narrower than
-    // its text measures stands in for that here.
-    readout_panel(vmaf).setGeometry(home.adjusted(0, 0, -1, 0));
-    const QRect narrower = readout_panel(vmaf).geometry();
-    move_to(narrower.center());
-    EXPECT_GT(readout_panel(vmaf).geometry().center().x(), middle_wide.x());
-    EXPECT_EQ(readout_panel(vmaf).geometry().size(), narrower.size());
-    move_to(QPoint(middle_wide.x(), area_wide.bottom() - 2));
-    EXPECT_EQ(readout_panel(vmaf).geometry(), narrower);
-    // From a lower corner: to the other side, at its own height.
-    panel.set_readout_style({.compact = true, .corner = Corner::lower_right, .flip = true});
-    vmaf.show_frame(5);
-    const QRect lower = readout_panel(vmaf).geometry();
-    move_to(lower.center());
-    EXPECT_LT(readout_panel(vmaf).geometry().center().x(), middle_wide.x());
-    EXPECT_EQ(readout_panel(vmaf).geometry().bottom(), lower.bottom());
-    move_to(middle_wide);
-    EXPECT_EQ(readout_panel(vmaf).geometry(), lower);
-    panel.set_readout_style({.compact = true, .corner = Corner::upper_left, .flip = false});
-    vmaf.show_frame(5);
-    move_to(readout_panel(vmaf).geometry().center());
-    EXPECT_EQ(readout_panel(vmaf).geometry().topLeft(), home.topLeft());
-
-    // Every metric, on a plot too narrow for the panel's two sides to leave
-    // a gap: flipped, it goes down instead, on its own side.
-    vmaf.chart().resize(420, 400);
-    panel.set_readout_style({.compact = false, .corner = Corner::upper_left, .flip = true});
-    vmaf.show_frame(5);
-    const QRect wide = readout_panel(vmaf).geometry();
-    ASSERT_GT(2 * wide.width() + 24, plot(vmaf).width());
-    move_to(wide.center());
-    EXPECT_EQ(readout_panel(vmaf).geometry().left(), wide.left());
-    EXPECT_GT(readout_panel(vmaf).geometry().center().y(), plot(vmaf).center().y());
-    vmaf.chart().resize(800, 400);
-
-    // The pointer gone, the readout hidden: a new style doesn't bring it back.
-    emit vmaf.chart().left();
-    ASSERT_TRUE(readout_panel(vmaf).isHidden());
-    panel.set_readout_style({.compact = false, .corner = Corner::lower_left, .flip = false});
-    EXPECT_TRUE(readout_panel(vmaf).isHidden());
-
-    // Hovering in the compact readout: its one time is the frame's that the
-    // rows give (snapped to), not the pointer's.
-    panel.set_readout_style({.compact = true, .corner = Corner::upper_left, .flip = false});
-    vmaf.on_hover(5.4 / 30.0, 1000.0);
-    text = readout(vmaf);
-    const QRegularExpressionMatch row = QRegularExpression(QStringLiteral(R"(\[a\]  frame +(\d+))")).match(text);
-    ASSERT_TRUE(row.hasMatch()) << text.toStdString();
-    const QString frame_time = QString::fromStdString(format_hms(row.captured(1).toInt() / 30.0, 2));
-    EXPECT_TRUE(text.startsWith(QStringLiteral("Time: ") + frame_time + "\n")) << text.toStdString();
-    // The full readout's too, as its rows' t= give it: it was the pointer's
-    // (0:00:00.18 here), between the frames.
-    panel.set_readout_style({.compact = false, .corner = Corner::upper_left, .flip = false});
-    vmaf.on_hover(5.4 / 30.0, 1000.0);
-    text = readout(vmaf);
-    EXPECT_TRUE(text.startsWith(QStringLiteral("Time: ") + frame_time + "\n")) << text.toStdString();
-    EXPECT_TRUE(text.contains(QStringLiteral("t=") + frame_time)) << text.toStdString();
-}
-
 // Past the palette's colours, a line is dashed on the chart, in the table's
 // square and in the exported image's table, from the same VideoColors.
 TEST_F(GraphPanelTest, TheEleventhVideoIsDashedOnTheGraphAndInItsExport) {
@@ -849,80 +433,35 @@ TEST_F(GraphPanelTest, TheEleventhVideoIsDashedOnTheGraphAndInItsExport) {
     EXPECT_EQ(std::get<1>(export_table_of(panel).second[1]).dash, LineDash::dotted);
 }
 
-// Settings > Appearance > Readout's text colour: read from the settings (an
-// unknown choice, or "custom" without a "#rrggbb", is the default), and the
-// colour every readout's text is then drawn in: the window's text colour, the
-// accent in use, or the colour picked.
-TEST_F(GraphPanelTest, TheReadoutsTextColor) {
-    using Kind = ReadoutText::Kind;
-    EXPECT_EQ(readout_text_of("accent", "#123456").kind, Kind::accent);
-    EXPECT_EQ(readout_text_of("custom", "#12ab34"), (ReadoutText{.kind = Kind::custom, .custom = QColor("#12ab34")}));
-    EXPECT_EQ(readout_text_of("custom", "").kind, Kind::standard);
-    EXPECT_EQ(readout_text_of("custom", "red").kind, Kind::standard);
-    EXPECT_EQ(readout_text_of("custom", "#12ab3").kind, Kind::standard);
-    EXPECT_EQ(readout_text_of("purple", "#12ab34").kind, Kind::standard);
-
-    QPalette palette;
-    palette.setColor(QPalette::WindowText, QColor("#010203"));
-    EXPECT_EQ(readout_text_colour(palette), QColor("#010203"));
-    set_readout_text({.kind = Kind::accent});
-    EXPECT_EQ(readout_text_colour(palette), theme::accent_shown());
-    set_readout_text({.kind = Kind::custom, .custom = QColor("#12ab34")});
-    EXPECT_EQ(readout_text_colour(palette), QColor("#12ab34"));
-    set_readout_text({});
-    EXPECT_EQ(readout_text_colour(palette), QColor("#010203"));
-}
-
-// A page built after the readout's style was set (each metric's page is made
-// when first shown) takes it.
-TEST_F(GraphPanelTest, APageBuiltLaterTakesTheReadoutsStyle) {
-    const std::vector<int> frames{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
-    ComparisonResult a = vmaf_result("a.mkv", std::vector<float>(10, 90.0F));
-    add_frames(a, "psnr", frames, std::vector<float>(10, 40.0F));
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
-    panel.set_readout_style({.compact = true, .corner = ReadoutStyle::Corner::upper_left, .flip = false});
-    panel.show();
-    panel.add_runs({{shared(std::move(a)), "a", {}}});
-    MetricPage& psnr = page(panel, "psnr");  // built now
-    psnr.show_frame(5);
-    const QString text = readout(psnr);
-    EXPECT_TRUE(text.startsWith(QStringLiteral("Frame 5   Time: "))) << text.toStdString();
-    EXPECT_FALSE(text.contains(QStringLiteral("VMAF"))) << text.toStdString();
-}
-
-// The graph's keys read out the frame at their cursor
-// (ChartWidget::move_key_cursor's infinite height), with one line or several:
-// the frame itself, not a dip beside it, and not a scored neighbour of a
-// frame without a score.
-TEST_F(GraphPanelTest, TheKeysReadOutTheFrameAtTheirCursor) {
-    constexpr double infinity = std::numeric_limits<double>::infinity();
-    std::vector<float> dip(10, 95.0F);
-    dip[5] = 30.0F;
-    std::vector<float> unscored(10, 90.0F);
-    unscored[4] = std::numeric_limits<float>::quiet_NaN();
-    GraphRig rig;
+// The pages take the readout's style, those built after it was set too (each metric's page is made when first shown),
+// and the videos' names as shown (Settings' Video names), in the Δ line as in the others: with the whole names it was
+// twice as wide as its box, its number cut off.
+TEST_F(GraphPanelTest, ThePagesTakeTheReadoutsStyleAndTheNamesAsShown) {
+    const QString show = "Show - S01E03 - A Rather Long Episode Title - 1080p WEB-DL x265 10-bit CRF ";
+    std::vector<GraphPanel::Run> runs;
+    for (const auto& [crf, score] : {std::pair{"20", 90.0F}, std::pair{"22", 80.0F}}) {
+        ComparisonResult result = vmaf_result(std::string(crf) + ".mkv", {score});
+        add_frames(result, "psnr", {0}, {score / 2});
+        runs.push_back({shared(std::move(result)), show + crf, crf, show + crf});
+    }
+    GraphRig rig({1400, 900});
     GraphPanel& panel = rig.panel;
-    panel.add_runs({{shared(vmaf_result("c.mkv", unscored)), "c", {}}});
+    panel.add_runs(runs);
     MetricPage& vmaf = page(panel, "vmaf");
-    vmaf.chart().resize(800, 400);
-    vmaf.on_hover(4 / 30.0, infinity);  // no score at frame 4
-    EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("frame      4"))) << readout(vmaf).toStdString();
-    vmaf.on_hover(6 / 30.0, infinity);
-    EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("frame      6"))) << readout(vmaf).toStdString();
-    // Two lines, neither with a score at frame 4 in one case, a dip beside
-    // the cursor in the other: each line's row at the cursor's frame.
-    unscored[5] = 90.0F;
-    std::vector<float> also_unscored = unscored;
-    panel.add_run({shared(vmaf_result("d.mkv", also_unscored)), "d", {}});
-    vmaf.on_hover(4 / 30.0, infinity);
-    EXPECT_EQ(readout(vmaf).count(QStringLiteral("frame      4")), 2) << readout(vmaf).toStdString();
-    panel.add_run({shared(vmaf_result("a.mkv", dip)), "a", {}});
-    vmaf.on_hover(6 / 30.0, infinity);
-    EXPECT_EQ(readout(vmaf).count(QStringLiteral("frame      6")), 3) << readout(vmaf).toStdString();
-    EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("nan"))) << readout(vmaf).toStdString();
+    vmaf.show_frame(0);
+    panel.set_readout_style({.compact = true, .corner = ReadoutStyle::Corner::upper_left, .flip = false});
+    const auto names = [&panel, &show](const char* crf) {
+        return shown_label(entries(panel).at(id_of(panel, show + crf)));
+    };
+    ASSERT_LT(names("20").size(), show.size());
+    const QString says = "Frame 0   Time: 0:00:00.00\n"
+                         "[%1]  frame      0   %3\n[%2]  frame      0   %4\nΔ (%1 − %2) = %5";
+    EXPECT_EQ(readout(vmaf), says.arg(names("20"), names("22"), "VMAF v0.6.1=90.00", "VMAF v0.6.1=80.00", "+10.00"));
+    readout_panel(vmaf).layout()->activate();
+    EXPECT_LE(QFontMetrics(shown_font(vmaf)).horizontalAdvance(readout(vmaf).section('\n', -1)), readout_room(vmaf));
+    MetricPage& psnr = page(panel, "psnr");  // built now
+    psnr.show_frame(0);
+    EXPECT_EQ(readout(psnr), says.arg(names("20"), names("22"), "PSNR=45.00", "PSNR=40.00", "+5.00"));
 }
 
 // The graph's right-click offers the frame the readout reports there in
@@ -967,7 +506,8 @@ TEST_F(GraphPanelTest, TheGraphsRightClickShowsTheFrameThereInVideoCompare) {
 
 // Lines ticked off or on after a hover: the readout's text is of the lines
 // shown, and fits the height the readout is given for them, whatever the
-// order (it kept the hidden lines' rows, cut off at the bottom).
+// order (it kept the hidden lines' rows, cut off at the bottom). So too of a
+// line added or given new scores (a run's next result, a run file imported).
 TEST_F(GraphPanelTest, TheReadoutFollowsTheLinesShown) {
     GraphRig rig;
     GraphPanel& panel = rig.panel;
@@ -1000,289 +540,11 @@ TEST_F(GraphPanelTest, TheReadoutFollowsTheLinesShown) {
     tick_row(panel, id_of(panel, "a"), false);
     EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("Δ"))) << readout(vmaf).toStdString();
     EXPECT_TRUE(lines_fit()) << readout(vmaf).toStdString();
-}
-
-// The readout leaves the graph beside it in view, but not at the cost of a
-// row for each video.
-TEST(ReadoutLayout, IsWiderOnlyWhereThatSavesARow) {
-    ReadoutLayout layout(metric_definition("vmaf"));
-    layout.set_lines({"film"},
-                     {&metric_definition("psnr"), &metric_definition("ssim"), &metric_definition("xpsnr")}, false);
-    const ReadoutLine line = layout.row(layout.prefix("film", 5, 0.2), 93.2,
-                                        {{"psnr", 41.2}, {"ssim", 0.98}, {"xpsnr", 40.1}});
-    const auto shown = [&](int room, int most) {
-        layout.fit_rows(room, most);
-        return layout.shown(line);
-    };
-    int one_row = 0;  // the least room for all of it on one row
-    while (shown(one_row, one_row).contains('\n')) {
-        ++one_row;
-    }
-    EXPECT_EQ(shown(one_row - 1, one_row), shown(one_row, one_row));
-    EXPECT_EQ(shown(one_row - 9, one_row - 1).count('\n'), 1);
-    EXPECT_EQ(shown(one_row - 9, one_row - 1), shown(one_row - 9, one_row - 9));
-}
-
-// A readout taller than the plot: its panel takes no wheel turns (the
-// pointer over it reads the chart), so its scroll area could never be
-// scrolled and the videos past the bottom were out of reach. It shows the
-// whole videos that fit and says how many more there are, with no scroll
-// bar; on a plot tall enough, every video again.
-TEST_F(GraphPanelTest, AReadoutTallerThanThePlotSaysWhatIsNotShown) {
-    GraphRig rig;
-    GraphPanel& panel = rig.panel;
-    std::vector<GraphPanel::Run> runs;
-    constexpr int videos = 12;
-    for (int video = 0; video < videos; ++video) {
-        const std::string name = "v" + std::to_string(video);
-        runs.push_back({shared(vmaf_result(name + ".mkv", std::vector<float>(10, 80.0F + static_cast<float>(video)))),
-                        QString::fromStdString(name),
-                        {}});
-    }
-    panel.add_runs(runs);
-    MetricPage& vmaf = page(panel, "vmaf");
-    const QRegularExpression note(QStringLiteral(R"(\n(\d+) more videos? not shown$)"));
-    const auto rows_of_videos = [&vmaf] {
-        return static_cast<int>(shown_readout(vmaf).count(QRegularExpression(QStringLiteral(R"((^|\n)\[v\d+\])"))));
-    };
-    for (const bool hover : {false, true}) {
-        SCOPED_TRACE(hover ? "hover" : "frame");
-        vmaf.chart().resize(800, 200);
-        if (hover) {
-            vmaf.on_hover(5 / 30.0, 1000.0);
-        } else {
-            vmaf.show_frame(5);
-        }
-        ASSERT_EQ(readout(vmaf).count(QStringLiteral("[v")), videos) << readout(vmaf).toStdString();
-        const QString shown = shown_readout(vmaf);
-        const QRegularExpressionMatch cut = note.match(shown);
-        ASSERT_TRUE(cut.hasMatch()) << shown.toStdString();
-        EXPECT_GT(rows_of_videos(), 0) << shown.toStdString();
-        EXPECT_EQ(rows_of_videos() + cut.captured(1).toInt(), videos) << shown.toStdString();
-        EXPECT_TRUE(shown.startsWith(readout(vmaf).section(QLatin1Char('\n'), 0, 0) + "\n")) << shown.toStdString();
-        // Within the plot, its text within it, and nothing to scroll.
-        EXPECT_TRUE(plot(vmaf).contains(readout_panel(vmaf).geometry()));
-        EXPECT_LE(readout_height(vmaf) + 2, readout_panel(vmaf).height()) << shown.toStdString();
-        EXPECT_TRUE(readout_panel(vmaf).findChildren<QScrollBar*>().isEmpty());
-        // Room for them all: every video, and no note.
-        vmaf.chart().resize(800, 2000);
-        EXPECT_EQ(shown_readout(vmaf), readout(vmaf));
-        EXPECT_EQ(rows_of_videos(), videos);
-        EXPECT_LE(readout_height(vmaf) + 2, readout_panel(vmaf).height());
-    }
-}
-
-// On a plot too low for every video with its other metrics, each video's
-// first row is shown, with this graph's score: no video was, only how many
-// there are, and with room for one whole video that one alone. So too where
-// they fit, but over more than half of the graph; below that, all of them.
-TEST_F(GraphPanelTest, AReadoutOnALowPlotShowsEachVideosScore) {
-    std::vector<GraphPanel::Run> runs;
-    for (const char* name : {"a", "b"}) {
-        ComparisonResult result = vmaf_result(std::string(name) + ".mkv", {90.0F, 80.0F});
-        for (const char* key : {"psnr", "ssim", "xpsnr", "ms_ssim", "psnr_hvs", "ciede2000", "ssimulacra2", "butteraugli"}) {
-            add_frames(result, key, {0, 1}, {10.0F, 20.0F});
-        }
-        runs.push_back({shared(std::move(result)), QString::fromLatin1(name), {}});
-    }
-    GraphRig rig;
-    GraphPanel& panel = rig.panel;
-    panel.add_runs(runs);
-    MetricPage& vmaf = page(panel, "vmaf");
-    give_room(vmaf, 68);  // a row for each of the other metrics
-    ChartWidget& chart = vmaf.chart();
-    const int around = chart.height() - plot(vmaf).height() + 40;  // the chart's axes, the readout's margins
-    for (const int lines : {5, 12, 20}) {  // a whole video has 8 rows, both and the frame's 17
-        chart.resize(chart.width(), around + lines * QFontMetrics(shown_font(vmaf)).lineSpacing());
-        vmaf.show_frame(1);
-        const QString shown = shown_readout(vmaf);
-        const QStringList rows = shown.split(QLatin1Char('\n'));
-        ASSERT_GE(rows.size(), 3) << shown.toStdString();
-        EXPECT_TRUE(rows[1].startsWith("[a]") && rows[1].contains("=80.00")) << shown.toStdString();
-        EXPECT_TRUE(rows[2].startsWith("[b]") && rows[2].contains("=80.00")) << shown.toStdString();
-        EXPECT_FALSE(shown.contains("not shown")) << shown.toStdString();
-        EXPECT_EQ(rows.size(), shown.contains(QStringLiteral("Δ")) ? 4 : 3) << shown.toStdString();
-        EXPECT_TRUE(readout_whole(vmaf)) << shown.toStdString();
-    }
-    chart.resize(chart.width(), around + 45 * QFontMetrics(shown_font(vmaf)).lineSpacing());
-    EXPECT_GE(shown_readout(vmaf).count(QLatin1Char('\n')), 16) << shown_readout(vmaf).toStdString();
-    EXPECT_LT(2 * readout_panel(vmaf).height(), plot(vmaf).height());
-}
-
-// A line added or given new scores while a readout is shown (a run's next
-// result, a run file imported): the readout tells it, as it does a line
-// ticked on, rather than the numbers before.
-TEST_F(GraphPanelTest, TheReadoutTellsALineAddedOrRescored) {
-    GraphRig rig;
-    GraphPanel& panel = rig.panel;
-    panel.add_run({shared(vmaf_result("a.mkv", std::vector<float>(10, 90.0F))), "a", "row a"});
-    MetricPage& vmaf = page(panel, "vmaf");
-    vmaf.chart().resize(800, 400);
-    vmaf.show_frame(3);
-    ASSERT_TRUE(readout(vmaf).contains(QStringLiteral("[a]"))) << readout(vmaf).toStdString();
-    panel.add_run({shared(vmaf_result("b.mkv", std::vector<float>(10, 80.0F))), "b", "row b"});
-    EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("[b]"))) << readout(vmaf).toStdString();
-    EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("80.00"))) << readout(vmaf).toStdString();
-    panel.add_run({shared(vmaf_result("a.mkv", std::vector<float>(10, 70.0F))), "a", "row a"});
-    EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("70.00"))) << readout(vmaf).toStdString();
-    EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("90.00"))) << readout(vmaf).toStdString();
-}
-
-// The other metrics go on to more rows where they do not fit the page's
-// width, the same columns on every video's rows: with Metric Graphs' 20-odd
-// metrics, one row ran past the readout's right edge and was cut. The chart
-// is sized in the readout font's characters: its width in pixels differs by
-// platform, and the room was once counted in an advance rounded to whole
-// pixels (macOS's Menlo, 7.22 px taken as 7, ran 20 px past the edge). On a
-// chart narrower than the names and frame before the fields, the rows after
-// the first start further left, still in the same columns.
-TEST_F(GraphPanelTest, TheReadoutWrapsTheOtherMetricsInColumns) {
-    const std::vector<std::string> others{"psnr", "ssim", "xpsnr", "psnr_yuv", "ssim_yuv", "ms_ssim",
-                                          "psnr_hvs", "ciede2000", "vmaf_neg", "vmaf_v1", "ssimulacra2", "butteraugli"};
-    std::vector<GraphPanel::Run> runs;
-    for (const char* name : {"a", "b"}) {
-        ComparisonResult result = vmaf_result(std::string(name) + ".mkv", {90.0F, 80.0F});
-        for (const std::string& key : others) {
-            add_frames(result, key, {0, 1}, {10.0F, 20.0F});
-        }
-        runs.push_back({shared(std::move(result)), QString::fromLatin1(name), {}});
-    }
-    GraphRig rig;
-    GraphPanel& panel = rig.panel;
-    panel.add_runs(runs);
-    MetricPage& vmaf = page(panel, "vmaf");
-    // 100 characters: the fields wrap after the names and frame (about 60);
-    // 45: fewer than those, but more than the widest field.
-    for (const int characters : {100, 45}) {
-        const bool narrow = characters < 60;
-        give_room(vmaf, characters);
-        vmaf.show_frame(1);
-
-        const QString shown = shown_readout(vmaf);
-        const QStringList rows = shown.split(QLatin1Char('\n'));
-        EXPECT_GT(rows.size(), readout(vmaf).count(QLatin1Char('\n')) + 1) << shown.toStdString();
-        // Each field's row among its video's rows, and its column, by video.
-        std::map<QString, std::map<QString, std::pair<int, qsizetype>>> places;
-        QString video;
-        int row_in_video = 0;
-        for (const QString& row : rows) {
-            if (row.startsWith(QStringLiteral("[a]")) || row.startsWith(QStringLiteral("[b]"))) {
-                video = row.left(3);
-                row_in_video = 0;
-            } else {
-                ++row_in_video;
-            }
-            // On the narrow page a video's first row, its name and frame
-            // already wider than the room, is cut at the edge.
-            if (!narrow || row_in_video > 0) {
-                EXPECT_LE(row.size(), characters) << row.toStdString();
-            }
-            for (const std::string& key : others) {
-                const std::string_view label = metric_definition(key).label;
-                const QString field = " " + QString::fromUtf8(label.data(), static_cast<qsizetype>(label.size())) + "=";
-                if (const qsizetype column = row.indexOf(field); column >= 0 && !video.isEmpty()) {
-                    places[video][field] = {row_in_video, column};
-                }
-            }
-        }
-        ASSERT_EQ(places["[a]"].size(), others.size()) << characters << ":\n" << shown.toStdString();
-        EXPECT_EQ(places["[a]"], places["[b]"]) << characters << ":\n" << shown.toStdString();
-    }
-}
-
-// A score wider than its column (SSIMULACRA2 far below 0) is shown whole,
-// and every row within the panel, at any width: it was cut to the column's
-// width where the metrics go on to rows of their own, and at the panel's
-// edge, which was no wider than a usual score needs, nor than the readout at
-// 100 % of Windows' text size.
-TEST_F(GraphPanelTest, AScoreWiderThanItsColumnIsShownWhole) {
-    ComparisonResult a = vmaf_result("a.mkv", {90.0F, 80.0F});
-    ComparisonResult b = vmaf_result("b.mkv", {90.0F, 80.0F});
-    for (const char* key : {"ssimulacra2", "psnr", "ssim", "ms_ssim", "xpsnr"}) {
-        add_frames(a, key, {0, 1}, {10.0F, 20.0F});
-        add_frames(b, key, {0, 1}, {10.0F, key == std::string_view("ssimulacra2") ? -12345.67F : 20.0F});
-    }
-    GraphRig rig;
-    GraphPanel& panel = rig.panel;
-    panel.add_runs({{shared(std::move(a)), "a", {}}, {shared(std::move(b)), "b", {}}});
-    MetricPage& vmaf = page(panel, "vmaf");
-    for (const int text_size : {9, 16}) {
-        QFont font = shown_font(vmaf);
-        font.setPointSize(text_size);
-        vmaf.findChild<ReadoutLabel*>()->setFont(font);
-        // From 68: the first row, the name to the first other metric, is 64.
-        for (const int characters : {68, 75, 90, 105, 160}) {
-            give_room(vmaf, characters);
-            vmaf.show_frame(1);
-            EXPECT_TRUE(shown_readout(vmaf).contains(QStringLiteral("=-12345.67"))) << shown_readout(vmaf).toStdString();
-            EXPECT_TRUE(readout_whole(vmaf)) << text_size << " pt, " << characters << ":\n"
-                                             << shown_readout(vmaf).toStdString();
-        }
-    }
-}
-
-// A readout over a long-named video: its line is cut at the edge, not made
-// the chart's least width. It was, which widened the tab past the window
-// (the tab scrolled sideways) and left Worst frames' divider nowhere to go.
-TEST_F(GraphPanelTest, ALongReadoutDoesNotWidenTheTab) {
-    GraphRig rig;
-    GraphPanel& panel = rig.panel;
-    const QString name(400, QLatin1Char('W'));  // far wider than the hint the readout starts with
-    panel.add_run({shared(vmaf_result(name.toStdString() + ".mkv", std::vector<float>(10, 90.0F))), name, {}});
-    MetricPage& vmaf = page(panel, "vmaf");
-    vmaf.chart().resize(800, 400);
-    const auto least_width = [&vmaf] {
-        vmaf.layout()->activate();
-        return vmaf.minimumSizeHint().width();
-    };
-    const int before = least_width();
-    vmaf.on_hover(5 / 30.0, 1000.0);
-    ASSERT_TRUE(readout(vmaf).contains(name));
-    const auto* label = vmaf.findChild<ReadoutLabel*>();
-    ASSERT_NE(label, nullptr);
-    const int text_width = QFontMetrics(label->font()).horizontalAdvance(name);
-    EXPECT_LT(label->minimumSizeHint().width(), text_width / 4);
-    EXPECT_LT(least_width(), std::max(before, text_width / 4));
-    // Its preferred width still fits the text, where there is room.
-    EXPECT_GT(label->sizeHint().width(), text_width);
-}
-
-// XPSNR's infinity in the readout's Δ, as in the band: in both, no
-// difference; in one alone, none to give.
-TEST_F(GraphPanelTest, TheReadoutsDeltaOfAnIdenticalXpsnrFrame) {
-    constexpr float infinity = std::numeric_limits<float>::infinity();
-    ComparisonResult a = vmaf_result("a.mkv", {90.0F, 90.0F});
-    add_frames(a, "xpsnr", {0, 1}, {infinity, infinity});
-    ComparisonResult b = vmaf_result("b.mkv", {80.0F, 80.0F});
-    add_frames(b, "xpsnr", {0, 1}, {infinity, 40.0F});
-    GraphRig rig;
-    GraphPanel& panel = rig.panel;
-    panel.add_runs({{shared(a), "a", {}}, {shared(b), "b", {}}});
-    MetricPage& xpsnr = page(panel, "xpsnr");
-    xpsnr.show_frame(0);
-    EXPECT_TRUE(readout(xpsnr).contains(QStringLiteral("Δ (a − b) = +0.00"))) << readout(xpsnr).toStdString();
-    xpsnr.show_frame(1);
-    EXPECT_FALSE(readout(xpsnr).contains(QStringLiteral("Δ"))) << readout(xpsnr).toStdString();
-}
-
-// The readout's Δ line has the videos' names as shown (Settings' Video
-// names), as its other lines have: with the whole names it was twice as wide
-// as its box, its number cut off.
-TEST_F(GraphPanelTest, TheReadoutsDeltaHasTheNamesAsShown) {
-    GraphRig rig({1400, 900});
-    GraphPanel& panel = rig.panel;
-    const QString show = "Show - S01E03 - A Rather Long Episode Title - 1080p WEB-DL x265 10-bit CRF ";
-    panel.add_runs({{shared(vmaf_result("a.mkv", {90.0F})), show + "20", "a", show + "20"},
-                    {shared(vmaf_result("b.mkv", {80.0F})), show + "22", "b", show + "22"}});
-    MetricPage& vmaf = page(panel, "vmaf");
-    vmaf.show_frame(0);
-    readout_panel(vmaf).layout()->activate();
-    const QString delta = readout(vmaf).section('\n', -1);
-    const QString first = shown_label(entries(panel).at(id_of(panel, show + "20")));
-    const QString second = shown_label(entries(panel).at(id_of(panel, show + "22")));
-    ASSERT_LT(first.size(), show.size());
-    EXPECT_EQ(delta, QStringLiteral("Δ (%1 − %2) = +10.00").arg(first, second)) << delta.toStdString();
-    EXPECT_LE(QFontMetrics(shown_font(vmaf)).horizontalAdvance(delta), readout_room(vmaf));
+    panel.add_run({shared(vmaf_result("d.mkv", std::vector<float>(10, 60.0F))), "d", "row d"});
+    EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("60.00"))) << readout(vmaf).toStdString();
+    panel.add_run({shared(vmaf_result("d.mkv", std::vector<float>(10, 50.0F))), "d", "row d"});
+    EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("50.00"))) << readout(vmaf).toStdString();
+    EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("60.00"))) << readout(vmaf).toStdString();
 }
 
 TEST_F(GraphPanelTest, AnIdenticalXpsnrFrameIsDrawnAboveTheOthersAndKeptInTheScores) {
@@ -1540,58 +802,6 @@ TEST_F(GraphPanelTest, ALineWithNoScoresForTheMetricShowsDashesAndExports) {
         ASSERT_EQ(cells.size() + 1, headers.size()) << label.toStdString();
     }
     EXPECT_FALSE(panel.render_export_image().isNull());
-}
-
-// A run with VMAF's `vmaf` (a frame each at 30 a second) and CVVDP's
-// seconds: frames 0, 3 and 6 begin them, scoring 8.5, 9 and 8.
-std::shared_ptr<const ComparisonResult> range_run(const std::string& name, const std::vector<float>& vmaf) {
-    ComparisonResult result;
-    result.source = "source.mkv";
-    result.distorted = name;
-    result.fps = 30.0;
-    FrameMetricResult scores{"vmaf", {}, {}, vmaf, current_ffmpeg_provenance("vmaf", "9.0.1")};
-    for (std::size_t i = 0; i < vmaf.size(); ++i) {
-        scores.frame.push_back(static_cast<int>(i));
-        scores.time.push_back(static_cast<double>(i) / 30.0);
-    }
-    result.metric_results.add(std::move(scores));
-    result.metric_results.add(SequenceMetricResult{"cvvdp", 8.75, current_ffmpeg_provenance("vmaf", "9.0.1"),
-                                                   {0, 3, 6}, {0.0, 0.1, 0.2}, {8.5F, 9.0F, 8.0F}});
-    return std::make_shared<const ComparisonResult>(std::move(result));
-}
-
-// The full readout on a frame metric's page reports CVVDP beside the other
-// metrics: the JOD of the second the frame is in (it was left out, CVVDP
-// being a whole-video metric), and none past its last second: where its run
-// reached, as saved, else as long as its longest second (a ranged run's
-// seconds, rounded to whole ones, can end before its frames do).
-TEST_F(GraphPanelTest, TheReadoutReportsCvvdpsSecond) {
-    GraphRig rig;
-    GraphPanel& panel = rig.panel;
-    panel.add_run({range_run("a.mkv", {80, 82, 84, 86, 88, 90, 70, 60, 95, 99}), "a", {}});
-    MetricPage& vmaf = page(panel, "vmaf");
-    const std::string cvvdp(find_metric("cvvdp")->label);
-    const auto shown = [&](int frame) {
-        vmaf.show_frame(frame);
-        return readout(vmaf).toStdString();
-    };
-    const auto jod = [&](double value) { return cvvdp + "=" + find_metric("cvvdp")->format_value(value); };
-    EXPECT_NE(shown(0).find(jod(8.5)), std::string::npos) << shown(0);
-    EXPECT_NE(shown(5).find(jod(9.0)), std::string::npos) << shown(5);  // frames 3 to 5
-    EXPECT_NE(shown(8).find(jod(8.0)), std::string::npos) << shown(8);  // the last second, 6 to 8
-    EXPECT_EQ(shown(9).find(cvvdp + "="), std::string::npos) << shown(9);  // past it
-
-    // Its run saved as reaching frame 10: the last second is 6 to 9.
-    ComparisonResult reached = *range_run("b.mkv", {80, 82, 84, 86, 88, 90, 70, 60, 95, 99});
-    SequenceMetricResult seconds = *reached.metric_results.sequence("cvvdp");
-    seconds.provenance.parameters["cvvdp_frames_reached"] = "10";
-    reached.metric_results.add(std::move(seconds));
-    GraphPanel whole(&rig.colors, test_session().writes(), rig.exports, rig.host);
-    whole.show();
-    whole.add_run({shared(std::move(reached)), "b", {}});
-    MetricPage& whole_vmaf = page(whole, "vmaf");
-    whole_vmaf.show_frame(9);
-    EXPECT_NE(readout(whole_vmaf).toStdString().find(jod(8.0)), std::string::npos) << readout(whole_vmaf).toStdString();
 }
 
 // A film-length name (test_names.h) in the stats table, held to a few rows:

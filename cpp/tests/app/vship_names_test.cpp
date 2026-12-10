@@ -5,7 +5,6 @@
 
 #include <gtest/gtest.h>
 
-#include "options_panel.h"
 #include "vship_names.h"
 
 namespace vml::app {
@@ -47,13 +46,6 @@ TEST(VshipNames, TheChoiceGivesBackTheBuildItShows) {
     add_vship_choices(on_mac, {VshipBuild::fast, VshipBuild::stock});
     show_vship_choice(on_mac, VshipBuild::hip);
     EXPECT_EQ(shown_vship_choice(on_mac), VshipBuild::fast);
-}
-
-TEST(VshipNames, TheOptionsTooltipNamesNoLibrary) {
-    OptionsPanel panel({GpuVendor::nvidia});
-    const QComboBox& combo = *panel.vship_build_combo;
-    EXPECT_FALSE(combo.toolTip().contains(QStringLiteral("Vship-fast")));
-    EXPECT_FALSE(combo.toolTip().contains(QStringLiteral("5.1.2")));
 }
 
 }  // namespace

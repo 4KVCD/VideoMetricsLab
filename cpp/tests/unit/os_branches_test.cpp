@@ -15,11 +15,11 @@
 #include <array>
 #include <cctype>
 #include <filesystem>
-#include <fstream>
 #include <map>
-#include <sstream>
 #include <string>
 #include <string_view>
+
+#include "source_files.h"
 
 namespace {
 
@@ -182,22 +182,15 @@ TEST(OsBranches, SharedCodeBranchesOnlyWhereListed) {
     EXPECT_EQ(maker_mentions(sample), 3);
 
     std::map<std::string, int> found;  // "<kind> <file>"
-    const std::filesystem::path root(VML_SOURCE_DIR);
     for (const char* part : {"app", "cli", "core"}) {
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(root / part)) {
-            const std::filesystem::path& path = entry.path();
-            const std::string file = path.lexically_relative(root).generic_string();
-            if (!entry.is_regular_file() || (path.extension() != ".cpp" && path.extension() != ".h") || per_os(file)) {
+        for (const auto& [file, text] : vml::test::source_files(part)) {
+            if (file.ends_with(".mm") || per_os(file)) {
                 continue;
             }
-            std::ifstream stream(path, std::ios::binary);
-            std::stringstream text;
-            text << stream.rdbuf();
-            const std::string content = text.str();
-            if (const int os = os_branch_lines(content); os > 0) {
+            if (const int os = os_branch_lines(text); os > 0) {
                 found["os " + file] = os;
             }
-            if (const int maker = maker_mentions(content); maker > 0) {
+            if (const int maker = maker_mentions(text); maker > 0) {
                 found["maker " + file] = maker;
             }
         }

@@ -76,8 +76,9 @@ jobs:
         run: cmake --preset ${{ matrix.configure }}
       - name: Configure (with Qt)
         if: runner.os == 'Windows'
-        # Without the libraries of native/: the tests that need them skip themselves.
-        run: cmake --preset ${{ matrix.configure }} "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP\Qt" -DVML_BUILD_NATIVE_LIBRARIES=OFF
+        # Without the libraries of native/: the tests that need them skip themselves. Python 3 is required here:
+        # without it the window's tests would not check the translation catalogs.
+        run: cmake --preset ${{ matrix.configure }} "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP\Qt" -DVML_BUILD_NATIVE_LIBRARIES=OFF -DCMAKE_REQUIRE_FIND_PACKAGE_Python3=ON
       - name: Build
         run: cmake --build --preset ${{ matrix.build }}
       - name: Test

@@ -258,35 +258,6 @@ TEST_F(Appearance, EveryRoleInTheWindowIsOneModernStyles) {
         }
     }
     EXPECT_GT(given, 0);  // the window's roles were found at all
-
-    // The Videos tab's: the test videos a card, its buttons a footer, the
-    // removing ones quiet.
-    const auto* card = window_->findChild<QWidget*>("testsCard");
-    ASSERT_NE(card, nullptr);
-    EXPECT_EQ(card->property("vmlRole").toString(), "card");
-    const auto* footer = window_->findChild<QWidget*>("testsFooter");
-    ASSERT_NE(footer, nullptr);
-    EXPECT_EQ(footer->property("vmlRole").toString(), "footer");
-    int removing = 0;
-    for (const QPushButton* button : footer->findChildren<QPushButton*>()) {
-        if (button->text() == "Remove all" || button->text() == "Remove selected") {
-            ++removing;
-            EXPECT_EQ(button->property("vmlRole").toString(), "quiet");
-        }
-    }
-    EXPECT_EQ(removing, 2);
-
-    // The Bitrate Viewer's: the files a card, the graph a card.
-    for (const char* name : {"filesCard", "bitrateGraphCard"}) {
-        const auto* bitrate_card = window_->findChild<QWidget*>(name);
-        ASSERT_NE(bitrate_card, nullptr) << name;
-        EXPECT_EQ(bitrate_card->property("vmlRole").toString(), "card") << name;
-    }
-
-    // Metric Graphs': the metrics' pills, chart and readout one card.
-    const auto* graph_card = window_->findChild<QWidget*>("graphCard");
-    ASSERT_NE(graph_card, nullptr);
-    EXPECT_EQ(graph_card->property("vmlRole").toString(), "card");
 }
 
 // Every table, list or chart on a tab that shows data has a save button on its

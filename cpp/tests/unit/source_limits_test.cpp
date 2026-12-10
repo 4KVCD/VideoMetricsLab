@@ -8,11 +8,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
 #include <string>
 #include <vector>
+
+#include "source_files.h"
 
 namespace {
 
@@ -53,26 +52,16 @@ TEST(SourceLimits, StringLiteralsFitMsvc) {
     const std::string sample = "a = R\"(" + std::string(20, 'x') + ")\";\nb = R\"x(" + std::string(5, 'y') + ")x\";\n";
     EXPECT_EQ(long_raw_literals(sample, 10), std::vector<std::string>{"1: 20 bytes"});
 
-    std::size_t files = 0;
     for (const char* part : {"app", "cli", "core", "platform", "tests"}) {
-        const std::filesystem::path folder = std::filesystem::path(VML_SOURCE_DIR) / part;
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(folder)) {
-            const std::filesystem::path& path = entry.path();
-            if (!entry.is_regular_file() || (path.extension() != ".cpp" && path.extension() != ".h" &&
-                                              path.extension() != ".mm")) {
-                continue;
-            }
-            std::ifstream file(path, std::ios::binary);
-            std::stringstream text;
-            text << file.rdbuf();
-            ++files;
-            for (const std::string& literal : long_raw_literals(text.str(), msvc_literal_limit)) {
-                ADD_FAILURE() << path.string() << ":" << literal << ": over MSVC's " << msvc_literal_limit
+        const std::vector<vml::test::SourceFile>& files = vml::test::source_files(part);
+        EXPECT_GT(files.size(), 10u) << part;  // the sources were found
+        for (const auto& [name, text] : files) {
+            for (const std::string& literal : long_raw_literals(text, msvc_literal_limit)) {
+                ADD_FAILURE() << name << ":" << literal << ": over MSVC's " << msvc_literal_limit
                               << " (error C2026): end it with )\" and go on in a literal of its own, R\"(";
             }
         }
     }
-    EXPECT_GT(files, 100u);  // the sources were found
 }
 
 }  // namespace

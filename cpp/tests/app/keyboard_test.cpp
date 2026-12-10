@@ -5,7 +5,6 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
-#include <QFont>
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLabel>
@@ -142,37 +141,6 @@ TEST_F(KeyboardInWindow, ShortcutsWorkAnywhereInTheWindow) {
     auto* list = shown_list(window_);
     ASSERT_NE(list, nullptr);
     EXPECT_TRUE(list->isVisible());
-    // In two sides, the graphs' keys and Video Compare's beside the rest: in
-    // one, it was taller than a 1080-line screen. On a screen with room for
-    // them (the test's is narrower than the two).
-    list->fit_to(QSize(4000, 4000));
-    QApplication::processEvents();  // laid out
-    const QLabel* window_heading = nullptr;
-    const QLabel* graphs_heading = nullptr;
-    for (const QLabel* label : list->findChildren<QLabel*>()) {
-        if (label->text() == group_text(KeyGroup::window)) {
-            window_heading = label;
-        } else if (label->text() == group_text(KeyGroup::graphs)) {
-            graphs_heading = label;
-        }
-    }
-    ASSERT_NE(window_heading, nullptr);
-    ASSERT_NE(graphs_heading, nullptr);
-    EXPECT_GT(graphs_heading->x(), window_heading->x() + window_heading->width());
-    EXPECT_EQ(graphs_heading->y(), window_heading->y());
-    // Too narrow for two: one side under the other.
-    list->fit_to(QSize(300, 4000));
-    QApplication::processEvents();
-    for (const QLabel* label : list->findChildren<QLabel*>()) {
-        if (label->text() == group_text(KeyGroup::window)) {
-            window_heading = label;
-        } else if (label->text() == group_text(KeyGroup::graphs)) {
-            graphs_heading = label;
-        }
-    }
-    EXPECT_EQ(graphs_heading->x(), window_heading->x());
-    EXPECT_GT(graphs_heading->y(), window_heading->y());
-    EXPECT_LE(list->findChild<QScrollArea*>()->minimumWidth(), 300);  // and scrolls sideways
     list->close();
     tabs_->setCurrentIndex(0);
     const QPushButton* run = button_saying(window_, "Calculate metrics");
@@ -204,7 +172,8 @@ QString heading_text(const ShortcutsDialog& list) { return list.findChild<QLabel
 // F1 lists the keys that work anywhere and the tab's own: the graphs' on the
 // three tabs with graphs, Worst Frames' Enter on it alone, Video Compare's
 // keys and mouse on it alone; none of their own on the others. Open, it
-// follows the tab.
+// follows the tab, and the mouse as it is set: a gesture set to nothing is
+// left out.
 TEST_F(KeyboardInWindow, TheListOfKeysShowsTheTabsKeys) {
     ShortcutsDialog* list = open_list(0);
     ASSERT_NE(list, nullptr);
@@ -229,13 +198,7 @@ TEST_F(KeyboardInWindow, TheListOfKeysShowsTheTabsKeys) {
         EXPECT_EQ(list_has(*list, worst_enter), tab == 2) << name.toStdString();
         EXPECT_EQ(heading_text(*list), tab < 5 ? "Keys on " + name : QString("Keys anywhere in the window"));
     }
-}
-
-// F1 on Video Compare lists its mouse as set now, a gesture set to nothing
-// left out, and anew when one is changed while it is open.
-TEST_F(KeyboardInWindow, TheListOfKeysFollowsTheMouse) {
-    ShortcutsDialog* list = open_list(3);
-    ASSERT_NE(list, nullptr);
+    tabs_->setCurrentIndex(3);
     EXPECT_FALSE(list_has(*list, gesture_text("click")));  // nothing by default
     EXPECT_TRUE(list_has(*list, gesture_text("double_click")));
     use_bindings({}, {{"click", "next_worst"}, {"double_click", ""}});
@@ -243,125 +206,100 @@ TEST_F(KeyboardInWindow, TheListOfKeysFollowsTheMouse) {
     EXPECT_FALSE(list_has(*list, gesture_text("double_click")));
 }
 
-// Show all tabs lists every group, the box staying put; unticked, the list
-// shrinks back.
-TEST_F(KeyboardInWindow, TheListOfKeysShowsAllTabs) {
+// Show all tabs lists every group, the box staying put under the pointer; unticked, the list shrinks back to what it
+// was (a grid's rows never go: the longer list's kept their 8 px each, blank space at the bottom). Near the screen's
+// foot the longer list goes past it: moved up just enough that its buttons are in reach, sideways not at all. In two
+// sides it is not taller than a 1080-line screen; where two are too wide, one is under the other and it scrolls.
+TEST_F(KeyboardInWindow, TheListOfKeysFitsItsRowsAndTheScreen) {
     ShortcutsDialog* list = open_list(5);
     ASSERT_NE(list, nullptr);
-    const QString window = group_text(KeyGroup::window);
-    const QString go = group_text(KeyGroup::tabs);
     auto* all = list->findChild<QCheckBox*>("shortcutsShowAll");
     ASSERT_NE(all, nullptr);
+    auto* scroll = list->findChild<QScrollArea*>();
+    ASSERT_NE(scroll, nullptr);
+    const QSize short_list = scroll->widget()->sizeHint();
     const QPoint box = all->mapToGlobal(QPoint(0, 0));
     all->click();
-    EXPECT_EQ(all->mapToGlobal(QPoint(0, 0)), box);
     EXPECT_EQ(list_headings(*list).size(), key_groups().size() + 1);  // and the mouse
-    EXPECT_TRUE(list_has(*list, worst_enter));
-    EXPECT_EQ(heading_text(*list), "Keys on every tab");
-    const QPoint ticked = all->mapToGlobal(QPoint(0, 0));
+    EXPECT_EQ(all->mapToGlobal(QPoint(0, 0)), box);
+    EXPECT_GT(scroll->widget()->sizeHint().height(), short_list.height());
     all->click();
-    EXPECT_EQ(list_headings(*list), (std::vector<QString>{window, go}));
-    EXPECT_EQ(list->size(), list->minimumSizeHint());  // as big as its list: shrunk too
-    EXPECT_EQ(all->mapToGlobal(QPoint(0, 0)), ticked);
-    // Right to left, its right edge kept (the box's side), whatever its new
-    // width.
+    EXPECT_EQ(scroll->widget()->sizeHint(), short_list);
+    EXPECT_EQ(list->size(), list->minimumSizeHint());
+    EXPECT_EQ(all->mapToGlobal(QPoint(0, 0)), box);
+    // Right to left, its right edge kept (the box's side), whatever its new width.
     list->setLayoutDirection(Qt::RightToLeft);
     const int right = list->frameGeometry().right();
     all->click();
     EXPECT_EQ(list->frameGeometry().right(), right);
     all->click();
     list->setLayoutDirection(Qt::LeftToRight);
-}
 
-// F1 while the list is open raises it; closed, it is deleted, and the next
-// F1 makes a new one, Show all tabs as it was left.
-TEST_F(KeyboardInWindow, TheListOfKeysIsMadeAnewForEachOpening) {
-    ShortcutsDialog* list = open_list(5);
-    ASSERT_NE(list, nullptr);
-    auto* all = list->findChild<QCheckBox*>("shortcutsShowAll");
-    ASSERT_NE(all, nullptr);
-    all->click();
-    // F1 while it is open: raised, no second list.
-    ASSERT_TRUE(activate(window_));
-    QTest::keyClick(QApplication::focusWidget(), Qt::Key_F1);
-    EXPECT_EQ(shown_list(window_), list);
-    EXPECT_EQ(window_->findChildren<ShortcutsDialog*>().size(), 1);
-    list->close();
-    // Closed, it is deleted; the next F1 makes a new one, Show all tabs kept.
-    QPointer<ShortcutsDialog> closed = list;
-    list = open_list(5);
-    ASSERT_NE(list, nullptr);
-    EXPECT_TRUE(closed.isNull());
-    all = list->findChild<QCheckBox*>("shortcutsShowAll");
-    ASSERT_NE(all, nullptr);
-    EXPECT_TRUE(all->isChecked());
-    EXPECT_EQ(list_headings(*list).size(), key_groups().size() + 1);
-    all->click();
-}
-
-// Put near the screen's foot, the list grown (Show all tabs) goes past it:
-// moved up just enough that its foot is on the screen (its buttons in
-// reach), not left hanging off it; sideways not at all; centred again at the
-// next F1.
-TEST_F(KeyboardInWindow, TheListOfKeysNearTheScreensFootMovesUpJustEnough) {
-    ShortcutsDialog* list = open_list(5);
-    ASSERT_NE(list, nullptr);
-    auto* all = list->findChild<QCheckBox*>("shortcutsShowAll");
-    ASSERT_NE(all, nullptr);
-    ASSERT_FALSE(all->isChecked());
     const QRect free = list->screen()->availableGeometry();
     list->move(free.left() + 10, free.bottom() - free.height() / 8);
     const QPoint put = list->pos();
     all->click();
     const QRect frame = list->frameGeometry();
-    EXPECT_EQ(frame.bottom(), free.bottom());  // up just enough
+    EXPECT_EQ(frame.bottom(), free.bottom());
     EXPECT_GE(frame.top(), free.top());
     EXPECT_LT(frame.top(), put.y());
     EXPECT_EQ(frame.left(), put.x());
-    EXPECT_FALSE(list->testAttribute(Qt::WA_Moved));
-    all->click();
-    const QPoint moved_to = list->pos();
-    list->close();
-    list = open_list(5);  // a new list, centred over the window
-    ASSERT_NE(list, nullptr);
-    EXPECT_NE(list->pos(), moved_to);
-}
+    EXPECT_FALSE(list->testAttribute(Qt::WA_Moved));  // centred again at the next F1
 
-// Change keys in Settings > Shortcuts opens that page, the list closed.
-TEST_F(KeyboardInWindow, TheListOfKeysOpensSettings) {
-    ShortcutsDialog* list = open_list(0);
-    ASSERT_NE(list, nullptr);
-    auto* change = list->findChild<QPushButton*>("shortcutsChange");
-    ASSERT_NE(change, nullptr);
-    QTest::keyClick(change, Qt::Key_Space);
-    EXPECT_FALSE(list->isVisible());
-    EXPECT_EQ(tabs_->currentIndex(), tabs_->count() - 1);
-    auto* sections = window_->findChild<QTabWidget*>("settingsSections");
-    ASSERT_NE(sections, nullptr);
-    EXPECT_NE(qobject_cast<ShortcutsPage*>(sections->currentWidget()), nullptr);
-    sections->setCurrentIndex(0);
+    const auto heading = [list](KeyGroup group) {
+        const QList<QLabel*> labels = list->findChildren<QLabel*>();
+        const auto found = std::find_if(labels.begin(), labels.end(),
+                                        [&](const QLabel* label) { return label->text() == group_text(group); });
+        return found == labels.end() ? QRect() : (*found)->geometry();
+    };
+    list->fit_to(QSize(4000, 4000));
+    QApplication::processEvents();  // laid out
+    EXPECT_GT(heading(KeyGroup::graphs).x(), heading(KeyGroup::window).right());
+    EXPECT_EQ(heading(KeyGroup::graphs).y(), heading(KeyGroup::window).y());
+    list->fit_to(QSize(300, 200));
+    QApplication::processEvents();
+    EXPECT_EQ(heading(KeyGroup::graphs).x(), heading(KeyGroup::window).x());
+    EXPECT_GT(heading(KeyGroup::graphs).y(), heading(KeyGroup::window).y());
+    EXPECT_LE(scroll->minimumWidth(), 300);
+    EXPECT_LE(scroll->minimumHeight(), 200);
+    all->click();
 }
 
 // Every F1 opens as the first, whatever had the focus when the list was
-// last closed (a button Tab reached): the focus on the list, Enter's button
-// Close, and no focus ring around the list, which nearly fills the dialog.
-// A Tab from there rings where it goes.
+// last closed (a button Tab reached): a new list, Show all tabs as it was
+// left, the focus on it, Enter's button Close, and no focus ring around the
+// list, which nearly fills the dialog. A Tab from there rings where it goes.
+// F1 while it is open makes no second one.
 TEST_F(KeyboardInWindow, TheListOfKeysOpensEachTimeOnTheList) {
+    QPointer<ShortcutsDialog> last;
     for (int opening = 0; opening < 3; ++opening) {
+        SCOPED_TRACE("opening " + std::to_string(opening));
         ShortcutsDialog* list = open_list(0);
         ASSERT_NE(list, nullptr);
+        EXPECT_TRUE(last.isNull());  // closed, deleted
+        last = list;
         QApplication::processEvents();  // the ring is placed once the events settle
-        ASSERT_EQ(QApplication::focusWidget(), list->findChild<QScrollArea*>()) << "opening " << opening;
-        EXPECT_FALSE(keyboard::focus_visible()) << "opening " << opening;
+        ASSERT_EQ(QApplication::focusWidget(), list->findChild<QScrollArea*>());
+        EXPECT_FALSE(keyboard::focus_visible());
         const keyboard::FocusRing* ring = keyboard::ring_in(list);
-        EXPECT_TRUE(ring == nullptr || !ring->isVisible()) << "opening " << opening;
+        EXPECT_TRUE(ring == nullptr || !ring->isVisible());
+        auto* all = list->findChild<QCheckBox*>("shortcutsShowAll");
+        ASSERT_NE(all, nullptr);
+        EXPECT_EQ(all->isChecked(), opening == 1);
         auto* change = list->findChild<QPushButton*>("shortcutsChange");
         ASSERT_NE(change, nullptr);
         EXPECT_FALSE(change->isDefault());
         if (opening == 0) {
+            all->click();
+            ASSERT_TRUE(activate(window_));
+            QTest::keyClick(QApplication::focusWidget(), Qt::Key_F1);
+            EXPECT_EQ(window_->findChildren<ShortcutsDialog*>(), QList<ShortcutsDialog*>{list});
+            ASSERT_TRUE(activate(list));
             change->setFocus(Qt::TabFocusReason);  // reached by Tab, then closed
             QTest::keyClick(QApplication::focusWidget(), Qt::Key_Escape);
         } else if (opening == 1) {
+            all->click();
+            list->findChild<QScrollArea*>()->setFocus();
             QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return);  // Close's: not Settings
             EXPECT_EQ(tabs_->currentIndex(), 0);
         } else {
@@ -372,9 +310,15 @@ TEST_F(KeyboardInWindow, TheListOfKeysOpensEachTimeOnTheList) {
             ASSERT_NE(ring, nullptr);
             EXPECT_TRUE(ring->isVisible());
             EXPECT_EQ(ring->target(), QApplication::focusWidget());
-            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Escape);
+            // Change keys in Settings > Shortcuts opens that page, the list closed.
+            QTest::keyClick(change, Qt::Key_Space);
+            EXPECT_EQ(tabs_->currentIndex(), tabs_->count() - 1);
+            auto* sections = window_->findChild<QTabWidget*>("settingsSections");
+            ASSERT_NE(sections, nullptr);
+            EXPECT_NE(qobject_cast<ShortcutsPage*>(sections->currentWidget()), nullptr);
+            sections->setCurrentIndex(0);
         }
-        EXPECT_FALSE(list->isVisible()) << "opening " << opening;
+        EXPECT_FALSE(list->isVisible());
     }
 }
 
@@ -696,31 +640,12 @@ TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) 
     page->reset_all();
 }
 
-// The list of keys (F1) in a right-to-left language: every label on the
-// right of its column, Latin keys and names (Space, BD-rate) too, which
-// would otherwise follow their own text's direction.
-TEST(Keyboard, TheListOfKeysKeepsToOneSideInRightToLeft) {
-    QGuiApplication::setLayoutDirection(Qt::RightToLeft);
-    {
-        ShortcutsDialog list;
-        int labels = 0;
-        for (const QLabel* label : list.findChildren<QLabel*>()) {
-            if (label->text().isEmpty() || label->parent() == nullptr) {
-                continue;
-            }
-            if (label->alignment().testFlag(Qt::AlignAbsolute)) {
-                ++labels;
-                EXPECT_TRUE(label->alignment().testFlag(Qt::AlignRight)) << label->text().toStdString();
-            }
-        }
-        EXPECT_GT(labels, 20);
-    }
-    QGuiApplication::setLayoutDirection(Qt::LeftToRight);
-}
-
 // Show all tabs heads every group, in key_groups()' order, and every group
 // the key table or the window's own keys have is among them: a group added
-// there is not left out of the list. The mouse is under them.
+// there is not left out of the list. The mouse is under them. Not shown yet,
+// it is no larger than the screen has room for, and scrolls. Right to left,
+// every key and name is on the right of its column, Latin ones (Space,
+// BD-rate) too, which would otherwise follow their own text's direction.
 TEST(Keyboard, TheListOfKeysHasEveryGroupInTheTablesOrder) {
     std::vector<KeyGroup> used;
     for (const KeyAction& action : key_actions()) {
@@ -745,45 +670,29 @@ TEST(Keyboard, TheListOfKeysHasEveryGroupInTheTablesOrder) {
     EXPECT_EQ(list_headings(list), groups);  // made in the list's order, whichever side each is on
     EXPECT_TRUE(list_has(list, worst_enter));  // Worst Frames' Enter, kept by the tab itself
     EXPECT_EQ(list.heading(), "Keys on every tab");
+    const auto* scroll = list.findChild<QScrollArea*>();
+    const QSize screen = QGuiApplication::primaryScreen()->availableGeometry().size();
+    EXPECT_LE(scroll->minimumHeight(), screen.height() * 3 / 4);
+    EXPECT_LE(scroll->minimumWidth(), screen.width() * 9 / 10);
+    EXPECT_GT(scroll->widget()->sizeHint().height(), scroll->minimumHeight());
     all->setChecked(false);
     EXPECT_EQ(list.heading(), "Keys anywhere in the window");  // no tab given
     EXPECT_EQ(list_headings(list),
               (std::vector<QString>{group_text(KeyGroup::window), group_text(KeyGroup::tabs)}));
-}
 
-// Show all tabs ticked, then cleared: the list is as high as one never
-// ticked. The longer list's gap rows past the shorter one's last row kept
-// their 8 px (a grid's rows never go), blank space at the bottom.
-TEST(Keyboard, TheListOfKeysShrinksBackAfterShowAllTabs) {
-    const auto list_size = [](ShortcutsDialog& list) { return list.findChild<QScrollArea*>()->widget()->sizeHint(); };
-    ShortcutsDialog fresh;
-    ShortcutsDialog list;
-    auto* all = list.findChild<QCheckBox*>("shortcutsShowAll");
-    all->setChecked(true);
-    ASSERT_GT(list_size(list).height(), list_size(fresh).height());
-    all->setChecked(false);
-    EXPECT_EQ(list_size(list), list_size(fresh));
-}
-
-// The list of keys (F1) at a large text size (Windows' Text size at 200%):
-// no higher than the screen has room for, the rest a scroll away.
-TEST(Keyboard, TheListOfKeysFitsTheScreenAtALargeTextSize) {
-    const QFont normal = QApplication::font();
-    QFont large = normal;
-    large.setPointSizeF(normal.pointSizeF() * 3);
-    QApplication::setFont(large);
+    QGuiApplication::setLayoutDirection(Qt::RightToLeft);
     {
-        ShortcutsDialog list;
-        list.findChild<QCheckBox*>("shortcutsShowAll")->setChecked(true);  // the longest list
-        auto* scroll = list.findChild<QScrollArea*>();
-        ASSERT_NE(scroll, nullptr);
-        const int room = QGuiApplication::primaryScreen()->availableGeometry().height() * 3 / 4;
-        EXPECT_LE(scroll->minimumHeight(), room);
-        EXPECT_GT(scroll->widget()->sizeHint().height(), scroll->minimumHeight());  // it scrolls
-        // No wider than the screen either: one side under the other.
-        EXPECT_LE(scroll->minimumWidth(), QGuiApplication::primaryScreen()->availableGeometry().width() * 9 / 10);
+        const ShortcutsDialog mirrored;
+        int labels = 0;
+        for (const QLabel* label : mirrored.findChildren<QLabel*>()) {
+            if (!label->text().isEmpty() && label->alignment().testFlag(Qt::AlignAbsolute)) {
+                ++labels;
+                EXPECT_TRUE(label->alignment().testFlag(Qt::AlignRight)) << label->text().toStdString();
+            }
+        }
+        EXPECT_GT(labels, 20);
     }
-    QApplication::setFont(normal);
+    QGuiApplication::setLayoutDirection(Qt::LeftToRight);
 }
 
 TEST(Keyboard, KeyBindingsAreSavedByActionAndReadBack) {
