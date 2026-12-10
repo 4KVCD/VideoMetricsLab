@@ -342,6 +342,11 @@ bool vvdec_wanted(bool gpu_decode, bool vvc_on_gpu) {
     return gpu_decode && vvc_on_gpu && !vvdec_turned_off();
 }
 
+bool decodes_on_gpu(const HardwareDecoding& decoding, const VideoInfo& source, const VideoInfo& distorted,
+                    bool want_vvdec) {
+    return decoding.uses_gpu() || (want_vvdec && (source.codec_name == "vvc" || distorted.codec_name == "vvc"));
+}
+
 void turn_off_vvdec_vulkan(const std::string& reason) {
     const std::lock_guard lock(distrust_mutex);
     if (!vvdec_off) {

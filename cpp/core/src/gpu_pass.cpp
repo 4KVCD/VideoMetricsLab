@@ -787,8 +787,13 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
         [&](const nlohmann::json& result, const std::filesystem::path& folder) {
             scores = read_scores(result, folder, run.distorted.fps);
         },
-        // VMAF's pass (the Vulkan engine or libvmaf's CUDA code), and the CPU metrics' where the engine scores some
-        task == "gpu-run" || plan.extra_gpu || plan.hdr_gpu ? ChildGpu::pass : ChildGpu::none);
+        // VMAF's pass (the Vulkan engine or libvmaf's CUDA code), and the CPU metrics' where the engine scores some;
+        // else the CPU metrics' decoding their videos on a GPU
+        task == "gpu-run" || plan.extra_gpu || plan.hdr_gpu ? ChildGpu::pass
+        : decodes_on_gpu(run.decoding, run.source, run.distorted,
+                         vvdec_wanted(options.gpu_decode, options.vvc_on_gpu))
+            ? ChildGpu::decoder
+            : ChildGpu::none);
     return scores;
 }
 

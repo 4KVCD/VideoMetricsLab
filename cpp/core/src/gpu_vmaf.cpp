@@ -958,6 +958,10 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
                             .decoder_gives_textures = hands_over_textures};
     const StreamChoice stream_choice = choose_streams(asked, plans, request.decoders);
     PairStreams streams(request, std::move(plans), stream_choice);
+    // A Cancel while the decoders opened (each a driver's call that cannot be stopped) is answered before the engine
+    // opens: a process asked to stop (isolated.h's ChildGpu) answers once its GPU work is closed, and the engine
+    // takes up to seconds to make.
+    request.cancel.throw_if_cancelled();
     GpuFrameStream& test = streams.test();
     GpuFrameStream& reference = streams.reference();
     static_cast<void>(vulkan_gpu());  // that Vulkan lists the engine's GPU, now its driver has had time to load
@@ -977,6 +981,7 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
     std::optional<BesideScorer> beside;
     start_beside(beside, plan, n_subsample, opened.may_share ? &test : nullptr, chroma_from_decoders);
     opened.beside_takes_decoded = beside && beside->takes_decoded();
+    request.cancel.throw_if_cancelled();  // before the engine opens, as above
     // Declared after the streams so that it goes first: it holds on to the
     // decoder's memory.
     std::optional<VulkanScorer> scorer;

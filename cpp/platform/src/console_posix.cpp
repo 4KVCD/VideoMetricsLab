@@ -44,6 +44,18 @@ std::vector<std::string> utf8_arguments(int argc, char** argv) {
     return std::vector<std::string>(argv + (argc > 0 ? 1 : 0), argv + argc);
 }
 
+void on_standard_input(std::function<void()> handler) {
+    // Detached: it may still wait as the process exits, which ends it.
+    std::thread([handler = std::move(handler)] {
+        char byte = 0;
+        ssize_t count = 0;
+        do {
+            count = read(STDIN_FILENO, &byte, 1);  // a byte, the end, or no input at all
+        } while (count < 0 && errno == EINTR);
+        handler();
+    }).detach();
+}
+
 void on_interrupt(std::function<void()> handler) {
     interrupt_handler() = std::move(handler);
     if (interrupt_pipe[0] < 0) {

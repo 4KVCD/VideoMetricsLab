@@ -112,6 +112,11 @@ std::string decoding_failed_status(const GpuDecodeFailedError& error, std::strin
 // trusted. Process-wide, as the GPU is (each child process keeps its own); trust_gpu_decoding clears it as a run
 // starts.
 bool vvdec_wanted(bool gpu_decode, bool vvc_on_gpu);
+// Whether a pass decoding `source` and `distorted` opens a GPU's decoder: one `decoding` names, or vvdec-vulkan for a
+// VVC video where `want_vvdec` (vvdec_wanted). A Cancel then asks its process to stop rather than ending it
+// (isolated.h's ChildGpu).
+bool decodes_on_gpu(const HardwareDecoding& decoding, const VideoInfo& source, const VideoInfo& distorted,
+                    bool want_vvdec);
 void turn_off_vvdec_vulkan(const std::string& reason);
 bool vvdec_turned_off();
 // Whether vvdec-vulkan's library is in the app (a file check: the library is not loaded), as the window's choice of

@@ -64,6 +64,7 @@
 #include "vml/append.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/hardware_decoding.h"
+#include "vml/isolated.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
@@ -439,7 +440,7 @@ void MainWindow::close_when_idle() {
 
 bool MainWindow::working() const {
     return !read_batches_.empty() || tasks_.busy() || bars_ahead_.busy() || frame_compare_panel_->busy() ||
-           bitrate_panel_->busy();
+           bitrate_panel_->busy() || asked_children_ending() > 0;
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {

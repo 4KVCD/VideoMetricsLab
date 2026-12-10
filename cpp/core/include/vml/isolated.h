@@ -53,18 +53,26 @@ std::optional<std::filesystem::path> isolation_program();
 // leaves in a file there.
 using IsolatedFiles = std::function<void(const nlohmann::json& result, const std::filesystem::path& folder)>;
 
-// Whether a child's task holds the GPU's memory and decoders as a GPU pass does (the Vulkan or CUDA engine): a
-// pass of such a task does not start while an ended one's process is still being taken down (gpu_share.h's
-// wait_for_ended_gpu_work), and one left to end is counted as such.
-enum class ChildGpu { none, pass };
+// What GPU state a child's task holds, which decides how a Cancel stops it and what waits for its end:
+// - none: the CPU only (or a probe). A Cancel ends it at once.
+// - decoder: a GPU's decoder (NVIDIA's, AMD's, Intel's, vvdec-vulkan), feeding metrics on the CPU or a picture
+//   feed. A Cancel asks it to stop (below); asked, it is counted as ended GPU work until it is gone.
+// - pass: the Vulkan or CUDA engine, or Vship, as a GPU pass. A Cancel asks it to stop; it is counted as ended GPU
+//   work from when the run leaves it to end, asked or not.
+// Asked to stop, the child closes its GPU work in order and answers: ended mid-work instead, an NVIDIA GPU logged
+// an error (event 153) in about half of the cuts on an RTX 3070. One that has not answered `grace` after the ask
+// is ended. A decoder or pass child does not start while ended GPU work is still being taken down (gpu_share.h's
+// wait_for_ended_gpu_work), so that it never opens a decoder or the engine beside one still closing.
+enum class ChildGpu { none, decoder, pass };
 
 // Runs `task` in a child, with `request`, and returns its result.
 // `on_message` gets each message the child sends while it runs, in order,
 // on this thread. `what` names the work in IsolatedCrashError's message
 // ("libvmaf crashed (exit code 0xC0000005)"). Throws what the child threw,
 // as std::runtime_error with its message; IsolatedCrashError; and
-// Cancelled when `cancel` is set, after ending the child and every program
-// it started. Once the child has answered, or been ended by the Cancel, its
+// Cancelled when `cancel` is set, after asking the child to stop (`gpu`
+// other than none: ChildGpu) or ending it and every program it started.
+// Once the child has answered, or been asked or ended by the Cancel, its
 // process is waited for a moment only (child_end_waits): a process holding
 // a GPU can take seconds to go (2-30 s ended mid-pass on an RTX 5090), and
 // is then left to end on its own.
@@ -76,11 +84,23 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
 // how long a child left to end on its own may still run after its answer before it is ended (`answered`): one that
 // hangs as it ends (a GPU driver unloading) must not run on for good, and its answer is all that is wanted (the
 // Python app's join(timeout=5)). The tests shorten them.
+// `grace`: how long a child asked to stop (ChildGpu) has to answer before it is ended: its GPU work closed in 0.3-2.9 s
+// on an RTX 5090, the longest while its decoders and engine were still opening.
 struct ChildEndWaits {
     std::chrono::milliseconds end{500};
     std::chrono::milliseconds answered{5000};
+    std::chrono::milliseconds grace{10000};
 };
 void set_child_end_waits(ChildEndWaits waits);
+
+// The children asked to stop that are still closing their GPU work: neither ended nor ended by force yet. The
+// process must not end while there are any (the window holds its close, the command line waits), as its end ends
+// them too, mid-close. Any thread may ask.
+int asked_children_ending();
+
+// Waits until no child asked to stop is still ending, at most until `deadline`: true when none is left. Giving up
+// (false), the caller's process is about to end: the threads waiting for those children say nothing more.
+bool wait_for_asked_children(std::chrono::steady_clock::time_point deadline);
 
 // What a child started ahead (ChildrenAhead) loads while it waits for its task: the GPU's Vulkan driver
 // (vulkan_devices: 250-330 ms the first time in a process on an RTX 5090), for a run with a metric on the GPU. It
@@ -150,5 +170,10 @@ nlohmann::json timestamps_repeat_json(const std::string& ffprobe, const std::fil
 
 // The child's side: sends a message to the parent. Any thread may call it.
 void send_isolated_message(const nlohmann::json& message);
+
+// The child's side: the token its parent's Cancel cancels, by asking it to stop (ChildGpu). A task holding GPU
+// state scores and decodes under it, so that it stops by unwinding and closing its GPU work in order. Never
+// cancelled outside a child (the tests run the tasks in their own process).
+const CancelToken& isolated_stop_token();
 
 }  // namespace vml

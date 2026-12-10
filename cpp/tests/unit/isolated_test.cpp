@@ -18,6 +18,7 @@
 #include "test_videos.h"
 #include "vml/app_log.h"
 #include "vml/film_grain_scoring.h"
+#include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/memory_fit.h"
 #include "vml/platform/process.h"
@@ -89,6 +90,24 @@ constexpr IsolatedTask test_tasks[] = {
     {"test-answer-then-stay",
      [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
          send_isolated_message({{"result", platform::process_id()}});
+         std::this_thread::sleep_for(std::chrono::minutes(1));
+         return nullptr;
+     }},
+    // Waits to be asked to stop (isolated_stop_token), then closes its work, as a GPU pass closes its decoders and
+    // engine: the request's file written only then, then Cancelled, as a pass throws it.
+    {"test-stop-when-asked",
+     [](const nlohmann::json& request, const std::filesystem::path&) -> nlohmann::json {
+         send_isolated_message({{"waiting", true}});
+         for (int waited = 0; !isolated_stop_token().cancelled() && waited < 60000; ++waited) {
+             std::this_thread::sleep_for(std::chrono::milliseconds(1));
+         }
+         std::ofstream(platform::path_from_text(request.at("closed").get<std::string>()), std::ios::binary) << "closed";
+         throw Cancelled();
+     }},
+    // Says its process's id, then goes on for a minute whatever it is asked: a GPU process stuck in its driver.
+    {"test-ignore-ask",
+     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+         send_isolated_message({{"pid", platform::process_id()}});
          std::this_thread::sleep_for(std::chrono::minutes(1));
          return nullptr;
      }},
@@ -312,6 +331,70 @@ TEST(Isolated, AChildIsNotWaitedForToEndOnceItAnswered) {
     set_isolation_program(std::nullopt);
     ASSERT_TRUE(result.is_number_integer());
     EXPECT_TRUE(platform::process_running(result.get<int>()));
+}
+
+// A Cancel asks a child holding GPU state to stop rather than ending it: it closes its work (an NVIDIA GPU logs an
+// error for a process ended mid-work) and ends on its own. One that ends within the run's wait for it is not counted
+// as still ending: nothing then waits for it.
+TEST(Isolated, ACancelAsksAChildHoldingAGpuToStopAndItClosesItsWork) {
+    set_isolation_program(this_program());
+    set_child_end_waits({.end = std::chrono::seconds(30)});  // its end waited for here, whenever it comes
+    const test::Folder folder;
+    const std::filesystem::path closed = folder / "closed.txt";
+    CancelToken cancel;
+    EXPECT_THROW(run_isolated(
+                     "test-stop-when-asked", "the test", {{"closed", platform::path_text(closed)}},
+                     [&](const nlohmann::json&) { cancel.cancel(); }, cancel, {}, ChildGpu::decoder),
+                 Cancelled);
+    set_child_end_waits({});
+    set_isolation_program(std::nullopt);
+    EXPECT_TRUE(std::filesystem::exists(closed));  // it closed its work: it was not ended
+    EXPECT_EQ(asked_children_ending(), 0);
+}
+
+// A Cancel of a paused run lets the child it asks to stop run again: held, it could not stop on its own.
+TEST(Isolated, ACancelWhilePausedLetsTheChildAskedRunToStop) {
+    set_isolation_program(this_program());
+    set_child_end_waits({.end = std::chrono::seconds(30)});
+    const test::Folder folder;
+    const std::filesystem::path closed = folder / "closed.txt";
+    CancelToken cancel;
+    EXPECT_THROW(run_isolated(
+                     "test-stop-when-asked", "the test", {{"closed", platform::path_text(closed)}},
+                     [&](const nlohmann::json&) {
+                         cancel.pause();
+                         cancel.cancel();
+                     },
+                     cancel, {}, ChildGpu::pass),
+                 Cancelled);
+    set_child_end_waits({});
+    set_isolation_program(std::nullopt);
+    cancel.resume();
+    EXPECT_TRUE(std::filesystem::exists(closed));
+}
+
+// A child asked to stop that has not answered within the grace is ended: one stuck in its GPU's driver must not run on.
+// Counted as still ending until then (the app's end waits for it), and as ended GPU work until it is gone.
+TEST(Isolated, AChildAskedToStopIsEndedWhenItDoesNotWithinTheGrace) {
+    set_isolation_program(this_program());
+    set_child_end_waits({.end = std::chrono::milliseconds(0), .grace = std::chrono::milliseconds(0)});
+    int id = 0;
+    CancelToken cancel;
+    EXPECT_THROW(run_isolated(
+                     "test-ignore-ask", "the test", nlohmann::json::object(),
+                     [&](const nlohmann::json& message) {
+                         id = message.at("pid").get<int>();
+                         cancel.cancel();
+                     },
+                     cancel, {}, ChildGpu::pass),
+                 Cancelled);
+    set_child_end_waits({});
+    set_isolation_program(std::nullopt);
+    const auto guard = std::chrono::seconds(30);  // a failure's bound only
+    EXPECT_TRUE(wait_for_asked_children(std::chrono::steady_clock::now() + guard));
+    EXPECT_TRUE(wait_for_ended_gpu_work(CancelToken(), guard));
+    ASSERT_NE(id, 0);
+    EXPECT_FALSE(platform::process_running(id));
 }
 
 // Each GPU check runs under the token it is given (inside a run, the run's):

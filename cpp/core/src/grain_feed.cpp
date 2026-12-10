@@ -340,13 +340,15 @@ PictureFeed::PictureFeed(const VideoInfo& info, const std::string& ffmpeg, const
         }
         request["windows"] = std::move(listed);
     }
-    state.feeding = std::thread([&state, request, &cancel] {
+    // On a GPU's decoder, its process is asked to stop by a Cancel (ChildGpu).
+    const ChildGpu gpu = on_gpu || (vvdec && info.codec_name == "vvc") ? ChildGpu::decoder : ChildGpu::none;
+    state.feeding = std::thread([&state, request, &cancel, gpu] {
         nlohmann::json result;
         std::exception_ptr failure;
         const auto take = [&state](const nlohmann::json& message) { state.take(message); };
         try {
             if (isolation_program()) {
-                result = run_isolated("grain-feed", "The app's decoder", request, take, cancel);
+                result = run_isolated("grain-feed", "The app's decoder", request, take, cancel, {}, gpu);
             } else {
                 result = picture_feed_task(request, take);  // the tests: no program to run it in
             }
@@ -553,13 +555,13 @@ public:
         return 0;
     }
 
-    Rational time_base() { return stream_->time_base(never_); }
+    Rational time_base() { return stream_->time_base(stop_); }
 
     // The next picture, in order, or nothing at the video's end.
     std::optional<GpuFrameStream::Picture> next() {
         std::optional<GpuFrameStream::Picture> picture;
         if (!ended_) {
-            picture = stream_->next(never_);
+            picture = stream_->next(stop_);
         }
         ended_ = !picture;
         if (picture) {
@@ -595,7 +597,8 @@ private:
     bool vvdec_;
     const bool decodes_on_;
     const std::function<void(const nlohmann::json&)>& send_;
-    const CancelToken never_;  // the parent ends this process to stop it
+    // The parent's Cancel: asked where it decodes on a GPU, else this process is ended (ChildGpu).
+    const CancelToken& stop_ = isolated_stop_token();
     std::optional<GpuFrameStream> stream_;
     std::uint8_t* picture_ = nullptr;  // where each picture is downloaded
     std::vector<std::uint8_t> own_picture_;

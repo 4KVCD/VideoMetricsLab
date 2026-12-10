@@ -245,6 +245,11 @@ struct ChildProcess::State {
     std::mutex hold_mutex;
     int holds = 0;
     bool stopped = false;
+    // The writing end of the program's standard input (stop_by_input), until
+    // ask_to_stop closes it; `asked` once it has, at `asked_time`. Guarded by hold_mutex.
+    Descriptor stop_input;
+    bool asked = false;
+    std::chrono::steady_clock::time_point asked_time;
     Descriptor output;
     std::string unread;
     bool output_ended = false;
@@ -371,9 +376,26 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     }
 #endif
 
+    // stop_by_input's pipe: close on exec as every pipe here, so only the program's copy (its standard input)
+    // outlives the spawn. Its write never waits, and fails rather than raising SIGPIPE once the program has gone.
+    std::optional<Pipe> stop;
+    if (options.stop_by_input) {
+        stop = make_pipe();
+        fcntl(stop->write.get(), F_SETFL, fcntl(stop->write.get(), F_GETFL) | O_NONBLOCK);
+#ifdef F_SETNOSIGPIPE
+        fcntl(stop->write.get(), F_SETNOSIGPIPE, 1);
+#else
+        std::signal(SIGPIPE, SIG_IGN);  // programs get it back (posix_spawnattr_setsigdefault)
+#endif
+    }
+
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    if (stop) {
+        posix_spawn_file_actions_adddup2(&actions, stop->read.get(), STDIN_FILENO);
+    } else {
+        posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    }
     posix_spawn_file_actions_adddup2(&actions, output.write.get(), STDOUT_FILENO);
     posix_spawn_file_actions_adddup2(&actions, error.write.get(), STDERR_FILENO);
     const std::string folder = options.working_directory.string();
@@ -457,6 +479,10 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     // The program has its copies; ours must close, or the pipes never end.
     output.write.reset();
     error.write.reset();
+    if (stop) {
+        stop->read.reset();
+        state->stop_input = std::move(stop->write);
+    }
     state->output = std::move(output.read);
     state->error_reader = std::thread([raw = state.get(), pipe = std::move(error.read),
                                        lines = ErrorLines(options.on_error_line)]() mutable {
@@ -547,10 +573,45 @@ bool ChildProcess::wait_for(std::chrono::milliseconds timeout) {
 
 void ChildProcess::terminate() { state_->signal_group(SIGKILL); }
 
+bool ChildProcess::ask_to_stop() {
+    const std::lock_guard lock(state_->hold_mutex);
+    if (state_->asked) {
+        return true;
+    }
+    if (state_->stop_input.get() < 0) {
+        return false;
+    }
+    state_->asked = true;
+    state_->asked_time = std::chrono::steady_clock::now();
+    // Every hold let go: a program held could not read the ask.
+    if (state_->stopped) {
+        state_->signal_group(SIGCONT);
+    }
+    state_->stopped = false;
+    state_->holds = 0;
+    // A line, then the end: a copy of the end that reached another process could hold off the end, never the line.
+    // It fails where the program has gone already, which is fine.
+    static constexpr char line[] = "stop\n";
+    ssize_t written = 0;
+    do {
+        written = ::write(state_->stop_input.get(), line, sizeof line - 1);
+    } while (written < 0 && errno == EINTR);
+    state_->stop_input.reset();
+    return true;
+}
+
+std::optional<std::chrono::steady_clock::time_point> ChildProcess::asked_at() const {
+    const std::lock_guard lock(state_->hold_mutex);
+    return state_->asked ? std::optional(state_->asked_time) : std::nullopt;
+}
+
 void ChildProcess::suspend() {
     // Sent again each time: a process stopped already stays so, and one that
     // joined the group since stops too.
     const std::lock_guard lock(state_->hold_mutex);
+    if (state_->asked) {
+        return;  // it is stopping on its own, which held it could not
+    }
     ++state_->holds;
     if (state_->signal_group(SIGSTOP)) {
         state_->stopped = true;

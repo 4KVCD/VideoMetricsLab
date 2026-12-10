@@ -89,10 +89,16 @@ public:
         platform::ChildProcess* process_;
     };
 
+    // What a Cancel does to a program attached: ends it at once, or asks it
+    // to stop on its own (ChildProcess::ask_to_stop, for a process of its
+    // own holding a GPU, which closes its GPU work first: isolated.h), its
+    // caller ending it if it does not.
+    enum class OnCancel { end, ask };
+
     // Attaches `process` to the run until the returned Attached is gone. The
     // process must stay where it is (not be moved) until then: declare the
     // Attached after it, so that it goes first.
-    [[nodiscard]] Attached attach(platform::ChildProcess& process) const;
+    [[nodiscard]] Attached attach(platform::ChildProcess& process, OnCancel on_cancel = OnCancel::end) const;
 
 private:
     explicit CancelToken(std::shared_ptr<State> state);

@@ -177,11 +177,14 @@ void prepare_gpu_memory_reads();
 bool gpu_retry_alone(const CancelToken& cancel, const std::function<void(bool waits)>& on_retry = {});
 
 // GPU work whose pass has ended while its process has not: a GPU pass's child (isolated.h) that answered or was ended
-// by a Cancel, which the run stopped waiting for while the system takes it down, still holding its GPU memory and
-// decoders (on an RTX 5090: 2-30 s for one ended mid-pass, 1-3 s for some that had answered). Counted from the run's
-// giving up on its end until it is gone.
+// by a Cancel, or any child holding a GPU's decoder that a Cancel asked to stop, which the run stopped waiting for
+// while it closes its GPU work or the system takes it down, still holding its GPU memory and decoders (on an RTX
+// 5090: 2-30 s for one ended mid-pass, 1-3 s for some that had answered). Counted from the run's giving up on its end
+// until it is gone.
 void gpu_work_ending_began();
 void gpu_work_ending_done();
+// How many there are now (for the command line's last log line).
+int gpu_work_ending();
 
 // How long a GPU pass waits for ended GPU work to be gone before it starts beside it all the same.
 inline constexpr std::chrono::seconds ended_gpu_work_wait{5};

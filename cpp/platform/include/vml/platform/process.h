@@ -76,6 +76,10 @@ struct ProcessOptions {
     // than at this one's, on Windows; elsewhere a lowered priority cannot be
     // raised again, and the program keeps this one's.
     bool at_least_normal_priority = false;
+    // The program's standard input is a pipe this process keeps the writing
+    // end of, for ask_to_stop(), rather than nothing (NUL, /dev/null). That
+    // end is never handed to another program.
+    bool stop_by_input = false;
 };
 
 // A program run to its end: its exit code, everything it wrote to standard
@@ -142,6 +146,16 @@ public:
 
     // Ends the program, and every program it started.
     void terminate();
+
+    // Asks a program started with stop_by_input to stop on its own: writes a
+    // line to its standard input, then closes it. Every hold of suspend() is
+    // let go first, and later ones hold nothing: a program held could not
+    // read the ask. True once it has been asked (a program gone meanwhile
+    // too); false for a program with no such input, which the caller ends
+    // instead.
+    bool ask_to_stop();
+    // When ask_to_stop first asked it; nothing before.
+    std::optional<std::chrono::steady_clock::time_point> asked_at() const;
 
     // Stops the program and every program it started from running, as the
     // Python app suspends a process tree (proc.py), until a resume() of this

@@ -204,6 +204,11 @@ struct ChildProcess::State {
     std::mutex hold_mutex;
     int holds = 0;
     std::vector<std::pair<DWORD, Handle>> suspended;
+    // The writing end of the program's standard input (stop_by_input), until
+    // ask_to_stop closes it; `asked` once it has, at `asked_time`. Guarded by hold_mutex.
+    Handle stop_input;
+    bool asked = false;
+    std::chrono::steady_clock::time_point asked_time;
 
     // Standard error, read on a thread of its own so the program never
     // waits on a full pipe; its end is kept (keep_error_tail).
@@ -231,11 +236,30 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     Handle job = make_job();
     Pipe output = make_pipe(options.output_pipe_bytes);
     Pipe error = make_pipe();
-    SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-    Handle input(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable, OPEN_EXISTING,
-                             0, nullptr));
-    if (!input) {
-        fail("NUL could not be opened");
+    Handle input;
+    Handle stop_input;
+    if (options.stop_by_input) {
+        // Made with neither end inheritable, and only the program's end made so: this process's end must never
+        // reach another program (one started at the same moment, or a restart through QProcess), whose copy would
+        // keep the pipe open after ask_to_stop closed it.
+        SECURITY_ATTRIBUTES own{sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE};
+        HANDLE read = nullptr;
+        HANDLE write = nullptr;
+        if (!CreatePipe(&read, &write, &own, 0)) {
+            fail("a pipe could not be made");
+        }
+        input = Handle(read);
+        stop_input = Handle(write);
+        if (!SetHandleInformation(input.get(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) {
+            fail("a pipe could not be handed down");
+        }
+    } else {
+        SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        input = Handle(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable,
+                                   OPEN_EXISTING, 0, nullptr));
+        if (!input) {
+            fail("NUL could not be opened");
+        }
     }
 
     // The three handles the program is given, and no others; and its job, which Windows puts it in as it is
@@ -298,6 +322,7 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     CloseHandle(started.hThread);
     state->id = started.dwProcessId;
     state->job = std::move(job);
+    state->stop_input = std::move(stop_input);
 
     // The program has its copies; ours must close, or the pipes never end.
     output.write.reset();
@@ -384,9 +409,46 @@ bool ChildProcess::wait_for(std::chrono::milliseconds timeout) {
 
 void ChildProcess::terminate() { TerminateJobObject(state_->job.get(), 1); }
 
+bool ChildProcess::ask_to_stop() {
+    static const ProcessCall resume_process = ntdll_call("NtResumeProcess");
+    const std::lock_guard lock(state_->hold_mutex);
+    if (state_->asked) {
+        return true;
+    }
+    if (!state_->stop_input) {
+        return false;
+    }
+    state_->asked = true;
+    state_->asked_time = std::chrono::steady_clock::now();
+    // Every hold let go, the last suspended first (as resume() does): a program held could not read the ask.
+    if (resume_process != nullptr) {
+        for (auto done = state_->suspended.rbegin(); done != state_->suspended.rend(); ++done) {
+            resume_process(done->second.get());
+        }
+    }
+    state_->suspended.clear();
+    state_->holds = 0;
+    // A line, then the end: a copy of the end that reached another process could hold off the end, never the line.
+    // Nothing else is written to the pipe, so the write does not wait. It fails where the program has gone
+    // already, which is fine.
+    static constexpr char line[] = "stop\n";
+    DWORD written = 0;
+    WriteFile(state_->stop_input.get(), line, sizeof line - 1, &written, nullptr);
+    state_->stop_input.reset();
+    return true;
+}
+
+std::optional<std::chrono::steady_clock::time_point> ChildProcess::asked_at() const {
+    const std::lock_guard lock(state_->hold_mutex);
+    return state_->asked ? std::optional(state_->asked_time) : std::nullopt;
+}
+
 void ChildProcess::suspend() {
     static const ProcessCall suspend_process = ntdll_call("NtSuspendProcess");
     const std::lock_guard lock(state_->hold_mutex);
+    if (state_->asked) {
+        return;  // it is stopping on its own, which held it could not
+    }
     ++state_->holds;
     if (suspend_process == nullptr) {
         return;

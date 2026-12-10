@@ -1097,7 +1097,12 @@ PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, cons
                 } else {
                     output = perceptual_output_from(result, folder);
                 }
-            });
+            },
+            // Asked to stop by a Cancel where it decodes on a GPU
+            decodes_on_gpu(gpu_feed, request.source, request.distorted,
+                           vvdec_wanted(request.options.gpu_decode, request.options.vvc_on_gpu))
+                ? ChildGpu::decoder
+                : ChildGpu::none);
     } catch (const IsolatedCrashError& error) {
         logger.error(join(keys, " and ") + " on the CPU failed: " + error.what());
         throw PerceptualRunError(error.what());
@@ -1192,7 +1197,7 @@ nlohmann::json cpu_perceptual_task(const nlohmann::json& request, const std::fil
                 send_isolated_message({{"progress", {done, whole, fps}}});
             },
             [](const RunStatus& status) { send_isolated_message({{"status", status_json(status)}}); },
-            CancelToken());  // the parent cancels by ending this process
+            isolated_stop_token());  // the parent's Cancel: asked where it decodes on a GPU, else ended (ChildGpu)
         return perceptual_output_json(output, folder);
     } catch (const ComparisonCutShortError& error) {
         return {{"cut_short", error.what()}};

@@ -279,7 +279,8 @@ private:
     // The window's place and size and the videos, kept where Settings ask.
     void remember_on_close();
     void restart_if_asked();
-    // Whether work the window started off its thread is still to end.
+    // Whether work the window started off its thread is still to end, or a GPU process a Cancel asked to stop is
+    // still closing its GPU work (the app's end would end it mid-close: isolated.h's ChildGpu).
     bool working() const;
     void show_status(const QString& text);
     // What an action did, in the tab bar's indicator (docs/ARCHITECTURE.md,

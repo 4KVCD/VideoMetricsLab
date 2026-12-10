@@ -6,6 +6,7 @@
 #include <shellapi.h>
 
 #include <mutex>
+#include <thread>
 
 namespace vml::platform {
 
@@ -90,6 +91,18 @@ std::vector<std::string> utf8_arguments(int, char**) {
 void on_interrupt(std::function<void()> handler) {
     interrupt_handler() = std::move(handler);
     SetConsoleCtrlHandler(console_event, TRUE);
+}
+
+void on_standard_input(std::function<void()> handler) {
+    const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0);
+    // Detached: it may still wait as the process exits, which ends it.
+    std::thread([input, handler = std::move(handler)] {
+        char byte = 0;
+        DWORD count = 0;
+        ReadFile(input, &byte, 1, &count, nullptr);  // a byte, the end, or no input at all
+        handler();
+    }).detach();
 }
 
 }  // namespace vml::platform

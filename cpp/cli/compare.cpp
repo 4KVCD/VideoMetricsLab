@@ -574,6 +574,15 @@ public:
     // Whether --timeout cancelled the run.
     bool timed_out() const { return timed_out_; }
 
+    // The latest the command may end with --timeout, past which nothing waits: 2 s after the timeout, which ends
+    // the run first (about 0.6 s after it on an RTX 5090).
+    std::optional<Clock::time_point> latest_end() const {
+        if (!timeout_) {
+            return std::nullopt;
+        }
+        return began_ + std::chrono::seconds(*timeout_) + std::chrono::seconds(2);
+    }
+
 private:
     double seconds() const { return std::chrono::duration<double>(Clock::now() - began_).count(); }
 
@@ -1793,6 +1802,7 @@ private:
     void run_jobs(const StartedGpuChecks& gpu_checks);
     void tally();
     void write_outputs(RunWatch& watch);
+    void let_gpu_processes_end(const RunWatch& watch);
     int exit_code(const RunWatch& watch) const;
 
     const CompareArguments& given_;
@@ -1915,6 +1925,7 @@ int CompareCommand::run() {
     *stage_ = RunStage::running;
     tally();
     write_outputs(watch);
+    let_gpu_processes_end(watch);
     const int code = exit_code(watch);
     app_log::Logger("vml.cli").info("Command line finished: exit code " + std::to_string(code));
     if (progress_->jsonl()) {
@@ -2261,6 +2272,26 @@ void CompareCommand::write_outputs(RunWatch& watch) {
     }
     if (session_.recognises_test_remuxes() && scores_.save && !cancelled_) {
         record_test_streams(comparisons_, saved_.folder, *progress_, cancel_);  // after the results: nothing waits
+    }
+}
+
+// Before the command ends, which ends every process it started: a GPU process a Cancel asked to stop (isolated.h's
+// ChildGpu) is given the time to close its GPU work, as one ended mid-close makes an NVIDIA GPU log an error: up to
+// the grace it has to answer, and with --timeout at most until 2 s past it (RunWatch::latest_end). A second Ctrl+C
+// still ends the command at once. The GPU processes still ending after that, which end with the command, are said.
+void CompareCommand::let_gpu_processes_end(const RunWatch& watch) {
+    auto deadline = std::chrono::steady_clock::now() + ChildEndWaits{}.grace + std::chrono::seconds(1);
+    if (const std::optional<std::chrono::steady_clock::time_point> latest = watch.latest_end()) {
+        deadline = std::min(deadline, *latest);
+    }
+    const app_log::Logger logger("vml.cli");
+    if (!wait_for_asked_children(deadline)) {
+        logger.warning("A GPU process asked to stop is still closing its GPU work as the command ends; it ends with "
+                       "the command");
+    }
+    if (const int ending = gpu_work_ending(); ending > 0) {
+        logger.info("GPU processes still ending as the command ends: " + std::to_string(ending) +
+                    " (they end with it)");
     }
 }
 

@@ -27,7 +27,20 @@ struct CancelToken::State {
     std::atomic<bool> cancelled{false};
     std::mutex mutex;
     bool paused = false;
-    std::vector<platform::ChildProcess*> processes;
+    // The programs attached, and what a Cancel does to each.
+    struct Attachment {
+        platform::ChildProcess* process;
+        OnCancel on_cancel;
+    };
+    std::vector<Attachment> processes;
+    // What a Cancel does to `attached`: asks it to stop where it is to be asked (a program with no way to be asked
+    // is ended instead), else ends it.
+    static void stop(const Attachment& attached) {
+        if (attached.on_cancel == OnCancel::ask && attached.process->ask_to_stop()) {
+            return;
+        }
+        attached.process->terminate();
+    }
     const RunClock clock;
     double paused_since = 0.0;   // the clock when the pause on began
     double paused_before = 0.0;  // the pauses that ended, in all
@@ -59,8 +72,8 @@ CancelToken::State& CancelToken::run() const {
 void CancelToken::cancel() {
     const std::lock_guard lock(state_->mutex);
     state_->cancelled = true;
-    for (platform::ChildProcess* process : state_->processes) {
-        process->terminate();
+    for (const State::Attachment& attached : state_->processes) {
+        State::stop(attached);
     }
 }
 
@@ -101,8 +114,8 @@ void CancelToken::pause() {
     }
     run_state.paused = true;
     run_state.paused_since = run_state.clock();
-    for (platform::ChildProcess* process : run_state.processes) {
-        process->suspend();
+    for (const State::Attachment& attached : run_state.processes) {
+        attached.process->suspend();  // nothing for one asked to stop (ask_to_stop)
     }
 }
 
@@ -114,8 +127,8 @@ void CancelToken::resume() {
     }
     run_state.paused = false;
     run_state.paused_before += run_state.clock() - run_state.paused_since;
-    for (platform::ChildProcess* process : run_state.processes) {
-        process->resume();
+    for (const State::Attachment& attached : run_state.processes) {
+        attached.process->resume();
     }
 }
 
@@ -133,14 +146,14 @@ double CancelToken::paused_seconds() const {
     return run_state.paused_before + (run_state.paused ? run_state.clock() - run_state.paused_since : 0.0);
 }
 
-CancelToken::Attached CancelToken::attach(platform::ChildProcess& process) const {
+CancelToken::Attached CancelToken::attach(platform::ChildProcess& process, OnCancel on_cancel) const {
     // This token's list first, then each above it: a Cancel or Pause of a
     // token not yet reached finds the program when it is listed there.
     for (State* state = state_.get(); state != nullptr; state = state->parent.get()) {
         const std::lock_guard lock(state->mutex);
-        state->processes.push_back(&process);
+        state->processes.push_back({&process, on_cancel});
         if (state->cancelled) {
-            process.terminate();
+            State::stop(state->processes.back());
         } else if (state->paused) {  // the run's own state only: a child's is never paused
             process.suspend();
         }
@@ -163,7 +176,8 @@ CancelToken::Attached::~Attached() {
 void CancelToken::Attached::detach() noexcept {
     for (State* state = state_.get(); state != nullptr; state = state->parent.get()) {
         const std::lock_guard lock(state->mutex);
-        std::erase(state->processes, process_);
+        std::erase_if(state->processes,
+                      [this](const State::Attachment& attached) { return attached.process == process_; });
         if (state->paused) {  // the run's own state only, which holds it
             process_->resume();
         }

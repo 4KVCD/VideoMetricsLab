@@ -306,6 +306,12 @@ void gpu_work_ending_done() {
     work.gone.notify_all();
 }
 
+int gpu_work_ending() {
+    EndingGpuWork& work = ending_gpu_work();
+    const std::lock_guard lock(work.mutex);
+    return work.count;
+}
+
 bool wait_for_ended_gpu_work(const CancelToken& cancel, std::chrono::milliseconds bound) {
     EndingGpuWork& work = ending_gpu_work();
     const auto deadline = std::chrono::steady_clock::now() + bound;

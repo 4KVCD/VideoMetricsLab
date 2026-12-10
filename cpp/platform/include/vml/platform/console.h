@@ -32,4 +32,12 @@ std::vector<std::string> utf8_arguments(int argc, char** argv);
 // for some 5 s.
 void on_interrupt(std::function<void()> handler);
 
+// Calls `handler` once, on a thread of its own, when standard input brings
+// its first byte or ends: a process of its own's parent asks it to stop
+// that way (ChildProcess::ask_to_stop). Read with the system's own read, not
+// the C library's stdin, whose lock a read still waiting would hold while
+// the process exits. On Windows standard input is made not to be inherited
+// first: a program started by a library here does not get it.
+void on_standard_input(std::function<void()> handler);
+
 }  // namespace vml::platform

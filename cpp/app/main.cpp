@@ -330,5 +330,9 @@ int main(int argc, char** argv) {
     // Qt waits for its pool's threads as the app ends: GPU probes still
     // running (a driver's start, seconds) are ended instead of waited for.
     stop_gpu_probes();
+    // The window's close waits for GPU processes a Cancel asked to stop
+    // (MainWindow::working); a close that did not (Windows ending the
+    // session) waits for them a moment here, as the app's end ends them.
+    wait_for_asked_children(std::chrono::steady_clock::now() + std::chrono::seconds(3));
     return code;
 }

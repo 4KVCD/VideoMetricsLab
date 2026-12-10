@@ -492,7 +492,8 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
     const VideoInfo distorted = video_from(request.at("distorted"));
     const std::optional<CropBox> source_crop = crop_from(request.at("source_crop"));
     const std::optional<CropBox> distorted_crop = crop_from(request.at("distorted_crop"));
-    const CancelToken cancel;  // the parent cancels by ending this process
+    // The parent's Cancel asks this process to stop where the pass holds GPU state, else ends it (ChildGpu).
+    const CancelToken& cancel = isolated_stop_token();
     // The plan was made in the parent, with the metrics that follow VMAF's place already placed.
     const RunFrames run{environment,   source,      distorted,      source_crop,
                         distorted_crop, plan.width, plan.height,    plan.bit_depth,

@@ -1061,7 +1061,7 @@ nlohmann::json vship_pass_task(const nlohmann::json& request, const std::filesys
                 send_isolated_message({{"progress", {done, whole, fps}}});
             },
             [](const RunStatus& status) { send_isolated_message({{"status", status_json(status)}}); },
-            CancelToken());  // the parent cancels by ending this process
+            isolated_stop_token());  // the parent's Cancel asks this process to stop (ChildGpu)
         return perceptual_output_json(output, folder);
     } catch (const ComparisonCutShortError& error) {
         return {{"cut_short", error.what()}};
