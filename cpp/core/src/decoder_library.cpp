@@ -9,7 +9,9 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstring>
+#include <exception>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <system_error>
@@ -187,13 +189,20 @@ bool close_decoder(const DecoderLibrary& library, void* handle) {
         std::condition_variable closed_signal;
         bool closed = false;
     };
-    const auto closing = std::make_shared<Closing>();
-    std::thread closer([&library, handle, closing] {
-        library.close(handle);
-        const std::lock_guard lock(closing->mutex);
-        closing->closed = true;
-        closing->closed_signal.notify_all();
-    });
+    std::shared_ptr<Closing> closing;
+    std::thread closer;
+    try {
+        closing = std::make_shared<Closing>();
+        closer = std::thread([&library, handle, closing] {
+            library.close(handle);
+            const std::lock_guard lock(closing->mutex);
+            closing->closed = true;
+            closing->closed_signal.notify_all();
+        });
+    } catch (const std::exception&) {
+        library.close(handle);  // no thread to be had: here, however long it takes (destructors close decoders)
+        return true;
+    }
     std::unique_lock lock(closing->mutex);
     const bool closed = closing->closed_signal.wait_for(lock, close_timeout, [&] { return closing->closed; });
     lock.unlock();

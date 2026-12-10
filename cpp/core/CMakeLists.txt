@@ -52,6 +52,7 @@ add_library(vml_core
     src/gpu_share.cpp
     src/gpu_vmaf.cpp
     src/grain_feed.cpp
+    src/joining_thread.cpp
     src/keyframe_listing.cpp
     src/hardware_decoding.cpp
     src/host_frames.cpp

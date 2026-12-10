@@ -7,14 +7,15 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <regex>
-#include <thread>
 
 #include "ffmpeg_run_parts.h"
 #include "vml/ffmpeg_log.h"
+#include "vml/joining_thread.h"
 #include "vml/platform/process.h"
 #include "vml/python_text.h"
 #include "vml/size_changes.h"
@@ -128,29 +129,39 @@ FfmpegOutcome run_ffmpeg_pair(const std::vector<std::vector<std::string>>& comma
     // the app closes both, and the other FFmpeg can fail of that before the
     // one that stopped them has ended.
     std::vector<std::size_t> failed;
-    std::vector<std::thread> readers;
-    for (std::size_t index = 0; index < ffmpegs.size(); ++index) {
-        readers.emplace_back([&, index] {
-            platform::ChildProcess& ffmpeg = ffmpegs[index]->process();
-            ProgressLines progress;
-            while (const std::optional<std::string> line = ffmpeg.read_line()) {
-                if (index == 0) {
-                    progress.read(*line, total_frames, on_progress);
-                }
+    const auto read = [&](std::size_t index) {
+        platform::ChildProcess& ffmpeg = ffmpegs[index]->process();
+        ProgressLines progress;
+        while (const std::optional<std::string> line = ffmpeg.read_line()) {
+            if (index == 0) {
+                progress.read(*line, total_frames, on_progress);
             }
-            const int code = ffmpeg.wait();
-            // As a failure gives it: without what differs from run to run.
-            std::string errors = repeatable_ffmpeg_text(ffmpeg.standard_error());
-            {
-                const std::lock_guard lock(mutex);
-                outcomes[index] = FfmpegOutcome{code, std::move(errors), index};
-                done[index] = 1;
-                if (code != 0) {
-                    failed.push_back(index);
-                }
+        }
+        const int code = ffmpeg.wait();
+        // As a failure gives it: without what differs from run to run.
+        std::string errors = repeatable_ffmpeg_text(ffmpeg.standard_error());
+        {
+            const std::lock_guard lock(mutex);
+            outcomes[index] = FfmpegOutcome{code, std::move(errors), index};
+            done[index] = 1;
+            if (code != 0) {
+                failed.push_back(index);
             }
-            changed.notify_all();
-        });
+        }
+        changed.notify_all();
+    };
+    std::vector<JoiningThread> readers;
+    try {
+        for (std::size_t index = 0; index < ffmpegs.size(); ++index) {
+            readers.emplace_back([&read, index] { read(index); });
+        }
+    } catch (const std::exception& error) {
+        // Each needs its reader: both are ended, which ends a reader that
+        // started, joined as this throws on.
+        for (const std::unique_ptr<WatchedFfmpeg>& ffmpeg : ffmpegs) {
+            ffmpeg->process().terminate();
+        }
+        throw platform::ProcessError(std::string("no thread to read its output: ") + error.what());
     }
     {
         // Cancel ends both, and one failing ends the other: its frames would
@@ -168,9 +179,7 @@ FfmpegOutcome run_ffmpeg_pair(const std::vector<std::vector<std::string>>& comma
             }
         }
     }
-    for (std::thread& reader : readers) {
-        reader.join();
-    }
+    readers.clear();  // waits for them
     cancel.throw_if_cancelled();
     for (std::size_t index = 0; index < ffmpegs.size(); ++index) {
         if (const FilterRebuild& rebuild = ffmpegs[index]->rebuild()) {

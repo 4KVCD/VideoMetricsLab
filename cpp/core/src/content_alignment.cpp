@@ -22,6 +22,7 @@
 #include "vml/frame_sync.h"
 #include "vml/geometry.h"
 #include "vml/gpu_frames.h"
+#include "vml/joining_thread.h"
 #include "vml/number_format.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
@@ -644,19 +645,16 @@ WindowMatch match_window(const Fingerprints& test, long long test_first, long lo
     const unsigned threads = std::max(1U, std::min(8U, std::thread::hardware_concurrency()));
     std::atomic<long long> next{offset_min};
     {
-        std::vector<std::thread> workers;
-        for (unsigned i = 0; i < threads; ++i) {
-            workers.emplace_back([&] {
+        const std::vector<JoiningThread> workers = start_threads(
+            threads,
+            [&] {
                 for (long long offset = next++; offset <= offset_max; offset = next++) {
                     scores[static_cast<std::size_t>(offset - offset_min)] =
                         score_offset(t, test_first, test_end, r, offset, needed, still_energy);
                 }
-            });
-        }
-        for (std::thread& worker : workers) {
-            worker.join();
-        }
-    }
+            },
+            "Alignment");
+    }  // waits for them
     std::size_t best = 0;
     for (std::size_t i = 1; i < scores.size(); ++i) {
         if (scores[i].combined > scores[best].combined) {

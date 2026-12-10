@@ -9,6 +9,7 @@
 #include <deque>
 #include <exception>
 #include <future>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -1848,30 +1849,47 @@ void Scheduler::drain_gpu_queue() {
         return;
     }
     struct Worker {
-        std::thread thread;
-        std::shared_ptr<std::atomic<bool>> done;
+        explicit Worker(Taken task) : taken(std::move(task)) {}
+        Taken taken;
+        std::atomic<bool> done = false;
+        std::thread thread;  // last: it uses the rest
     };
-    std::vector<Worker> workers;
+    std::list<Worker> workers;  // a list: each stays where its thread uses it
     while (std::optional<Taken> taken = next_task(Device::gpu)) {
         // The threads of tasks that have ended are joined as others start, so
         // that a long list leaves none waiting.
         std::erase_if(workers, [](Worker& worker) {
-            if (!worker.done->load()) {
+            if (!worker.done) {
                 return false;
             }
             worker.thread.join();
             return true;
         });
-        auto done = std::make_shared<std::atomic<bool>>(false);
         // Named in the log as the GPU's lane was: the first task "vmaf-gpu",
         // those beside it "vmaf-gpu-2" and on.
         std::string name = workers.empty() ? "vmaf-gpu" : "vmaf-gpu-" + std::to_string(workers.size() + 1);
-        workers.push_back({std::thread([this, taken = std::move(*taken), done, name = std::move(name)]() mutable {
-                               app_log::set_thread_name(std::move(name));
-                               run_taken(Device::gpu, std::move(taken));
-                               done->store(true);
-                           }),
-                           done});
+        // Nothing may throw past here: the threads that run would end the
+        // process as `workers` goes.
+        Worker* worker = nullptr;
+        try {
+            worker = &workers.emplace_back(std::move(*taken));  // no memory for it: `taken` is as it was
+            worker->thread = std::thread([this, worker, name = std::move(name)]() mutable {
+                app_log::set_thread_name(std::move(name));
+                run_taken(Device::gpu, std::move(worker->taken));
+                worker->done = true;
+            });
+        } catch (const std::exception&) {
+            // No thread to be had: on this one, the tasks after it waiting.
+            run_taken(Device::gpu, std::move(worker != nullptr ? worker->taken : *taken));
+            if (worker != nullptr) {
+                workers.pop_back();
+            }
+            try {
+                logger.warning("A GPU task ran on the GPU lane's own thread: no other could be started");
+            } catch (const std::exception&) {
+                // No memory for the line: the run goes on without it.
+            }
+        }
     }
     for (Worker& worker : workers) {
         worker.thread.join();
