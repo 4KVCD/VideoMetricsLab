@@ -9,6 +9,7 @@
 #include "vml/app_log.h"
 #include "vml/ffprobe.h"
 #include "vml/geometry.h"
+#include "vml/metrics.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
 #include "vml/run_errors.h"
@@ -41,10 +42,9 @@ void validate_display_geometry(const VideoInfo& source, const VideoInfo& distort
 FrameRange run_range(const VmafOptions& options, const VideoInfo& source) {
     // VMAF's motion (HDR VMAF's and VMAF U and V's too) and XPSNR look at the frames around the one they
     // score. U and V can be in a pass without VMAF (plan_tasks puts them in one of their own on the CPU).
-    const bool looks_around = options.switches.on("vmaf") || options.switches.on("vmaf_neg") ||
-                              options.switches.on("vmaf_v1") || options.switches.on("vmaf_hdr") ||
-                              options.switches.on("vmaf_yuv_u") || options.switches.on("vmaf_yuv_v") ||
-                              options.switches.on("xpsnr");
+    const std::vector<std::string> asked = options.requested_metrics();
+    const bool looks_around = std::ranges::any_of(
+        asked, [](const std::string& key) { return metric_definition(key).looks_around; });
     return run_range(options, source, looks_around);
 }
 

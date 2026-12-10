@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 
@@ -37,6 +38,7 @@ void copy_strided_rows(Plane from, std::size_t row_bytes, std::size_t rows, std:
 }
 
 using Value = CpuFeature::Value;
+using enum CpuMetricsCost;
 
 // `scorer`'s `error` after it started, as GpuMetricsFailed: score_plan then
 // calculates its metrics in libvmaf instead.
@@ -52,32 +54,32 @@ constexpr std::string_view cambi_default_feature = "Cambi_feature_cambi_score";
 // the feature its metric's extractor gives for that plane, read in the same
 // pass (extractors_for starts the extractor for its metric).
 constexpr std::array<CpuFeature, 25> cpu_features{{
-    {"psnr", "psnr", "psnr_y", 6},
-    {"ssim", "float_ssim", "float_ssim", 6},
-    {"xpsnr", "xpsnr", "xpsnr_y", 4},
-    {"psnr_yuv", "psnr", "psnr_y", 6, true, Value::planes_611, "psnr_cb", "psnr_cr"},
-    {"psnr_yuv_mse", "psnr", "psnr_y", 6, true, Value::planes_611_mse, "psnr_cb", "psnr_cr"},
-    {"psnr_yuv_y", "psnr", "psnr_y", 6, true},
-    {"psnr_yuv_u", "psnr", "psnr_cb", 6, true},
-    {"psnr_yuv_v", "psnr", "psnr_cr", 6, true},
-    {"ssim_yuv", "float_ssim", "float_ssim", 6, true, Value::planes_611, "float_ssim_cb", "float_ssim_cr"},
-    {"ssim_yuv_y", "float_ssim", "float_ssim", 6, true},
-    {"ssim_yuv_u", "float_ssim", "float_ssim_cb", 6, true},
-    {"ssim_yuv_v", "float_ssim", "float_ssim_cr", 6, true},
-    {"cambi", "cambi", cambi_default_feature, 6},
-    {"ms_ssim", "float_ms_ssim", "float_ms_ssim", 6},
-    {"ms_ssim_yuv", "float_ms_ssim", "float_ms_ssim", 6, true, Value::planes_611, "float_ms_ssim_cb",
+    {"psnr", "psnr", "psnr_y", 6, light},
+    {"ssim", "float_ssim", "float_ssim", 6, light},
+    {"xpsnr", "xpsnr", "xpsnr_y", 4, light},
+    {"psnr_yuv", "psnr", "psnr_y", 6, light, Value::planes_611, "psnr_cb", "psnr_cr"},
+    {"psnr_yuv_mse", "psnr", "psnr_y", 6, light, Value::planes_611_mse, "psnr_cb", "psnr_cr"},
+    {"psnr_yuv_y", "psnr", "psnr_y", 6, light},
+    {"psnr_yuv_u", "psnr", "psnr_cb", 6, light},
+    {"psnr_yuv_v", "psnr", "psnr_cr", 6, light},
+    {"ssim_yuv", "float_ssim", "float_ssim", 6, light, Value::planes_611, "float_ssim_cb", "float_ssim_cr"},
+    {"ssim_yuv_y", "float_ssim", "float_ssim", 6, light},
+    {"ssim_yuv_u", "float_ssim", "float_ssim_cb", 6, light},
+    {"ssim_yuv_v", "float_ssim", "float_ssim_cr", 6, light},
+    {"cambi", "cambi", cambi_default_feature, 6, heavy},
+    {"ms_ssim", "float_ms_ssim", "float_ms_ssim", 6, heavy},
+    {"ms_ssim_yuv", "float_ms_ssim", "float_ms_ssim", 6, heavy, Value::planes_611, "float_ms_ssim_cb",
      "float_ms_ssim_cr"},
-    {"ms_ssim_yuv_y", "float_ms_ssim", "float_ms_ssim", 6, true},
-    {"ms_ssim_yuv_u", "float_ms_ssim", "float_ms_ssim_cb", 6, true},
-    {"ms_ssim_yuv_v", "float_ms_ssim", "float_ms_ssim_cr", 6, true},
-    {"psnr_hvs", "psnr_hvs", "psnr_hvs", 6, true},
-    {"psnr_hvs_y", "psnr_hvs", "psnr_hvs_y", 6, true},
-    {"psnr_hvs_u", "psnr_hvs", "psnr_hvs_cb", 6, true},
-    {"psnr_hvs_v", "psnr_hvs", "psnr_hvs_cr", 6, true},
-    {"ciede2000", "ciede", "ciede2000", 6, true, Value::delta_e},
-    {"vmaf_yuv_u", "", "", 6, true, Value::chroma_vmaf},
-    {"vmaf_yuv_v", "", "", 6, true, Value::chroma_vmaf},
+    {"ms_ssim_yuv_y", "float_ms_ssim", "float_ms_ssim", 6, heavy},
+    {"ms_ssim_yuv_u", "float_ms_ssim", "float_ms_ssim_cb", 6, heavy},
+    {"ms_ssim_yuv_v", "float_ms_ssim", "float_ms_ssim_cr", 6, heavy},
+    {"psnr_hvs", "psnr_hvs", "psnr_hvs", 6, medium},
+    {"psnr_hvs_y", "psnr_hvs", "psnr_hvs_y", 6, medium},
+    {"psnr_hvs_u", "psnr_hvs", "psnr_hvs_cb", 6, medium},
+    {"psnr_hvs_v", "psnr_hvs", "psnr_hvs_cr", 6, medium},
+    {"ciede2000", "ciede", "ciede2000", 6, heavy, Value::delta_e},
+    {"vmaf_yuv_u", "", "", 6, light, Value::chroma_vmaf},
+    {"vmaf_yuv_v", "", "", 6, light, Value::chroma_vmaf},
 }};
 
 bool is_chroma_vmaf(std::string_view key) { return key == vmaf_u_key || key == vmaf_v_key; }
@@ -251,11 +253,18 @@ std::vector<Extractor> extractors_for(const std::vector<std::string>& requested,
             extractors.back().options.emplace_back("enable_chroma", "true");
         }
     }
-    if (has(metrics, "psnr_hvs")) {
-        extractors.push_back({"psnr_hvs", {}});
-    }
-    if (has(metrics, "ciede2000")) {
-        extractors.push_back({"ciede", {}});
+    // The other metrics' (PSNR-HVS-M's, CIEDE2000's) take no options.
+    constexpr std::array<std::string_view, 5> above{"psnr", "float_ssim", "xpsnr", "cambi", "float_ms_ssim"};
+    std::set<std::string_view> others;
+    for (const std::string& key : requested) {
+        const CpuFeature* const feature = cpu_feature(key);
+        if (feature == nullptr || feature->extractor.empty() ||
+            std::ranges::find(above, feature->extractor) != above.end()) {
+            continue;  // a VMAF model's, VMAF YUV's U or V (ChromaVmaf), or started above
+        }
+        if (others.insert(feature->extractor).second) {
+            extractors.push_back({std::string(feature->extractor), {}});
+        }
     }
     return extractors;
 }
@@ -346,20 +355,18 @@ bool cpu_metrics_read_chroma(const std::vector<std::string>& metrics) {
         const CpuFeature* feature = cpu_feature(metric);
         // Without U and V, libvmaf scores no frame of VMAF v1 (error -22). A custom
         // VMAF model that read them would fail so too, and fall back to FFmpeg's libvmaf.
-        return metric == "vmaf_v1" || (feature != nullptr && feature->chroma);
+        return (feature != nullptr || is_vmaf_model_key(metric)) && metric_definition(metric).reads_chroma;
     });
 }
 
 CpuMetricsCost cpu_metrics_cost(const std::vector<std::string>& metrics) {
     CpuMetricsCost cost = CpuMetricsCost::light;
     for (const std::string& key : metrics) {
-        const std::string_view metric = scored_by(key);
-        if (metric == "ms_ssim" || metric == "ms_ssim_yuv" || metric == "cambi" || metric == "ciede2000" ||
-            is_vmaf_model_key(key)) {
+        if (is_vmaf_model_key(key)) {
             return CpuMetricsCost::heavy;
         }
-        if (metric == "psnr_hvs") {
-            cost = CpuMetricsCost::medium;
+        if (const CpuFeature* feature = cpu_feature(scored_by(key))) {
+            cost = std::max(cost, feature->cost);
         }
     }
     return cost;

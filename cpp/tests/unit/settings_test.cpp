@@ -326,8 +326,8 @@ TEST(Settings, MetricsAddedSinceTheSaveAreHiddenAtFirst) {
 TEST(Settings, SpecializedMetricsStartTickedButHiddenInNewSettingsOnly) {
     using Keys = std::vector<std::string>;
     const Settings fresh;
-    EXPECT_EQ(fresh.hidden_metrics, Keys(metrics_hidden_at_first.begin(), metrics_hidden_at_first.end()));
-    for (const std::string_view key : metrics_hidden_at_first) {
+    EXPECT_EQ(fresh.hidden_metrics, metrics_hidden_at_first());
+    for (const std::string& key : metrics_hidden_at_first()) {
         EXPECT_TRUE(*fresh.default_compute(key)) << key;
     }
     EXPECT_FALSE(fresh.default_compute_vmaf_hdr);

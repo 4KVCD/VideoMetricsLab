@@ -861,9 +861,10 @@ void OptionsPanel::show_metric_routes(const VmafOptions& options) {
 
 void OptionsPanel::show_metric_route_rows(const std::function<bool(std::string_view)>& listed) {
     for (std::size_t i = 0; i < metric_gpu_routes.size(); ++i) {
-        const std::string_view key = metric_gpu_routes[i].key;
-        performance_form_->setRowVisible(metric_route_combos[i], listed(key) ||
-                                                                    (key == "ms_ssim" && listed("ms_ssim_yuv")));
+        const bool followed = std::ranges::any_of(metrics(), [&](const MetricDefinition& metric) {
+            return metric.route_choice == metric_gpu_routes[i].choice && !metric.is_plane() && listed(metric.key);
+        });
+        performance_form_->setRowVisible(metric_route_combos[i], followed);
     }
 }
 

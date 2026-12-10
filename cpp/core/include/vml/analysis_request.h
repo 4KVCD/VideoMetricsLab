@@ -88,7 +88,7 @@ struct FrameCoverage {
 // stand for them.
 struct MetricRequestSpec {
     std::string key;
-    std::string backend_id;  // "ffmpeg", "perceptual" or "cvvdp"
+    std::string backend_id;  // "ffmpeg", or "perceptual" for Vship's metrics
     nlohmann::json parameters = nlohmann::json::object();
     std::optional<FrameCoverage> coverage;
     std::string implementation_compatibility_id;

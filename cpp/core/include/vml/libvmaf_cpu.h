@@ -21,6 +21,7 @@
 
 #include "vml/chroma_vmaf.h"
 #include "vml/libvmaf.h"
+#include "vml/metrics.h"
 #include "vml/pair_scorer.h"
 #include "vml/threads.h"
 #include "vml/video.h"
@@ -31,6 +32,14 @@ class GpuFrameStream;    // gpu_frames.h
 class GpuMetricsScorer;  // gpu_cpu_metrics.h
 struct GpuPlan;          // gpu_plan.h
 struct PairRequest;      // pair_pass.h
+
+// How long a pass's CPU metrics take per pair against the decoders' feed,
+// which sets how many libvmaf threads (and pairs of pictures) they keep busy.
+enum class CpuMetricsCost {
+    light,   // PSNR, SSIM, XPSNR...: 8 threads keep up with the feed
+    medium,  // PSNR-HVS-M: 12 threads
+    heavy,   // MS-SSIM, MS-SSIM YUV, CAMBI, CIEDE2000: every thread
+};
 
 // The libvmaf CPU extractor of each metric the app scores this way: the
 // extractor, the feature that is the metric's score, and the decimals kept.
@@ -60,7 +69,7 @@ struct CpuFeature {
     std::string_view extractor;
     std::string_view feature;
     int decimals;
-    bool chroma = false;  // reads the chroma planes
+    CpuMetricsCost cost = MustBeGiven();  // a plane's: its metric's
     Value value = Value::feature;
     std::string_view cb = {};  // a 6:1:1 metric's chroma features; empty otherwise
     std::string_view cr = {};
@@ -294,14 +303,6 @@ private:
 // options it does not know, so the check scores a pair of tiny pictures and
 // looks for both scores. Asked once.
 bool cpu_scores_xpsnr();
-
-// How long a pass's CPU metrics take per pair against the decoders' feed,
-// which sets how many libvmaf threads (and pairs of pictures) they keep busy.
-enum class CpuMetricsCost {
-    light,   // the others (PSNR, SSIM, XPSNR...): 8 threads keep up with the feed
-    medium,  // PSNR-HVS-M: 12 threads
-    heavy,   // MS-SSIM, MS-SSIM YUV, CAMBI, CIEDE2000: every thread
-};
 
 // The cost of `metrics` (cpu_feature keys): that of the slowest.
 CpuMetricsCost cpu_metrics_cost(const std::vector<std::string>& metrics);

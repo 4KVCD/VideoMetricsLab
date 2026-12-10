@@ -4,7 +4,6 @@
 // the metrics in.
 #pragma once
 
-#include <array>
 #include <optional>
 #include <span>
 #include <string>
@@ -44,6 +43,25 @@ struct FfmpegMetricBinding {
     std::string_view libvmaf_feature;
 };
 
+// What can score a metric. Whether a run scores it on the GPU depends too on its options, its videos and what the GPU's
+// checks answered (plan_tasks, plan_routing.cpp).
+enum class MetricScorer {
+    vmaf_model,         // VMAF and NEG: the Vulkan engine or libvmaf's CUDA code; VMAF v1: the engine. Else libvmaf
+    hdr_vmaf,           // HDR VMAF: libvmaf, its features on the Vulkan engine where it can
+    vmaf_of_planes,     // VMAF YUV, made of VMAF (its Y) and its U and V, which the engine or libvmaf scores
+    libvmaf_or_ffmpeg,  // the app's libvmaf on the CPU, or FFmpeg's filters
+    libvmaf_only,       // the app's libvmaf, on the CPU
+    libvmaf_or_engine,  // the app's libvmaf on the CPU, or the Vulkan engine (gpu_metrics_of)
+    vship_or_cpu,       // Vship on the GPU, or the app's own engines on the CPU
+    vship_only,         // Vship, on the GPU
+};
+
+// The GPU/CPU choice a metric follows (VmafOptions::on_gpu_chosen): VMAF's, or one of its own (metric_gpu_routes).
+enum class RouteChoice { vmaf, cambi, ciede2000, ms_ssim };
+
+// The two sections Add/remove metrics and Settings > Metrics list the metrics in.
+enum class MetricSection { general_purpose, specialized };
+
 // The default of a field every entry of the registry must give. The registry is constexpr and this conversion is not, so
 // an entry that leaves such a field out does not compile, where 0 or false would pass unseen.
 struct MustBeGiven {
@@ -51,7 +69,7 @@ struct MustBeGiven {
     operator T() const;  // never defined
 };
 
-// One metric, an entry of the registry in metrics.cpp.
+// One metric, an entry of the registry in metrics.cpp. docs/ADDING_A_METRIC.md says what else a new one needs.
 struct MetricDefinition {
     std::string_view key = MustBeGiven();  // as saved in results, settings and exports
     std::string_view label = MustBeGiven();
@@ -65,23 +83,38 @@ struct MetricDefinition {
     MetricAggregation aggregation = MustBeGiven();
     std::optional<double> fixed_y_max = {};  // the graph's fixed top, if it has one
     std::span<const Threshold> thresholds = {};
+    // Where Weak segments' condition starts (default_weak_condition) for a metric without bands of its own: the metric
+    // on whose scale it runs and whose bands it takes, or a score of its own. CAMBI's banding is seen from about 5 (of
+    // 24), Butteraugli's and CIEDE2000's differences from about 2; CVVDP's 10 JOD is no visible difference.
+    std::string_view bands_of = {};
+    std::optional<double> weak_limit = {};
+    MetricScorer scorer = MustBeGiven();  // a plane's: its metric's
+    RouteChoice route_choice = RouteChoice::vmaf;
+    // Whether its score of a frame reads the frames around it, as VMAF's motion and XPSNR do: a range's run then
+    // decodes those too (run_range), without which the range's first scores are wrong. Not VMAF YUV and its Y, made
+    // from others' scores; CVVDP looks back in a pass of its own (cvvdp_look_back).
+    bool looks_around = MustBeGiven();
+    bool reads_chroma = MustBeGiven();  // whether its pass reads the U and V planes; a plane's: its metric's
     // The smallest width and height the metric gives a real score at (0:
     // any); smaller pictures are refused (too_small_problem). SSIM's 11x11
     // window, SSIMULACRA2's and Butteraugli's 8x8 (libjxl's own tool refuses
     // less; its library and Vship give a perfect score there).
     int smallest_side = MustBeGiven();
-    std::optional<FfmpegMetricBinding> ffmpeg_binding = {};
-    // The backend that calculates a metric that is not FFmpeg's.
-    std::string_view backend_id = {};
+    std::optional<FfmpegMetricBinding> ffmpeg_binding = {};  // every metric's but Vship's
     // One plane of a metric of the three planes (PSNR YUV, SSIM YUV, MS-SSIM
     // YUV, PSNR-HVS-M, VMAF YUV): that metric's key; empty for every other metric. A
     // plane is scored in its metric's pass, and is shown, saved and exported
     // as a metric of its own.
     std::string_view plane_of = {};
+    // Of a Y plane that is another metric's score: that metric, whose saved file holds it (saved_as).
+    std::string_view saved_as = {};
     // Averaged in decibels of its error, but never infinite: PSNR YUV
     // (6:1:1) is made of the planes' PSNRs, which libvmaf stops at 6 x bits
     // + 12 dB.
     bool has_ceiling = false;
+    // General purpose only where the maintainer agrees (metrics_hidden_at_first). A plane is in its metric's
+    // (section_of).
+    MetricSection section = MetricSection::specialized;
 
     bool is_plane() const { return !plane_of.empty(); }
     // Whether the metric is switched on by an option of its own (bool_option; MetricSwitches).
@@ -125,6 +158,9 @@ const MetricDefinition* find_metric(std::string_view key);
 
 // The metric with this key. Throws std::out_of_range for an unknown key.
 const MetricDefinition& metric_definition(std::string_view key);
+
+// What scores `key` (MetricDefinition::scorer); none for an unknown key, as a saved file may hold.
+std::optional<MetricScorer> scorer_of(std::string_view key);
 
 // The metric whose pass scores `key`: a plane's metric (plane_of), or the
 // metric itself. Throws std::out_of_range for an unknown key.
@@ -174,23 +210,15 @@ std::optional<std::string> too_small_problem(const std::vector<std::string>& key
 std::string metric_labels(const std::vector<std::string>& keys, std::string_view separator = ", ");
 
 // The metrics most users do not need at first, in the registry's order: the
-// weightings, color and banding metrics that codec comparisons such as
-// JVET's, MSU's and Xiph's report. The one list behind both their place and
-// their first state: Add/remove metrics and Settings > Metrics list them as
-// Specialized, the rest as General purpose; new settings start with them
-// ticked but hidden (Settings::hidden_metrics), so showing one is enough to
-// calculate it. HDR VMAF is General purpose, shown but unticked at first
+// Specialized ones (MetricDefinition::section), the weightings, color and
+// banding metrics that codec comparisons such as JVET's, MSU's and Xiph's
+// report. New settings start with them ticked but hidden
+// (Settings::hidden_metrics), so showing one is enough to calculate it. HDR
+// VMAF is General purpose, shown but unticked at first
 // (Settings::default_compute_vmaf_hdr).
-inline constexpr std::array<std::string_view, 9> metrics_hidden_at_first{
-    "psnr_yuv", "psnr_yuv_mse", "ssim_yuv", "ms_ssim", "ms_ssim_yuv", "psnr_hvs", "cambi", "ciede2000",
-    "vmaf_yuv"};
+std::vector<std::string> metrics_hidden_at_first();
 
-// The two sections Add/remove metrics and Settings > Metrics list the
-// metrics in.
-enum class MetricSection { general_purpose, specialized };
-
-// A metric's section: Specialized for metrics_hidden_at_first, else General
-// purpose. A plane is in its metric's.
+// A metric's section; a plane's is its metric's.
 MetricSection section_of(std::string_view key);
 
 // The metrics a section lists, in the registry's order: every metric but the
@@ -203,9 +231,8 @@ std::vector<std::string_view> metrics_in(MetricSection section);
 // is better; and its broad ranges only where they have a source: the app's
 // own bands (its thresholds; the YUV metrics' are PSNR's and SSIM's) or the
 // metric's authors' published scale, else empty. `ranges_source` names that
-// source (not shown; for review and Metrics.EveryMetricFollowsTheRulesFor-
-// AddingOne), empty with no ranges. A plane has its metric's.
-// docs/ARCHITECTURE.md's "Adding a metric" says what a new metric needs.
+// source (not shown; for review and AddingAMetric.EveryMetricHasWhatItNeeds),
+// empty with no ranges. A plane has its metric's.
 struct MetricGuide {
     std::string_view brief;
     std::string_view measures;

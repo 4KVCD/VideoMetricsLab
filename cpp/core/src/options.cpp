@@ -203,14 +203,11 @@ std::vector<std::string> VmafOptions::requested_metrics() const {
 bool VmafOptions::metric_enabled(std::string_view key) const { return asks_for(*this, metric_definition(key)); }
 
 bool VmafOptions::on_gpu_chosen(std::string_view key) const {
-    if (key == "cambi") {
-        return cambi_on_gpu;
-    }
-    if (key == "ciede2000") {
-        return ciede2000_on_gpu;
-    }
-    if (key.starts_with("ms_ssim")) {  // MS-SSIM, MS-SSIM YUV and its planes
-        return ms_ssim_on_gpu;
+    const MetricDefinition* metric = find_metric(key);
+    for (const MetricGpuRoute& route : metric_gpu_routes) {
+        if (metric != nullptr && metric->route_choice == route.choice) {
+            return this->*route.on_gpu;
+        }
     }
     return vmaf_on_gpu;
 }

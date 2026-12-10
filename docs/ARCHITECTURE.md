@@ -98,17 +98,30 @@ to the row, source and settings it was calculated for.
 
 ### Adding a metric
 
-**The registry entry is the only source** (`metrics.cpp`): its key, labels,
-column header, unit, direction and bands, and in `guides` the few words
+The steps, in order: [ADDING_A_METRIC.md](ADDING_A_METRIC.md). The rules
+behind them:
+
+**How a metric is scored is in its registry entry** too: what can score it
+(`MetricScorer`), the GPU/CPU choice it follows, whether it reads the frames
+around a frame and the U and V planes. The functions that ask
+(`is_cpu_metric`, `scored_in_app`, `follows_vulkan_engine`,
+`is_perceptual_metric`...) read the entry; none lists metrics by name, but
+for VMAF YUV, made of VMAF's and its own U and V's scores. Measured numbers
+and orders stay in tables of their own (`metric_costs`, `cpu_features`,
+`column_keys`), and `AddingAMetric.EveryMetricHasWhatItNeeds` names each one
+a metric is missing in.
+
+**The registry entry is the only source** (`metrics.cpp`) of its key, labels,
+column header, unit, direction and bands, and in `guides` of the few words
 beside its name and its tooltip text (`metric_guide`). Add/remove metrics,
 Settings > Metrics' Default metrics (`MetricList`) and the column header's
 tooltip (`metric_tip`) read them, and the user guide says the same; nothing
 is written twice.
 
-**Its section and first state come from one list.** A new metric is
-Specialized unless the maintainer agrees it is general purpose. Specialized
-means in `metrics_hidden_at_first`, which makes it start ticked but hidden,
-in new settings and in saved ones (`hide_new_metrics`, by `listed_metrics`),
+**Its section and first state come from its entry** (`section`). A new
+metric is Specialized unless the maintainer agrees it is general purpose.
+Specialized metrics start ticked but hidden, in new settings and in saved
+ones (`metrics_hidden_at_first`; `hide_new_metrics`, by `listed_metrics`),
 so showing it is enough to calculate it. A general-purpose metric starts
 shown, ticked by its `default_compute_<key>`: unticked where most videos
 would fail it, as HDR VMAF is (PQ videos only).
@@ -138,11 +151,6 @@ why it is left out, as HDR VMAF is), `--help`'s text, and its JSON key in
 **Everywhere else it shows,** in the same change: exports, Metric Graphs
 and Worst Frames, Weak segments' conditions (its thresholds), BD-rate, and
 its text in all 20 catalogs (`scripts/i18n_catalog.py check`).
-
-`Metrics.EveryMetricFollowsTheRulesForAddingOne` fails on a metric without
-its few words or tooltip text, outside the sections or in one that doesn't
-match `metrics_hidden_at_first`, with ranges and no `ranges_source` (or a
-source and no ranges), or with bands and no ranges.
 
 ## Persistence contracts
 

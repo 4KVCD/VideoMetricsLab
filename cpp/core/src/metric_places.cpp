@@ -35,7 +35,7 @@ bool cpu_metrics_in_app() {
 }
 
 bool is_cpu_metric(std::string_view key) {
-    return key == "psnr" || key == "ssim" || key == "xpsnr" || scored_in_app(key);
+    return scorer_of(key) == MetricScorer::libvmaf_or_ffmpeg || scored_in_app(key);
 }
 
 bool cpu_metrics_need_every_frame(const std::vector<std::string>& keys, int n_subsample) {
@@ -85,8 +85,8 @@ bool shares_decode(const VideoInfo& source, const VideoInfo& test, const VmafOpt
 }
 
 bool follows_vulkan_engine(std::string_view key) {
-    return engine_takes_cpu_metric(key) || key == "vmaf_yuv" || key == vmaf_u_key || key == vmaf_v_key ||
-           key == "vmaf_hdr";
+    return engine_takes_cpu_metric(key) || scorer_of(key) == MetricScorer::hdr_vmaf || key == "vmaf_yuv" ||
+           key == vmaf_u_key || key == vmaf_v_key;
 }
 
 EnginePlace engine_place(const CancelToken& cancel) {

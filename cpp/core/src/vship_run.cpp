@@ -20,8 +20,6 @@ using namespace vship_parts;
 
 namespace {
 
-const std::vector<std::string> vship_metrics{"ssimulacra2", "butteraugli", "cvvdp"};
-
 // The source's and the test video's leads (frame_range.h's with_leads); none where the test video is resampled.
 std::pair<long long, long long> leads(const VmafOptions& options) {
     if (options.resample_test) {
@@ -314,7 +312,8 @@ private:
 // ----------------------------------------------------------------- public
 
 bool is_perceptual_metric(std::string_view key) {
-    return std::find(vship_metrics.begin(), vship_metrics.end(), key) != vship_metrics.end();
+    const std::optional<MetricScorer> scorer = scorer_of(key);
+    return scorer == MetricScorer::vship_or_cpu || scorer == MetricScorer::vship_only;
 }
 
 VshipRanges vship_ranges(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted, int step,

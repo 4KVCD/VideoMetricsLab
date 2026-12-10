@@ -378,12 +378,12 @@ void hide_new_metrics(Settings& settings) {
     const auto has = [](const std::vector<std::string>& keys, std::string_view key) {
         return std::find(keys.begin(), keys.end(), key) != keys.end();
     };
-    for (const std::string_view key : metrics_hidden_at_first) {
+    for (const std::string& key : metrics_hidden_at_first()) {
         if (has(settings.listed_metrics, key)) {
             continue;
         }
         if (!has(settings.hidden_metrics, key)) {
-            settings.hidden_metrics.emplace_back(key);
+            settings.hidden_metrics.push_back(key);
         }
         if (bool* compute = settings.default_compute(key)) {
             *compute = true;
@@ -838,9 +838,9 @@ std::vector<std::string> Settings::default_extra_features() const {
 
 std::set<std::string> Settings::default_extra_metrics() const {
     std::set<std::string> keys;
-    for (const char* key : {"ssimulacra2", "butteraugli", "cvvdp"}) {
-        if (*default_compute(key)) {
-            keys.insert(key);
+    for (const MetricDefinition& metric : metrics()) {
+        if (!metric.ffmpeg_binding && *default_compute(metric.key)) {
+            keys.emplace(metric.key);
         }
     }
     return keys;

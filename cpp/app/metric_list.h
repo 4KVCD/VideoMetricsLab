@@ -1,6 +1,6 @@
 // The metrics in their two sections, General purpose and Specialized
-// (metrics_in, from metrics_hidden_at_first), each with a few words beside
-// its name and a tooltip of what it measures (metric_guide): Add/remove
+// (metrics_in), each with a few words beside its name and a tooltip of
+// what it measures (metric_guide): Add/remove
 // metrics' panel, where a tick shows a column, and Settings > Metrics'
 // Default metrics, where it is what new videos start with. One widget, so
 // the two places list the metrics alike.

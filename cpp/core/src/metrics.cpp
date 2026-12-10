@@ -38,60 +38,83 @@ constexpr int vmaf_smallest_side = 32;
 using enum MetricKind;
 using enum MetricDirection;
 using enum MetricAggregation;
+using enum MetricScorer;
 
 // In the order the app shows them until the user drags a column of the
 // Videos table to another place (ordered_metrics, Settings::metric_order):
-// Add/remove metrics' General purpose metrics, then its Specialized ones
-// (metrics_hidden_at_first), each section in this order. Key "vmaf" is the v0.6.1 family (its
+// Add/remove metrics' General purpose metrics, then its Specialized ones,
+// each section in this order. Key "vmaf" is the v0.6.1 family (its
 // standard and 4K models), as it always was: saved scores, settings and
 // exports keep the key; only the label names the version.
 constexpr std::array<MetricDefinition, metric_count> registry{{
     {.key = "vmaf", .label = "VMAF v0.6.1", .short_label = "VMAF v0.6.1", .table_header = "VMAF v0.6.1",
      .axis_label = "VMAF v0.6.1", .decimals = 2, .kind = frame, .direction = higher_is_better,
      .aggregation = arithmetic, .fixed_y_max = 100.0, .thresholds = vmaf_thresholds,
-     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf")},
+     .scorer = vmaf_model, .looks_around = true, .reads_chroma = false,
+     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf"),
+     .section = MetricSection::general_purpose},
     {.key = "vmaf_neg", .label = "VMAF NEG", .short_label = "VMAF NEG", .table_header = "VMAF NEG",
      .axis_label = "VMAF NEG", .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .fixed_y_max = 100.0, .thresholds = vmaf_thresholds,
-     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_neg")},
+     .scorer = vmaf_model, .looks_around = true, .reads_chroma = false,
+     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_neg"),
+     .section = MetricSection::general_purpose},
     // Netflix's VMAF v1 models, calculated in the same libvmaf pass. No
     // fixed axis: the 4K/3H model scores up to 110.
     {.key = "vmaf_v1", .label = "VMAF v1", .short_label = "VMAF v1", .table_header = "VMAF v1", .axis_label = "VMAF v1",
      .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .thresholds = vmaf_thresholds,
-     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_v1")},
+     .scorer = vmaf_model, .looks_around = true, .reads_chroma = true,
+     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_v1"),
+     .section = MetricSection::general_purpose},
     // Netflix's HDR VMAF models: both videos converted to ICtCp (PQ) at the
     // model's display size first, then scored as VMAF v1 is (on the GPU, or
     // by libvmaf). PQ videos only.
     {.key = "vmaf_hdr", .label = "HDR VMAF", .short_label = "HDR VMAF", .table_header = "HDR VMAF",
      .axis_label = "HDR VMAF", .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .thresholds = vmaf_thresholds,
-     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_hdr")},
+     .scorer = hdr_vmaf, .looks_around = true, .reads_chroma = true,
+     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_hdr"),
+     .section = MetricSection::general_purpose},
     {.key = "psnr", .label = "PSNR", .short_label = "PSNR", .table_header = "PSNR", .axis_label = "PSNR (dB)",
      .decimals = 2, .value_suffix = " dB", .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .thresholds = psnr_thresholds,
-     .smallest_side = 0, .ffmpeg_binding = libvmaf_feature("name=psnr")},
+     .scorer = libvmaf_or_ffmpeg, .looks_around = false, .reads_chroma = false,
+     .smallest_side = 0, .ffmpeg_binding = libvmaf_feature("name=psnr"),
+     .section = MetricSection::general_purpose},
     {.key = "ssim", .label = "SSIM", .short_label = "SSIM", .table_header = "SSIM", .axis_label = "SSIM", .decimals = 4,
      .kind = frame, .direction = higher_is_better, .aggregation = arithmetic, .thresholds = ssim_thresholds,
-     .smallest_side = 11, .ffmpeg_binding = libvmaf_feature("name=float_ssim")},
+     .scorer = libvmaf_or_ffmpeg, .looks_around = false, .reads_chroma = false,
+     .smallest_side = 11, .ffmpeg_binding = libvmaf_feature("name=float_ssim"),
+     .section = MetricSection::general_purpose},
     // Infinity for a frame whose luma, all it reads, is the reference's, so
     // averaged its own way (stats.h), as PSNR-HVS-M is below.
     {.key = "xpsnr", .label = "XPSNR", .short_label = "XPSNR", .table_header = "XPSNR", .axis_label = "XPSNR (dB)",
      .decimals = 2, .value_suffix = " dB", .kind = frame, .direction = higher_is_better,
      .aggregation = square_mean_root_db, .thresholds = xpsnr_thresholds,
-     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_xpsnr")},
+     .scorer = libvmaf_or_ffmpeg, .looks_around = true, .reads_chroma = false,
+     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_xpsnr"),
+     .section = MetricSection::general_purpose},
     {.key = "ssimulacra2", .label = "SSIMULACRA2", .short_label = "SSIMULACRA2", .table_header = "SSIMULACRA2",
      .axis_label = "SSIMULACRA2", .decimals = 2, .kind = frame, .direction = higher_is_better,
      .aggregation = arithmetic, .fixed_y_max = 100.0, .thresholds = ssimulacra2_thresholds,
-     .smallest_side = 8, .backend_id = "perceptual"},
+     .scorer = vship_or_cpu, .looks_around = false, .reads_chroma = true,
+     .smallest_side = 8,
+     .section = MetricSection::general_purpose},
     {.key = "butteraugli", .label = "Butteraugli", .short_label = "Butteraugli", .table_header = "Butteraugli",
      .axis_label = "Butteraugli", .decimals = 4, .kind = frame, .direction = lower_is_better, .aggregation = arithmetic,
-     .smallest_side = 8, .backend_id = "perceptual"},
+     .weak_limit = 2.0,
+     .scorer = vship_or_cpu, .looks_around = false, .reads_chroma = true,
+     .smallest_side = 8,
+     .section = MetricSection::general_purpose},
     // ColorVideoVDP: one score per video in JOD (just-objectionable
     // differences; 10 = no visible difference). GPU only.
     {.key = "cvvdp", .label = "CVVDP", .short_label = "CVVDP", .table_header = "CVVDP", .axis_label = "CVVDP (JOD)",
      .decimals = 3, .kind = sequence, .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 10.0,
-     .smallest_side = 0, .backend_id = "perceptual"},
+     .weak_limit = 9.0,
+     .scorer = vship_only, .looks_around = false, .reads_chroma = true,
+     .smallest_side = 0,
+     .section = MetricSection::general_purpose},
     // PSNR and SSIM of the three planes weighted 6:1:1 ((6 Y + Cb + Cr) / 8),
     // as JVET's common test conditions weigh PSNR and MSU's codec comparisons
     // weigh YUV-SSIM. Scored by the app's own
@@ -100,6 +123,7 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     {.key = "psnr_yuv", .label = "PSNR YUV avg. dB (6:1:1)", .short_label = "PSNR YUV avg. dB",
      .table_header = "PSNR YUV avg. dB (6:1:1)", .axis_label = "PSNR YUV avg. dB", .decimals = 2, .value_suffix = " dB",
      .kind = frame, .direction = higher_is_better, .aggregation = arithmetic, .thresholds = psnr_thresholds,
+     .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_yuv")},
     // The planes of PSNR YUV, SSIM YUV, MS-SSIM YUV and PSNR-HVS-M (VMAF
     // YUV's are further down, after it), each after its metric (shown with Add/remove metrics' "Y, U and V of the
@@ -107,12 +131,16 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     // plane's PSNR runs far higher than the luma's.
     {.key = "psnr_yuv_y", .label = "PSNR Y", .short_label = "PSNR Y", .table_header = "Y", .axis_label = "PSNR Y (dB)",
      .decimals = 2, .value_suffix = " dB", .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
-     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_yuv_y"), .plane_of = "psnr_yuv"},
+     .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
+     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_yuv_y"),
+     .plane_of = "psnr_yuv", .saved_as = "psnr"},
     {.key = "psnr_yuv_u", .label = "PSNR U", .short_label = "PSNR U", .table_header = "U", .axis_label = "PSNR U (dB)",
      .decimals = 2, .value_suffix = " dB", .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
+     .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_yuv_u"), .plane_of = "psnr_yuv"},
     {.key = "psnr_yuv_v", .label = "PSNR V", .short_label = "PSNR V", .table_header = "V", .axis_label = "PSNR V (dB)",
      .decimals = 2, .value_suffix = " dB", .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
+     .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_yuv_v"), .plane_of = "psnr_yuv"},
     // MSU's YUV-PSNR "avg. MSE" 6:1:1: the three planes' mean squared errors
     // weighted (6 Y + Cb + Cr) / 8 in each frame's value, and averaged over
@@ -122,19 +150,25 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     {.key = "psnr_yuv_mse", .label = "PSNR YUV (6:1:1)", .short_label = "PSNR YUV", .table_header = "PSNR YUV (6:1:1)",
      .axis_label = "PSNR YUV (dB)", .decimals = 2, .value_suffix = " dB", .kind = frame, .direction = higher_is_better,
      .aggregation = mean_error_db, .thresholds = psnr_thresholds,
+     .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_yuv_mse"), .has_ceiling = true},
     {.key = "ssim_yuv", .label = "SSIM YUV (6:1:1)", .short_label = "SSIM YUV", .table_header = "SSIM YUV (6:1:1)",
      .axis_label = "SSIM YUV", .decimals = 4, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .thresholds = ssim_thresholds,
+     .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 22, .ffmpeg_binding = bool_option("compute_ssim_yuv")},
     {.key = "ssim_yuv_y", .label = "SSIM Y", .short_label = "SSIM Y", .table_header = "Y", .axis_label = "SSIM Y",
      .decimals = 4, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
-     .smallest_side = 22, .ffmpeg_binding = bool_option("compute_ssim_yuv_y"), .plane_of = "ssim_yuv"},
+     .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
+     .smallest_side = 22, .ffmpeg_binding = bool_option("compute_ssim_yuv_y"),
+     .plane_of = "ssim_yuv", .saved_as = "ssim"},
     {.key = "ssim_yuv_u", .label = "SSIM U", .short_label = "SSIM U", .table_header = "U", .axis_label = "SSIM U",
      .decimals = 4, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
+     .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 22, .ffmpeg_binding = bool_option("compute_ssim_yuv_u"), .plane_of = "ssim_yuv"},
     {.key = "ssim_yuv_v", .label = "SSIM V", .short_label = "SSIM V", .table_header = "V", .axis_label = "SSIM V",
      .decimals = 4, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
+     .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 22, .ffmpeg_binding = bool_option("compute_ssim_yuv_v"), .plane_of = "ssim_yuv"},
     // Calculated by the app's own libvmaf-fast only (libvmaf_cpu.h), off by
     // default. Their size and bit-depth limits fail the metric alone
@@ -143,19 +177,27 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     // weighted 6:1:1 as SSIM YUV.
     {.key = "ms_ssim", .label = "MS-SSIM", .short_label = "MS-SSIM", .table_header = "MS-SSIM", .axis_label = "MS-SSIM",
      .decimals = 4, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
+     .bands_of = "ssim",
+     .scorer = libvmaf_or_engine, .route_choice = RouteChoice::ms_ssim, .looks_around = false, .reads_chroma = false,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_ms_ssim")},
     {.key = "ms_ssim_yuv", .label = "MS-SSIM YUV (6:1:1)", .short_label = "MS-SSIM YUV",
      .table_header = "MS-SSIM YUV (6:1:1)", .axis_label = "MS-SSIM YUV", .decimals = 4, .kind = frame,
      .direction = higher_is_better, .aggregation = arithmetic,
+     .bands_of = "ssim_yuv",
+     .scorer = libvmaf_or_engine, .route_choice = RouteChoice::ms_ssim, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_ms_ssim_yuv")},
     {.key = "ms_ssim_yuv_y", .label = "MS-SSIM Y", .short_label = "MS-SSIM Y", .table_header = "Y",
      .axis_label = "MS-SSIM Y", .decimals = 4, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
-     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_ms_ssim_yuv_y"), .plane_of = "ms_ssim_yuv"},
+     .scorer = libvmaf_or_engine, .route_choice = RouteChoice::ms_ssim, .looks_around = false, .reads_chroma = true,
+     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_ms_ssim_yuv_y"),
+     .plane_of = "ms_ssim_yuv", .saved_as = "ms_ssim"},
     {.key = "ms_ssim_yuv_u", .label = "MS-SSIM U", .short_label = "MS-SSIM U", .table_header = "U",
      .axis_label = "MS-SSIM U", .decimals = 4, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
+     .scorer = libvmaf_or_engine, .route_choice = RouteChoice::ms_ssim, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_ms_ssim_yuv_u"), .plane_of = "ms_ssim_yuv"},
     {.key = "ms_ssim_yuv_v", .label = "MS-SSIM V", .short_label = "MS-SSIM V", .table_header = "V",
      .axis_label = "MS-SSIM V", .decimals = 4, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
+     .scorer = libvmaf_or_engine, .route_choice = RouteChoice::ms_ssim, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_ms_ssim_yuv_v"), .plane_of = "ms_ssim_yuv"},
     // PSNR-HVS-M (Ponomarenko et al. 2007, Xiph's code): PSNR of the
     // contrast-masked, contrast-sensitivity-weighted DCT error of 8x8 blocks,
@@ -165,29 +207,38 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     {.key = "psnr_hvs", .label = "PSNR-HVS-M (8:1:1)", .short_label = "PSNR-HVS-M",
      .table_header = "PSNR-HVS-M (8:1:1)", .axis_label = "PSNR-HVS-M (dB)", .decimals = 2, .value_suffix = " dB",
      .kind = frame, .direction = higher_is_better, .aggregation = mean_error_db,
+     .bands_of = "psnr",
+     .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_hvs")},
     {.key = "psnr_hvs_y", .label = "PSNR-HVS-M Y", .short_label = "PSNR-HVS-M Y", .table_header = "Y",
      .axis_label = "PSNR-HVS-M Y (dB)", .decimals = 2, .value_suffix = " dB", .kind = frame,
      .direction = higher_is_better, .aggregation = mean_error_db,
+     .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_hvs_y"), .plane_of = "psnr_hvs"},
     {.key = "psnr_hvs_u", .label = "PSNR-HVS-M U", .short_label = "PSNR-HVS-M U", .table_header = "U",
      .axis_label = "PSNR-HVS-M U (dB)", .decimals = 2, .value_suffix = " dB", .kind = frame,
      .direction = higher_is_better, .aggregation = mean_error_db,
+     .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_hvs_u"), .plane_of = "psnr_hvs"},
     {.key = "psnr_hvs_v", .label = "PSNR-HVS-M V", .short_label = "PSNR-HVS-M V", .table_header = "V",
      .axis_label = "PSNR-HVS-M V (dB)", .decimals = 2, .value_suffix = " dB", .kind = frame,
      .direction = higher_is_better, .aggregation = mean_error_db,
+     .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_hvs_v"), .plane_of = "psnr_hvs"},
     // CAMBI: Netflix's banding of the test video alone (0 none, about 5
     // annoying, 24 the most Netflix has seen; libvmaf clips at 1000).
     {.key = "cambi", .label = "CAMBI", .short_label = "CAMBI", .table_header = "CAMBI", .axis_label = "CAMBI",
      .decimals = 3, .kind = frame, .direction = lower_is_better, .aggregation = arithmetic,
+     .weak_limit = 5.0,
+     .scorer = libvmaf_or_engine, .route_choice = RouteChoice::cambi, .looks_around = false, .reads_chroma = false,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_cambi")},
     // CIEDE2000: the mean color difference ΔE00 of the frame's pixels
     // (0 identical, about 1 just noticeable).
     {.key = "ciede2000", .label = "CIEDE2000 (ΔE)", .short_label = "CIEDE2000", .table_header = "CIEDE2000 (ΔE)",
      .axis_label = "CIEDE2000 (ΔE)", .decimals = 3, .kind = frame, .direction = lower_is_better,
      .aggregation = arithmetic,
+     .weak_limit = 2.0,
+     .scorer = libvmaf_or_engine, .route_choice = RouteChoice::ciede2000, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_ciede2000")},
     // MSU's YUV-VMAF: (6 Y + U + V) / 8 of the run's VMAF model applied to
     // each plane as to a luma plane. Y is the run's VMAF (asking for VMAF YUV
@@ -198,15 +249,20 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     {.key = "vmaf_yuv", .label = "VMAF YUV (6:1:1)", .short_label = "VMAF YUV", .table_header = "VMAF YUV (6:1:1)",
      .axis_label = "VMAF YUV", .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .fixed_y_max = 100.0, .thresholds = vmaf_thresholds,
+     .scorer = vmaf_of_planes, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_vmaf_yuv")},
     {.key = "vmaf_yuv_y", .label = "VMAF Y", .short_label = "VMAF Y", .table_header = "Y", .axis_label = "VMAF Y",
      .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 100.0,
-     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_vmaf_yuv_y"), .plane_of = "vmaf_yuv"},
+     .scorer = vmaf_of_planes, .looks_around = false, .reads_chroma = true,
+     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_vmaf_yuv_y"),
+     .plane_of = "vmaf_yuv", .saved_as = "vmaf"},
     {.key = "vmaf_yuv_u", .label = "VMAF U", .short_label = "VMAF U", .table_header = "U", .axis_label = "VMAF U",
      .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 100.0,
+     .scorer = vmaf_of_planes, .looks_around = true, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_vmaf_yuv_u"), .plane_of = "vmaf_yuv"},
     {.key = "vmaf_yuv_v", .label = "VMAF V", .short_label = "VMAF V", .table_header = "V", .axis_label = "VMAF V",
      .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 100.0,
+     .scorer = vmaf_of_planes, .looks_around = true, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_vmaf_yuv_v"), .plane_of = "vmaf_yuv"},
 }};
 
@@ -308,18 +364,24 @@ std::string_view scored_by(std::string_view key) {
     return metric.is_plane() ? metric.plane_of : metric.key;
 }
 
-bool uses_vmaf_model(std::string_view key) { return key == "vmaf" || scored_by(key) == "vmaf_yuv"; }
+std::optional<MetricScorer> scorer_of(std::string_view key) {
+    const MetricDefinition* metric = find_metric(key);
+    return metric != nullptr ? std::optional(metric->scorer) : std::nullopt;
+}
 
-bool is_vmaf_model_key(std::string_view key) { return key == "vmaf" || key == "vmaf_neg" || key == "vmaf_v1"; }
+bool uses_vmaf_model(std::string_view key) {
+    return key == "vmaf" || metric_definition(key).scorer == vmaf_of_planes;
+}
+
+bool is_vmaf_model_key(std::string_view key) { return scorer_of(key) == vmaf_model; }
 
 bool has_vmaf_model_key(const std::vector<std::string>& keys) {
     return std::any_of(keys.begin(), keys.end(), [](const std::string& key) { return is_vmaf_model_key(key); });
 }
 
 bool scored_in_app(std::string_view key) {
-    constexpr std::array<std::string_view, 9> in_app{"psnr_yuv", "psnr_yuv_mse", "ssim_yuv",  "ms_ssim",  "ms_ssim_yuv",
-                                                     "psnr_hvs", "cambi",        "ciede2000", "vmaf_yuv"};
-    return std::find(in_app.begin(), in_app.end(), scored_by(key)) != in_app.end();
+    const MetricScorer scorer = metric_definition(key).scorer;
+    return scorer == libvmaf_only || scorer == libvmaf_or_engine || scorer == vmaf_of_planes;
 }
 
 std::vector<std::string> with_planes(std::vector<std::string> keys) {
@@ -335,14 +397,8 @@ std::vector<std::string> with_planes(std::vector<std::string> keys) {
 }
 
 std::string_view saved_as(std::string_view key) {
-    constexpr std::array<std::pair<std::string_view, std::string_view>, 4> luma_planes{
-        {{"psnr_yuv_y", "psnr"}, {"ssim_yuv_y", "ssim"}, {"ms_ssim_yuv_y", "ms_ssim"}, {"vmaf_yuv_y", "vmaf"}}};
-    for (const auto& [plane, metric] : luma_planes) {
-        if (key == plane) {
-            return metric;
-        }
-    }
-    return key;
+    const MetricDefinition* metric = find_metric(key);
+    return metric != nullptr && !metric->saved_as.empty() ? metric->saved_as : key;
 }
 
 std::vector<std::string> with_metric_inputs(std::vector<std::string> keys) {
@@ -474,12 +530,7 @@ const std::array<KeyedGuide, 19> guides{{
 
 }  // namespace
 
-MetricSection section_of(std::string_view key) {
-    const std::string_view metric = scored_by(key);
-    const bool specialized = std::find(metrics_hidden_at_first.begin(), metrics_hidden_at_first.end(), metric) !=
-                             metrics_hidden_at_first.end();
-    return specialized ? MetricSection::specialized : MetricSection::general_purpose;
-}
+MetricSection section_of(std::string_view key) { return metric_definition(scored_by(key)).section; }
 
 std::vector<std::string_view> metrics_in(MetricSection section) {
     std::vector<std::string_view> keys;
@@ -489,6 +540,11 @@ std::vector<std::string_view> metrics_in(MetricSection section) {
         }
     }
     return keys;
+}
+
+std::vector<std::string> metrics_hidden_at_first() {
+    const std::vector<std::string_view> keys = metrics_in(MetricSection::specialized);
+    return {keys.begin(), keys.end()};
 }
 
 MetricGuide metric_guide(std::string_view key) {

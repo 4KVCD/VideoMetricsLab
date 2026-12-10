@@ -27,16 +27,18 @@ std::string aggregation_name(MetricAggregation aggregation) {
                                                                    : "mean_error_db";
 }
 
-// The registry is the Python app's, metric for metric and in its order:
-// labels, formats, directions, averaging, bands and backends.
-TEST(Metrics, RegistryIsThePythonAppsInItsOrder) {
+// The registry's metrics are as they were, in their order: labels, formats,
+// directions, averaging, bands and options, which saved scores, settings and
+// exports stand on. One added since needs nothing in the reference.
+TEST(Metrics, TheMetricsThereWereAreAsTheyWere) {
     const nlohmann::json reference = test::load_reference("metrics.json")["metrics"];
-    ASSERT_EQ(metrics().size(), reference.size());
-    for (std::size_t i = 0; i < reference.size(); ++i) {
-        const nlohmann::json& expected = reference[i];
-        const MetricDefinition& metric = metrics()[i];
+    const MetricDefinition* before = nullptr;
+    for (const nlohmann::json& expected : reference) {
         SCOPED_TRACE(expected["key"].get<std::string>());
-        EXPECT_EQ(metric.key, expected["key"].get<std::string>());
+        ASSERT_NE(find_metric(expected["key"].get<std::string>()), nullptr);
+        const MetricDefinition& metric = metric_definition(expected["key"].get<std::string>());
+        EXPECT_TRUE(before == nullptr || before < &metric) << "another order than it had";
+        before = &metric;
         EXPECT_EQ(metric.label, expected["label"].get<std::string>());
         EXPECT_EQ(metric.short_label, expected["short_label"].get<std::string>());
         EXPECT_EQ(metric.table_header, expected["table_header"].get<std::string>());
@@ -61,7 +63,6 @@ TEST(Metrics, RegistryIsThePythonAppsInItsOrder) {
             EXPECT_EQ(metric.ffmpeg_binding->bool_option, text_or_empty(expected["bool_option"]));
             EXPECT_EQ(metric.ffmpeg_binding->libvmaf_feature, text_or_empty(expected["libvmaf_feature"]));
         }
-        EXPECT_EQ(metric.backend_id, text_or_empty(expected["backend_id"]));
     }
 }
 
@@ -136,9 +137,6 @@ TEST(Metrics, TooSmallPicturesNameTheMetricsAndTheSizeEachNeeds) {
               "The compared pictures, 8x7, are too small for SSIMULACRA2 (at least 8x8).");
 }
 
-// Add/remove metrics' and Settings' two sections come from the one list,
-// metrics_hidden_at_first, in the registry's order; a plane is in its
-// metric's and listed in neither.
 // The order the user set comes first, each plane after its metric; unknown
 // keys, planes and repeats in it are passed over, and the metrics it leaves
 // out follow in the registry's order. No order is the registry's.
@@ -188,50 +186,20 @@ TEST(Metrics, PlanesAreSavedWithTheirMetricAndDroppedWhereNotShown) {
               (std::vector<std::string>{"psnr_yuv", "ssim", "ssim_yuv_u", "ssim_yuv_v", "vmaf_yuv_u"}));
 }
 
-TEST(Metrics, SectionsComeFromTheListHiddenAtFirst) {
+// Add/remove metrics' and Settings' two sections, in the registry's order: new
+// settings hide the Specialized ones; a plane is in its metric's section and
+// listed in neither.
+TEST(Metrics, TheSpecializedOnesAreHiddenAtFirst) {
     using Keys = std::vector<std::string_view>;
     EXPECT_EQ(metrics_in(MetricSection::general_purpose),
               (Keys{"vmaf", "vmaf_neg", "vmaf_v1", "vmaf_hdr", "psnr", "ssim", "xpsnr", "ssimulacra2", "butteraugli",
                     "cvvdp"}));
-    EXPECT_EQ(metrics_in(MetricSection::specialized), Keys(metrics_hidden_at_first.begin(), metrics_hidden_at_first.end()));
+    const Keys specialized{"psnr_yuv",    "psnr_yuv_mse", "ssim_yuv", "ms_ssim", "ms_ssim_yuv",
+                           "psnr_hvs", "cambi",        "ciede2000", "vmaf_yuv"};
+    EXPECT_EQ(metrics_in(MetricSection::specialized), specialized);
+    EXPECT_EQ(metrics_hidden_at_first(), std::vector<std::string>(specialized.begin(), specialized.end()));
     EXPECT_EQ(section_of("psnr_yuv_u"), MetricSection::specialized);
     EXPECT_EQ(metric_guide("ssim_yuv_v").measures, metric_guide("ssim_yuv").measures);
-}
-
-// docs/ARCHITECTURE.md's "Adding a metric", for every metric in the
-// registry: its few words and tooltip text; in exactly one section, the one
-// metrics_hidden_at_first gives it (each of whose keys is a metric, not a
-// plane); ranges exactly where a source is named (ranges_source), and ranges
-// wherever it has bands. A plane takes all of these from its metric.
-TEST(Metrics, EveryMetricFollowsTheRulesForAddingOne) {
-    const std::vector<std::string_view> general = metrics_in(MetricSection::general_purpose);
-    const std::vector<std::string_view> specialized = metrics_in(MetricSection::specialized);
-    const auto in = [](const std::vector<std::string_view>& keys, std::string_view key) {
-        return std::find(keys.begin(), keys.end(), key) != keys.end();
-    };
-    for (const std::string_view key : metrics_hidden_at_first) {
-        ASSERT_NE(find_metric(key), nullptr) << key;
-        EXPECT_FALSE(find_metric(key)->is_plane()) << key;
-    }
-    for (const MetricDefinition& metric : metrics()) {
-        const std::string_view key = metric.key;
-        if (metric.is_plane()) {
-            EXPECT_FALSE(in(general, key) || in(specialized, key)) << key;
-            EXPECT_EQ(section_of(key), section_of(metric.plane_of)) << key;
-            continue;
-        }
-        const MetricGuide guide = metric_guide(key);
-        EXPECT_FALSE(guide.brief.empty()) << key << ": no few words beside its name";
-        EXPECT_FALSE(guide.measures.empty()) << key << ": no tooltip text";
-        EXPECT_NE(in(general, key), in(specialized, key)) << key << ": not in exactly one section";
-        EXPECT_EQ(in(specialized, key), in({metrics_hidden_at_first.begin(), metrics_hidden_at_first.end()}, key))
-            << key << ": its section is not metrics_hidden_at_first's";
-        EXPECT_EQ(guide.ranges.empty(), guide.ranges_source.empty())
-            << key << ": ranges without a source, or a source without ranges";
-        if (!metric.thresholds.empty()) {
-            EXPECT_FALSE(guide.ranges.empty()) << key << ": bands, but no ranges in its tooltip";
-        }
-    }
 }
 
 }  // namespace

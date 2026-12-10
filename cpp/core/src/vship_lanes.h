@@ -14,10 +14,12 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "vml/metrics.h"
 #include "vml/number_format.h"
 #include "vml/vship.h"
 #include "vship_frames.h"
@@ -210,7 +212,7 @@ private:
             init.dis_colorspace = setup_.distorted;
             init.gpu_id = setup_.device.gpu_id;
             error = setup_.library.init_handler(&handler, &init);
-        } else {
+        } else if (key_ == "butteraugli") {
             // Vship's defaults (doc/BUTTERAUGLI.md): the 2-norm, reported
             // beside the 3-norm the app shows, for a 203-nit display.
             vship_api::InitButteraugli init;
@@ -220,6 +222,8 @@ private:
             init.intensity_multiplier = 203.0f;
             init.gpu_id = setup_.device.gpu_id;
             error = setup_.library.init_handler(&handler, &init);
+        } else {
+            throw std::logic_error("no Vship handler for " + key_);  // a metric new to Vship: one here, and in compute
         }
         if (error != 0) {
             throw VshipUnavailableError("Could not initialize Vship " + key_ + ": " +
@@ -231,7 +235,7 @@ private:
     // Scores one frame pair with the handler.
     double compute(void* handler, const LaneJob& job) {
         const VshipLibrary& library = setup_.library;
-        const std::string label = key_ == "ssimulacra2" ? "SSIMULACRA2" : "Butteraugli";
+        const std::string label(metric_definition(key_).label);
         double value = 0.0;
         int error = 0;
         if (key_ == "ssimulacra2") {

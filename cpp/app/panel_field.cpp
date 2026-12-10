@@ -22,8 +22,9 @@ constexpr std::array<PanelField, 4> test_crop_fields{PanelField::manual_test_top
 constexpr std::array<PanelField, 3> metric_route_fields{PanelField::cambi_on_gpu, PanelField::ciede2000_on_gpu,
                                                         PanelField::ms_ssim_on_gpu};
 static_assert(metric_route_fields.size() == metric_gpu_routes.size());
-static_assert(metric_gpu_routes[0].key == "cambi" && metric_gpu_routes[1].key == "ciede2000" &&
-              metric_gpu_routes[2].key == "ms_ssim");
+static_assert(metric_gpu_routes[0].choice == RouteChoice::cambi &&
+              metric_gpu_routes[1].choice == RouteChoice::ciede2000 &&
+              metric_gpu_routes[2].choice == RouteChoice::ms_ssim);
 
 // Where `field` is in `fields`; nothing where it isn't.
 template <std::size_t N>

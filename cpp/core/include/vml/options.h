@@ -254,16 +254,16 @@ struct VmafOptions {
     bool operator==(const VmafOptions&) const = default;
 };
 
-// The metrics with a GPU/CPU choice of their own (VmafOptions::on_gpu_chosen): the metric and its option (Settings
-// keeps the default as default_<option>).
+// The GPU/CPU choices apart from VMAF's, which metrics follow by their MetricDefinition::route_choice: each one and its
+// option (Settings keeps the default as default_<option>).
 struct MetricGpuRoute {
-    std::string_view key;
+    RouteChoice choice;
     bool VmafOptions::*on_gpu;
 };
 inline constexpr std::array<MetricGpuRoute, 3> metric_gpu_routes{{
-    {"cambi", &VmafOptions::cambi_on_gpu},
-    {"ciede2000", &VmafOptions::ciede2000_on_gpu},
-    {"ms_ssim", &VmafOptions::ms_ssim_on_gpu},
+    {RouteChoice::cambi, &VmafOptions::cambi_on_gpu},
+    {RouteChoice::ciede2000, &VmafOptions::ciede2000_on_gpu},
+    {RouteChoice::ms_ssim, &VmafOptions::ms_ssim_on_gpu},
 }};
 
 // The metrics switched on by a MetricSwitches bit of their own (VMAF, VMAF

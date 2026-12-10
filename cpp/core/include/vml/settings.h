@@ -81,7 +81,7 @@ struct Settings {
     bool default_compute_psnr = true;
     bool default_compute_ssim = true;
     bool default_compute_xpsnr = true;
-    // The Specialized metrics (metrics_hidden_at_first: these and those
+    // The Specialized metrics (metrics_hidden_at_first(): these and those
     // below) are ticked, but hidden at first: calculated once shown in
     // Add/remove metrics. Settings saved before keep their ticks.
     bool default_compute_psnr_yuv = true;
@@ -272,7 +272,7 @@ struct Settings {
     std::string export_graph_background;
     std::string export_graph_text;
     // The metrics left out of the test-video table (and not calculated).
-    std::vector<std::string> hidden_metrics{metrics_hidden_at_first.begin(), metrics_hidden_at_first.end()};
+    std::vector<std::string> hidden_metrics = metrics_hidden_at_first();
     // Add/remove metrics' "Y, U and V of the YUV metrics": the planes of
     // PSNR YUV, SSIM YUV, MS-SSIM YUV, PSNR-HVS-M and VMAF YUV shown and calculated
     // with their metric (MetricDefinition::plane_of).

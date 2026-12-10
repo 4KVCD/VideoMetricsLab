@@ -1,11 +1,11 @@
 #include "vml/memory_fit.h"
 
 #include <algorithm>
-#include <array>
 #include <new>
 #include <string_view>
 
 #include "vml/app_log.h"
+#include "vml/metric_places.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -14,17 +14,12 @@ namespace vml {
 
 namespace {
 
-// The metrics that keep memory on the GPU, as the first key of their group.
-constexpr std::array<std::string_view, 8> gpu_metrics{"vmaf",    "vmaf_neg",    "vmaf_v1", "vmaf_hdr",
-                                                      "ms_ssim", "ms_ssim_yuv", "cambi",   "ciede2000"};
-
 // The group `key` belongs to (memory_groups), by its metric's key: a plane's
 // metric's, VMAF's for VMAF YUV's planes (made with VMAF's U and V from VMAF,
 // JobRun::merged), and PSNR YUV avg. dB's for PSNR YUV (avg. MSE), from the
 // planes PSNR YUV avg. dB reads, in its pass.
 std::string group_name(const std::string& key) {
-    const MetricDefinition& metric = metric_definition(key);
-    const std::string_view name = metric.is_plane() ? metric.plane_of : metric.key;
+    const std::string_view name = scored_by(key);
     return name == "vmaf_yuv" ? "vmaf" : name == "psnr_yuv_mse" ? "psnr_yuv" : std::string(name);
 }
 
@@ -53,8 +48,11 @@ std::vector<std::vector<std::string>> memory_groups(const std::vector<std::strin
 }
 
 bool group_uses_gpu_memory(const std::vector<std::string>& group) {
-    return !group.empty() &&
-           std::find(gpu_metrics.begin(), gpu_metrics.end(), group_name(group.front())) != gpu_metrics.end();
+    if (group.empty()) {
+        return false;
+    }
+    const std::string name = group_name(group.front());
+    return is_vmaf_model_key(name) || follows_vulkan_engine(name);
 }
 
 std::size_t memory_split_groups(const std::vector<std::string>& keys, bool gpu) {

@@ -4,6 +4,7 @@
 # where a change since has edited one on purpose.
 add_executable(vml_tests
     unit/main.cpp
+    unit/adding_a_metric_test.cpp
     unit/app_log_test.cpp
     unit/av2_stream_test.cpp
     unit/bd_rate_test.cpp

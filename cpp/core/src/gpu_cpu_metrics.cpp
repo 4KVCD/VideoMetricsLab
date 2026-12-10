@@ -11,6 +11,7 @@
 #include "vml/chroma_vmaf.h"
 #include "vml/geometry.h"
 #include "vml/gpu_frames.h"
+#include "vml/libvmaf_cpu.h"
 #include "vml/metrics.h"
 #include "vml/vmaf_v1_gpu.h"
 #include "vml/vmaf_vulkan.h"
@@ -65,8 +66,7 @@ std::vector<std::string> gpu_metrics_of(const std::vector<std::string>& offered,
 }
 
 bool engine_takes_cpu_metric(std::string_view key) {
-    return key == "ciede2000" || key == "cambi" || key == "ms_ssim" || key == "ms_ssim_yuv" ||
-           key == "ms_ssim_yuv_y" || key == "ms_ssim_yuv_u" || key == "ms_ssim_yuv_v";
+    return scorer_of(key) == MetricScorer::libvmaf_or_engine;
 }
 
 std::vector<std::string> kept_on_cpu_of(const std::vector<std::string>& keys, const VmafOptions& options) {
@@ -146,8 +146,7 @@ struct GpuMetricsScorer::State {
             check(error, "Scoring pair " + std::to_string(count));
         }
     }
-    // CIEDE2000 and MS-SSIM YUV read both pictures' chroma.
-    bool reads_chroma() const { return has(metrics, "ciede2000") || ms_ssim_planes == 3; }
+    bool reads_chroma() const { return cpu_metrics_read_chroma(metrics); }
 
     ~State() {
         shared.reset();  // the decoder's imports go back before the context that allocated them
@@ -192,9 +191,9 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
     // (shared_chroma). The test video's decoder is asked: the source's is one
     // of the same kind (only NVIDIA's decoders share in this pass). Not at an
     // odd size, as V1Scorer's hand-over.
-    const bool luma_only = !has(metrics, "ciede2000") && std::none_of(metrics.begin(), metrics.end(), of_ms_ssim_yuv);
-    const bool shares = shared != nullptr && !is_odd_size(width, height) &&
-                        (luma_only || (engine.shared_chroma != nullptr && shared->copies_planes()));
+    const bool shares =
+        shared != nullptr && !is_odd_size(width, height) &&
+        (!cpu_metrics_read_chroma(metrics) || (engine.shared_chroma != nullptr && shared->copies_planes()));
     // Each metric the engine refuses (one it lacks, or cambi.c refusing the
     // options or the size) is left to libvmaf (`left_out`). `keys` are started
     // together. In a shared context a refusal is only noted (`refused`): the

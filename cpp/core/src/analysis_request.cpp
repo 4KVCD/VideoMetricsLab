@@ -162,10 +162,7 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
         MetricRequestSpec spec;
         spec.key = key;
         if (!definition.ffmpeg_binding) {
-            if (definition.backend_id.empty()) {
-                throw std::invalid_argument("No executable backend is registered for metric '" + key + "'");
-            }
-            spec.backend_id = std::string(definition.backend_id);
+            spec.backend_id = "perceptual";
             // Vship-fast's scores apart from stock Vship's, whose Vulkan, HIP and
             // CUDA builds share theirs (score_identity.h), by the build that
             // calculates here: 5.1.2's where Vship-fast can use no GPU.
@@ -219,7 +216,7 @@ std::vector<MetricRequestSpec> displayable_metric_specs(const VmafOptions& optio
         if (metric.ffmpeg_binding && metric.kind == MetricKind::frame) {
             ffmpeg.emplace_back(metric.key);
         }
-        if (metric.backend_id == "perceptual") {
+        if (!metric.ffmpeg_binding) {
             perceptual.emplace_back(metric.key);
         }
     }
