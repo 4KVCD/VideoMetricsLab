@@ -765,7 +765,8 @@ TEST_F(FramePanelTest, TheTabsLastFrameIsThePlayablePairsAndTheShownPairs) {
 
 // A test video picked with the mouse from its drop-down gives the focus back to the tab's controls, as a click
 // on the timeline does: left on the drop-down, S picked the next entry starting with "s" (another test video)
-// instead of showing the source. A keyboard user who tabbed to the drop-down keeps the focus there.
+// instead of showing the source. So does its list closed with Esc. A keyboard user who tabbed to the drop-down
+// keeps the focus there.
 TEST_F(FramePanelTest, AMousePickInADropDownGivesTheKeysBackToTheTab) {
     keyboard::install();
     const auto panel = make_panel("ffmpeg", PreviewColorMode::unmanaged);
@@ -818,6 +819,22 @@ TEST_F(FramePanelTest, AMousePickInADropDownGivesTheKeysBackToTheTab) {
     EXPECT_EQ(combo->currentText().toStdString(), "first");
     QTest::keyRelease(focus, Qt::Key_S);
     EXPECT_FALSE(showing_source(*panel));
+
+    // The list opened by a click and closed with Esc, nothing picked: the focus goes back as well. It stayed on
+    // the drop-down.
+    QTest::mouseClick(combo, Qt::LeftButton);
+    ASSERT_TRUE(list->isVisible());
+    QApplication::processEvents();
+    QTest::keyClick(list, Qt::Key_Escape);
+    QApplication::processEvents();
+    EXPECT_FALSE(list->isVisible());
+    EXPECT_EQ(combo->currentText().toStdString(), "first");
+#ifdef __APPLE__
+    focus = panel->window()->focusWidget();
+#else
+    focus = QApplication::focusWidget();
+#endif
+    EXPECT_EQ(focus, panel->play_button);
     panel->cancel();
 }
 

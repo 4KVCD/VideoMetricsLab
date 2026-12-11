@@ -383,6 +383,9 @@ protected:
     void show_keys();
     // The focus on the controls under the video as the tab is arrived at.
     void focus_controls();
+    // Them again after a drop-down's list was used by mouse (the focus ring
+    // not shown): its keys are the tab's, not the drop-down's.
+    void give_back_focus_after_choice();
     // A left click on the video (a press and release in one place).
     void on_video_click();
     std::optional<QPoint> click_from_;  // where a left press began, until released
