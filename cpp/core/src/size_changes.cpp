@@ -75,7 +75,7 @@ std::optional<std::pair<int, int>> rebuilt_size(std::string_view ffmpeg_output) 
     static const std::regex size_words(R"(, (\d{1,6})x(\d{1,6})(,|\s|$))");
     std::smatch found;
     if (!std::regex_search(line, found, size_words)) {
-        return std::nullopt;
+        return line.find("because hwaccel changed") != std::string::npos ? std::optional(same_size) : std::nullopt;
     }
     return std::pair(std::stoi(found[1].str()), std::stoi(found[2].str()));
 }
@@ -87,12 +87,13 @@ void FilterRebuild::note(std::string_view ffmpeg_line) {
     if (const auto size = rebuilt_size(ffmpeg_line)) {
         width_ = size->first;
         height_ = size->second;
+        size_known_ = true;
     }
     rebuilt_ = true;  // last: whoever sees it sees the size
 }
 
 std::optional<std::pair<int, int>> FilterRebuild::size() const {
-    return rebuilt_ && width_ > 0 ? std::optional(std::pair<int, int>(width_, height_)) : std::nullopt;
+    return rebuilt_ && size_known_ ? std::optional(std::pair<int, int>(width_, height_)) : std::nullopt;
 }
 
 std::function<void(std::string_view)> rebuild_watcher(std::shared_ptr<FilterRebuild> rebuild) {
@@ -227,7 +228,7 @@ void SizeChangeMarks::finished() const {
 std::string SizeChangeMarks::mark(VideoInfo& video, std::optional<std::pair<int, int>> new_size,
                                   const std::string& scale_algorithm) {
     const std::pair own_size(video.width, video.height);
-    video.keeps_its_size = new_size == own_size;
+    video.keeps_its_size = new_size == own_size || new_size == same_size;
     video.scaled_to = &video == &test_ && !video.keeps_its_size ? size_change_target(test_, source_) : own_size;
     const std::string scored_at = "every frame is scored at " + std::to_string(video.scaled_to->first) + "x" +
                                   std::to_string(video.scaled_to->second);

@@ -61,11 +61,11 @@ struct GpuFrameStream::State {
         return buffer_text(text.data(), text.size());
     }
 
-    // The kind of the decoder's last error. Neither FAILURE_SIZE_CHANGES nor FAILURE_FILE_UNSUITED says anything
-    // against the GPU's decoding of the batch's other videos.
+    // The kind of the decoder's last error. None but FAILURE_OTHER says anything against the GPU's decoding of the
+    // batch's other videos.
     FailureKind failure_kind() const {
         const int kind = library->failure_kind != nullptr ? library->failure_kind(handle) : FAILURE_OTHER;
-        return kind == FAILURE_SIZE_CHANGES || kind == FAILURE_FILE_UNSUITED ? FailureKind(kind) : FAILURE_OTHER;
+        return kind > FAILURE_OTHER && kind <= FAILURE_FORMAT_CHANGES ? FailureKind(kind) : FAILURE_OTHER;
     }
 
     // `error` of the checks of its pictures, as this decoder's. Repeated timestamps are the file's: the GPU's
@@ -356,6 +356,9 @@ std::optional<GpuFrameStream::Picture> GpuFrameStream::next_picture(const Cancel
         const FailureKind kind = state.failure_kind();
         if (kind == FAILURE_SIZE_CHANGES) {
             throw VideoSizeChanged(said, state.video);  // software decoding scales it (size_changes.h)
+        }
+        if (kind == FAILURE_FORMAT_CHANGES) {
+            throw VideoSizeChanged(said, state.video, same_size);  // software decoding keeps its size
         }
         const bool unsuited = kind == FAILURE_FILE_UNSUITED;
         throw GpuDecodeFailedError(said.empty() ? state.decoder + " failed" : said, state.backend,

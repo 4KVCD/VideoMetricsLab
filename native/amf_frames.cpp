@@ -288,16 +288,14 @@ struct Decoder : FrameQueue {
 };
 
 // What changes in the video, once AMF answers AMF_RESOLUTION_CHANGED: it says so of a new bit depth too, and its
-// CurrentSize (the displayed size) tells the two apart. Where the size changes, the video is decoded in software and
-// each frame scaled (size_changes.h), not by FFmpeg's GPU decoding, which follows no new size of AV1's. A size AMF
-// does not tell counts as changed, for that reason. Another change is the decoder's failure, as it is of Windows'
-// decoder (mf_frames.cpp): what the GPU decoded is then scored again without it.
+// CurrentSize (the displayed size) tells the two apart. The video is decoded in software after either, and after a
+// change of size each frame scaled (size_changes.h). A size AMF does not tell counts as changed.
 Failure video_changes(const Decoder &d) {
     amf::AMFVariantStruct now{};  // (a size holds nothing to free; the AMFVariant class would need ole32)
     const bool same_size = d.session.decoder->GetProperty(AMF_VIDEO_DECODER_CURRENT_SIZE, &now) == AMF_OK
                            && now.type == amf::AMF_VARIANT_SIZE && now.sizeValue.width == d.params.width
                            && now.sizeValue.height == d.params.height;
-    if (same_size) return {FAILURE_OTHER, "the video's format changes partway through"};
+    if (same_size) return {FAILURE_FORMAT_CHANGES, "the video's format changes partway through"};
     return {FAILURE_SIZE_CHANGES, "the video's picture size changes partway through"};
 }
 

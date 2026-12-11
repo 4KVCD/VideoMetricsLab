@@ -435,6 +435,19 @@ bool start_decoder(Decoder *d) {
     return true;
 }
 
+// What changes in the video, once oneVPL says that its decoder does not fit it any more: the new header, next in the
+// bitstream, tells its size.
+Failure video_changes(Decoder *d) {
+    const std::string format_changes = "the video's format changes partway through";
+    mfxVideoParam now{};
+    now.mfx.CodecId = vpl_codec(d->params.codec);
+    if (g_vpl.DecodeHeader(d->session, &d->bitstream, &now) != MFX_ERR_NONE)
+        return {FAILURE_SIZE_CHANGES, format_changes};  // not known which: decoded in software as well
+    const mfxFrameInfo &f = now.mfx.FrameInfo;
+    if (f.CropW != d->params.width || f.CropH != d->params.height) return wrong_size(f.CropW, f.CropH, d->params);
+    return {FAILURE_FORMAT_CHANGES, format_changes};
+}
+
 // Decodes what the bitstream buffer holds (null: drains the decoder).
 // False once decoding has stopped.
 bool decode(Decoder *d, mfxBitstream *bitstream) {
@@ -465,7 +478,7 @@ bool decode(Decoder *d, mfxBitstream *bitstream) {
             continue;
         }
         if (status == MFX_ERR_INCOMPATIBLE_VIDEO_PARAM) {
-            d->fail({FAILURE_FILE_UNSUITED, "the video's format changes partway through"});
+            d->fail(video_changes(d));
             return false;
         }
         if (status < MFX_ERR_NONE) {

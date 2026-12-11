@@ -288,16 +288,16 @@ struct ContextScope {
 };
 
 // What is wrong with a new sequence header once the decoder is made: the
-// same format carries on; any change of size or depth mid-stream is the
-// FFmpeg path's to handle. The size shown counts too: a new crop with the
+// same format carries on; any change of size or depth mid-stream is
+// software decoding's to handle. The size shown counts too: a new crop with the
 // same coded size changes the pictures FFmpeg gives, though not the
 // decoder's; and what the first sequence was checked for (unsupported:
 // progressive, chroma as deep as luma).
 //
 // A new size shown is said as such: the video is then decoded in software
 // and each frame scaled (size_changes.h). FFmpeg's own GPU decoding of AV1
-// keeps the first size's pictures after it, and gives the new size's laid
-// out wrong in them, without a word. Nothing where the format is the
+// keeps the first size's pictures after it, or the first bit depth's, and
+// gives the new ones' laid out wrong in them, without a word. Nothing where the format is the
 // first's. On the parser's thread, which alone writes the format's facts
 // in d->info (record_format).
 std::optional<Failure> sequence_change(const Decoder &d, const CUVIDEOFORMAT &format, int depth) {
@@ -319,7 +319,7 @@ std::optional<Failure> sequence_change(const Decoder &d, const CUVIDEOFORMAT &fo
         || format.display_area.left != d.info.display_left || format.display_area.top != d.info.display_top
         || format.display_area.right != d.info.display_right
         || format.display_area.bottom != d.info.display_bottom) {
-        return Failure{FAILURE_FILE_UNSUITED, "the video's format changes partway through"};
+        return Failure{FAILURE_FORMAT_CHANGES, "the video's format changes partway through"};
     }
     return std::nullopt;
 }

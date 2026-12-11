@@ -512,6 +512,23 @@ TEST(SizeChanges, AVideoAgainstItselfIsMarkedOnBothSides) {
     EXPECT_FALSE(marks.after(changed, "bicubic"));
 }
 
+// FFmpeg's GPU decoding names no size where the bit depth alone changes.
+TEST(SizeChanges, ADepthChangeFoundOnTheGpuKeepsTheSize) {
+    FilterRebuild rebuild;
+    rebuild.note("[vf#0:0 @ 000001e859f0aac0] [info] Reconfiguring filter graph because hwaccel changed");
+    EXPECT_EQ(rebuild.size(), same_size);
+    VideoInfo source;
+    source.width = 1920;
+    source.height = 1080;
+    VideoInfo test;
+    test.path = "deeper partway.mkv";
+    test.width = 1280;
+    test.height = 720;
+    SizeChangeMarks(source, test).after(VideoSizeChanged(test.path, rebuild.size()), "bicubic");
+    EXPECT_EQ(test.scaled_to, std::pair(1280, 720));
+    EXPECT_TRUE(test.keeps_its_size);
+}
+
 // FFmpeg 9.0.1's word that it rebuilt its filters as a video's size changed,
 // and its error output at watched_log_level cut back to the lines
 // "-loglevel error" shows for the same failure, without their levels; a line

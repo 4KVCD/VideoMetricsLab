@@ -18,6 +18,10 @@
 // flipping, say). That needs the same run with its filters kept, but such a
 // video keeps its size: FFmpeg says the size it rebuilt them for, and a test
 // video rebuilt at its own size is scored as if nothing had happened.
+//
+// The app's GPU decoders stop at either change themselves (decoder_abi.h's
+// FailureKind). A video marked is decoded in software: FFmpeg's GPU decoding
+// does not tell every change (AV1's size and bit depth, on NVIDIA).
 #pragma once
 
 #include <atomic>
@@ -34,10 +38,14 @@
 
 namespace vml {
 
-// FFmpeg rebuilt its filters partway through a run: a video's picture size
-// (or format) changed. `video` is the one it rebuilt them for, where the
-// FFmpeg decoded only it, nothing where one FFmpeg decoded both; `new_size`
-// is the size it rebuilt them for, where it said.
+// As a VideoSizeChanged's new size: the video keeps its own, and something
+// else of its pictures changed.
+inline constexpr std::pair<int, int> same_size{0, 0};
+
+// FFmpeg rebuilt its filters partway through a run, or a decoder of the
+// app's stopped there: a video's picture size (or format) changed. `video`
+// is the one it was, where that is known, nothing where one FFmpeg decoded
+// both; `new_size` is the size from there on, where it is known.
 class VideoSizeChanged : public std::runtime_error {
 public:
     explicit VideoSizeChanged(std::optional<std::filesystem::path> video = std::nullopt,
@@ -59,7 +67,8 @@ private:
 bool filters_rebuilt(std::string_view ffmpeg_line);
 
 // The picture size named by the first filters_rebuilt line of FFmpeg's error
-// output, if it names one.
+// output, if it names one; same_size where FFmpeg's GPU decoding says that its
+// pictures changed ("because hwaccel changed") and no more: their bit depth.
 std::optional<std::pair<int, int>> rebuilt_size(std::string_view ffmpeg_output);
 
 // What an FFmpeg watched for filters_rebuilt has said of it. True once it
@@ -68,12 +77,13 @@ class FilterRebuild {
 public:
     void note(std::string_view ffmpeg_line);
     explicit operator bool() const { return rebuilt_; }
-    // The size of its first rebuild, where FFmpeg named it.
+    // The size of its first rebuild (rebuilt_size), where FFmpeg told it.
     std::optional<std::pair<int, int>> size() const;
 
 private:
     std::atomic<int> width_{0};
     std::atomic<int> height_{0};
+    std::atomic<bool> size_known_{false};
     std::atomic<bool> rebuilt_{false};
 };
 

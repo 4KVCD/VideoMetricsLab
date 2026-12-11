@@ -25,6 +25,9 @@ enum FailureKind {
     FAILURE_SIZE_CHANGES = 1,   // its pictures are not the size, or not all the size, the video was opened with:
                                 // the app decodes it in software and scales each picture (size_changes.h)
     FAILURE_FILE_UNSUITED = 2,  // a video this decoder does not take: FFmpeg decodes it, the decoder stays trusted
+    FAILURE_FORMAT_CHANGES = 3, // its pictures change partway through at one size (their bit depth, say): the app
+                                // decodes it in software. Not FFmpeg's GPU decoding: NVIDIA's of AV1 goes on at the
+                                // first bit depth, its pictures wrong from there, without a word
 };
 
 // The codecs, by NVIDIA's numbers (cudaVideoCodec), for every library; VVC, FFV1 and AV2, which NVIDIA's
