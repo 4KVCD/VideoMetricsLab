@@ -1224,6 +1224,8 @@
   "Manual": "수동",
   "The crops entered are cut when this row runs (top:bottom:left:right): reference {source}, test video {test}.": "입력한 자르기는 이 행을 실행할 때 적용됩니다(위:아래:왼쪽:오른쪽): 참조 영상 {source}, 테스트 영상 {test}.",
   "The two pictures differ by only a few lines: the same picture cropped a little differently, and the scaling lowers every score. If the test video was cropped otherwise than its black bars were found, set Black-bar handling to \"Manual (enter the crops)\" and enter both crops.": "두 화면은 몇 줄만 다릅니다. 같은 화면을 조금 다르게 자른 것으로, 크기 조정 때문에 모든 점수가 낮아집니다. 테스트 영상이 감지된 검은 띠와 다르게 잘렸다면 [검은 띠 처리]를 [수동 (자르기 입력)]으로 설정하고 두 자르기를 모두 입력하세요.",
+  "Crop shifted": "자르기 어긋남",
+  "The test video was cut a few lines off the reference's picture when it was encoded: it keeps lines of the reference's black bars ({kept}) and lacks lines of its picture ({lacked}). Only the picture both show was compared ({size}); the lines it lacks are not scored.": "테스트 동영상이 인코딩할 때 참조 영상의 화면에서 몇 줄 어긋나게 잘렸습니다. 참조의 검은 띠 줄이 남아 있고({kept}) 화면의 줄이 빠져 있습니다({lacked}). 두 영상에 모두 보이는 화면만 비교했습니다({size}). 빠진 줄은 점수에 포함되지 않습니다.",
   "Also score CVVDP on": "다른 디스플레이에서도 CVVDP 평가",
   "Adds a row for each selected video that scores CVVDP alone on another display, beside the display of its own row. The other metrics are not calculated again. Export results lists every display in the video's entry.": "선택한 각 동영상에 다른 디스플레이에서 CVVDP만 평가하는 행을, 그 동영상 행의 디스플레이 옆에 추가합니다. 다른 지표는 다시 계산하지 않습니다. 결과 내보내기는 모든 디스플레이를 동영상 항목에 나열합니다.",
   "to frame:": "끝 프레임:",

@@ -238,6 +238,37 @@ std::optional<std::string> near_miss_note(const TestVideo& video) {
            "If the test video was cropped otherwise, give both crops: --source-crop and --test-crop T:B:L:R";
 }
 
+// The note for a video whose encode was cut a few lines off the reference's
+// picture (compared_picture_shift): what it kept of the bars and lacks of the
+// picture, side by side. None otherwise.
+std::optional<std::string> shifted_crop_note(const TestVideo& video) {
+    if (!video.result || video.options.resample_test) {
+        return std::nullopt;
+    }
+    const ComparisonResult& result = *video.result;
+    const std::optional<PictureShift> shift =
+        compared_picture_shift(video.options.crop_mode, result.source_info, result.distorted_info, result.source_crop,
+                               result.distorted_crop);
+    if (!shift) {
+        return std::nullopt;
+    }
+    const auto sides = [](const BarEdges& edges) {
+        std::string text;
+        for (const auto& [side, lines] : {std::pair{"top", edges.top}, std::pair{"bottom", edges.bottom},
+                                          std::pair{"left", edges.left}, std::pair{"right", edges.right}}) {
+            if (lines > 0) {
+                text += (text.empty() ? "" : ", ") + std::to_string(lines) + " at the " + side;
+            }
+        }
+        return text;
+    };
+    const CropBox& compared = *result.source_crop;
+    return "the test video was cut a few lines off the reference's picture when it was encoded: it keeps lines of "
+           "the reference's black bars (" + sides(shift->kept) + ") and lacks lines of its picture (" +
+           sides(shift->lacked) + "). Only the picture both show was compared (" + std::to_string(compared.w) + "x" +
+           std::to_string(compared.h) + "); the lines it lacks are not scored.";
+}
+
 namespace {
 
 // The note for a video read with the other's colour tags, `lender`'s

@@ -32,6 +32,9 @@ struct Placing {
     CropBox test_picture;
     std::optional<CropBox> test_crop;
     std::vector<CropBox> places;  // empty: the boxes decide alone
+    // The places are the source's box and its shifts (shifted_places): the box
+    // unless the pictures clearly show another, said nothing of otherwise.
+    bool shifts = false;
 };
 
 Placing placing_of(CropMode mode, const VideoInfo& source, const VideoInfo& test, const CropBox& source_box,
@@ -55,6 +58,17 @@ Placing placing_of(CropMode mode, const VideoInfo& source, const VideoInfo& test
     }
     placing.places = unscaled_places(source_width, source_height, test_width, test_height, source_box,
                                      placing.test_picture);
+    // The test's picture the source's box's size: an encode cut to the bars, or
+    // cut that size a few lines off them (a crop's offset mistyped), which the
+    // boxes alone would compare line against another line
+    if (placing.places.size() == 1) {
+        std::vector<CropBox> shifts = shifted_places(source_width, source_height, test_width, test_height,
+                                                     source_box, placing.test_picture);
+        if (!shifts.empty()) {
+            placing.places = std::move(shifts);
+            placing.shifts = true;
+        }
+    }
     // A scaled encode's whole frame is its picture: Source only's test picture
     // always, Auto's when no bars were found in the test.
     if (placing.places.empty() &&
@@ -176,14 +190,22 @@ std::optional<std::size_t> place_by_content(const std::string& ffmpeg, const Vid
         } catch (...) {
             logger.info("Black bars: the pictures to place the test video by could not be decoded");
         }
-        return std::nullopt;  // not kept: another try may decode them
+        // Not kept (another try may decode them), but among shifts (where the box stands without them) kept: each
+        // later caller of the pair (alignment, the run, stills) would wait for the same slow decode again
+        if (placing.shifts && !key.empty()) {
+            placements_made().keep(key, std::nullopt);
+        }
+        return std::nullopt;
     }
     if (pictures[0].empty() || pictures[1].empty()) {
         logger.info("Black bars: the pictures to place the test video by could not be decoded");
-        return std::nullopt;  // not kept either: a preview that came back empty may decode on another try
+        if (placing.shifts && !key.empty()) {
+            placements_made().keep(key, std::nullopt);  // kept among shifts, as above
+        }
+        return std::nullopt;  // else not kept: a preview that came back empty may decode on another try
     }
     const std::optional<std::size_t> chosen =
-        place_shown(pictures[0], pictures[1], placing.test_picture, placing.places);
+        place_shown(pictures[0], pictures[1], placing.test_picture, placing.places, placing.shifts);
     if (!key.empty()) {
         placements_made().keep(key, chosen);
     }
@@ -272,6 +294,14 @@ std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_placed(
                                                       test_hwaccel, scale_algorithm);
     const auto [source_width, source_height] = source.frame_size();
     const auto [test_width, test_height] = test.frame_size();
+    if (placing.shifts && chosen.value_or(0) == 0) {
+        if (!chosen) {
+            logger.info("Black bars: whether the test video's picture (" + box_text(placing.test_picture) +
+                        ") was cut a few lines off the source's could not be told from the two videos' pictures; "
+                        "compared as the black bars place it");
+        }
+        return by_the_boxes;  // the box, or the pictures cannot say it is not: as the boxes alone
+    }
     if (!chosen) {
         logger.warning("Black bars: where the test video's picture (" + box_text(placing.test_picture) +
                        ") sits in the source's frame could not be told from the two videos' pictures (" +
@@ -295,7 +325,11 @@ std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_placed(
         shared->first, shared->second.is_noop(test_width, test_height) && !placing.test_crop
                            ? std::nullopt
                            : std::optional(shared->second)};
-    if (placing.places.size() > 1) {
+    if (placing.shifts) {
+        logger.warning("Black bars: the test video's picture sits at " + box_text(place) + " of the source's frame, " +
+                       "not at its picture's " + box_text(source_box) +
+                       ", as the two videos' pictures show: the encode was cut a few lines off the source's picture");
+    } else if (placing.places.size() > 1) {
         logger.info("Black bars: the test video's picture sits at " + box_text(place) + " of the source's frame, " +
                     "as its pictures show (" + std::to_string(placing.places.size()) + " places fit its black bars)");
     }
@@ -333,6 +367,22 @@ std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_of_files(
     const CancelToken none;
     return crops_placed(mode, ffmpeg != nullptr ? *ffmpeg : "", source, test, *source_box, placed_test_box,
                         cancel != nullptr ? *cancel : none, std::nullopt, std::nullopt, "");
+}
+
+std::optional<PictureShift> compared_picture_shift(CropMode mode, const VideoInfo& source, const VideoInfo& test,
+                                                   const std::optional<CropBox>& source_crop,
+                                                   const std::optional<CropBox>& test_crop) {
+    if ((mode != CropMode::automatic && mode != CropMode::source_only) || !source_crop || source.scaled_to ||
+        test.scaled_to) {
+        return std::nullopt;
+    }
+    const std::optional<CropAnswer> detected = kept_crop_answer(source);
+    if (!detected) {
+        return std::nullopt;
+    }
+    const auto [test_width, test_height] = test.frame_size();
+    return picture_shift(detected->box, *source_crop, test_crop.value_or(CropBox{test_width, test_height, 0, 0}),
+                         test_width, test_height);
 }
 
 }  // namespace vml

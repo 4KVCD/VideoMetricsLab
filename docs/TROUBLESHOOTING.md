@@ -25,6 +25,21 @@ Moving/replacing media can change cache identity. Different metric selections
 may load partial results. Do not delete the cache to diagnose a cache miss.
 Back it up and try loading an explicitly saved `.metrics.json` instead.
 
+## Scores far lower than a cropped encode looks
+
+An encode cut to the size of the reference's picture but from the wrong row
+or column (`crop=1920:804:0:130` where the picture starts at row 138) keeps
+lines of the black bars on one side and lacks lines of the picture on the
+other. With black bars on Auto or Source only, the app finds where its
+picture sits from both videos' pictures and compares the part both show; the
+row's Scaling cell then says **Crop shifted** with a warning sign (its
+tooltip names each side's lines), and the command line gives the note
+`shifted_crop`. The lines the encode lacks are not
+scored: re-encode with the crop at the picture's place to keep them. Where
+the pictures cannot tell (dark or flat scenes at a quarter, half and three
+quarters of the video), enter both crops under Black bars > Manual
+(`--source-crop`, `--test-crop`).
+
 ## Slow or incorrect playback
 
 Read the playback status to identify native versus fallback presentation.

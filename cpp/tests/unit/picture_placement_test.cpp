@@ -3,6 +3,7 @@
 // and the pictures that choose among them.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -72,9 +73,75 @@ TEST(PicturePlacement, TheBoxesLeaveEachPlaceTheEncodeCouldHaveBeenCutFrom) {
     // Cut deeper than deepest_cut, or the same size as the source: not a cut this looks for.
     EXPECT_TRUE(unscaled_places(1920, 1080, 1920, 700, bars, CropBox{1920, 700, 0, 0}).empty());
     EXPECT_TRUE(unscaled_places(1920, 1080, 1920, 1080, bars, bars).empty());
-    // Source only, a test frame 2 rows taller than the source's box: decided by the pictures.
+    // Source only, a test frame 2 rows taller than the source's box, or its size (cut to the bars, or a few rows
+    // off them): decided by the pictures.
     EXPECT_TRUE(placed_by_content(CropMode::source_only, video(1920, 1080), video(1920, 802), bars, std::nullopt));
-    EXPECT_FALSE(placed_by_content(CropMode::source_only, video(1920, 1080), video(1920, 800), bars, std::nullopt));
+    EXPECT_TRUE(placed_by_content(CropMode::source_only, video(1920, 1080), video(1920, 800), bars, std::nullopt));
+}
+
+// An encode cut to the size of the source's picture from the wrong row (crop=1920:804:0:130 of a picture at row
+// 138): the box first, then its shifts on the axis that has room; the pictures find the shift, and what the
+// encode kept of the bars and lacks of the picture is said.
+TEST(PicturePlacement, AnEncodeCutAFewRowsOffThePictureIsFoundAndSaid) {
+    const CropBox picture{1920, 804, 0, 138};
+    const std::vector<CropBox> places =
+        shifted_places(1920, 1080, 1920, 804, picture, CropBox{1920, 804, 0, 0});
+    ASSERT_EQ(places.size(), 33U);  // the box, and 16 even rows above and below it within 32
+    EXPECT_EQ(places.front(), picture);
+    EXPECT_EQ(places[1], (CropBox{1920, 804, 0, 106}));
+    EXPECT_EQ(places.back(), (CropBox{1920, 804, 0, 170}));
+    // A picture not the box's size, or a frame as large as the source's: no shifts
+    EXPECT_TRUE(shifted_places(1920, 1080, 1920, 800, picture, CropBox{1920, 800, 0, 0}).empty());
+    EXPECT_TRUE(shifted_places(1920, 1080, 1920, 1080, picture, picture).empty());
+
+    // The pictures: a 64x48 source whose picture is rows 8-39, the encode cut 32 rows from row 4
+    std::vector<LumaPicture> source;
+    std::vector<LumaPicture> test;
+    for (std::uint32_t seed = 1; seed <= 3; ++seed) {
+        LumaPicture picture_of = textured(64, 48, seed);
+        std::fill_n(picture_of.luma.begin(), 64 * 8, std::uint8_t{16});         // bars above
+        std::fill(picture_of.luma.begin() + 64 * 40, picture_of.luma.end(), 16);  // and below
+        source.push_back(picture_of);
+        test.push_back(cut(picture_of, CropBox{64, 32, 0, 4}));
+    }
+    const CropBox box{64, 32, 0, 8};
+    const std::vector<CropBox> small = shifted_places(64, 48, 64, 32, box, CropBox{64, 32, 0, 0});
+    const std::optional<std::size_t> shown = place_shown(source, test, CropBox{64, 32, 0, 0}, small);
+    ASSERT_TRUE(shown.has_value());
+    EXPECT_EQ(small[*shown], (CropBox{64, 32, 0, 4}));
+    // Among shifts a move off the box needs each picture with detail to show it (two at least)
+    const CropBox frame{64, 32, 0, 0};
+    EXPECT_EQ(place_shown(source, test, frame, small, true), shown);
+    std::vector<LumaPicture> one_with_detail = test;  // pictures 2 and 3 flat: one picture's detail alone
+    for (std::size_t index = 1; index < one_with_detail.size(); ++index) {
+        std::fill(one_with_detail[index].luma.begin(), one_with_detail[index].luma.end(), std::uint8_t{80});
+    }
+    EXPECT_TRUE(place_shown(source, one_with_detail, frame, small).has_value());  // as before, without the rule
+    EXPECT_EQ(place_shown(source, one_with_detail, frame, small, true), std::nullopt);
+    std::vector<LumaPicture> one_elsewhere = test;  // the third cut 2 rows lower: they don't all agree
+    one_elsewhere[2] = cut(source[2], CropBox{64, 32, 0, 6});
+    EXPECT_EQ(place_shown(source, one_elsewhere, frame, small, true), std::nullopt);
+    // An encode cut right, with its coding noise, stays at the box
+    std::vector<LumaPicture> at_the_box;
+    for (const LumaPicture& picture_of : source) {
+        LumaPicture noisy = cut(picture_of, box);
+        for (std::size_t at = 0; at < noisy.luma.size(); ++at) {
+            noisy.luma[at] = static_cast<std::uint8_t>(std::clamp(int(noisy.luma[at]) + int(at * 7 % 9) - 4, 0, 255));
+        }
+        at_the_box.push_back(noisy);
+    }
+    EXPECT_EQ(place_shown(source, at_the_box, frame, small, true).value_or(0), 0U);
+
+    // Compared where they meet: the source's rows 138-933, the test's 8-803. It kept 8 rows of bars at the top
+    // and lacks 8 of the picture at the bottom.
+    const std::optional<PictureShift> shift =
+        picture_shift(picture, CropBox{1920, 796, 0, 138}, CropBox{1920, 796, 0, 8}, 1920, 804);
+    ASSERT_TRUE(shift.has_value());
+    EXPECT_EQ(shift->kept, (BarEdges{8, 0, 0, 0}));
+    EXPECT_EQ(shift->lacked, (BarEdges{0, 8, 0, 0}));
+    // An encode cut to the bars, or 2 rows off them (a soft edge's row is detection's): nothing to say
+    EXPECT_FALSE(picture_shift(picture, picture, CropBox{1920, 804, 0, 0}, 1920, 804));
+    EXPECT_FALSE(picture_shift(picture, CropBox{1920, 802, 0, 138}, CropBox{1920, 802, 0, 2}, 1920, 804));
 }
 
 // Scaled encodes: one cut to a box that kept a thin dark column, and a whole frame whose bars are thinner than a

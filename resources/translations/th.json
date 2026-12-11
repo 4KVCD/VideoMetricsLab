@@ -1224,6 +1224,8 @@
   "Manual": "กำหนดเอง",
   "The crops entered are cut when this row runs (top:bottom:left:right): reference {source}, test video {test}.": "การครอปที่ป้อนจะถูกตัดเมื่อแถวนี้ทำงาน (บน:ล่าง:ซ้าย:ขวา): วิดีโออ้างอิง {source} วิดีโอทดสอบ {test}",
   "The two pictures differ by only a few lines: the same picture cropped a little differently, and the scaling lowers every score. If the test video was cropped otherwise than its black bars were found, set Black-bar handling to \"Manual (enter the crops)\" and enter both crops.": "ภาพทั้งสองต่างกันเพียงไม่กี่บรรทัด คือภาพเดียวกันที่ครอปต่างกันเล็กน้อย และการปรับขนาดทำให้ทุกคะแนนลดลง หากวิดีโอทดสอบถูกครอปต่างจากแถบดำที่ตรวจพบ ให้ตั้งแถบดำเป็น \"กำหนดเอง (ป้อนการครอป)\" แล้วป้อนการครอปของทั้งสอง",
+  "Crop shifted": "ครอปเยื้อง",
+  "The test video was cut a few lines off the reference's picture when it was encoded: it keeps lines of the reference's black bars ({kept}) and lacks lines of its picture ({lacked}). Only the picture both show was compared ({size}); the lines it lacks are not scored.": "วิดีโอทดสอบถูกครอปเยื้องจากภาพของวิดีโอต้นฉบับไปไม่กี่บรรทัดตอนเข้ารหัส: มีบรรทัดของแถบดำของต้นฉบับอยู่ ({kept}) และขาดบรรทัดของภาพไป ({lacked}) จึงเปรียบเทียบเฉพาะภาพที่ทั้งสองมีร่วมกัน ({size}) บรรทัดที่ขาดไปจะไม่ถูกนำมาคิดคะแนน",
   "Also score CVVDP on": "ให้คะแนน CVVDP บนจออื่นด้วย",
   "Adds a row for each selected video that scores CVVDP alone on another display, beside the display of its own row. The other metrics are not calculated again. Export results lists every display in the video's entry.": "เพิ่มแถวสำหรับวิดีโอที่เลือกแต่ละรายการ ซึ่งให้คะแนนเฉพาะ CVVDP บนจออื่น ข้างจอของแถวตัวเอง เมตริกอื่นจะไม่คำนวณซ้ำ การส่งออกผลลัพธ์จะแสดงทุกจอในรายการของวิดีโอ",
   "to frame:": "ถึงเฟรม:",

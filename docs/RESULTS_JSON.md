@@ -323,6 +323,7 @@ run to look at, not how the run exits.
 | `film_grain_left_out` | note | `note_codes` | A video's film grain was left out of its score. |
 | `sdr_display` | note | `note_codes` | HDR video, CVVDP modelled the app's default SDR display. |
 | `near_miss_crop` | note | `note_codes` | The two videos' pictures were a few lines apart, and one was scaled to the other. |
+| `shifted_crop` | note | `note_codes` | The test video was cut a few lines off the reference's picture when it was encoded (keeping lines of its black bars, lacking lines of its picture): only the picture both show was compared. |
 | `frame_counts` | note | `note_codes` | Fewer frames were compared than the videos' length should have (`frame_sync` says more). |
 | `resolution_test_width` | note | `note_codes` | A `--resolution-test` width is tested at another one: made even and kept within the widths the reference can have. |
 | `long_cpu_run` | note | `note_codes` | SSIMULACRA2 or Butteraugli is calculated on the CPU (no GPU for them) over more than 10 minutes of video: many hours. The window asks first; the command line goes on. |

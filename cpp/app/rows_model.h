@@ -23,6 +23,7 @@
 #include "vml/cvvdp.h"
 #include "vml/options.h"
 #include "vml/pair_alignment.h"
+#include "vml/picture_placement.h"
 #include "vml/results.h"
 #include "vml/run_record.h"
 #include "vml/video.h"
@@ -63,6 +64,9 @@ struct CompletedRun {
     // found, before the row's own were kept beside them: those saved again
     // with their frames once counted (MainWindow::resave_target_of).
     std::vector<std::string> saved_keys;
+    // Its test video's shift off the reference's picture (compared_picture_shift), worked out once its run is
+    // whole, as it reads the black bars' store and the row is drawn again and again: unset until then.
+    mutable std::optional<std::optional<PictureShift>> picture_shift;
 };
 
 // One row of the test-video table: the video, its options and its results.

@@ -1224,6 +1224,8 @@
   "Manual": "يدوي",
   "The crops entered are cut when this row runs (top:bottom:left:right): reference {source}, test video {test}.": "يُقص ما أُدخِل عند تشغيل هذا الصف (أعلى:أسفل:يسار:يمين): المرجع {source}، فيديو الاختبار {test}.",
   "The two pictures differ by only a few lines: the same picture cropped a little differently, and the scaling lowers every score. If the test video was cropped otherwise than its black bars were found, set Black-bar handling to \"Manual (enter the crops)\" and enter both crops.": "تختلف الصورتان ببضعة أسطر فقط: الصورة نفسها مقصوصة بشكل مختلف قليلًا، والتحجيم يخفض كل الدرجات. إن كان فيديو الاختبار قد قُص بغير ما وُجدت عليه أشرطته السوداء، فاضبط «الأشرطة السوداء» على «يدوي (أدخِل القص)» وأدخِل القص لكليهما.",
+  "Crop shifted": "قصّ مُزاح",
+  "The test video was cut a few lines off the reference's picture when it was encoded: it keeps lines of the reference's black bars ({kept}) and lacks lines of its picture ({lacked}). Only the picture both show was compared ({size}); the lines it lacks are not scored.": "قُصّ فيديو الاختبار عند ترميزه بعيدًا ببضعة أسطر عن صورة المرجع: فهو يحتفظ بأسطر من الأشرطة السوداء للمرجع ({kept}) وتنقصه أسطر من صورته ({lacked}). قورنت فقط الصورة التي يعرضها كلاهما ({size})؛ ولا تُحتسب الأسطر الناقصة في الدرجات.",
   "Also score CVVDP on": "تقييم CVVDP أيضًا على",
   "Adds a row for each selected video that scores CVVDP alone on another display, beside the display of its own row. The other metrics are not calculated again. Export results lists every display in the video's entry.": "يضيف صفًا لكل فيديو محدد يقيّم CVVDP وحده على شاشة أخرى، بجانب شاشة صفّه. لا تُحسب المقاييس الأخرى مرة ثانية. ويسرد تصدير النتائج كل الشاشات في مُدخل الفيديو.",
   "to frame:": "حتى الإطار:",
