@@ -234,7 +234,9 @@ TaskWait Scheduler::wait_of(const JobRun& run, std::size_t task) const {
             continue;
         }
         if (same_video) {
-            wait.tasks.push_back(running);
+            if (running != task) {  // itself: to be made again, its lane about to be free (JobRun::take_again)
+                wait.tasks.push_back(running);
+            }
         } else {
             wait.by_others = true;
         }
