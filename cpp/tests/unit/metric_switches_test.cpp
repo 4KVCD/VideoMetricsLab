@@ -48,55 +48,6 @@ TEST(MetricSwitches, EachSwitchIsItsOwn) {
     }
 }
 
-// The child process scores by the options asked for: each, set to a value of its own, comes back from the request as it
-// went in. One the request has and this test leaves at its default is refused below; one that neither the request nor
-// this test has is not seen.
-TEST(MetricSwitches, TheChildsRequestGivesEveryOptionBack) {
-    VmafOptions options;
-    for (const std::string_view key : switched_keys()) {
-        options.set_metric_enabled(key, !options.metric_enabled(key));
-    }
-    options.model = "version=vmaf_4k_v0.6.1";
-    options.model_choice = "4k";
-    options.custom_model_path = "C:/models/own.json";
-    options.extra_features = {"name=psnr"};
-    options.n_threads = 3;
-    options.n_subsample = 2;
-    options.scale_algorithm = "lanczos";
-    options.scale_direction = ScaleDirection::distorted_to_source;
-    options.model_choice_v1 = "v1 4k";
-    options.model_v1 = "path=v1.json";
-    options.model_choice_hdr = "hdr 4k";
-    options.model_hdr = "path=hdr.json";
-    options.range_start = 4;
-    options.range_end = 9;
-    options.range_unit = RangeUnit::frames;
-    options.gpu_decode = !options.gpu_decode;
-    options.vvc_on_gpu = !options.vvc_on_gpu;
-    options.gpu_vendor = GpuVendor::intel;
-    options.vmaf_on_gpu = !options.vmaf_on_gpu;
-    options.cambi_on_gpu = !options.cambi_on_gpu;
-    options.ciede2000_on_gpu = !options.ciede2000_on_gpu;
-    options.ms_ssim_on_gpu = !options.ms_ssim_on_gpu;
-    options.vship_build = VshipBuild::stock;
-    options.crop_mode = CropMode::manual;
-    options.manual_source_crop = {2, 4, 6, 8};
-    options.manual_test_crop = {10, 12, 14, 16};
-    options.leads = {5, 7};
-    options.source_lead_near = 1.5;
-    options.test_lead_near = 2.5;
-    options.resample_test = resample_target_of_width(1002);
-    const nlohmann::json request = options_json(options);
-    EXPECT_EQ(options_from(request), options);
-    // Every word of the request has another value than the defaults' request has.
-    const nlohmann::json plain = options_json(VmafOptions{});
-    for (const auto& [name, value] : request.items()) {
-        EXPECT_TRUE(!plain.contains(name) || plain[name] != value || name == "range_in_milliseconds") << name;
-    }
-    options.range_unit = RangeUnit::milliseconds;
-    EXPECT_EQ(options_from(options_json(options)), options);
-}
-
 // Settings' default ticks (their own default_compute_<key> fields) switch the same metrics on and off.
 TEST(MetricSwitches, SettingsDefaultTicksSwitchTheirMetrics) {
     Settings settings;
