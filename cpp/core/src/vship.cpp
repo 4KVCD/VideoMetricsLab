@@ -24,6 +24,7 @@
 #include "vml/model_select.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vship_builds.h"
 
 namespace vml {
 
@@ -36,39 +37,6 @@ constexpr bool vship_bundled = true;
 #else
 constexpr bool vship_bundled = false;
 #endif
-
-// The build the metrics run on, in tools/vship/vulkan: Vship-fast's Vulkan
-// build (scripts/build_vship_vulkan.ps1), whose metrics compute as libjxl's
-// and pycvvdp's do, and the fastest: on an RTX 5090, over 600 pairs of 4K
-// 10-bit frames, it scored SSIMULACRA2, Butteraugli and CVVDP together at
-// 45 pairs a second, where Vship 5.1.2 scored 36 with CUDA and 35 with
-// Vulkan. In tools/vship/vship51, stock Vship 5.1.2's Vulkan build (v2.1's),
-// which a metric Vship-fast failed is calculated with again. In tools/vship/hip
-// and cuda, Vship's own releases for a GPU whose Vulkan driver has problems:
-// 5.1.1's HIP, as 5.1.2 has none, and 5.1.2's CUDA (v2.0's).
-const char* vship_folder(VshipBuild build) {
-    switch (build) {
-    case VshipBuild::stock:
-        return "vship51";
-    case VshipBuild::hip:
-        return "hip";
-    case VshipBuild::cuda:
-        return "cuda";
-    default:
-        return "vulkan";
-    }
-}
-
-// The API a build runs on, as scores record it.
-const char* vship_backend(VshipBuild build) {
-    return build == VshipBuild::hip ? "hip" : build == VshipBuild::cuda ? "cuda" : "vulkan";
-}
-// Whose GPU a HIP or CUDA build needs, for the reason it will not load elsewhere.
-std::string vship_needs(VshipBuild build) {
-    return build == VshipBuild::hip ? " (it needs an AMD GPU and its driver)"
-           : build == VshipBuild::cuda ? " (it needs an NVIDIA GPU and its driver)"
-                                       : "";
-}
 
 // The largest frame, in pixels, a (GPU maker, metric) combination is given,
 // with the GPUs it covers for the reason shown. Vship 5.1.2's Vulkan
@@ -350,11 +318,12 @@ std::string VshipLibrary::handler_error(void* handler, int code) const {
 }
 
 std::filesystem::path vship_library_path(VshipBuild build) {
-    return resource_folder() / "tools" / "vship" / vship_folder(build) / platform::shared_library_name("libvship");
+    return resource_folder() / "tools" / "vship" / vship_build_facts(build).folder /
+           platform::shared_library_name("libvship");
 }
 
 std::string vship_build_api(VshipBuild build) {
-    return build == VshipBuild::hip ? "HIP" : build == VshipBuild::cuda ? "CUDA" : "Vulkan";
+    return std::string(vship_build_facts(build).api);
 }
 
 bool vship_build_bundled(VshipBuild build) {
@@ -405,16 +374,8 @@ std::optional<std::string> size_refusal(const VshipDevice& device, const std::st
 }
 
 std::string vship_build_name(const VshipDevice& device) {
-    switch (device.build) {
-    case VshipBuild::stock:
-        return "Vship " + device.version;
-    case VshipBuild::hip:
-        return "Vship " + device.version + " HIP";
-    case VshipBuild::cuda:
-        return "Vship " + device.version + " CUDA";
-    default:
-        return "Vship-fast " + device.version;
-    }
+    const VshipBuildFacts& facts = vship_build_facts(device.build);
+    return std::string(facts.name) + device.version + std::string(facts.name_end);
 }
 
 VshipProbe probe_vship_device(VshipBuild build, const SkippedGpus& skipped,
@@ -451,7 +412,8 @@ VshipProbe probe_vship_device(VshipBuild build, const SkippedGpus& skipped,
     } catch (const VshipUnavailableError& error) {  // the other build is loaded in this process
         return {std::nullopt, error.what()};
     } catch (const platform::LibraryError& error) {
-        return {std::nullopt, "Vship's " + api + " library could not be loaded" + vship_needs(build) + ": " + error.what()};
+        return {std::nullopt, "Vship's " + api + " library could not be loaded" +
+                                  std::string(vship_build_facts(build).needs) + ": " + error.what()};
     }
     int count = 0;
     if (const int error = library->get_device_count(&count); error != 0) {
@@ -528,10 +490,10 @@ VshipProbe probe_vship_device(VshipBuild build, const SkippedGpus& skipped,
     }
     const auto& [integrated, gpu_id, name] = usable.front();
     const vship_api::Version version = library->get_version();
-    const std::optional<GpuVendor> vendor = build == VshipBuild::hip    ? std::optional(GpuVendor::amd)
-                                            : build == VshipBuild::cuda ? std::optional(GpuVendor::nvidia)
-                                                                        : vulkan_vendor_of(name);
-    VshipDevice device{vship_backend(build), name, gpu_id,
+    const VshipBuildFacts& facts = vship_build_facts(build);
+    const std::optional<GpuVendor> vendor =
+        facts.vendor != GpuVendor::none ? std::optional(facts.vendor) : vulkan_vendor_of(name);
+    VshipDevice device{std::string(facts.backend), name, gpu_id,
                        std::to_string(version.major) + "." + std::to_string(version.minor) + "." +
                            std::to_string(version.minorMinor),
                        vendor, build};
@@ -681,7 +643,7 @@ bool vship_probe_ready(VshipBuild build) {
 }
 
 void forget_failed_vship_probe() {
-    for (const VshipBuild build : {VshipBuild::fast, VshipBuild::stock, VshipBuild::hip, VshipBuild::cuda}) {
+    for (const VshipBuild build : vship_builds) {
         ProbeState& state = probe_state(build);
         const std::lock_guard lock(state.mutex);
         if (state.probed && !state.probed->first &&

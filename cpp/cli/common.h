@@ -20,6 +20,7 @@
 
 #include "arguments.h"
 #include "progress.h"
+#include "vml/ffmpeg_tools.h"
 #include "vml/number_format.h"
 #include "vml/platform/console.h"
 #include "vml/python_text.h"
@@ -73,6 +74,10 @@ void print_error(const std::string& text);
 // standard error again): with --progress jsonl, where every line on
 // standard error is an event (Progress::problem).
 void print_errors_to(std::function<void(const std::string&)> problem);
+
+// FFmpeg and ffprobe, for a command that can do nothing without both: nothing, having said so, where one does not run
+// (a wrong command, exit_usage).
+std::optional<ToolsStatus> usable_tools(const Settings& settings);
 
 // The results to standard output; false, having said so, when they could not
 // all be written there.

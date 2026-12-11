@@ -21,4 +21,7 @@ std::string case_folded(std::string_view utf8);
 // paragraph separators).
 std::string_view without_surrounding_space(std::string_view utf8);
 
+// Adds the UTF-8 encoding of one code point.
+void append_utf8(std::string& text, char32_t code_point);
+
 }  // namespace vml

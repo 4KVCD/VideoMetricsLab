@@ -66,6 +66,17 @@ std::optional<Decoded> decode(std::string_view text) {
     return Decoded{code_point, length};
 }
 
+// QChar::isSpace: tab to carriage return, space, U+0085, and the Zs, Zl and
+// Zp categories (unchanged since Unicode 6.3).
+bool is_space(char32_t code_point) {
+    constexpr std::array<char32_t, 9> separators{0x00A0, 0x1680, 0x2028, 0x2029, 0x202F,
+                                                 0x205F, 0x3000, 0x0085, 0x0020};
+    return (code_point >= 0x09 && code_point <= 0x0D) || (code_point >= 0x2000 && code_point <= 0x200A) ||
+           std::ranges::find(separators, code_point) != separators.end();
+}
+
+}  // namespace
+
 void append_utf8(std::string& text, char32_t code_point) {
     if (code_point < 0x80) {
         text += static_cast<char>(code_point);
@@ -83,17 +94,6 @@ void append_utf8(std::string& text, char32_t code_point) {
         text += static_cast<char>(0x80 | (code_point & 0x3F));
     }
 }
-
-// QChar::isSpace: tab to carriage return, space, U+0085, and the Zs, Zl and
-// Zp categories (unchanged since Unicode 6.3).
-bool is_space(char32_t code_point) {
-    constexpr std::array<char32_t, 9> separators{0x00A0, 0x1680, 0x2028, 0x2029, 0x202F,
-                                                 0x205F, 0x3000, 0x0085, 0x0020};
-    return (code_point >= 0x09 && code_point <= 0x0D) || (code_point >= 0x2000 && code_point <= 0x200A) ||
-           std::ranges::find(separators, code_point) != separators.end();
-}
-
-}  // namespace
 
 std::string case_folded(std::string_view utf8) {
     std::string text;

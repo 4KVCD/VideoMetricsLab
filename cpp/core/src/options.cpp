@@ -6,6 +6,7 @@
 
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
+#include "vship_builds.h"
 
 namespace vml {
 
@@ -55,38 +56,20 @@ void MetricSwitches::set(std::string_view key, bool on) { set(switched_metric(ke
 void MetricSwitches::set(const MetricDefinition& metric, bool on) { on_.set(switch_bit(metric), on); }
 
 std::string_view vship_build_value(VshipBuild build) {
-    switch (build) {
-    case VshipBuild::stock:
-        return "vship";
-    case VshipBuild::hip:
-        return "vship-hip";
-    case VshipBuild::cuda:
-        return "vship-cuda";
-    default:
-        return "vship-fast";
-    }
+    return vship_build_facts(build).value;
 }
 
 VshipBuild vship_build_from(std::string_view value) {
-    for (const VshipBuild build : {VshipBuild::stock, VshipBuild::hip, VshipBuild::cuda}) {
-        if (value == vship_build_value(build)) {
-            return build;
+    for (const VshipBuildFacts& facts : vship_build_table) {
+        if (value == facts.value) {
+            return facts.build;
         }
     }
     return VshipBuild::fast;
 }
 
 std::string_view vship_build_label(VshipBuild build) {
-    switch (build) {
-    case VshipBuild::stock:
-        return "Vship 5.1.2";
-    case VshipBuild::hip:
-        return "Vship 5.1.1 HIP";
-    case VshipBuild::cuda:
-        return "Vship 5.1.2 CUDA";
-    default:
-        return "Vship-fast";
-    }
+    return vship_build_facts(build).label;
 }
 
 std::filesystem::path synthetic_scale_direction_variant_path(const std::filesystem::path& distorted,

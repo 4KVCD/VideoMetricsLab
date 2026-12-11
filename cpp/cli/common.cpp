@@ -98,6 +98,15 @@ void print_error(const std::string& text) {
     platform::write_text(platform::Stream::error, text + "\n");
 }
 
+std::optional<ToolsStatus> usable_tools(const Settings& settings) {
+    ToolsStatus tools = check_tools(settings);
+    if (!tools.ffmpeg.runnable || !tools.ffprobe.runnable) {
+        print_error("FFmpeg cannot be used: put FFmpeg on PATH, or set FFmpeg's folder in the app's Settings tab.");
+        return std::nullopt;
+    }
+    return tools;
+}
+
 bool print_results(const std::string& text) {
     if (platform::write_text(platform::Stream::output, text)) {
         return true;

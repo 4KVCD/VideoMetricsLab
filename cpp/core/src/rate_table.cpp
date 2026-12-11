@@ -36,33 +36,9 @@ double number_in(const std::string& cell, const std::string& column, std::size_t
     return *value;
 }
 
-// The column names of the header row, in lower case (a column without a
-// name, as a spreadsheet's empty columns, is "" and left out of the
-// table); why not, for a column named twice or the sequence or kbps column
-// missing.
-std::vector<std::string> header_of(const CsvRow& header) {
-    std::vector<std::string> columns;
-    for (const std::string& field : header.fields) {
-        std::string name = ascii_lower(python_strip(field));
-        if (!name.empty() && std::find(columns.begin(), columns.end(), name) != columns.end()) {
-            throw std::runtime_error("the column " + python_string_repr(name) + " is there twice");
-        }
-        columns.push_back(std::move(name));
-    }
-    for (const char* needed : {"sequence", "kbps"}) {
-        if (std::find(columns.begin(), columns.end(), needed) == columns.end()) {
-            throw std::runtime_error(std::string("no ") + needed + " column");
-        }
-    }
-    return columns;
-}
-
 // One encode from its row.
 RateTable::Encode encode_of(const CsvRow& row, const std::vector<std::string>& columns) {
-    if (row.fields.size() != columns.size()) {
-        throw std::runtime_error("line " + std::to_string(row.line) + " has " + std::to_string(row.fields.size()) +
-                                 " fields, the header " + std::to_string(columns.size()));
-    }
+    check_csv_width(row, columns.size());
     RateTable::Encode encode;
     for (std::size_t index = 0; index < columns.size(); ++index) {
         const std::string& column = columns[index];
@@ -95,7 +71,7 @@ RateTable read_rate_table(std::string_view text, const std::string& name) {
             throw std::runtime_error("it is empty");
         }
         RateTable table;
-        const std::vector<std::string> header = header_of(rows.front());
+        const std::vector<std::string> header = csv_columns(rows.front(), {"sequence", "kbps"});
         table.columns = header;
         std::erase(table.columns, std::string());  // the unnamed ones, which encode_of skips too
         for (const MetricDefinition& metric : metrics()) {

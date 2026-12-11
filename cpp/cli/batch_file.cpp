@@ -12,25 +12,6 @@ namespace vml::cli {
 
 namespace {
 
-// The header's column names in lower case; why not, for a column named
-// twice or the reference or test column missing.
-std::vector<std::string> columns_of(const CsvRow& header) {
-    std::vector<std::string> columns;
-    for (const std::string& field : header.fields) {
-        std::string name = ascii_lower(python_strip(field));
-        if (!name.empty() && std::ranges::count(columns, name) > 0) {
-            throw std::runtime_error("the column " + python_string_repr(name) + " is there twice");
-        }
-        columns.push_back(std::move(name));
-    }
-    for (const char* needed : {"reference", "test"}) {
-        if (std::ranges::count(columns, std::string(needed)) == 0) {
-            throw std::runtime_error(std::string("no ") + needed + " column");
-        }
-    }
-    return columns;
-}
-
 // A path cell as a path: relative to the list's folder where it is relative.
 std::filesystem::path path_in(const std::string& cell, const std::filesystem::path& folder) {
     const std::filesystem::path path = python_path(cell);
@@ -38,10 +19,7 @@ std::filesystem::path path_in(const std::string& cell, const std::filesystem::pa
 }
 
 BatchRow row_of(const CsvRow& row, const std::vector<std::string>& columns, const std::filesystem::path& folder) {
-    if (row.fields.size() != columns.size()) {
-        throw std::runtime_error("line " + std::to_string(row.line) + " has " + std::to_string(row.fields.size()) +
-                                 " fields, the header " + std::to_string(columns.size()));
-    }
+    check_csv_width(row, columns.size());
     BatchRow batch_row;
     batch_row.line = row.line;
     for (std::size_t index = 0; index < columns.size(); ++index) {
@@ -76,7 +54,7 @@ std::vector<BatchGroup> read_batch_file(std::string_view text, const std::filesy
         if (rows.size() < 2) {
             throw std::runtime_error("it has no rows of videos");
         }
-        const std::vector<std::string> columns = columns_of(rows.front());
+        const std::vector<std::string> columns = csv_columns(rows.front(), {"reference", "test"});
         std::vector<BatchGroup> groups;
         std::vector<std::string> group_files;  // each group's reference, resolved()
         for (std::size_t index = 1; index < rows.size(); ++index) {

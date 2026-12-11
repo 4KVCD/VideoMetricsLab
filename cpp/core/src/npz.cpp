@@ -10,6 +10,7 @@
 #include <stdexcept>
 
 #include "vml/platform/system.h"
+#include "vml/text_case.h"
 
 namespace vml {
 
@@ -20,25 +21,6 @@ namespace {
 // grow (GROWTH_AXIS_MAX_DIGITS).
 constexpr std::size_t array_align = 64;
 constexpr std::size_t growth_axis_max_digits = 21;
-
-// The UTF-8 encoding of one code point.
-void append_utf8(std::string& out, std::uint32_t code) {
-    if (code < 0x80) {
-        out += static_cast<char>(code);
-    } else if (code < 0x800) {
-        out += static_cast<char>(0xC0 | (code >> 6));
-        out += static_cast<char>(0x80 | (code & 0x3F));
-    } else if (code < 0x10000) {
-        out += static_cast<char>(0xE0 | (code >> 12));
-        out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
-        out += static_cast<char>(0x80 | (code & 0x3F));
-    } else {
-        out += static_cast<char>(0xF0 | (code >> 18));
-        out += static_cast<char>(0x80 | ((code >> 12) & 0x3F));
-        out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
-        out += static_cast<char>(0x80 | (code & 0x3F));
-    }
-}
 
 // The code points of UTF-8 text. A byte that does not start a well-formed
 // sequence stands for itself (the text the app writes is ASCII: its JSON

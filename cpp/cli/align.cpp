@@ -168,10 +168,8 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
         return exit_usage;
     }
     const Settings& settings = chosen.settings;
-    const ToolStatus ffmpeg = check_tool("ffmpeg", settings);
-    const ToolStatus ffprobe = check_tool("ffprobe", settings);
-    if (!ffmpeg.runnable || !ffprobe.runnable) {
-        print_error("FFmpeg cannot be used: put FFmpeg on PATH, or set FFmpeg's folder in the app's Settings tab.");
+    const std::optional<ToolsStatus> tools = usable_tools(settings);
+    if (!tools) {
         return exit_usage;
     }
     const bool json_only = arguments.json_path && *arguments.json_path == "-";
@@ -181,8 +179,8 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     VideoInfo reference;
     VideoInfo test;
     try {
-        reference = probe_video(reference_path, ffprobe.path);
-        test = probe_video(test_path, ffprobe.path);
+        reference = probe_video(reference_path, tools->ffprobe.path);
+        test = probe_video(test_path, tools->ffprobe.path);
         reference.path = reference_path;
         test.path = test_path;
     } catch (const std::exception& error) {
@@ -200,8 +198,8 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
         return exit_failed;
     }
     PairAlignmentRequest request;
-    request.ffmpeg = ffmpeg.path;
-    request.ffprobe = ffprobe.path;
+    request.ffmpeg = tools->ffmpeg.path;
+    request.ffprobe = tools->ffprobe.path;
     request.reference = reference;
     request.test = test;
     request.crops = CropChoice(arguments.black_bars);

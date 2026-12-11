@@ -67,6 +67,30 @@ std::vector<CsvRow> csv_rows(std::string_view text) {
     return rows;
 }
 
+std::vector<std::string> csv_columns(const CsvRow& header, std::initializer_list<std::string_view> needed) {
+    std::vector<std::string> columns;
+    for (const std::string& field : header.fields) {
+        std::string name = ascii_lower(python_strip(field));
+        if (!name.empty() && std::ranges::count(columns, name) > 0) {
+            throw std::runtime_error("the column " + python_string_repr(name) + " is there twice");
+        }
+        columns.push_back(std::move(name));
+    }
+    for (const std::string_view name : needed) {
+        if (std::ranges::count(columns, name) == 0) {
+            throw std::runtime_error("no " + std::string(name) + " column");
+        }
+    }
+    return columns;
+}
+
+void check_csv_width(const CsvRow& row, std::size_t columns) {
+    if (row.fields.size() != columns) {
+        throw std::runtime_error("line " + std::to_string(row.line) + " has " + std::to_string(row.fields.size()) +
+                                 " fields, the header " + std::to_string(columns));
+    }
+}
+
 std::string csv_cell(const std::string& text) {
     if (text.find_first_of(",\"\r\n") == std::string::npos) {
         return text;

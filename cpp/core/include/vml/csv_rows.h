@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,6 +22,15 @@ struct CsvRow {
 // leaves after its data), are skipped. Throws std::runtime_error for a
 // quote not closed.
 std::vector<CsvRow> csv_rows(std::string_view text);
+
+// The column names of a table's header row, in lower case and without the
+// space around them; "" for a column without a name, as a spreadsheet's empty
+// ones. Throws std::runtime_error for a name there twice, or one of `needed`
+// missing.
+std::vector<std::string> csv_columns(const CsvRow& header, std::initializer_list<std::string_view> needed);
+// Throws std::runtime_error, naming the line, where `row` has not the
+// header's number of fields, `columns`.
+void check_csv_width(const CsvRow& row, std::size_t columns);
 
 // A UTF-8 byte order mark, first in a CSV file people open: Excel takes one
 // without it in the ANSI code page, and a name with accents reads wrong.

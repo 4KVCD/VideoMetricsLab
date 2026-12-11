@@ -86,10 +86,8 @@ int stills_at(const StillsArguments& arguments, const ChosenSettings& chosen) {
         print_error("The folder could not be made: " + platform::path_text(folder));
         return exit_failed;
     }
-    const ToolStatus ffmpeg = check_tool("ffmpeg", settings);
-    const ToolStatus ffprobe = check_tool("ffprobe", settings);
-    if (!ffmpeg.runnable || !ffprobe.runnable) {
-        print_error("FFmpeg cannot be used: put FFmpeg on PATH, or set FFmpeg's folder in the app's Settings tab.");
+    const std::optional<ToolsStatus> tools = usable_tools(settings);
+    if (!tools) {
         return exit_usage;
     }
     const auto say = [&arguments](const std::string& text) {
@@ -98,8 +96,8 @@ int stills_at(const StillsArguments& arguments, const ChosenSettings& chosen) {
         }
     };
     UnscoredPairRequest request;
-    request.ffmpeg = ffmpeg.path;
-    request.ffprobe = ffprobe.path;
+    request.ffmpeg = tools->ffmpeg.path;
+    request.ffprobe = tools->ffprobe.path;
     request.reference = absolute_path(python_path(arguments.reference));
     request.test = absolute_path(python_path(arguments.test));
     request.crops = arguments.black_bars;
@@ -149,7 +147,7 @@ int stills_at(const StillsArguments& arguments, const ChosenSettings& chosen) {
     // The black bars, once the times are known to be in the pair (finding them decodes the videos).
     if (request.crops != CropMode::none) {
         say("Looking for black bars...");
-        find_black_bars(comparison, ffmpeg.path, request.crops);
+        find_black_bars(comparison, tools->ffmpeg.path, request.crops);
     }
 
     // As the window saves them: HDR mapped to SDR white, display-aware, with no display to follow.
@@ -160,7 +158,7 @@ int stills_at(const StillsArguments& arguments, const ChosenSettings& chosen) {
         ++index;
         try {
             for (const std::filesystem::path& file :
-                 write_still_pair(ffmpeg.path, comparison, pair, folder, size, colors, "", CancelToken())) {
+                 write_still_pair(tools->ffmpeg.path, comparison, pair, folder, size, colors, "", CancelToken())) {
                 say(platform::path_text(file));
             }
         } catch (const std::exception& error) {

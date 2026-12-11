@@ -152,10 +152,8 @@ int inspect(const InspectArguments& arguments, const ChosenSettings& chosen) {
         return exit_usage;
     }
     const Settings& settings = chosen.settings;
-    const ToolStatus ffmpeg = check_tool("ffmpeg", settings);
-    const ToolStatus ffprobe = check_tool("ffprobe", settings);
-    if (!ffmpeg.runnable || !ffprobe.runnable) {
-        print_error("FFmpeg cannot be used: put FFmpeg on PATH, or set FFmpeg's folder in the app's Settings tab.");
+    const std::optional<ToolsStatus> tools = usable_tools(settings);
+    if (!tools) {
         return exit_usage;
     }
     std::vector<InspectedVideo> videos;
@@ -167,7 +165,7 @@ int inspect(const InspectArguments& arguments, const ChosenSettings& chosen) {
             continue;
         }
         try {
-            video.info = probe_video(path, ffprobe.path);
+            video.info = probe_video(path, tools->ffprobe.path);
         } catch (const std::exception& error) {
             video.error = error.what();
             video.error_code = codes::unreadable;
@@ -176,11 +174,11 @@ int inspect(const InspectArguments& arguments, const ChosenSettings& chosen) {
         // A raw stream has no timestamps to repeat, and its keyframes' times are FFmpeg's guesses at a rate.
         const bool raw = video.info->is_raw_stream();
         if (!raw) {
-            video.repeats_timestamps = timestamps_repeat_early(ffprobe.path, path);
+            video.repeats_timestamps = timestamps_repeat_early(tools->ffprobe.path, path);
         }
         if (arguments.keyframes > 0) {
             video.keyframes =
-                first_keyframes(ffmpeg.path, path, ascii_lower(video.info->codec_name), arguments.keyframes);
+                first_keyframes(tools->ffmpeg.path, path, ascii_lower(video.info->codec_name), arguments.keyframes);
             if (video.keyframes && raw) {
                 for (ListedKeyframe& keyframe : *video.keyframes) {
                     keyframe.time.reset();
