@@ -506,6 +506,8 @@ const char* const templates[] = {
     "VideoMetricsLab's decoder does not decode it: {reason}",
     "VideoMetricsLab's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)",
     "its size changes during the video, which pictures fed to FFmpeg at one size cannot follow",
+    "its format, such as its bit depth or color tags, changes during the video, which pictures fed to FFmpeg in one "
+    "format cannot follow",
     "its pixel format or a color tag has no rawvideo equivalent for FFmpeg",
 };
 

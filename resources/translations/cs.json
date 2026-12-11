@@ -1110,6 +1110,7 @@
   "VideoMetricsLab's decoder does not decode it: {reason}": "dekodér VideoMetricsLab ho nedekóduje: {reason}",
   "VideoMetricsLab's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)": "vlastní dekodér VideoMetricsLab tu není (nebo ho vypnulo VML_SOFTWARE_DECODE=ffmpeg)",
   "its size changes during the video, which pictures fed to FFmpeg at one size cannot follow": "jeho velikost se během videa mění, což snímky předávané FFmpeg v jedné velikosti nemohou sledovat",
+  "its format, such as its bit depth or color tags, changes during the video, which pictures fed to FFmpeg in one format cannot follow": "jeho formát, například bitová hloubka nebo barevné štítky, se během videa mění, což snímky předávané FFmpeg v jednom formátu nemohou sledovat",
   "its pixel format or a color tag has no rawvideo equivalent for FFmpeg": "jeho formát pixelů nebo barevný štítek nemá pro FFmpeg obdobu v rawvideo",
   "  Install it with Homebrew: brew install ffmpeg-full.": "  Nainstalujte ho pomocí Homebrew: brew install ffmpeg-full.",
   "FFmpeg has no zscale filter: HDR video cannot be converted to SDR": "FFmpeg nemá filtr zscale: video HDR nelze převést na SDR",

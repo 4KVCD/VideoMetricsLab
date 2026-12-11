@@ -111,7 +111,9 @@ TEST(GrainFeed, WhatRawvideoCannotCarryAsTheFileIsIsNotFed) {
     EXPECT_EQ(feed_input_options(gamut), std::nullopt);
     VideoInfo scaled = pq_video("f.mkv");
     scaled.scaled_to = std::pair(1920, 1080);
-    EXPECT_TRUE(feed_refusal(scaled).has_value());
+    EXPECT_TRUE(feed_refusal(scaled).value_or("").starts_with("its size changes"));
+    scaled.keeps_its_size = true;  // its bit depth changes, say
+    EXPECT_TRUE(feed_refusal(scaled).value_or("").starts_with("its format, such as its bit depth"));
 }
 
 // A window's fed pictures are those FFmpeg's -ss and -t give a filter:

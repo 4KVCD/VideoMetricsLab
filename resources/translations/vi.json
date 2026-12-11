@@ -1110,6 +1110,7 @@
   "VideoMetricsLab's decoder does not decode it: {reason}": "bộ giải mã của VideoMetricsLab không giải mã nó: {reason}",
   "VideoMetricsLab's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)": "không có bộ giải mã riêng của VideoMetricsLab ở đây (hoặc VML_SOFTWARE_DECODE=ffmpeg đã tắt nó)",
   "its size changes during the video, which pictures fed to FFmpeg at one size cannot follow": "kích thước của nó thay đổi trong video, điều mà các khung hình gửi cho FFmpeg ở một kích thước không theo kịp",
+  "its format, such as its bit depth or color tags, changes during the video, which pictures fed to FFmpeg in one format cannot follow": "định dạng của nó, như độ sâu bit hoặc thẻ màu, thay đổi trong video, điều mà các khung hình gửi cho FFmpeg ở một định dạng không theo kịp",
   "its pixel format or a color tag has no rawvideo equivalent for FFmpeg": "định dạng điểm ảnh hoặc một thẻ màu của nó không có tương đương rawvideo cho FFmpeg",
   "  Install it with Homebrew: brew install ffmpeg-full.": "  Cài bằng Homebrew: brew install ffmpeg-full.",
   "FFmpeg has no zscale filter: HDR video cannot be converted to SDR": "FFmpeg không có bộ lọc zscale: không thể chuyển video HDR sang SDR",

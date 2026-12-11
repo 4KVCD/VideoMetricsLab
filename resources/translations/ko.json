@@ -1110,6 +1110,7 @@
   "VideoMetricsLab's decoder does not decode it: {reason}": "VideoMetricsLab의 디코더가 이 영상을 디코딩하지 않습니다: {reason}",
   "VideoMetricsLab's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)": "VideoMetricsLab 자체 디코더가 여기에 없습니다(또는 VML_SOFTWARE_DECODE=ffmpeg로 꺼졌습니다)",
   "its size changes during the video, which pictures fed to FFmpeg at one size cannot follow": "영상 도중 크기가 바뀌며, 한 크기로 FFmpeg에 넘기는 화면은 이를 따라갈 수 없습니다",
+  "its format, such as its bit depth or color tags, changes during the video, which pictures fed to FFmpeg in one format cannot follow": "영상 도중 비트 심도나 색상 태그 같은 형식이 바뀌며, 한 형식으로 FFmpeg에 넘기는 화면은 이를 따라갈 수 없습니다",
   "its pixel format or a color tag has no rawvideo equivalent for FFmpeg": "픽셀 형식 또는 색상 태그에 FFmpeg용 rawvideo 대응 값이 없습니다",
   "  Install it with Homebrew: brew install ffmpeg-full.": "  Homebrew로 설치하세요: brew install ffmpeg-full.",
   "FFmpeg has no zscale filter: HDR video cannot be converted to SDR": "FFmpeg에 zscale 필터가 없습니다: HDR 비디오를 SDR로 변환할 수 없습니다",

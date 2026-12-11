@@ -1110,6 +1110,7 @@
   "VideoMetricsLab's decoder does not decode it: {reason}": "ตัวถอดรหัสของ VideoMetricsLab ไม่ถอดรหัสวิดีโอนี้: {reason}",
   "VideoMetricsLab's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)": "ไม่มีตัวถอดรหัสของ VideoMetricsLab ที่นี่ (หรือ VML_SOFTWARE_DECODE=ffmpeg ปิดไว้)",
   "its size changes during the video, which pictures fed to FFmpeg at one size cannot follow": "ขนาดของวิดีโอเปลี่ยนระหว่างเล่น ซึ่งภาพที่ส่งให้ FFmpeg ด้วยขนาดเดียวตามไม่ได้",
+  "its format, such as its bit depth or color tags, changes during the video, which pictures fed to FFmpeg in one format cannot follow": "รูปแบบของวิดีโอ เช่น ความลึกบิตหรือแท็กสี เปลี่ยนระหว่างเล่น ซึ่งภาพที่ส่งให้ FFmpeg ด้วยรูปแบบเดียวตามไม่ได้",
   "its pixel format or a color tag has no rawvideo equivalent for FFmpeg": "รูปแบบพิกเซลหรือแท็กสีของวิดีโอนี้ไม่มีรูปแบบ rawvideo ที่เทียบเท่าสำหรับ FFmpeg",
   "  Install it with Homebrew: brew install ffmpeg-full.": "  ติดตั้งด้วย Homebrew: brew install ffmpeg-full",
   "FFmpeg has no zscale filter: HDR video cannot be converted to SDR": "FFmpeg ไม่มีฟิลเตอร์ zscale: แปลงวิดีโอ HDR เป็น SDR ไม่ได้",

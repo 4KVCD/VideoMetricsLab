@@ -1110,6 +1110,7 @@
   "VideoMetricsLab's decoder does not decode it: {reason}": "VideoMetricsLab'ın kod çözücüsü bunu çözmüyor: {reason}",
   "VideoMetricsLab's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)": "VideoMetricsLab'ın kendi kod çözücüsü burada yok (veya VML_SOFTWARE_DECODE=ffmpeg onu kapattı)",
   "its size changes during the video, which pictures fed to FFmpeg at one size cannot follow": "boyutu video boyunca değişiyor; FFmpeg'e tek boyutta verilen kareler bunu izleyemez",
+  "its format, such as its bit depth or color tags, changes during the video, which pictures fed to FFmpeg in one format cannot follow": "bit derinliği veya renk etiketleri gibi biçim özellikleri video boyunca değişiyor; FFmpeg'e tek biçimde verilen kareler bunu izleyemez",
   "its pixel format or a color tag has no rawvideo equivalent for FFmpeg": "piksel biçiminin veya bir renk etiketinin FFmpeg için rawvideo karşılığı yok",
   "  Install it with Homebrew: brew install ffmpeg-full.": "  Homebrew ile kurun: brew install ffmpeg-full.",
   "FFmpeg has no zscale filter: HDR video cannot be converted to SDR": "FFmpeg'de zscale filtresi yok: HDR video SDR'ye dönüştürülemez",

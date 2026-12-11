@@ -157,7 +157,7 @@ bool fed_to_ffmpeg(const VideoInfo& info) {
 }
 
 std::optional<std::string> feed_refusal(const VideoInfo& info) {
-    if (!info.scaled_to && !software_decoder_bundled()) {  // a size change is the reason to give first
+    if (!info.scaled_to && !software_decoder_bundled()) {  // a change partway is the reason to give first
         return "VideoMetricsLab's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)";
     }
     return feed_format_refusal(info);
@@ -165,7 +165,10 @@ std::optional<std::string> feed_refusal(const VideoInfo& info) {
 
 std::optional<std::string> feed_format_refusal(const VideoInfo& info) {
     if (info.scaled_to) {
-        return "its size changes during the video, which pictures fed to FFmpeg at one size cannot follow";
+        return info.keeps_its_size
+                   ? "its format, such as its bit depth or color tags, changes during the video, which pictures fed to "
+                     "FFmpeg in one format cannot follow"
+                   : "its size changes during the video, which pictures fed to FFmpeg at one size cannot follow";
     }
     try {
         feed_plan(info);

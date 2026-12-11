@@ -1110,6 +1110,7 @@
   "VideoMetricsLab's decoder does not decode it: {reason}": "VideoMetricsLab 的解碼器不解碼它：{reason}",
   "VideoMetricsLab's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)": "此處沒有 VideoMetricsLab 自帶的解碼器（或已被 VML_SOFTWARE_DECODE=ffmpeg 關閉）",
   "its size changes during the video, which pictures fed to FFmpeg at one size cannot follow": "其尺寸在影片中途改變，以單一尺寸傳給 FFmpeg 的畫面無法跟隨",
+  "its format, such as its bit depth or color tags, changes during the video, which pictures fed to FFmpeg in one format cannot follow": "其格式（如位元深度或色彩標籤）在影片中途改變，以單一格式傳給 FFmpeg 的畫面無法跟隨",
   "its pixel format or a color tag has no rawvideo equivalent for FFmpeg": "其像素格式或某個色彩標籤在 FFmpeg 的 rawvideo 中沒有對應項",
   "  Install it with Homebrew: brew install ffmpeg-full.": "  請用 Homebrew 安裝：brew install ffmpeg-full。",
   "FFmpeg has no zscale filter: HDR video cannot be converted to SDR": "FFmpeg 沒有 zscale 濾鏡：無法將 HDR 影片轉換為 SDR",
