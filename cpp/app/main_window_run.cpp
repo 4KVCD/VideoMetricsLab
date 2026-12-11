@@ -455,7 +455,7 @@ std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) cons
     options.vvc_on_gpu = settings_.vvc_decode_on_gpu;  // Settings' VVC decoder, as the run starts
     try {
         PairSetup setup = pair_setup(*rows_.reference(), info, options_for_metrics(std::move(options), metric_keys),
-                                     ffmpeg_->tools().ffmpeg.path);
+                                     metric_keys, ffmpeg_->tools().ffmpeg.path);
         // Answered before the run (wait_for_gpu_checks): no probe waited for here.
         return pair_job(*rows_.reference(), info, std::move(setup), metric_keys, backends, row_data.cvvdp,
                         row_data.completed_run ? std::optional(row_data.completed_run->result) : std::nullopt,

@@ -98,6 +98,22 @@ const MetricRequestSpec* AnalysisRequest::metric(const std::string& key) const {
     return found == metrics.end() ? nullptr : &*found;
 }
 
+FrameCoverage frame_coverage(const std::string& key, const std::vector<std::string>& metric_keys, int n_subsample) {
+    const bool subsampled = n_subsample > 1;
+    if (!metric_definition(key).ffmpeg_binding) {
+        // CVVDP: GPU only (Vship), and every frame: the display and whether
+        // frames fill it are part of what the score means.
+        return key == "cvvdp" ? FrameCoverage{"full", 1}
+                              : FrameCoverage{subsampled ? "sampled" : "full", n_subsample};
+    }
+    // libvmaf's metrics share its subsampling; XPSNR alone is scored every
+    // frame by its own filter.
+    const bool libvmaf_requested = std::any_of(metric_keys.begin(), metric_keys.end(), [](const std::string& asked) {
+        return metric_definition(asked).ffmpeg_binding.has_value() && asked != "xpsnr";
+    });
+    return libvmaf_requested && subsampled ? FrameCoverage{"sampled", n_subsample} : FrameCoverage{"full", 1};
+}
+
 AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<std::string>& metric_keys,
                                  const PerceptualBackends& perceptual_backends, const CvvdpSettings& cvvdp,
                                  const VideoInfo& source, const VideoInfo& distorted) {
@@ -145,12 +161,6 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
         }
         request.perceptual_backends[key] = backend;
     }
-    // libvmaf's metrics share its subsampling; XPSNR alone is scored every
-    // frame by its own filter.
-    const bool libvmaf_requested = std::any_of(metric_keys.begin(), metric_keys.end(), [](const std::string& key) {
-        return metric_definition(key).ffmpeg_binding.has_value() && key != "xpsnr";
-    });
-    const bool subsampled = options.n_subsample > 1;
     for (const std::string& key : metric_keys) {
         const MetricDefinition& definition = metric_definition(key);
         MetricRequestSpec spec;
@@ -162,13 +172,9 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
             // calculates here: 5.1.2's where Vship-fast can use no GPU.
             const bool vship51 = vship_build_in_use(options.vship_build) != VshipBuild::fast;
             if (key == "cvvdp") {
-                // GPU only (Vship), and every frame: the display and whether
-                // frames fill it are part of what the score means.
                 spec.parameters = cvvdp.parameters();
-                spec.coverage = FrameCoverage{"full", 1};
-            } else {
-                spec.coverage = FrameCoverage{subsampled ? "sampled" : "full", options.n_subsample};
             }
+            spec.coverage = frame_coverage(key, metric_keys, options.n_subsample);
             if (definition.scorer == MetricScorer::vship_only) {
                 spec.implementation_compatibility_id =
                     vship51 ? score_identity::vship51_gpu(key) : score_identity::vship_gpu(key);
@@ -180,8 +186,7 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
             continue;
         }
         spec.backend_id = "ffmpeg";
-        spec.coverage = libvmaf_requested && subsampled ? FrameCoverage{"sampled", options.n_subsample}
-                                                        : FrameCoverage{"full", 1};
+        spec.coverage = frame_coverage(key, metric_keys, options.n_subsample);
         if (uses_vmaf_model(key)) {
             // Only what decides the score: an explicit or bundled choice is
             // the model that runs, while Auto's model is known only once the

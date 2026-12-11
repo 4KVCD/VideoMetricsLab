@@ -858,7 +858,7 @@ void ComparisonPlanner::queue_jobs(TestVideo& video, const ComparisonEntry& aske
     video.options = options_for_metrics(entry.options, video.metrics);
     // Its options with the model resolved go to the job; video.options
     // (none) stay what its saved scores are looked up by.
-    PairSetup setup = pair_setup(video.source, *video.info, video.options, ffmpeg);
+    PairSetup setup = pair_setup(video.source, *video.info, video.options, video.metrics, ffmpeg);
     const bool cvvdp = std::find(video.metrics.begin(), video.metrics.end(), "cvvdp") != video.metrics.end();
     // By the reference as it is read here: with the test video's tags where
     // it has none, or --colour's.
@@ -906,7 +906,7 @@ void ComparisonPlanner::plan_other_display(const ComparisonEntry& entry, const s
     try {
         other.options = options_for_metrics(
             with_queued_part(entry.options, parent->second.asked, parent->second.queued), other.metrics);
-        PairSetup setup = pair_setup(other.source, *other.info, other.options, ffmpeg);
+        PairSetup setup = pair_setup(other.source, *other.info, other.options, other.metrics, ffmpeg);
         setup.share_decode = false;  // CVVDP alone: nothing decoded for another metric to share
         queue(other, other.source, std::move(setup), entry.backends, entry.cvvdp, reads_saved(other), save_,
               cache_folder_, stream_reads_, jobs);
