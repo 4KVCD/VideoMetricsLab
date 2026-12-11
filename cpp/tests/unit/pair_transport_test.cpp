@@ -205,6 +205,11 @@ StreamFacts beside_facts(PairEngine engine, bool hdr = false) {
     return facts;
 }
 
+StreamFacts with_vship(StreamFacts facts) {
+    facts.vship_beside = true;
+    return facts;
+}
+
 TransportChoice choice_of(std::vector<TransportStep> tries, std::string note, Transport fallback,
                           bool pictures = false) {
     return {.tries = std::move(tries), .note = std::move(note), .fallback = fallback, .pictures = pictures};
@@ -245,6 +250,15 @@ TEST(PairTransport, EachPassTriesItsWaysInOrderWithItsLogLines) {
          choice_of({}, "", Transport::download)},
         {"vulkan, Apple both", vulkan_facts(), keeping, opened_of(false, false, apple, apple),
          choice_of({}, "", Transport::download)},
+        // Whole frames decoded for Vship: one download for all, never into a memory of lumas alone.
+        {"vulkan, Intel both, Vship beside", with_vship(vulkan_facts()), keeping,
+         opened_of(false, false, intel, intel), choice_of({}, "", Transport::host_pairs)},
+        {"vulkan, Intel both, CPU metrics and Vship beside", with_vship(vulkan_facts(true, false)), keeping,
+         opened_of(false, false, intel, intel), choice_of({}, "", Transport::host_pairs)},
+        {"vulkan, Intel both, CPU metrics beside", vulkan_facts(true, false), keeping,
+         opened_of(false, false, intel, intel), choice_of({}, "", Transport::beside_writes)},
+        {"vulkan, software both, CPU metrics and Vship beside", with_vship(vulkan_facts(true, false)), keeping,
+         opened_of(false, true, software, software), choice_of({}, "", Transport::beside_writes)},
         {"vulkan, software both", vulkan_facts(), keeping, opened_of(false, true, software, software),
          choice_of({}, "", Transport::host_pairs)},
         {"vulkan, NVIDIA test, software source",

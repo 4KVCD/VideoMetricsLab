@@ -13,6 +13,7 @@
 
 #include "vml/libvmaf_cpu.h"
 #include "vml/vmaf_hdr.h"
+#include "vml/vship.h"
 
 namespace vml {
 
@@ -65,6 +66,13 @@ inline void from_json(const nlohmann::json& json, PlanRoute& route) {
     route = *named;
 }
 
+// Vship's metrics that a pass of VMAF on the GPU scores beside its own, from the pictures its decoders make
+// (VshipBeside), with Vship-fast on `device`.
+struct VshipPart {
+    std::vector<std::string> keys;
+    VshipDevice device;
+};
+
 // What a run scores outside FFmpeg, and how (the Python app's _GpuPlan):
 // VMAF, NEG and VMAF v1 on the GPU, or PSNR, SSIM and XPSNR with libvmaf's
 // CPU extractors, or HDR VMAF in the app (vmaf_hdr.h).
@@ -88,6 +96,8 @@ struct GpuPlan {
     std::vector<std::string> beside;
     CpuPart cpu;  // how the CPU's metrics are scored, the plan's own (backend "cpu") or those beside
     HdrPart hdr;  // how HDR VMAF is scored (backend "hdr", or "vmaf_hdr" in `beside`)
+    // With PlanRoute::vulkan: Vship's beside, where the run asks for them. They fail alone, never the pass.
+    std::optional<VshipPart> vship;
     // Told, as each of the plan's CPU scorers starts (its own, the one beside),
     // which of its metrics the GPU calculates. Set by the process that scores
     // the plan, for the video's state; not in the plan's JSON (plan_json).

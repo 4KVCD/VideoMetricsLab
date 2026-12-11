@@ -183,6 +183,8 @@ add_library(vml_core
     src/vship_run.cpp
     src/vship_pass.cpp
     src/vship_pass_parts.cpp
+    src/vship_scorers.cpp
+    src/vship_beside.cpp
     src/vulkan_loader.cpp
     src/weak_frames.cpp
     src/vmaf_cuda.cpp

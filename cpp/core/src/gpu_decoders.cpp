@@ -18,17 +18,21 @@ constexpr std::array<std::string_view, 6> d3d11va_codecs{"h264", "hevc", "vp9", 
 // checks that every lack has its reason).
 constexpr std::string_view two_steps_in_ffmpeg = "a resolution test's two scalings are FFmpeg's, through its pipes";
 constexpr std::string_view downloads_unchecked = "not checked that two of its streams can download at the same time";
+constexpr std::string_view one_pass_not_run =
+    "the two-library test passed (Radeon 780M, M1 Pro), the app's pass with both has not run there yet";
 constexpr std::array<Gap, 3> intel_gaps{{
     {Capability::hands_over, GapKind::decided, "keeping its pictures on the GPU was found to bring nothing"},
     {Capability::downloads_at_once, GapKind::todo, downloads_unchecked},
     {Capability::scales_in_two_steps, GapKind::todo, two_steps_in_ffmpeg},
 }};
-constexpr std::array<Gap, 2> amd_gaps{{
+constexpr std::array<Gap, 3> amd_gaps{{
     {Capability::downloads_at_once, GapKind::todo, downloads_unchecked},
     {Capability::scales_in_two_steps, GapKind::todo, two_steps_in_ffmpeg},
+    {Capability::feeds_two_libraries, GapKind::todo, one_pass_not_run},
 }};
-constexpr std::array<Gap, 1> apple_gaps{{
+constexpr std::array<Gap, 2> apple_gaps{{
     {Capability::hands_over, GapKind::todo, "its pictures are downloaded: no IOSurface into Vulkan (MoltenVK) yet"},
+    {Capability::feeds_two_libraries, GapKind::todo, one_pass_not_run},
 }};
 
 constexpr std::array<GpuDecoder, 6> decoders{{
@@ -42,13 +46,15 @@ constexpr std::array<GpuDecoder, 6> decoders{{
      .hand_over = HandOver::always,
      .cuda_copies = true,
      .streams_share_no_memory = true,
-     .scales_in_two_steps = true},
+     .scales_in_two_steps = true,
+     .feeds_two_libraries = true},
     {.name = intel_decoder,
      .vendor = GpuVendor::intel,
      .hwaccel = "qsv",
      .output_format = "qsv",
      .hwaccel_codecs = qsv_codecs,
      .library = "vpl_frames",
+     .feeds_two_libraries = true,
      .gaps = intel_gaps},
     {.name = amd_decoder,
      .vendor = GpuVendor::amd,
@@ -71,7 +77,8 @@ constexpr std::array<GpuDecoder, 6> decoders{{
     {.name = software_decoder,
      .library = "software_frames",
      .streams_share_no_memory = true,
-     .scales_in_two_steps = true},
+     .scales_in_two_steps = true,
+     .feeds_two_libraries = true},
     {.name = vvdec_decoder,
      .library = "vvdecvk_frames",
      .hand_over = HandOver::when_unscaled,
@@ -129,6 +136,7 @@ bool has_capability(const GpuDecoder& decoder, Capability capability) {
     case Capability::hands_over: return decoder.hand_over != HandOver::never;
     case Capability::downloads_at_once: return decoder.streams_share_no_memory;
     case Capability::scales_in_two_steps: return decoder.scales_in_two_steps;
+    case Capability::feeds_two_libraries: return decoder.feeds_two_libraries;
     }
     return false;
 }

@@ -189,6 +189,10 @@ struct VmafOptions {
     std::optional<ResampleTarget> resample_test;
     // Not a choice of the user's: set where a run hands its two videos to FFmpeg.
     RangeSeeks range_seeks;
+    // Nor this: the metrics of Vship's that this task's VMAF on the GPU is asked to score beside it, from the pictures
+    // it decodes (MetricTask::vship_beside). A wish: the result has their scores, or why one has none in its
+    // metric_failures. It is none of requested_metrics().
+    std::vector<std::string> vship_beside;
     // Each video's lead. Frames stay the reference's: the range, the
     // scores, the graphs and the frames shown (frame_range.h's with_leads,
     // FrameComparison). At most one is above 0 as content alignment sets

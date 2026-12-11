@@ -1,7 +1,5 @@
 #include "vml/host_frames.h"
 
-#include <stdexcept>
-
 #include "vml/app_log.h"
 #include "vml/gpu_decoders.h"
 
@@ -21,11 +19,11 @@ HostFrames::HostFrames(GpuFrameStream& stream, const DecodePlan& plan)
         return;
     }
     if (stream.backend() == vvdec_decoder) {
-        target_ = stream.importable_buffer();  // the only memory its GPU copies into
+        target_ = {stream.importable_buffer(), plan.frame_bytes()};  // the only memory its GPU copies into
         return;
     }
     buffer_.resize(plan.frame_bytes());
-    target_ = buffer_.data();
+    target_ = buffer_;
     if (gpu_decoder(stream.backend()).cuda_copies) {
         pinned_ = stream.pin(buffer_.data(), buffer_.size());
         if (!pinned_) {
@@ -51,9 +49,9 @@ FramePlanes HostFrames::take(int slot) {
     }
     stream_.download(slot, target_);
     if (luma_only_) {
-        return FramePlanes{packed_.luma(target_)};
+        return FramePlanes{packed_.luma(target_.data())};
     }
-    return packed_.planes(target_);
+    return packed_.planes(target_.data());
 }
 
 HostPairs::HostPairs(GpuFrameStream& reference, const DecodePlan& reference_plan, GpuFrameStream& test,
@@ -63,9 +61,6 @@ HostPairs::HostPairs(GpuFrameStream& reference, const DecodePlan& reference_plan
       at_once_(reference_.downloads() && test_.downloads() && downloads_at_once(reference.backend(), test.backend())) {}
 
 void HostPairs::score(int reference_slot, int test_slot, PairScorer& gpu, PairScorer* beside, bool test_read) {
-    if (!test_read && beside != nullptr) {
-        throw std::logic_error("the CPU's metrics read every test picture");
-    }
     FramePlanes reference;
     FramePlanes test;
     const auto take_reference = [&] { reference = reference_.take(reference_slot); };

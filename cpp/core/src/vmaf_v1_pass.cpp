@@ -270,6 +270,7 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
         beside.reset();
         start_beside(beside, plan, n_subsample);
     }
+    start_vship_beside(beside, request, reference, test, !on_gpu);
     // The pictures through system memory, the software decoder's read where
     // it holds them (a 4K 10-bit copy less per picture: 3.4 ms). Last, so
     // that it goes first: it unlocks memory with the streams, and its side
@@ -294,44 +295,48 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
         releases.test = [&](int slot) { scorer->release_later(test, slot, false); };
         releases.reference = [&](int slot) { scorer->release_later(reference, slot, true); };
     }
-    streams.run(
-        [&](int test_slot, int reference_slot) {
-            if (mixed) {
-                const bool reference_on_cpu = *mixed == VulkanScorer::HostSide::reference;
-                const int cpu_slot = reference_on_cpu ? reference_slot : test_slot;
-                FramePlanes cpu_planes{};  // none for a test picture the pair does not read
-                if (reference_on_cpu || scorer->reads_next_distorted()) {
-                    if (cpu_frame.empty()) {
-                        cpu_planes = on_cpu.slot_planes(cpu_slot);
-                    } else {
-                        on_cpu.download(cpu_slot, cpu_frame.data());
-                        cpu_planes = cpu_layout.planes(cpu_frame.data());
-                    }
-                }
-                scorer->add_decoded_mixed(*mixed, cpu_planes, reference_on_cpu ? test : reference,
-                                          reference_on_cpu ? test_slot : reference_slot);
-                return;
-            }
-            if (on_gpu) {
-                // The CPU's metrics read a download of the luma the GPU's
-                // scorers copy where it is; those beside on the GPU copy the
-                // pictures too.
-                const auto add_to_scorer = [&] { scorer->add_decoded(reference, reference_slot, test, test_slot); };
-                if (beside) {
-                    beside->add_decoded_alongside(reference, reference_slot, test, test_slot, add_to_scorer);
+    const auto score_pair = [&](int test_slot, int reference_slot) {
+        const auto add_mixed = [&] {
+            const bool reference_on_cpu = *mixed == VulkanScorer::HostSide::reference;
+            const int cpu_slot = reference_on_cpu ? reference_slot : test_slot;
+            FramePlanes cpu_planes{};  // none for a test picture the pair does not read
+            if (reference_on_cpu || scorer->reads_next_distorted()) {
+                if (cpu_frame.empty()) {
+                    cpu_planes = on_cpu.slot_planes(cpu_slot);
                 } else {
-                    add_to_scorer();
+                    on_cpu.download(cpu_slot, cpu_frame);
+                    cpu_planes = cpu_layout.planes(cpu_frame.data());
                 }
-                return;
             }
-            // The CPU's metrics copy out their luma while the GPU's scorers
-            // take the frames: one after the other on this one thread, with
-            // the downloads, they took 15.5 ms per 4K 10-bit pair. The test
-            // video's picture is taken only where something reads it.
-            pairs->score(reference_slot, test_slot, *scorer, beside ? &*beside : nullptr,
-                         beside || scorer->reads_next_distorted());
-        },
-        releases);
+            scorer->add_decoded_mixed(*mixed, cpu_planes, reference_on_cpu ? test : reference,
+                                      reference_on_cpu ? test_slot : reference_slot);
+        };
+        if (on_gpu) {
+            // The CPU's metrics read a download of the luma the GPU's
+            // scorers copy where it is; those beside on the GPU copy the
+            // pictures too.
+            const auto add_to_scorer = [&] {
+                if (mixed) {
+                    add_mixed();
+                } else {
+                    scorer->add_decoded(reference, reference_slot, test, test_slot);
+                }
+            };
+            if (beside) {
+                beside->add_decoded_alongside(reference, reference_slot, test, test_slot, add_to_scorer);
+            } else {
+                add_to_scorer();
+            }
+            return;
+        }
+        // The CPU's metrics copy out their luma while the GPU's scorers
+        // take the frames: one after the other on this one thread, with
+        // the downloads, they took 15.5 ms per 4K 10-bit pair. The test
+        // video's picture is taken only where something reads it.
+        pairs->score(reference_slot, test_slot, *scorer, beside ? &*beside : nullptr,
+                     (beside && beside->reads_next()) || scorer->reads_next_distorted());
+    };
+    streams.run(score_pair, releases);
     PairScores scores = scorer->finish();
     add_beside(scores, beside);
     return scores;

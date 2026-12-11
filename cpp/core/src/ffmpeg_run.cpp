@@ -430,10 +430,11 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
     const PassPair pair = pair_from(request);
     // The parent's Cancel asks this process to stop where the pass holds GPU state, else ends it (ChildGpu).
     const CancelToken& cancel = isolated_stop_token();
+    VshipWish vship{plan.vship ? plan.vship->keys : std::vector<std::string>{}, {}};
     // The plan was made in the parent, with the metrics that follow VMAF's place already placed.
     const RunFrames run{pair.environment, pair.source, pair.distorted, pair.crops.first, pair.crops.second,
                         plan.width,       plan.height, plan.bit_depth, request.at("total_frames").get<long long>(),
-                        decoding,         cancel,      std::nullopt};
+                        decoding,         cancel,      std::nullopt,   &vship};
     const ParsedScores scores = score_plan(run, pair.options, plan, send_child_progress, send_child_status);
     std::ofstream file(folder / scores_file, std::ios::binary);
     file.write(reinterpret_cast<const char*>(scores.frame.data()),
@@ -455,10 +456,14 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
     if (!file) {
         throw std::runtime_error("The scores could not be written.");
     }
-    return {{"frames", scores.frame.size()},
-            {"order", scores.order},
-            {"features_on_gpu", scores.features_on_gpu},
-            {"exact", exact}};
+    nlohmann::json result{{"frames", scores.frame.size()},
+                          {"order", scores.order},
+                          {"features_on_gpu", scores.features_on_gpu},
+                          {"exact", exact}};
+    if (plan.vship) {
+        result["vship"] = perceptual_output_json(vship.output, folder);
+    }
+    return result;
 }
 
 namespace {
@@ -605,8 +610,10 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
     const long long first_frame = range.start;
 
     const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, distorted.pix_fmt}));
+    VshipWish vship{options.vship_beside, {}};
     const RunFrames run{environment, source,         distorted, source_crop, distorted_crop, width,
-                        height,      depth,          decoded_frames, decoding, cancel,         engine};
+                        height,      depth,          decoded_frames, decoding, cancel,         engine,
+                        &vship};
     std::optional<RunScores> scores = score_fitting(run, options, model, on_progress, on_status);
     for (const ParsedScores& part : scores->parts) {
         if (part.order.empty() && !part.failed.empty()) {
@@ -641,6 +648,14 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
             result.metric_results.add(std::move(metric));
         }
         result.metric_failures.insert(part.failed.begin(), part.failed.end());
+    }
+    result.metric_results.add_all(vship.output.metrics);
+    for (const std::string& key : vship.keys) {
+        if (!vship.output.metrics.has(key)) {
+            const std::string* why = failure_of(vship.output.failures, key);
+            result.metric_failures[key] =
+                why != nullptr ? *why : "VMAF was not calculated in a pass that could take it";
+        }
     }
     count_scored_frames(result, scores->parts, options.n_subsample);
     if (!result.metric_results.frame("vmaf_hdr")) {

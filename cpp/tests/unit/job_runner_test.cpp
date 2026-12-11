@@ -34,9 +34,11 @@
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_decoders.h"
+#include "vml/isolated.h"
 #include "vml/libvmaf_cpu.h"
 #include "vml/metrics.h"
 #include "vml/perceptual.h"
+#include "vml/platform/this_process.h"
 #include "vml/run_errors.h"
 #include "vml/run_record.h"
 
@@ -1297,6 +1299,203 @@ TEST(JobRunner, VshipsMetricsAreTasksWhoseScoresAddUp) {
     EXPECT_TRUE(result.has_metric("vmaf"));
     EXPECT_TRUE(result.has_metric("ssimulacra2"));
     EXPECT_TRUE(result.has_metric("butteraugli"));
+}
+
+// A video whose VMAF's pass may score SSIMULACRA2 beside VMAF.
+VmafJob job_with_vship_beside() {
+    VmafJob job = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
+    job.metric_keys = {"vmaf", "ssimulacra2"};
+    job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2"}});
+    job.tasks[0].feeds_vship = true;
+    return job;
+}
+
+// What VMAF's pass was asked to score of Vship's beside VMAF and did not goes to a pass of Vship's own, after it:
+// VMAF's scores are sent first and stand, the run says why, and each metric ends with its scores or its reason. So
+// too where the GPU has too little memory for both: VMAF's pass is then not asked.
+TEST(JobRunner, WhatVmafsPassLeavesOfVshipsHasAPassAfterIt) {
+    const VmafJob job = job_with_vship_beside();
+    struct Ran {
+        int vship_passes = 0;
+        std::vector<std::string> beside;  // what VMAF's pass was asked to score beside it
+        bool vmaf_in = false;  // VMAF's scores were sent before the pass of Vship's own began
+        std::string shared;    // the video's lines while VMAF's pass scores both
+        std::string own;       // as the pass of Vship's own begins
+        ComparisonResult result;
+        MetricFailures failures;
+        std::string message;  // what the window says of the failures
+        std::vector<PassTiming> passes;
+        std::vector<std::string> ends() const {
+            std::vector<std::string> found;
+            for (const PassTiming& pass : passes) {
+                found.push_back(pass.end);
+            }
+            return found;
+        }
+    };
+    using Ends = std::vector<std::string>;  // of VMAF's pass, then of Vship's own
+    CancelToken cancel;
+    // The video's run, where VMAF's pass answers with `vmaf` and Vship's own with `vship`.
+    const auto run = [&job, &cancel](const std::function<ComparisonResult()>& vmaf,
+                                     const std::function<PerceptualTaskOutput()>& vship, bool vmaf_to_cpu = false) {
+        Ran ran;
+        Reported reported;
+        RunEvents events = reported.events();
+        std::string said;
+        bool vmaf_in = false;
+        test::hold_to_the_rules(events,
+                                [&said](std::size_t, const VideoState& state) { said = test::said_of(state); });
+        events.result_updated = [&](std::size_t, const ComparisonResult& so_far) {
+            vmaf_in = so_far.has_metric("vmaf");
+        };
+        events.job_facts = [&ran](std::size_t, const RunFacts& facts) { ran.passes = facts.passes; };
+        run_jobs(
+            {job}, events,
+            [&](const VmafJob&, const VmafOptions& options, const ProgressCallback& on_progress,
+                const StatusCallback& on_status, const CancelToken&) {
+                on_progress(10, 100, 5.0);
+                ran.shared = said;
+                if (vmaf_to_cpu) {
+                    on_status({.text = "VMAF on the CPU",
+                               .kind = StatusKind::gpu_vmaf_failed,
+                               .restart = Restart::gpu_error,
+                               .restarting = {"vmaf"},
+                               .to_cpu = {"vmaf"}});
+                }
+                ran.beside = options.vship_beside;
+                return vmaf();
+            },
+            [&](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks& hooks,
+                const CancelToken&) {
+                EXPECT_EQ(keys, std::vector<std::string>{"ssimulacra2"});
+                ++ran.vship_passes;
+                ran.vmaf_in = vmaf_in;
+                ran.own = said;
+                hooks.on_pass(1, 1, keys);
+                PerceptualTaskOutput output = vship();
+                hooks.on_pass_done(output);
+                return output;
+            },
+            false, gpu_pass_capacity, cancel);
+        if (!reported.finished.empty()) {
+            ran.result = reported.finished.at(0);
+        } else if (!reported.partial.empty()) {
+            ran.result = reported.partial.at(0).result;
+            ran.failures = reported.partial.at(0).failures;
+            ran.message = reported.partial.at(0).message;
+        }
+        return ran;
+    };
+    const auto refused = [] {
+        ComparisonResult result = result_with({{"vmaf", {0, 1}}});
+        result.metric_failures["ssimulacra2"] = "FFmpeg decodes the videos";
+        return result;
+    };
+    const auto scored = [] { return output_with({{"ssimulacra2", {0, 1}}}, 2); };
+
+    const Ran beside =
+        run([] { return result_with({{"vmaf", {0, 1}}, {"ssimulacra2", {0, 1}}}); }, scored);
+    EXPECT_EQ(beside.beside, std::vector<std::string>{"ssimulacra2"});
+    EXPECT_EQ(beside.vship_passes, 0);
+    EXPECT_EQ(beside.shared,
+              "runs | GPU metrics: VMAF v0.6.1, SSIMULACRA2   10.0% (5.0 fps, 0:00:18 remaining)");
+    EXPECT_EQ(beside.ends(), Ends{"done"});
+    EXPECT_TRUE(beside.result.has_metric("vmaf") && beside.result.has_metric("ssimulacra2"));
+
+    const Ran handed_over = run(refused, scored);
+    EXPECT_EQ(handed_over.vship_passes, 1);
+    EXPECT_TRUE(handed_over.vmaf_in);
+    EXPECT_EQ(handed_over.own, "Starting over after an error | GPU metrics 2 of 2: SSIMULACRA2");
+    EXPECT_TRUE(handed_over.result.has_metric("vmaf") && handed_over.result.has_metric("ssimulacra2"));
+    EXPECT_TRUE(handed_over.failures.empty());
+    ASSERT_EQ(handed_over.passes.size(), 2u);
+    EXPECT_EQ(handed_over.passes[0].task, TaskKind::gpu_vmaf);
+    EXPECT_EQ(handed_over.passes[0].metric_keys, std::vector<std::string>{"vmaf"});
+    EXPECT_EQ(handed_over.passes[0].on, Device::gpu);
+    EXPECT_EQ(handed_over.passes[1].task, TaskKind::perceptual);
+    EXPECT_EQ(handed_over.passes[1].metric_keys, std::vector<std::string>{"ssimulacra2"});
+    EXPECT_EQ(handed_over.passes[1].on, Device::gpu);
+    EXPECT_EQ(handed_over.ends(), (Ends{"done", "done"}));
+
+    const Ran vmaf_on_the_cpu = run(refused, scored, true);
+    EXPECT_EQ(vmaf_on_the_cpu.own, "Starting over after an error | CPU metrics done | GPU metrics: SSIMULACRA2");
+    EXPECT_TRUE(vmaf_on_the_cpu.result.has_metric("vmaf") && vmaf_on_the_cpu.result.has_metric("ssimulacra2"));
+    EXPECT_TRUE(vmaf_on_the_cpu.failures.empty());
+    EXPECT_EQ(vmaf_on_the_cpu.ends(), (Ends{"failed", "done", "done"}));
+
+    const Ran vship_failed_too = run(refused, []() -> PerceptualTaskOutput { throw PerceptualRunError("no GPU"); });
+    EXPECT_TRUE(vship_failed_too.result.has_metric("vmaf"));
+    EXPECT_EQ(vship_failed_too.failures, (MetricFailures{{"ssimulacra2", "no GPU"}}));
+    EXPECT_EQ(vship_failed_too.ends(), (Ends{"done", "failed"}));
+
+    const Ran vmaf_failed = run([]() -> ComparisonResult { throw VmafRunError("no model"); }, scored);
+    EXPECT_EQ(vmaf_failed.vship_passes, 1);
+    EXPECT_TRUE(vmaf_failed.result.has_metric("ssimulacra2"));
+    EXPECT_EQ(vmaf_failed.failures, (MetricFailures{{"vmaf", "no model"}}));
+    EXPECT_EQ(vmaf_failed.message, "VMAF v0.6.1 failed: no model");
+    EXPECT_EQ(vmaf_failed.ends(), (Ends{"failed", "done"}));
+
+    const Ran cancelled = run(refused, [&cancel]() -> PerceptualTaskOutput {
+        cancel.cancel();
+        throw Cancelled();
+    });
+    EXPECT_TRUE(cancelled.result.has_metric("vmaf"));
+    EXPECT_FALSE(cancelled.result.has_metric("ssimulacra2"));
+    EXPECT_EQ(cancelled.ends(), (Ends{"done", "cancelled"}));
+
+    cancel = CancelToken();
+    // As in the app, whose scorers have processes of their own: the free memory is read only then.
+    struct Apart {
+        Apart() { set_isolation_program(platform::executable_path()); }
+        ~Apart() { set_isolation_program(std::nullopt); }
+    } const apart;
+    const test::ScopedVariable little_memory("VML_GPU_MEMORY_BUDGET_MB", "1024");
+    const Ran in_turn = run([] { return result_with({{"vmaf", {0, 1}}}); }, scored);
+    EXPECT_TRUE(in_turn.beside.empty());
+    EXPECT_EQ(in_turn.vship_passes, 1);
+    EXPECT_TRUE(in_turn.vmaf_in);
+    EXPECT_EQ(in_turn.shared, "runs | GPU metrics 1 of 2: VMAF v0.6.1   10.0% (5.0 fps, 0:00:18 remaining)");
+    EXPECT_EQ(in_turn.own, "Starting | GPU metrics 2 of 2: SSIMULACRA2");
+    EXPECT_TRUE(in_turn.result.has_metric("vmaf") && in_turn.result.has_metric("ssimulacra2"));
+}
+
+// After the hand-over the two are tasks of their own: where VMAF's pictures are found wrong as Vship's pass ends, VMAF
+// alone is withdrawn and made again, and SSIMULACRA2 neither withdrawn nor asked for again.
+TEST(JobRunner, AWithdrawalAfterTheHandOverLeavesVshipsScores) {
+    const test::DecodingTrusted trusted;
+    Reported reported;
+    RunEvents events = reported.events();
+    std::vector<std::string> withdrawn;
+    events.scores_withdrawn = [&withdrawn](std::size_t, const MetricResultSet& scores) {
+        append(withdrawn, scores.keys());
+    };
+    int vmaf_runs = 0;
+    int vship_runs = 0;
+    run_jobs(
+        {job_with_vship_beside()}, events,
+        [&vmaf_runs](const VmafJob&, const VmafOptions& options, const ProgressCallback&,
+                     const StatusCallback& on_status, const CancelToken&) {
+            ComparisonResult result = result_with({{"vmaf", {0, 1}}});
+            if (++vmaf_runs == 1) {
+                note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, on_status);
+                result.metric_failures["ssimulacra2"] = "FFmpeg decodes the videos";
+            } else {
+                EXPECT_TRUE(options.vship_beside.empty());
+            }
+            return result;
+        },
+        [&vship_runs](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&,
+                      const CancelToken&) {
+            ++vship_runs;
+            distrust_gpu_decoding("a wrong picture");
+            return output_with({{"ssimulacra2", {0, 1}}}, 2);
+        },
+        false, gpu_pass_capacity, CancelToken());
+    EXPECT_EQ(vmaf_runs, 2);
+    EXPECT_EQ(vship_runs, 1);
+    EXPECT_EQ(withdrawn, std::vector<std::string>{"vmaf"});
+    ASSERT_EQ(reported.finished.size(), 1u);  // not partly failed
+    EXPECT_EQ(reported.finished.at(0).metric_results.keys(), (std::vector<std::string>{"vmaf", "ssimulacra2"}));
 }
 
 // A run of two 10 s videos at 24 fps (240 frames each by their length) that

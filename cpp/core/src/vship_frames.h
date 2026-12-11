@@ -155,28 +155,30 @@ using Planes = std::vector<std::array<const std::uint8_t*, 3>>;  // each slot's 
 // frame's, each starting on a plane_alignment boundary.
 class DeviceSlots {
 public:
-    // Nothing where Vship's build has no such memory, the video is not 4:2:0
-    // (the decoders copy 4:2:0 planes only), or the memory cannot be made or
-    // the decoder cannot import it; `refusal` then says why, and the video's
-    // frames go through pinned memory as before.
+    // Nothing for a decoder that does not copy its pictures on the GPU (the software decoder, Intel's, AMD's not
+    // handing over), and, logged, where Vship's build has no such memory, the video is not 4:2:0 (the decoders copy
+    // 4:2:0 planes only), or the memory cannot be made or the decoder cannot import it: the video's frames then go
+    // through pinned memory. `label` is the video's, for the log.
     static std::unique_ptr<DeviceSlots> open(const VshipLibrary& library, GpuFrameStream& decoder,
-                                             const VshipImageFormat& image,
-                                             const VshipImageFormat::Layout& layout, int gpu_id,
-                                             std::string& refusal) {
-        if (const std::optional<std::string> why = refusal_for(library, image)) {
-            refusal = *why;
-            return nullptr;
-        }
+                                             const VshipImageFormat& image, const VshipImageFormat::Layout& layout,
+                                             const std::string& label, int gpu_id) {
         if (!decoder.copies_planes()) {
-            refusal = "its decoder does not copy its pictures on the GPU";
             return nullptr;
         }
-        try {
-            return std::unique_ptr<DeviceSlots>(new DeviceSlots(library, decoder, image, layout, gpu_id));
-        } catch (const VshipUnavailableError& error) {
-            refusal = error.what();
-            return nullptr;
+        std::optional<std::string> refusal = refusal_for(library, image);
+        if (!refusal) {
+            try {
+                std::unique_ptr<DeviceSlots> slots(new DeviceSlots(library, decoder, image, layout, gpu_id));
+                logger.info("Vship: the " + label + "'s pictures are copied on the GPU by its decoder (" +
+                            (decoder.backend() == vvdec_decoder ? "vvdec-vulkan" : decoder.backend()) +
+                            ") into Vship's GPU memory");
+                return slots;
+            } catch (const VshipUnavailableError& error) {
+                refusal = error.what();
+            }
         }
+        logger.info("Vship: the " + label + "'s pictures go through system memory (" + *refusal + ")");
+        return nullptr;
     }
 
     // Why a video with this `image` cannot have its frames in Vship's GPU
@@ -794,7 +796,8 @@ private:
                     if (device_) {
                         device_->copy(picture->slot, slot);
                     } else {
-                        decoder_->download(picture->slot, buffers_[static_cast<std::size_t>(slot)]->data());
+                        decoder_->download(picture->slot,
+                                           {buffers_[static_cast<std::size_t>(slot)]->data(), frame_bytes_});
                     }
                 } catch (...) {
                     decoder_->release(picture->slot);

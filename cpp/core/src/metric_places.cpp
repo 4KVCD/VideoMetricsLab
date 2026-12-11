@@ -8,10 +8,13 @@
 #include <vector>
 
 #include "ffmpeg_run_parts.h"
+#include "vship_pass_parts.h"
 #include "vml/cancel.h"
 #include "vml/chroma_vmaf.h"
 #include "vml/decoder_choice.h"
+#include "vml/decoding_trust.h"
 #include "vml/film_grain_scoring.h"
+#include "vml/geometry.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_vmaf.h"
@@ -82,6 +85,30 @@ bool shares_decode(const VideoInfo& source, const VideoInfo& test, const VmafOpt
     }
     const HardwareDecoding decoding = plan_hardware_decoding(capabilities, options.gpu_vendor, source, test);
     return !decoding.source || !decoding.distorted || pass_feeds_cpu_metrics(source, test, decoding);
+}
+
+bool feeds_vship(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
+                 const DecodingCapabilities& capabilities) {
+    if (options.resample_test) {
+        return false;
+    }
+    // Pictures that black bars are cut from, or of two sizes, may be scaled: the run alone knows.
+    const bool scaled = options.crop_mode != CropMode::none ||
+                        content_size(source, std::nullopt) != content_size(test, std::nullopt);
+    const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, test.pix_fmt}));
+    for (const VideoInfo* video : {&source, &test}) {
+        const bool on_vvdec_vulkan = ascii_lower(video->codec_name) == "vvc" &&
+                                     vvdec_wanted(options.gpu_decode, options.vvc_on_gpu);
+        if (on_vvdec_vulkan || vship_parts::vmaf_form_refusal(*video, scaled, depth)) {
+            return false;
+        }
+    }
+    const HardwareDecoding decoding = options.gpu_decode
+                                          ? plan_hardware_decoding(capabilities, options.gpu_vendor, source, test)
+                                          : HardwareDecoding{};
+    const std::optional<std::pair<std::string, std::string>> decoders = app_decoders(source, test, decoding);
+    return decoders && gpu_decoder(decoders->first).feeds_two_libraries &&
+           gpu_decoder(decoders->second).feeds_two_libraries;
 }
 
 bool follows_vulkan_engine(std::string_view key) {

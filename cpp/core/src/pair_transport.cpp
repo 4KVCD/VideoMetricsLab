@@ -132,11 +132,14 @@ TransportChoice vulkan_transport(const StreamFacts& facts, const StreamChoice& s
     // memory), the engine copies them on its copy threads (HostPairs). Pictures of other decoders are written
     // straight into the engine's memory instead. vvdec-vulkan's not handed over are always taken so, as its GPU
     // copies them only into its own buffer, and the CPU's metrics read them there too. So are all pictures beside
-    // HDR VMAF where the decoders do not copy them on the GPU, as it reads whole frames.
-    choice.fallback = vvdec.any() || facts.hdr_beside || (!facts.beside && opened.as_planes_both)
-                          ? Transport::host_pairs
-                      : facts.beside ? Transport::beside_writes
-                                     : Transport::download;
+    // HDR VMAF where the decoders do not copy them on the GPU, as it reads whole frames; and beside Vship, which reads
+    // them too: each frame is downloaded once for all, and never into a memory made for its luma alone, the engine's
+    // or the CPU metrics'. But where the decoders' pictures are read as planes (as_planes_both), the CPU's metrics
+    // take theirs and Vship its own.
+    const bool planes = facts.hdr_beside || (opened.as_planes_both ? !facts.beside : facts.vship_beside);
+    choice.fallback = vvdec.any() || planes ? Transport::host_pairs
+                      : facts.beside        ? Transport::beside_writes
+                                            : Transport::download;
     return choice;
 }
 

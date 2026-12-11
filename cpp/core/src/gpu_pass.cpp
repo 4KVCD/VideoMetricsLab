@@ -14,6 +14,7 @@
 #include <map>
 
 #include "ffmpeg_run_parts.h"
+#include "vship_beside.h"
 #include "vml/app_log.h"
 #include "vml/decode_fallback.h"
 #include "vml/geometry.h"
@@ -271,23 +272,27 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
         on_status(decoding_status("Running " + doing(plan), run.decoding));
     }
     const bool want_vvdec = vvdec_wanted(options.gpu_decode, options.vvc_on_gpu);
-    const PairRequest request{.source = source,
-                              .distorted = distorted,
-                              .source_crop = run.source_crop,
-                              .distorted_crop = run.distorted_crop,
-                              .size = {plan.width, plan.height},
-                              .bit_depth = plan.bit_depth,
-                              .n_subsample = options.n_subsample,
-                              .range = range,
-                              .total_frames = run.total_frames,
-                              .scale_algorithm = options.scale_algorithm,
-                              .decoders = decoders,
-                              .ffmpeg = ffmpeg,
-                              .ffprobe = ffprobe,
-                              .want_vvdec = want_vvdec,
-                              .on_vvdec_opening = on_vvdec_opening(on_status),
-                              .on_progress = on_progress,
-                              .cancel = run.cancel};
+    PairRequest request{.source = source,
+                        .distorted = distorted,
+                        .source_crop = run.source_crop,
+                        .distorted_crop = run.distorted_crop,
+                        .size = {plan.width, plan.height},
+                        .bit_depth = plan.bit_depth,
+                        .n_subsample = options.n_subsample,
+                        .range = range,
+                        .total_frames = run.total_frames,
+                        .scale_algorithm = options.scale_algorithm,
+                        .decoders = decoders,
+                        .ffmpeg = ffmpeg,
+                        .ffprobe = ffprobe,
+                        .want_vvdec = want_vvdec,
+                        .on_vvdec_opening = on_vvdec_opening(on_status),
+                        .on_progress = on_progress,
+                        .cancel = run.cancel};
+    std::optional<VshipWork> vship;
+    if (plan.vship) {
+        request.vship = &vship.emplace(run.environment, options, *plan.vship, request);
+    }
     const PairScores scored = [&] {
         switch (pass_kind(plan)) {
         case PassKind::cpu:
@@ -303,6 +308,9 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
         }
         return score_decoded(request, plan);
     }();
+    if (vship) {
+        run.vship->output = std::move(vship->output);
+    }
     return gpu_scores(scored, distorted.fps, options, range);
 }
 
@@ -360,16 +368,22 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
             distrust_failed_decoder(error, on_status);
         }
     }
+    if (plan.vship) {
+        run.vship->refuse("FFmpeg decodes the videos of VMAF's pass");
+    }
     return execute_gpu_run(run, options, plan, on_progress, on_status);
 }
 
-// The metrics a pass scores: its plan's own and those beside them.
+// The metrics a pass scores: its plan's own and those beside them, Vship's too.
 std::vector<std::string> pass_keys(const GpuPlan& plan) {
     std::vector<std::string> keys = plan_keys(plan);
     for (const std::string& key : plan.beside) {
         if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
             keys.push_back(key);
         }
+    }
+    if (plan.vship) {
+        keys.insert(keys.end(), plan.vship->keys.begin(), plan.vship->keys.end());
     }
     return keys;
 }
@@ -675,6 +689,9 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
         run.cancel,
         [&](const nlohmann::json& result, const std::filesystem::path& folder) {
             scores = read_scores(result, folder, run.distorted.fps);
+            if (plan.vship) {
+                run.vship->output = perceptual_output_from(result.at("vship"), folder);
+            }
         },
         // VMAF's pass (the Vulkan engine or libvmaf's CUDA code), and the CPU metrics' where the engine scores some;
         // else the CPU metrics' decoding their videos on a GPU
@@ -773,11 +790,22 @@ ParsedScores score_cpu_plan(const RunFrames& run, const VmafOptions& options, co
     return score_plan_or_again("cpu-metrics", run, options, plan, on_progress, on_status);
 }
 
+void VshipWish::refuse(const std::string& why) {
+    output = {};
+    for (const std::string& key : keys) {
+        set_failure(output.failures, key, why);
+    }
+}
+
+}  // namespace run_parts
+
+namespace {
+
 // VMAF, NEG and VMAF v1 on the GPU (score_plan), with the plan's CPU metrics
 // beside them, beside the video's other GPU tasks where they fit one pass
 // (gpu_share.h; score_plan_or_again). Throws what that throws.
-ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
-                          const ProgressCallback& on_progress, const StatusCallback& on_status) {
+ParsedScores score_gpu_pass(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
+                            const ProgressCallback& on_progress, const StatusCallback& on_status) {
     std::string models;
     for (const auto& [key, model] : plan.models) {
         models += (models.empty() ? "" : ", ") + model;
@@ -806,6 +834,39 @@ ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, cons
     logger.info("VMAF on the GPU (" + models +
                 "): " + (plan.backend == PlanRoute::vulkan ? vulkan_library_build() : cuda_library_build()) + beside);
     return score_plan_or_again("gpu-run", run, options, plan, on_progress, on_status);
+}
+
+}  // namespace
+
+namespace run_parts {
+
+// score_gpu_pass, made again without Vship's metrics where it had them and failed, whatever failed it: a crash or a
+// want of memory may be theirs. VMAF then keeps the GPU it would have had alone, and the run says why Vship's go to a
+// pass of their own. A run that asks again (beside fewer tasks, or for its CPU metrics apart) asks without them.
+ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
+                          const ProgressCallback& on_progress, const StatusCallback& on_status) {
+    GpuPlan alone = plan;
+    alone.vship.reset();
+    if (!plan.vship || run.vship->refused()) {
+        return score_gpu_pass(run, options, alone, on_progress, on_status);
+    }
+    try {
+        return score_gpu_pass(run, options, plan, on_progress, on_status);
+    } catch (const std::exception& error) {
+        const bool memory = dynamic_cast<const MemoryShort*>(&error) != nullptr;
+        if (run.cancel.cancelled() || (ends_the_run(error) && !memory)) {
+            throw;
+        }
+        const std::string failed = "VMAF with " + metric_labels(plan.vship->keys, " and ") + " beside it failed (" +
+                                   std::string(without_full_stop(error.what())) + ")";
+        logger.warning(failed + "; the pass is made again without " + metric_labels(plan.vship->keys, " and "));
+        run.vship->refuse(failed);
+        if (on_status) {
+            on_status({.text = failed + "; calculating VMAF again without it\xE2\x80\xA6",
+                       .restart = memory ? Restart::low_memory : Restart::gpu_error});
+        }
+    }
+    return score_gpu_pass(run, options, alone, on_progress, on_status);
 }
 
 // score_on_gpu without metrics beside, or nothing when it fails for any

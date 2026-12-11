@@ -135,7 +135,11 @@ Butteraugli on the CPU, in the CPU's queue. Where the app decodes a video
 on the CPU (a VVC video, say), or both on a GPU whose pictures reach them as
 in their own run (`pass_feeds_cpu_metrics`), PSNR, SSIM and XPSNR are scored in
 VMAF's task instead, from the frames decoded for VMAF, rather than decoding the
-videos a second time. For VMAF and Vship's
+videos a second time. So is SSIMULACRA2 on the GPU, by Vship, where it is the
+only one of Vship's metrics there and Vship scores VMAF's frames as its own
+(`feeds_vship`), not on AMD's and Apple's GPUs yet; what VMAF's pass cannot take
+after all, or has too little GPU memory for, is scored in a pass of Vship's own after
+it, and the log says why. For VMAF and Vship's
 metrics on the GPU, and PSNR, SSIM and XPSNR in the app, it decodes the
 videos itself, as the Python app did: with the GPU's own decoder (NVIDIA's,
 Intel's or AMD's, through the app's libraries in `resources/native`; for VMAF

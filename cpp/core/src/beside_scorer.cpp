@@ -15,12 +15,14 @@
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_plan.h"
+#include "vml/gpu_vmaf.h"
 #include "vml/libvmaf.h"
 #include "vml/libvmaf_cpu.h"
 #include "vml/metrics.h"
 #include "vml/pair_scorer.h"
 #include "vml/threads.h"
 #include "vml/vmaf_hdr.h"
+#include "vship_beside.h"
 
 namespace vml {
 
@@ -30,6 +32,9 @@ const app_log::Logger logger("vml.vmaf_gpu");
 
 // `scores` with `more`'s metrics after its own, the two scored for the same frames (`what` names `more` in the error).
 void append_scores(PairScores& scores, PairScores&& more, const std::string& what) {
+    if (more.by_metric.empty()) {
+        return;
+    }
     if (more.frames != scores.frames) {
         throw LibvmafError(what + " were scored for other frames than the pass's own metrics (" +
                            std::to_string(more.frames.size()) + " against " + std::to_string(scores.frames.size()) +
@@ -66,9 +71,20 @@ BesideScorer::BesideScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream*
     }
 }
 
+BesideScorer::BesideScorer() = default;
+
 BesideScorer::~BesideScorer() = default;
 
-std::size_t BesideScorer::frame_bytes() const { return cpu_ ? cpu_->frame_bytes() : hdr_->frame_bytes(); }
+void BesideScorer::join(std::unique_ptr<VshipBeside> vship) { vship_ = std::move(vship); }
+
+bool BesideScorer::reads_next() const { return cpu_ || hdr_ || (vship_ && vship_->takes_next()); }
+
+std::size_t BesideScorer::frame_bytes() const {
+    if (!cpu_ && !hdr_) {
+        throw std::logic_error("Vship beside a pass takes no packed frames");
+    }
+    return cpu_ ? cpu_->frame_bytes() : hdr_->frame_bytes();
+}
 
 void BesideScorer::add(std::span<const std::uint8_t> reference, std::span<const std::uint8_t> distorted) {
     if (cpu_) {
@@ -80,65 +96,82 @@ void BesideScorer::add(std::span<const std::uint8_t> reference, std::span<const 
 }
 
 void BesideScorer::add_planes(const FramePlanes& reference, const FramePlanes& distorted) {
+    if ((cpu_ || hdr_) && distorted[0].data == nullptr) {
+        throw std::logic_error("the metrics beside read every test picture");
+    }
     if (cpu_) {
         cpu_->add_planes(reference, distorted);
     }
     if (hdr_) {
         hdr_->add_planes(reference, distorted);
     }
-}
-
-CpuScorer& BesideScorer::cpu_alone() {
-    if (hdr_ || !cpu_) {
-        throw std::logic_error("HDR VMAF beside a pass reads whole frames, not the CPU's metrics' downloads");
-    }
-    return *cpu_;
-}
-
-void BesideScorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot) {
-    if (cpu_) {
-        cpu_->add_decoded(reference, reference_slot, test, test_slot);
-    }
-    if (hdr_) {
-        hdr_->add_decoded(reference, reference_slot, test, test_slot);
+    if (vship_) {
+        vship_->add_planes(reference, distorted);
     }
 }
 
 void BesideScorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot,
                                const std::function<void(Plane, Plane)>& also) {
-    cpu_alone().add_decoded(reference, reference_slot, test, test_slot, also);
+    if (hdr_ || !cpu_) {
+        throw std::logic_error("HDR VMAF beside a pass reads whole frames, not the CPU's metrics' downloads");
+    }
+    const auto add = [&] { cpu_->add_decoded(reference, reference_slot, test, test_slot, also); };
+    if (vship_) {
+        vship_->add_alongside(reference_slot, test_slot, add);
+    } else {
+        add();
+    }
 }
 
 void BesideScorer::add_decoded_alongside(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test,
                                          int test_slot, const std::function<void()>& alongside) {
-    const auto add = [&] { add_decoded(reference, reference_slot, test, test_slot); };
+    if (vship_) {
+        vship_->add_alongside(reference_slot, test_slot, [&] {
+            add_beside_gpu(reference, reference_slot, test, test_slot, alongside);
+        });
+    } else {
+        add_beside_gpu(reference, reference_slot, test, test_slot, alongside);
+    }
+}
+
+void BesideScorer::add_beside_gpu(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot,
+                                  const std::function<void()>& alongside) {
+    const auto add = [&] {
+        if (cpu_) {
+            cpu_->add_decoded(reference, reference_slot, test, test_slot);
+        }
+        if (hdr_) {
+            hdr_->add_decoded(reference, reference_slot, test, test_slot);
+        }
+    };
     // Only NVIDIA's library downloads on a CUDA stream of its own, apart from
     // its copies on the GPU (native/nvdec_frames.cpp's download_stream). The
     // other decoders' downloads and copies of one stream are not known to run
     // at once (vvdec-vulkan's take turns under its decoder's lock).
-    if (!gpu_decoder(reference.backend()).cuda_copies || !gpu_decoder(test.backend()).cuda_copies) {
+    if (!(cpu_ || hdr_) || !copies_at_once(reference, test)) {
         add();
         alongside();
-        return;
+    } else {
+        // At the same time, the CPU's downloads wait on the PCIe bus while the
+        // GPU's scorers wait on the GPU (an RTX 5090's 4K pair with all seven
+        // metrics: 4.5 ms one after the other, 3.8 at once).
+        if (!side_) {
+            side_ = std::make_unique<SideThread>();
+        }
+        side_->both(add, alongside);
     }
-    // At the same time, the CPU's downloads wait on the PCIe bus while the
-    // GPU's scorers wait on the GPU (an RTX 5090's 4K pair with all seven
-    // metrics: 4.5 ms one after the other, 3.8 at once).
-    if (!side_) {
-        side_ = std::make_unique<SideThread>();
-    }
-    side_->both(add, alongside);
 }
 
 PairScores BesideScorer::finish() {
-    if (!hdr_) {
-        return cpu_->finish();
+    PairScores scores = cpu_ ? cpu_->finish() : PairScores{};
+    if (hdr_ && cpu_) {
+        append_scores(scores, hdr_->finish(), "HDR VMAF's scores");
+    } else if (hdr_) {
+        scores = hdr_->finish();
     }
-    if (!cpu_) {
-        return hdr_->finish();
+    if (vship_) {
+        vship_->finish();
     }
-    PairScores scores = cpu_->finish();
-    append_scores(scores, hdr_->finish(), "HDR VMAF's scores");
     return scores;
 }
 
@@ -157,6 +190,17 @@ void start_beside(std::optional<BesideScorer>& scorer, const GpuPlan& plan, int 
                                  ? "the CPU's metrics"
                                  : "VMAF on the GPU (" + std::string(plan_route_text(plan.backend)) + ")";
     logger.info(metric_labels(plan.beside, " and ") + " beside " + pass + ", from the same frames");
+}
+
+void start_vship_beside(std::optional<BesideScorer>& scorer, const PairRequest& pair, GpuFrameStream& reference,
+                        GpuFrameStream& test, bool in_memory) {
+    if (pair.vship == nullptr) {
+        return;
+    }
+    if (!scorer) {
+        scorer.emplace();
+    }
+    scorer->join(std::make_unique<VshipBeside>(*pair.vship, pair, reference, test, in_memory));
 }
 
 void add_beside(PairScores& scores, std::optional<BesideScorer>& beside) {

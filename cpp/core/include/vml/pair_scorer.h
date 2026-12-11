@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <map>
 #include <span>
 #include <string>
@@ -37,6 +38,16 @@ struct Plane {
     std::ptrdiff_t stride = 0;
 };
 
+// Copies `rows` rows of `row_bytes` bytes from `from` to `to`, whose rows are
+// `stride` bytes apart.
+inline void copy_rows(const Plane& from, std::size_t row_bytes, std::size_t rows, std::uint8_t* to,
+                      std::ptrdiff_t stride) {
+    for (std::size_t row = 0; row < rows; ++row) {
+        std::memcpy(to + static_cast<std::ptrdiff_t>(row) * stride,
+                    from.data + static_cast<std::ptrdiff_t>(row) * from.stride, row_bytes);
+    }
+}
+
 // A 4:2:0 frame's Y, U and V planes, wherever each one is.
 using FramePlanes = std::array<Plane, 3>;
 
@@ -57,6 +68,7 @@ public:
         strides_ = {static_cast<std::ptrdiff_t>(columns * sample),
                     static_cast<std::ptrdiff_t>((columns + 1) / 2 * sample),
                     static_cast<std::ptrdiff_t>((columns + 1) / 2 * sample)};
+        rows_ = {rows, (rows + 1) / 2, (rows + 1) / 2};
         bytes_ = offsets_[2] + chroma_bytes;
     }
 
@@ -72,9 +84,18 @@ public:
                 Plane{frame + offsets_[2], strides_[2]}};
     }
 
+    // Writes the picture `planes` to `frame` as such a frame.
+    void pack(const FramePlanes& planes, std::uint8_t* frame) const {
+        for (std::size_t plane = 0; plane < planes.size(); ++plane) {
+            copy_rows(planes[plane], static_cast<std::size_t>(strides_[plane]), rows_[plane],
+                      frame + offsets_[plane], strides_[plane]);
+        }
+    }
+
 private:
     std::array<std::size_t, 3> offsets_{};
     std::array<std::ptrdiff_t, 3> strides_{};
+    std::array<std::size_t, 3> rows_{};
     std::size_t bytes_ = 0;
 };
 

@@ -29,6 +29,9 @@ namespace vml {
 struct GpuCost {
     int weight = 0;     // its metrics' GPU time, on the weights' scale
     int memory_mb = 0;  // the GPU memory it is estimated to hold
+    int beside = 0;     // of `weight`, what runs beside its heaviest scorer (VMAF beside SSIMULACRA2, in one pass)
+
+    int heaviest() const { return weight - beside; }
 };
 
 // The GPU time that may run beside a pass's heaviest task.
@@ -72,7 +75,7 @@ struct GpuLoad {
     int weight = 0;
     int memory_mb = 0;
     const void* owner = nullptr;
-    int heaviest = 0;  // the weight of its heaviest task
+    int heaviest = 0;  // its tasks' greatest GpuCost::heaviest
 };
 
 // Whether a task of `owner` costing `next` may start beside `running`: always when nothing runs; else only for the
@@ -124,6 +127,9 @@ public:
         ~Bound();
     };
 
+    // Whether the GPU had the memory free that the task costs, as it started. One alone starts without, too.
+    bool fits() const { return held_->fits; }
+
     // Gives the share back now (once).
     void reset();
 
@@ -133,6 +139,7 @@ private:
         GpuCost cost;
         bool shared = false;   // another task ran beside it at some point
         bool retried = false;  // it has run again alone once (gpu_retry_alone)
+        bool fits = true;
     };
     GpuShare(GpuLedger* ledger, std::list<Held>::iterator held) : ledger_(ledger), held_(held) {}
 

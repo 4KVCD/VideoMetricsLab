@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "vml/gpu_frames.h"
@@ -31,7 +32,7 @@ public:
     HostFrames& operator=(const HostFrames&) = delete;
 
     // Whether the pictures are downloaded, rather than read where they are.
-    bool downloads() const { return target_ != nullptr; }
+    bool downloads() const { return !target_.empty(); }
 
     // The planes of the slot's picture (its luma alone, for a plan of the luma
     // alone), downloaded first where it is not read in place. They are valid
@@ -43,15 +44,15 @@ private:
     PackedFrame packed_;
     bool luma_only_ = false;
     std::vector<std::uint8_t> buffer_;
-    std::uint8_t* target_ = nullptr;  // where pictures are downloaded: buffer_, or the stream's importable buffer
+    std::span<std::uint8_t> target_;  // where pictures are downloaded: buffer_, or the stream's importable buffer
     bool pinned_ = false;
 };
 
-// Both videos' pictures, pair by pair, for a GPU scorer and the CPU's metrics
+// Both videos' pictures, pair by pair, for a GPU scorer and the metrics
 // beside it: the two downloads at the same time where both are downloaded and
 // the decoders allow it (downloads_at_once), the source's on a side thread;
-// then the two scorers read the planes at the same time, the CPU's on the
-// side thread.
+// then the two scorers read the planes at the same time, the one beside on
+// the side thread.
 class HostPairs {
 public:
     // The plans are the streams'.
@@ -59,9 +60,8 @@ public:
               const DecodePlan& test_plan);
 
     // Scores the pair in the slots with `gpu`, and with `beside` too where it
-    // is given. Without `test_read` (a frame `gpu` does not score, with
-    // nothing beside), the test video's picture is not taken, and `gpu` is
-    // given no planes for it.
+    // is given. Without `test_read` (a frame neither scores), the test
+    // video's picture is not taken, and they are given no planes for it.
     void score(int reference_slot, int test_slot, PairScorer& gpu, PairScorer* beside, bool test_read = true);
 
 private:

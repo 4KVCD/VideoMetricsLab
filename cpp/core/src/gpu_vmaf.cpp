@@ -27,6 +27,20 @@
 
 namespace vml {
 
+namespace {
+
+// The bytes of a luma plane as the plan's pass compares it, packed: the room an engine gives for one.
+std::size_t luma_bytes_of(const GpuPlan& plan) {
+    return static_cast<std::size_t>(plan.width) * static_cast<std::size_t>(plan.height) *
+           bytes_per_sample(plan.bit_depth);
+}
+
+}  // namespace
+
+bool copies_at_once(const GpuFrameStream& reference, const GpuFrameStream& test) {
+    return gpu_decoder(reference.backend()).cuda_copies && gpu_decoder(test.backend()).cuda_copies;
+}
+
 bool both_copy_on_gpu(const GpuFrameStream& test, const GpuFrameStream& reference) {
     const auto copies = [](const GpuFrameStream& stream) {
         return stream.handover() && (stream.backend() == vvdec_decoder || stream.backend() == nvidia_decoder);
@@ -58,15 +72,18 @@ PairScores score_decoded_cuda(const PairRequest& request, const GpuPlan& plan) {
     PairStreams streams(request, std::move(plans), choice);
     scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, request.n_subsample,
                    gpu_decoder(source_backend).cuda_copies && gpu_decoder(test_backend).cuda_copies);
+    const std::size_t luma_bytes = luma_bytes_of(plan);
     // A decoded picture as the scorer takes it.
-    const auto side = [](GpuFrameStream& stream, int slot) {
+    const auto side = [luma_bytes](GpuFrameStream& stream, int slot) {
         CudaScorer::Decoded decoded;
         if (gpu_decoder(stream.backend()).cuda_copies) {  // copied on the GPU
             decoded.copy = [&stream, slot](std::uint64_t address, std::int64_t pitch) {
                 stream.copy_luma(slot, address, pitch);
             };
         } else {  // into the upload's memory
-            decoded.write = [&stream, slot](std::uint8_t* plane) { stream.download(slot, plane); };
+            decoded.write = [&stream, slot, luma_bytes](std::uint8_t* plane) {
+                stream.download(slot, {plane, luma_bytes});
+            };
         }
         return decoded;
     };
@@ -99,12 +116,15 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
     // The 6:1:1 metrics beside read the chroma too: the decoders decode whole
     // frames, and the engine is given their luma.
     const bool chroma_beside = cpu_metrics_read_chroma(plan.beside);
-    std::vector<DecodePlan> plans = pair_plans(request, !hdr_beside && !chroma_beside);
+    const bool vship_beside = request.vship != nullptr;
+    const bool whole_frames = hdr_beside || chroma_beside || vship_beside;  // Vship reads the chroma too
+    std::vector<DecodePlan> plans = pair_plans(request, !whole_frames);
     // How the pictures reach the engine (choose_streams, choose_transport: pair_transport.h)
     const StreamFacts asked{.engine = PairEngine::vulkan,
                             .beside = !plan.beside.empty(),
                             .hdr_beside = hdr_beside,
                             .may_hand_over_beside = pass_may_hand_over_beside(plan),
+                            .vship_beside = vship_beside,
                             .test_vvdec = vvdec_chosen(plans[0], request.want_vvdec),
                             .reference_vvdec = vvdec_chosen(plans[1], request.want_vvdec),
                             .v1_model = false,
@@ -175,24 +195,45 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
     // other's the CPU writes.
     const bool shared = stays_on_gpu(transport);
     const std::optional<VulkanScorer::HostSide> mixed = cpu_written_side(transport);
+    const bool in_memory = transport == Transport::host_pairs;
     if (!shared && beside && beside->takes_shared()) {
-        // A scorer beside took the decoders' pictures, the pass's could not: both read them in system memory.
+        // A scorer beside took the decoders' pictures, the pass's could not: all read them in system memory.
         beside.reset();
         start_beside(beside, plan, n_subsample);
     }
+    start_vship_beside(beside, request, reference, test, in_memory);
     // Last, so that it goes first: it unlocks memory with the streams.
     std::optional<HostPairs> pairs;
-    if (transport == Transport::host_pairs) {
+    if (in_memory) {
         pairs.emplace(reference, streams.reference_plan(), test, streams.test_plan());
     }
-    streams.run([&](int test_slot, int reference_slot) {
-        if (pairs) {
-            // A frame that is not scored needs only the source's (motion), unless the CPU's metrics read it.
-            pairs->score(reference_slot, test_slot, *scorer, beside ? &*beside : nullptr,
-                         beside || scorer->scores_next());
+    // Where one video's luma is written by the CPU: out of its whole frame, where the decoder makes those.
+    GpuFrameStream& on_cpu = mixed == VulkanScorer::HostSide::reference ? reference : test;
+    std::optional<HostFrames> cpu_frames;
+    if (mixed && whole_frames) {
+        cpu_frames.emplace(on_cpu, &on_cpu == &reference ? streams.reference_plan() : streams.test_plan());
+    }
+    // Beside Vship's copies of the same pictures, each copy waits for its turn on the GPU: the lumas' at the same time
+    // (VshipBeside::add_alongside).
+    const bool lumas_at_once = vship_beside && copies_at_once(reference, test);
+    const std::size_t luma_bytes = luma_bytes_of(plan);
+    const auto write_luma = [&](int slot, std::uint8_t* plane) {
+        if (!cpu_frames) {
+            on_cpu.download(slot, {plane, luma_bytes});
             return;
         }
-        if (beside && !shared) {
+        const std::size_t row = static_cast<std::size_t>(plan.width) * bytes_per_sample(plan.bit_depth);
+        copy_rows(cpu_frames->take(slot)[0], row, static_cast<std::size_t>(plan.height), plane,
+                  static_cast<std::ptrdiff_t>(row));
+    };
+    const auto score_pair = [&](int test_slot, int reference_slot) {
+        if (pairs) {
+            // A frame that is not scored needs only the source's (motion), unless a metric beside reads it.
+            pairs->score(reference_slot, test_slot, *scorer, beside ? &*beside : nullptr,
+                         (beside && beside->reads_next()) || scorer->scores_next());
+            return;
+        }
+        if (transport == Transport::beside_writes) {
             // Each luma plane written out once, into the CPU's picture,
             // and read from there by the engine.
             beside->add_decoded(reference, reference_slot, test, test_slot,
@@ -204,17 +245,17 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
         const auto add_to_scorer = [&] {
             if (mixed) {
                 const bool reference_on_cpu = *mixed == VulkanScorer::HostSide::reference;
-                GpuFrameStream& on_cpu = reference_on_cpu ? reference : test;
                 const int cpu_slot = reference_on_cpu ? reference_slot : test_slot;
-                scorer->add_shared_mixed(*mixed, [&](std::uint8_t* plane) { on_cpu.download(cpu_slot, plane); },
+                scorer->add_shared_mixed(*mixed, [&](std::uint8_t* plane) { write_luma(cpu_slot, plane); },
                                          reference_on_cpu ? luma_copy(*scorer, test, test_slot)
                                                           : luma_copy(*scorer, reference, reference_slot));
             } else if (shared) {
                 scorer->add_shared(luma_copy(*scorer, reference, reference_slot),
-                                   luma_copy(*scorer, test, test_slot));
+                                   luma_copy(*scorer, test, test_slot), lumas_at_once);
             } else {
-                scorer->add_decoded([&](std::uint8_t* plane) { reference.download(reference_slot, plane); },
-                                    [&](std::uint8_t* plane) { test.download(test_slot, plane); });
+                scorer->add_decoded(
+                    [&](std::uint8_t* plane) { reference.download(reference_slot, {plane, luma_bytes}); },
+                    [&](std::uint8_t* plane) { test.download(test_slot, {plane, luma_bytes}); });
             }
         };
         if (beside) {
@@ -222,7 +263,8 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
         } else {
             add_to_scorer();
         }
-    });
+    };
+    streams.run(score_pair);
     PairScores scores = scorer->finish();
     add_beside(scores, beside);
     return scores;

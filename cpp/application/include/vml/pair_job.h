@@ -37,6 +37,7 @@ MetricResultSet kept_scores(const ComparisonResult& saved, const std::vector<Met
 struct PairSetup {
     VmafOptions options;        // with VMAF's model resolved
     bool share_decode = false;  // shares_decode (ffmpeg_run.h)
+    bool share_vship = false;   // feeds_vship (metric_places.h)
 };
 
 // Checks that `test` can be compared with `source` as `options` ask (not for

@@ -452,9 +452,13 @@ Rational GpuFrameStream::time_base(const CancelToken& cancel) {
     return *found;
 }
 
-void GpuFrameStream::download(int slot, void* host) {
+void GpuFrameStream::download(int slot, std::span<std::uint8_t> host) {
     State& state = *state_;
-    if (state.library->download(state.handle, slot, host) != 0) {
+    if (host.size() < state.frame_bytes) {
+        throw std::logic_error("a decoded frame of " + std::to_string(state.frame_bytes) +
+                               " bytes into a buffer of " + std::to_string(host.size()));
+    }
+    if (state.library->download(state.handle, slot, host.data()) != 0) {
         const std::string said = state.error_text();
         const GpuDecodeFailedError error(said.empty() ? state.decoder + " failed" : said, state.backend,
                                          state.backend != software_decoder);

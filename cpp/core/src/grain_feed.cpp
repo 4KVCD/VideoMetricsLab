@@ -656,7 +656,7 @@ public:
     // Writes `picture` to `pipe` (and releases it); false where the reader
     // has gone.
     bool write(const GpuFrameStream::Picture& picture, platform::OutboundPipe& pipe) {
-        stream_->download(picture.slot, picture_);
+        stream_->download(picture.slot, {picture_, plan_.frame_bytes()});
         stream_->release(picture.slot);
         return pipe.write(picture_, plan_.frame_bytes());
     }
@@ -735,7 +735,7 @@ nlohmann::json feed_small_luma(const VideoInfo& info, const SmallLuma& luma, Dec
             if (!next) {
                 return false;
             }
-            stream->download(next->slot, picture.data());
+            stream->download(next->slot, picture);
             stream->release(next->slot);
             if (!pipe.write(picture.data(), picture.size())) {
                 reader_gone = true;

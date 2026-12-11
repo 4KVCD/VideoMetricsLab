@@ -42,6 +42,14 @@ bool cpu_metrics_need_every_frame(const std::vector<std::string>& keys, int n_su
 bool shares_decode(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
                    const DecodingCapabilities& capabilities);
 
+// Whether Vship scores the pictures VMAF's pass on the GPU decodes as it would its own pass's, to the last bit
+// (plan_tasks's share_vship), as far as it is known before the run: no resolution test; both videos decoded in the app,
+// in a form that is the same for both libraries (vmaf_form_refusal), by decoders that feed both
+// (GpuDecoder::feeds_two_libraries: not vvdec-vulkan, checked on an RTX 5090 alone). On this PC's decoders
+// (`capabilities`). False where it cannot be told: SSIMULACRA2 then has a pass of its own.
+bool feeds_vship(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
+                 const DecodingCapabilities& capabilities);
+
 // Whether metric `key` follows VMAF's place when VMAF is set to the GPU: CAMBI, CIEDE2000, MS-SSIM, MS-SSIM YUV
 // (engine_takes_cpu_metric), VMAF YUV with its U and V, and HDR VMAF's features go to the Vulkan engine with it where the engine scores VMAF, and stay on the CPU
 // otherwise.

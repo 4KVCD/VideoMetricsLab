@@ -14,6 +14,7 @@
 #include "vml/gpu_choice.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/isolated.h"
+#include "vml/memory_fit.h"
 #include "vml/metrics.h"
 #include "vml/platform/gpus.h"
 #include "vml/platform/system.h"
@@ -149,6 +150,13 @@ std::string budget_rule(const std::optional<GpuFreeMemory>& free) {
                                  : "what the driver reports free, less a reserve and up to a limit";
 }
 
+// free_gpu_memory, or what a test says is free where that is less.
+std::optional<GpuFreeMemory> free_for_a_pass() {
+    const std::optional<GpuFreeMemory> free = free_gpu_memory();
+    const std::optional<std::uint64_t> cap = memory_test_cap("VML_GPU_MEMORY_BUDGET_MB");
+    return cap && (!free || *cap < free->bytes) ? GpuFreeMemory{*cap, true} : free;
+}
+
 }  // namespace
 
 GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int width, int height, bool heavy_cpu,
@@ -193,7 +201,7 @@ bool gpu_admits(const GpuLoad& running, const GpuCost& next, const void* owner, 
     if (running.tasks == 0) {
         return true;  // a task alone always starts, whatever it costs
     }
-    const int heaviest = std::max(running.heaviest, next.weight);
+    const int heaviest = std::max(running.heaviest, next.heaviest());
     // At gpu_pass_alone nothing joins, not even a task weighing nothing (its metrics all on the CPU).
     return capacity != gpu_pass_alone && owner == running.owner && heaviest < gpu_runs_alone_weight &&
            running.weight + next.weight - heaviest <= capacity &&
@@ -265,11 +273,12 @@ std::optional<GpuShare> GpuLedger::try_take(const GpuCost& cost, const void* own
     for (GpuShare::Held& held : held_) {
         held.shared = held.shared || beside_others;
     }
-    const auto held = held_.insert(held_.end(), GpuShare::Held{cost, beside_others, false});
+    const bool fits = load_.memory_mb + cost.memory_mb <= memory_budget_mb_;
+    const auto held = held_.insert(held_.end(), GpuShare::Held{cost, beside_others, false, fits});
     ++load_.tasks;
     load_.weight += cost.weight;
     load_.memory_mb += cost.memory_mb;
-    load_.heaviest = std::max(load_.heaviest, cost.weight);
+    load_.heaviest = std::max(load_.heaviest, cost.heaviest());
     load_.owner = owner;
     return GpuShare(this, held);
 }
@@ -289,7 +298,7 @@ void GpuLedger::give_back(std::list<GpuShare::Held>::iterator held) {
     held_.erase(held);
     load_.heaviest = 0;
     for (const GpuShare::Held& left : held_) {
-        load_.heaviest = std::max(load_.heaviest, left.cost.weight);
+        load_.heaviest = std::max(load_.heaviest, left.cost.heaviest());
     }
     alone_.notify_all();
 }
@@ -337,7 +346,7 @@ void GpuLedger::note_beside() {
 }
 
 GpuLedger& gpu_ledger() {
-    static GpuLedger ledger(&free_gpu_memory);
+    static GpuLedger ledger(&free_for_a_pass);
     return ledger;
 }
 

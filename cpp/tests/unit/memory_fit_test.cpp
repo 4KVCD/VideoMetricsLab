@@ -48,6 +48,13 @@ TEST(MemoryWatchTest, ChecksTheFirstReportsAfterFramesAreScored) {
     EXPECT_FALSE(watch.check(20));  // found once
 }
 
+// A pass of VMAF's with SSIMULACRA2 beside is watched: Vship's memory counts, and the two can be parted.
+TEST(MemoryWatchTest, VshipsMetricsHoldTheGpusMemory) {
+    const auto full = [] { return GpuMemory{.used = 2, .budget = 1, .spilled = 0}; };
+    EXPECT_FALSE(MemoryWatch({"vmaf"}, full, nullptr).active());
+    EXPECT_TRUE(MemoryWatch({"vmaf", "ssimulacra2"}, full, nullptr).active());
+}
+
 TEST(MemoryWatchTest, StopsCheckingAfterItsChecksAndWatchesThePcsMemory) {
     std::optional<unsigned long long> headroom = 8ull << 30;
     MemoryWatch watch(run_keys, nullptr, [&headroom] { return headroom; });

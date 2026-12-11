@@ -187,10 +187,10 @@ int StateWriter::pass_for(Task& task, const std::vector<std::string>& keys) {
             return id;
         }
     }
-    return hand_over(task, keys);
+    return hand_over(task, task, keys);
 }
 
-int StateWriter::hand_over(Task& task, const std::vector<std::string>& keys) {
+int StateWriter::hand_over(Task& task, Task& to, const std::vector<std::string>& keys) {
     PassState taken;
     taken.id = ++last_id_;
     for (const int id : std::vector<int>(task.passes)) {
@@ -214,10 +214,10 @@ int StateWriter::hand_over(Task& task, const std::vector<std::string>& keys) {
             remove_pass(task, id);
         }
     }
-    const int before = task.passes.empty() ? 0 : task.passes.back();
+    const int before = to.passes.empty() ? 0 : to.passes.back();
     const auto last = std::find_if(state_.passes.begin(), state_.passes.end(),
                                    [before](const PassState& pass) { return pass.id == before; });
-    task.passes.push_back(taken.id);
+    to.passes.push_back(taken.id);
     state_.passes.insert(last == state_.passes.end() ? last : std::next(last), std::move(taken));
     return last_id_;
 }
@@ -402,7 +402,7 @@ void StateWriter::starts_over(Task& task, Restart why, const std::vector<std::st
         is_now(id) ? run(pass(id)) : queue(pass(id));
     }
     if (!apart.empty()) {  // beside the rest of their pass
-        const int beside = hand_over(task, apart);
+        const int beside = hand_over(task, task, apart);
         give_reason(pass(beside), why, about, to_cpu);
         run(pass(beside));
         task.now.push_back(beside);
@@ -508,6 +508,24 @@ void StateWriter::ends(std::size_t task, const std::function<MetricEnd(const std
             metric.failure = end.failure;
         }
     }
+    changed();
+}
+
+void StateWriter::leaves_to(std::size_t task, std::size_t other, const std::vector<std::string>& keys, Restart why) {
+    Task& from = tasks_[task];
+    Task& to = tasks_[other];
+    PassState& own = pass(hand_over(from, to, keys));
+    queue(own);
+    own.decoding.reset();  // it has decoders of its own
+    give_reason(own, why, keys, {});
+    // Each task's plan is what it begins with if it starts afresh
+    PlannedPass planned{own.queue, {}};
+    for (PlannedPass& before : from.plan) {
+        const auto leaves = [&keys](const auto& metric) { return contains(keys, metric.first); };
+        std::copy_if(before.metrics.begin(), before.metrics.end(), std::back_inserter(planned.metrics), leaves);
+        std::erase_if(before.metrics, leaves);
+    }
+    to.plan.push_back(std::move(planned));
     changed();
 }
 

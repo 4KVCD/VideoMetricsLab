@@ -29,8 +29,8 @@ namespace vml {
 std::vector<std::vector<std::string>> memory_groups(const std::vector<std::string>& keys);
 
 // Whether a group (memory_groups') keeps memory on the GPU: VMAF, NEG, VMAF
-// v1, HDR VMAF, MS-SSIM, MS-SSIM YUV, CAMBI and CIEDE2000. PSNR, SSIM, XPSNR
-// and PSNR-HVS-M are scored on the CPU only.
+// v1, HDR VMAF, MS-SSIM, MS-SSIM YUV, CAMBI and CIEDE2000, and Vship's
+// metrics. PSNR, SSIM, XPSNR and PSNR-HVS-M are scored on the CPU only.
 bool group_uses_gpu_memory(const std::vector<std::string>& group);
 
 // How many of `keys`' groups a split for the GPU's memory (`gpu`) or the
@@ -117,8 +117,8 @@ private:
 
 // The bytes a test variable caps the watch's reading to, from its value in
 // MB; nothing when it is not set. VML_GPU_MEMORY_BUDGET_MB caps the GPU's
-// budget and VML_MEMORY_HEADROOM_MB the PC's memory left, to drive the split
-// on any PC.
+// budget, also that of a pass about to start (GpuLedger), and
+// VML_MEMORY_HEADROOM_MB the PC's memory left, to drive the split on any PC.
 std::optional<std::uint64_t> memory_test_cap(const char* variable);
 
 }  // namespace vml

@@ -9,6 +9,7 @@
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/vship_run.h"
 
 namespace vml {
 
@@ -52,7 +53,7 @@ bool group_uses_gpu_memory(const std::vector<std::string>& group) {
         return false;
     }
     const std::string name = group_name(group.front());
-    return is_vmaf_model_key(name) || follows_vulkan_engine(name);
+    return is_vmaf_model_key(name) || follows_vulkan_engine(name) || is_perceptual_metric(name);
 }
 
 std::size_t memory_split_groups(const std::vector<std::string>& keys, bool gpu) {

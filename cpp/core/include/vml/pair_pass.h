@@ -19,6 +19,8 @@
 
 namespace vml {
 
+struct VshipWork;  // vship_beside.h
+
 // The pair a pass scores and how: the videos, their crops, the size and depth they are compared at, the frames
 // (`range`, `total_frames` pairs), the decoders' libraries (the source's, then the test video's) and the tools that
 // read their packets. Everything it refers to outlives the pass.
@@ -40,6 +42,7 @@ struct PairRequest {
     std::function<void()> on_vvdec_opening;  // called before vvdec-vulkan opens, where it decodes a video
     std::function<void(long long, long long, double)> on_progress;
     const CancelToken& cancel;
+    VshipWork* vship = nullptr;  // what VMAF's pass scores with Vship beside (GpuPlan::vship), if anything
 };
 
 // Throws GpuDecodeUnavailableError when one video is full range and the

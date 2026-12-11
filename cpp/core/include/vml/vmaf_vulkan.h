@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -24,6 +25,7 @@
 #include "vml/memory_fit.h"
 #include "vml/pair_scorer.h"
 #include "vml/platform/library.h"
+#include "vml/threads.h"
 
 namespace vml {
 
@@ -353,9 +355,11 @@ public:
     // each called with the GPU address to copy a luma plane to and the bytes
     // from one row to the next, and return the value the decoder's timeline
     // reaches once the copy is done, where the frame waits for it on the GPU
-    // (waits_on), else 0 once the plane is there.
+    // (waits_on), else 0 once the plane is there. `at_once`: the two may be
+    // called at the same time, from two threads.
     void add_shared(const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& reference,
-                    const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& distorted);
+                    const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& distorted,
+                    bool at_once = false);
 
     // As add_shared, for a pair of which one video alone is copied on the GPU, by the decoder given as `shared`; the
     // other's pictures (the `host` side's) come from the CPU. `write` writes that side's luma plane, packed, into
@@ -407,6 +411,7 @@ private:
     // add_decoded's plane, written packed for a width whose rows the engine
     // pads.
     std::vector<std::uint8_t> packed_;
+    std::unique_ptr<SideThread> side_;  // add_shared's `at_once`, made at its first
 };
 
 // add_shared's copy of `decoder`'s picture in `slot`: without waiting where

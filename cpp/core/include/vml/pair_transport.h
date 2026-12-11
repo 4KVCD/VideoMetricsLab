@@ -29,6 +29,7 @@ struct StreamFacts {
     bool beside = false;                // metrics beside the pass (GpuPlan::beside)
     bool hdr_beside = false;            // HDR VMAF among them
     bool may_hand_over_beside = false;  // pass_may_hand_over_beside
+    bool vship_beside = false;          // SSIMULACRA2 by Vship too (PairRequest::vship), which reads whole frames
     bool test_vvdec = false;            // vvdec_chosen for each video
     bool reference_vvdec = false;
     bool v1_model = false;  // VMAF v1's model is scored (the v1 pass scores VMAF alone without it)

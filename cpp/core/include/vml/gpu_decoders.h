@@ -40,9 +40,11 @@ enum class Capability {
     hands_over,           // hand_over: pictures kept on the GPU for its metrics (AMD's unscaled ones only)
     downloads_at_once,    // streams_share_no_memory
     scales_in_two_steps,  // scales_in_two_steps
+    feeds_two_libraries,  // feeds_two_libraries
 };
 inline constexpr std::array all_capabilities{Capability::decodes_in_app, Capability::hands_over,
-                                             Capability::downloads_at_once, Capability::scales_in_two_steps};
+                                             Capability::downloads_at_once, Capability::scales_in_two_steps,
+                                             Capability::feeds_two_libraries};
 
 // Why a maker's decoder lacks an ability: its hardware cannot, a decision not
 // to, or not built yet.
@@ -75,6 +77,10 @@ struct GpuDecoder {
     bool cuda_copies = false;              // CUDA reads its pictures on the GPU: page-locks memory, copies luma there
     bool streams_share_no_memory = false;  // two of its streams may download at the same time (downloads_at_once)
     bool scales_in_two_steps = false;      // a resolution test's scaling down and back up
+    // VMAF's engine and Vship score its pictures in one process on this maker's GPU, each as alone, to the last bit:
+    // the two-library test (branch test/two-libraries) and a run of the app showed it. Where not yet, SSIMULACRA2 keeps
+    // a pass of its own beside VMAF's (GpuAnswers::vship_beside).
+    bool feeds_two_libraries = false;
 
     // A maker's decoder: why it lacks each Capability it lacks. (cuda_copies is
     // not one: it is how NVIDIA's pictures reach libvmaf's CUDA code, which

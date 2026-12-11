@@ -41,6 +41,16 @@ struct VideoPlan {
 // where that changes how one is read.
 std::array<VideoPlan, 2> plan_videos(const PerceptualRequest& request, const PassPlan& plan);
 
+// Why Vship does not score `video` from the pictures VMAF's pass decodes to compare at `bit_depth` bits, as it would
+// from its own pass's, to the last bit; nothing where it does. VMAF's are 8-bit or 10-bit 4:2:0 planes of the size and
+// the depth compared at. Vship's pass keeps each video's own depth instead, and brings a video that is scaled
+// (`scaled`) or full range to more bits by another way than VMAF's pass: its pictures, and the scores, would differ.
+std::optional<std::string> vmaf_form_refusal(const VideoInfo& video, bool scaled, int bit_depth);
+
+// `video` as Vship reads it from VMAF's pass, where vmaf_form_refusal refuses nothing: an 8-bit video compared at 10
+// bits is a 10-bit one there.
+VideoPlan in_vmaf_form(VideoPlan video, int bit_depth);
+
 // Which frames a pass decodes and scores.
 struct PassFrames {
     int step = 1;  // every which frame
@@ -55,6 +65,9 @@ struct PassFrames {
 // The frames a pass of the metrics `keys` (at least one) decodes and scores. Throws VshipUnavailableError for metrics
 // scored at other steps than each other (CVVDP scores every frame: PerceptualRequest::step_of).
 PassFrames plan_frames(const PerceptualRequest& request, const std::vector<std::string>& keys);
+
+// Whether the pass takes the source's frame `frame`: one it decodes, at its step.
+bool takes_frame(const PassFrames& frames, long long frame);
 
 // The pairs (by their place, `pairs` in all) whose frames are in range: [first, last). A ranged run with CVVDP decodes
 // frames before them for its look back, and one after (frame_range's looks_around, for VMAF's look ahead), which no

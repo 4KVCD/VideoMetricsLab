@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -17,6 +18,7 @@
 #include "vml/ffmpeg_run.h"
 #include "vml/geometry.h"
 #include "vml/gpu_cpu_metrics.h"
+#include "vml/gpu_decoders.h"
 #include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/hardware_decoding.h"
@@ -179,6 +181,24 @@ bool plan_asks_vulkan_engine(const VmafOptions& options, const std::vector<std::
     });
 }
 
+namespace {
+
+// Whether VMAF's engine and Vship score in one process on `device`, as far as its maker says
+// (GpuDecoder::feeds_two_libraries). Apple's has no GpuVendor: its GPUs' names say it ("Apple M1 Pro"). A maker the
+// table does not know has not been tested.
+bool takes_two_libraries(const VshipDevice& device) {
+    if (device.build != VshipBuild::fast) {
+        return false;
+    }
+    if (device.name.starts_with("Apple ")) {
+        return gpu_decoder(apple_decoder).feeds_two_libraries;
+    }
+    const GpuDecoder* maker = decoder_of_vendor(device.vendor.value_or(GpuVendor::none));
+    return maker != nullptr && maker->feeds_two_libraries;
+}
+
+}  // namespace
+
 GpuAnswers plan_gpu_answers(const VmafOptions& options, const std::vector<std::string>& metric_keys,
                             const PerceptualBackends& perceptual_backends) {
     GpuAnswers answers;
@@ -186,7 +206,12 @@ GpuAnswers plan_gpu_answers(const VmafOptions& options, const std::vector<std::s
         answers.engine = engine_place(gpu_probes_token());
     }
     if (perceptual_on_vship(metric_keys, perceptual_backends)) {
-        answers.vship = detect_vship_device(options.vship_build, gpu_probes_token()).first.has_value();
+        const std::optional<VshipDevice> device =
+            detect_vship_device(options.vship_build, gpu_probes_token()).first;
+        answers.vship = device.has_value();
+        if (device && takes_two_libraries(*device) && options.vmaf_on_gpu && has_vmaf_model_key(metric_keys)) {
+            answers.vship_beside = engine_place(gpu_probes_token()).on_engine;
+        }
     }
     return answers;
 }
@@ -483,6 +508,7 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     }
     plan_chroma(ffmpeg, ffmpeg.metric_keys, ffmpeg_vmaf_on_vulkan, context.chroma_on_gpu);
     plan_chroma(gpu, gpu.cpu_beside, gpu_vmaf_on_vulkan, context.chroma_on_gpu);
+    gpu.feeds_vship = inputs.share_vship && inputs.gpu.vship_beside;
     return assemble(std::move(ffmpeg), std::move(from_ffmpeg.apart), std::move(gpu), std::move(from_gpu.apart),
                     std::move(vship), std::move(engines), std::move(perceptual_cpu));
 }
@@ -514,6 +540,31 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
         }
     }
     return arranged;
+}
+
+std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, int capacity, int width, int height,
+                                         bool deep) {
+    const auto is_vships = [](const MetricTask& task) { return task.kind == TaskKind::perceptual; };
+    const auto vmaf = std::ranges::find_if(tasks, [](const MetricTask& task) { return task.feeds_vship; });
+    const auto vship = std::ranges::find_if(tasks, is_vships);
+    if (vmaf == tasks.end() || std::ranges::count_if(tasks, is_vships) != 1 ||
+        vship->metric_keys != std::vector<std::string>{"ssimulacra2"}) {
+        return tasks;
+    }
+    GpuCost& cost = vmaf->gpu_cost;
+    const GpuLoad vmaf_running{1, cost.weight, cost.memory_mb, &tasks, cost.weight};
+    if (!gpu_admits(vmaf_running, vship->gpu_cost, &tasks, std::numeric_limits<int>::max(), capacity)) {
+        return tasks;  // the memory is asked for as the pass starts (GpuShare::fits)
+    }
+    cost.beside = std::min(cost.weight, vship->gpu_cost.weight);
+    cost.weight += vship->gpu_cost.weight;
+    // One process: its decoders and its device are there once.
+    cost.memory_mb +=
+        vship->gpu_cost.memory_mb - gpu_task_cost(true, {}, width, height, false, 0, deep).memory_mb;
+    vmaf->vship_beside = std::exchange(vship->metric_keys, {});
+    vmaf->metric_keys.insert(vmaf->metric_keys.end(), vmaf->vship_beside.begin(), vmaf->vship_beside.end());
+    vship->stands_by = true;
+    return tasks;
 }
 
 }  // namespace vml

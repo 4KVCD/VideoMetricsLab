@@ -66,7 +66,9 @@ void Scheduler::run() {
             continue;
         }
         for (std::size_t task = 0; task < run->task_count(); ++task) {
-            queues_[slot_of(run->pool_of(task))].emplace_back(run.get(), task);
+            if (!run->stands_by(task)) {
+                queues_[slot_of(run->pool_of(task))].emplace_back(run.get(), task);
+            }
         }
     }
     // One lane for the CPU's tasks, one at a time: each already runs on
@@ -342,7 +344,7 @@ bool Scheduler::run_taken(Device pool, Taken taken) {
             bound.emplace(*taken.share);
         }
         try {
-            complete = run->begin() && run->run_task(task);
+            complete = run->begin() && run->run_task(task, !taken.share || taken.share->fits());
             if (complete) {
                 run->finish();
             } else {
@@ -361,9 +363,9 @@ bool Scheduler::run_taken(Device pool, Taken taken) {
     if (complete) {
         in_flight_.erase(run->index());
     }
-    for (const std::size_t wrong : again) {
-        queues_[slot_of(run->pool_of(wrong))].emplace_front(run, wrong);  // before the videos after this one
-        admission_[run->index()].taken[wrong] = false;
+    for (const std::size_t next : again) {
+        queues_[slot_of(run->pool_of(next))].emplace_front(run, next);  // before the videos after this one
+        admission_[run->index()].taken[next] = false;
     }
     room_.notify_all();
     if (error) {
@@ -444,7 +446,8 @@ void calculate_saved_scores_of_other_bars(std::vector<VmafJob>& jobs, const std:
                                 .perceptual_backends = job.perceptual_backends,
                                 .saved = none_saved,
                                 .share_decode = job.share_decode,
-                                .gpu = job.gpu_answers});
+                                .gpu = job.gpu_answers,
+                                .share_vship = job.share_vship});
         } catch (const std::exception&) {
             continue;  // as planned, its saved scores left out of the result (JobRun::saved_scores_fit)
         }

@@ -9,7 +9,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -56,17 +55,5 @@ struct FeatureNames {
 const FeatureNames& feature_names(const std::filesystem::path& model);
 void use_cpu_features(const Libvmaf& library, VmafContext* context, const ModelOptions& options,
                       const std::set<std::string>& on_gpu);
-
-// ---- vmaf_v1_gpu.cpp and vmaf_v1_pass.cpp
-
-// Copies `rows` rows of `row_bytes` bytes from `from` to `to`, whose rows are
-// `stride` bytes apart.
-inline void copy_rows(const Plane& from, std::size_t row_bytes, std::size_t rows, std::uint8_t* to,
-                      std::ptrdiff_t stride) {
-    for (std::size_t row = 0; row < rows; ++row) {
-        std::memcpy(to + static_cast<std::ptrdiff_t>(row) * stride,
-                    from.data + static_cast<std::ptrdiff_t>(row) * from.stride, row_bytes);
-    }
-}
 
 }  // namespace vml::v1_parts

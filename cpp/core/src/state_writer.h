@@ -78,6 +78,8 @@ public:
     void made(std::size_t task, const std::vector<std::string>& keys);
     // The task has ended, each of its metrics as `came_out` says.
     void ends(std::size_t task, const std::function<MetricEnd(const std::string& key)>& came_out);
+    // `keys` leave the task for good: a pass of their own in task `other`, which had none, calculates them, for `why`.
+    void leaves_to(std::size_t task, std::size_t other, const std::vector<std::string>& keys, Restart why);
     // All of the task is calculated again, from its start, for `why`: at once, or in a queue again.
     void starts_afresh(std::size_t task, Restart why, bool in_queue);
 
@@ -102,8 +104,8 @@ private:
     void remove_pass(Task& task, int id);
     // The task's pass that has exactly `keys`, or exactly them left; else a new one they are handed over to.
     int pass_for(Task& task, const std::vector<std::string>& keys);
-    // `keys` leave their passes of the task for a new one, after the task's others.
-    int hand_over(Task& task, const std::vector<std::string>& keys);
+    // `keys` leave their passes of the task for a new one of task `to` (the same, or another), after its others.
+    int hand_over(Task& task, Task& to, const std::vector<std::string>& keys);
     // The pass's turn comes before the task's others that have not ended.
     void comes_next(Task& task, int id);
     // The passes under way, but for `but`, are so no more.

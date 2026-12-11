@@ -30,6 +30,7 @@
 #include "vml/memory_fit.h"
 #include "vml/options.h"
 #include "vml/pair_scorer.h"
+#include "vml/perceptual.h"
 #include "vml/results.h"
 #include "vml/temp_files.h"
 #include "vml/video.h"
@@ -98,6 +99,19 @@ ParsedScores parse_log(const std::filesystem::path& log_path, double fps,
 
 // ---- ffmpeg_run.cpp
 
+// Vship's metrics a run asks its VMAF on the GPU to score beside it (VmafOptions::vship_beside), and the answer: their
+// scores, or why one has none. Once refused they are not asked for again in the run (gpu_plan): the caller has them
+// calculated in a pass of Vship's own.
+struct VshipWish {
+    std::vector<std::string> keys;
+    PerceptualTaskOutput output;
+
+    bool refused() const { return !output.failures.empty(); }
+    // Whether a part of the run has scored them, or said why not: another part (halve_metrics) does not ask again.
+    bool answered() const { return refused() || !output.metrics.keys().empty(); }
+    void refuse(const std::string& why);
+};
+
 // What every part of a run scores: the videos as they are compared (their
 // crops, and the size and depth compared at), how many frames, how they are
 // decoded, the token that cancels and pauses it, and the place its plan gave
@@ -117,11 +131,12 @@ struct RunFrames {
     const HardwareDecoding& decoding;
     const CancelToken& cancel;
     std::optional<EnginePlace> engine;
+    VshipWish* vship = nullptr;  // what it asks of Vship beside VMAF on the GPU, if anything
 
     // The same run for a part on a thread beside it, stopped by a token of its own (ScoresBeside).
     RunFrames with_cancel(const CancelToken& stop) const {
         return {environment, source, distorted, source_crop, distorted_crop, width, height, depth, total_frames,
-                decoding, stop, engine};
+                decoding, stop, engine, vship};
     }
 };
 

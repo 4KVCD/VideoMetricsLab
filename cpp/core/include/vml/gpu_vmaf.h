@@ -26,6 +26,9 @@ struct PairRequest;  // pair_pass.h
 // vvdec-vulkan's (two NVIDIA ones share one import). AMD's and Intel's
 // decoders keep their own routes. Taken only where pass_may_hand_over.
 bool both_copy_on_gpu(const GpuFrameStream& test, const GpuFrameStream& reference);
+// Whether the two decoders' pictures may be copied on the GPU at the same time, from several threads: NVIDIA's alone
+// is known to take that (native/nvdec_frames.cpp: an event for each copy under way).
+bool copies_at_once(const GpuFrameStream& reference, const GpuFrameStream& test);
 
 // For a pair of which a GPU decoder that can copy its pictures into the Vulkan engine's memory (NVIDIA's, or AMD's
 // where it hands them over: can_hand_over) decodes one video and the software decoder the other: the side whose

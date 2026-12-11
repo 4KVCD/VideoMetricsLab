@@ -121,6 +121,29 @@ std::array<VideoPlan, 2> plan_videos(const PerceptualRequest& request, const Pas
     return videos;
 }
 
+std::optional<std::string> vmaf_form_refusal(const VideoInfo& video, bool scaled, int bit_depth) {
+    const bool eight_bits = video.pix_fmt == "yuv420p" || video.pix_fmt == "yuvj420p";
+    if (!eight_bits && video.pix_fmt != "yuv420p10le") {
+        return "its pictures are " + video.pix_fmt;
+    }
+    if (eight_bits && bit_depth > 8 && (scaled || video.full_range())) {
+        return std::string(scaled ? "an 8-bit video that is scaled" : "a full-range 8-bit video") + " is compared at " +
+               std::to_string(bit_depth) + " bits";
+    }
+    return std::nullopt;
+}
+
+VideoPlan in_vmaf_form(VideoPlan video, int bit_depth) {
+    if (bit_depth > 8 && vml::bit_depth(video.info.pix_fmt) <= 8) {
+        VideoInfo widened = video.info;
+        widened.pix_fmt = "yuv420p10le";
+        video.image = vship_image_format(widened);
+        video.layout = video.image.frame_layout(video.size.first, video.size.second);
+        video.colour.sample = video.image.sample;
+    }
+    return video;
+}
+
 PassFrames plan_frames(const PerceptualRequest& request, const std::vector<std::string>& keys) {
     PassFrames frames;
     frames.step = request.step_of(keys.front());
@@ -135,6 +158,12 @@ PassFrames plan_frames(const PerceptualRequest& request, const std::vector<std::
         std::max(1LL, std::min(pairs, frames.range.decode_end.value_or(pairs)) - frames.range.decode_start);
     frames.total_units = std::max(1LL, (frames.expected + frames.step - 1) / frames.step) * frames.step;
     return frames;
+}
+
+bool takes_frame(const PassFrames& frames, long long frame) {
+    const FrameRange& range = frames.range;
+    return frame >= range.decode_start && (!range.decode_end || frame < *range.decode_end) &&
+           (frame - range.decode_start) % frames.step == 0;
 }
 
 std::pair<long long, long long> pairs_in_range(const PassFrames& frames, long long pairs) {

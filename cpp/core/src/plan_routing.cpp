@@ -247,6 +247,22 @@ void insert_hdr_key(RunScores& scores, const ParsedScores& scored) {
     (on_gpu ? scores.gpu_keys : scores.cpu_keys).insert("vmaf_hdr");
 }
 
+// The part of `plan`'s pass that is Vship's, as the run wishes; nothing where it cannot have one, which `wish` then
+// says.
+std::optional<VshipPart> vship_part(VshipWish& wish, const GpuPlan& plan, const CancelToken& cancel) {
+    const auto [device, why] = detect_vship_device(VshipBuild::fast, cancel);
+    if (plan.backend != PlanRoute::vulkan) {
+        wish.refuse("libvmaf's CUDA code scores VMAF");
+    } else if (!device || device->build != VshipBuild::fast) {
+        wish.refuse("Vship-fast found no GPU" + (why.empty() ? "" : " (" + why + ")"));
+    } else if (const std::optional<std::string> small = too_small_problem(wish.keys, plan.width, plan.height)) {
+        wish.refuse(*small);
+    } else {
+        return VshipPart{wish.keys, *device};
+    }
+    return std::nullopt;
+}
+
 // The plan for the run's VMAF, NEG and VMAF v1 on the GPU, or nothing when the
 // CPU calculates them (models_on_gpu). VMAF v0.6.1 and NEG are scored by what
 // the GPU's check found: the Vulkan engine on its GPU, or libvmaf's CUDA code.
@@ -268,6 +284,9 @@ std::optional<GpuPlan> gpu_plan(const RunFrames& run, const VmafOptions& options
     plan.device = backend.backend == GpuApi::vulkan && backend.device ? *backend.device : -1;
     if (std::any_of(gpu.begin(), gpu.end(), [](const auto& entry) { return entry.first == "vmaf_v1"; })) {
         plan.speed_on_cpu = !speed_on_gpu(run.cancel);
+    }
+    if (run.vship != nullptr && !run.vship->keys.empty() && !run.vship->answered()) {
+        plan.vship = vship_part(*run.vship, plan, run.cancel);
     }
     return plan;
 }

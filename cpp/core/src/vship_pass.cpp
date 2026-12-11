@@ -17,9 +17,9 @@
 #include <tuple>
 
 #include "vship_frames.h"
-#include "vship_lanes.h"
 #include "vship_pass_parts.h"
 #include "vship_run_parts.h"
+#include "vship_scorers.h"
 #include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/decode_fallback.h"
@@ -74,22 +74,10 @@ public:
         cancel.throw_if_cancelled();
         videos_ = plan_videos(request, plan);
         frames_ = plan_frames(request, plan.keys);
-        for (const std::string& key : plan.keys) {
-            if (key == "cvvdp") {
-                // The display as a saved score says it was scored on: its
-                // identity's rounded values.
-                cvvdp_ = CvvdpSettings::from_parameters(nlohmann::json(request.cvvdp.parameters()));
-            } else {
-                frame_keys_.push_back(key);
-            }
-        }
         // Both videos' frames are numbered at the test video's frame rate
         // (frame_sync.h) and both are kept to the same range's, so they keep
         // the same frames.
         numbering_rate_ = frame_rate(request.distorted);
-        for (const std::string& key : frame_keys_) {
-            scores_.emplace(key, std::make_unique<ScoreArray>());
-        }
     }
 
     // Makes the pass and returns its scores. A metric whose lanes fail is in
@@ -128,8 +116,11 @@ public:
             // metric's lane failed too: then the GPU may be what failed (a
             // reset ends FFmpeg's GPU decoding as well), and nothing is run
             // on it again.
-            stop_lanes();
-            const std::vector<std::pair<std::string, std::exception_ptr>> lanes = lane_errors();
+            std::vector<std::pair<std::string, std::exception_ptr>> lanes;
+            if (scorers_) {
+                scorers_->stop();
+                lanes = scorers_->errors();
+            }
             close();
             if (!lanes.empty()) {
                 const std::string first = message_of(lanes.front().second);
@@ -164,23 +155,20 @@ private:
         for (const std::unique_ptr<FrameRing>& stream : streams_) {
             stream->start();
         }
-        start_lanes();
+        start_scorers();
         PassRate rate(frames_.step);
         const long long frames = feed_pairs(rate);
         if (on_progress_ && frames > 0) {  // the last frame is in (whole_so_far); its lanes may score it still
             on_progress_(frames * frames_.step, frames * frames_.step, rate.frames_per_second(frames));
         }
-        stop_lanes();
+        scorers_->stop();
         return finish(frames, rate, started);
     }
 
     // The lanes first: they read the pinned frames the streams own, so the
     // streams may only free that memory once no lane can touch it.
     void close() {
-        abort_ = true;
-        stop_lanes();
-        lanes_.clear();
-        cvvdp_lane_.reset();
+        scorers_.reset();
         for (const std::unique_ptr<FrameRing>& stream : streams_) {
             stream->close();
         }
@@ -276,28 +264,6 @@ private:
         return decoder;
     }
 
-    // The video's ring in Vship's GPU memory, which its decoder copies its
-    // pictures into on the GPU (DeviceSlots), where both can; else nothing,
-    // and pinned memory as before. Logged either way for a decoder that
-    // copies on the GPU.
-    std::unique_ptr<DeviceSlots> device_slots(const VideoPlan& video, GpuFrameStream& decoder) {
-        if (!decoder.copies_planes()) {
-            return nullptr;  // the software decoder, Intel's, AMD's not handing over
-        }
-        std::string refusal;
-        std::unique_ptr<DeviceSlots> device =
-            DeviceSlots::open(library_, decoder, video.image, video.layout, plan_.device.gpu_id, refusal);
-        if (device) {
-            const std::string backend =
-                decoder.backend() == vvdec_decoder ? std::string("vvdec-vulkan") : decoder.backend();
-            logger.info("Vship: the " + video.label + "'s pictures are copied on the GPU by its decoder (" + backend +
-                        ") into Vship's GPU memory");
-        } else {
-            logger.info("Vship: the " + video.label + "'s pictures go through system memory (" + refusal + ")");
-        }
-        return device;
-    }
-
     // Why the software decoder decodes the video in the scoring process: for VVC, the app's VVdeC, as vvdec-vulkan
     // decodes it only where it is wanted and takes it (native_decoder); for any other codec, FFmpeg's GPU rules.
     std::string software_reason(const VideoInfo& info) const {
@@ -328,7 +294,8 @@ private:
             if (const std::optional<std::string> backend = decoder_here(video.hwaccel)) {
                 said = true;
                 if (std::unique_ptr<GpuFrameStream> decoder = native_decoder(video, *backend)) {
-                    std::unique_ptr<DeviceSlots> device = device_slots(video, *decoder);
+                    std::unique_ptr<DeviceSlots> device = DeviceSlots::open(
+                        library_, *decoder, video.image, video.layout, video.label, plan_.device.gpu_id);
                     return std::make_unique<NativeFrameStream>(library_, video.layout.frame_bytes, std::move(decoder),
                                                                std::move(device), frames_.step, own_range(video),
                                                                own_lead(video), plan_.device.gpu_id);
@@ -429,84 +396,19 @@ private:
         }
     }
 
-    // Starts CVVDP's lane, if it is asked for, and each frame metric's lanes,
-    // on the planes of the streams' buffers.
-    void start_lanes() {
-        const VideoPlan& source = videos_[0];
-        const VideoPlan& distorted = videos_[1];
-        source_planes_ = streams_.at(0)->planes(source.image, source.layout.plane_bytes);
-        distorted_planes_ = streams_[1]->planes(distorted.image, distorted.layout.plane_bytes);
-        const int on_device = (streams_[0]->on_device() ? 1 : 0) | (streams_[1]->on_device() ? 2 : 0);
-        const auto setup = [&] {
-            return LaneSetup{library_,
-                             plan_.device,
-                             source.colour,
-                             distorted.colour,
-                             source_planes_,
-                             distorted_planes_,
-                             source.layout.strides,
-                             distorted.layout.strides,
-                             on_device,
-                             [this](long long index) { pair_done(index); },
-                             abort_};
-        };
-        if (cvvdp_) {
-            cvvdp_lane_ = std::make_unique<CvvdpLane>(setup(), *cvvdp_, request_.source.fps,
-                                                      frames_.range.decode_start);
+    // Starts the metrics' scorers on the streams' buffers.
+    void start_scorers() {
+        std::array<VshipScorers::Slots, 2> slots;
+        for (std::size_t side = 0; side < 2; ++side) {
+            const VideoPlan& video = videos_[side];
+            slots[side] = {streams_.at(side)->planes(video.image, video.layout.plane_bytes),
+                           streams_[side]->on_device()};
         }
-        for (const std::string& key : frame_keys_) {
-            for (std::size_t lane = 0; lane < lanes_per_metric; ++lane) {
-                lanes_.push_back(std::make_unique<MetricLane>(setup(), key, *scores_.at(key)));
-            }
-        }
-        for (Lane* lane : every_lane()) {
-            lane->start();
-        }
-    }
-
-    // CVVDP's lane, if it has one, then the frame metrics'.
-    std::vector<Lane*> every_lane() const {
-        std::vector<Lane*> found;
-        if (cvvdp_lane_) {
-            found.push_back(cvvdp_lane_.get());
-        }
-        for (const std::unique_ptr<MetricLane>& lane : lanes_) {
-            found.push_back(lane.get());
-        }
-        return found;
-    }
-
-    void stop_lanes() {
-        const std::vector<Lane*> lanes = every_lane();
-        for (Lane* lane : lanes) {
-            lane->stop();
-        }
-        for (Lane* lane : lanes) {
-            lane->join();
-        }
-    }
-
-    // Each failed metric's first error: the frame metrics', then CVVDP's.
-    // One failed lane fails its metric, because the other lane's frames
-    // alone would leave holes.
-    std::vector<std::pair<std::string, std::exception_ptr>> lane_errors() const {
-        std::vector<std::pair<std::string, std::exception_ptr>> errors;
-        for (const std::string& key : frame_keys_) {
-            for (const std::unique_ptr<MetricLane>& lane : lanes_) {
-                if (lane->key() == key) {
-                    if (std::exception_ptr error = lane->error()) {
-                        errors.emplace_back(key, error);
-                        break;
-                    }
-                }
-            }
-        }
-        if (cvvdp_lane_) {
-            if (std::exception_ptr error = cvvdp_lane_->error()) {
-                errors.emplace_back("cvvdp", error);
-            }
-        }
-        return errors;
+        scorers_.emplace(library_, request_, plan_, videos_, std::move(slots), frames_.range.decode_start,
+                         [this](int source_slot, int distorted_slot) {
+                             drop(0, source_slot);
+                             drop(1, distorted_slot);
+                         });
     }
 
     // ------------------------------------------------------------ the slots
@@ -530,22 +432,6 @@ private:
         streams_[side]->release(slot);
     }
 
-    // One metric is done with pair `index`; the last one drops its slots.
-    void pair_done(long long index) {
-        std::array<int, 3> entry{};
-        {
-            const std::lock_guard lock(slots_mutex_);
-            std::array<int, 3>& pending = pending_.at(index);
-            if (--pending[0] > 0) {
-                return;
-            }
-            entry = pending;
-            pending_.erase(index);
-        }
-        drop(0, entry[1]);
-        drop(1, entry[2]);
-    }
-
     // Stream `side`'s next frame's slot, held for the pairing, or
     // end_of_video.
     int next_frame(std::size_t side) {
@@ -556,36 +442,16 @@ private:
         return slot;
     }
 
-    // Hands pair `frame` to each metric's lanes, which hold its slots until
-    // they are done with them.
+    // Hands pair `frame` to the metrics, which hold its slots until they are done with them.
     void give_pair(long long frame, int source_slot, int distorted_slot, PassRate& rate) {
-        const auto metrics = static_cast<int>(plan_.keys.size());
-        const std::vector<std::pair<std::string, std::exception_ptr>> errors = lane_errors();
-        if (static_cast<int>(errors.size()) == metrics) {
+        if (const std::exception_ptr failure = scorers_->failure()) {
             // Nothing left to score: stop now rather than decode the rest of
             // the video.
-            std::rethrow_exception(errors.front().second);
+            std::rethrow_exception(failure);
         }
-        // No abort here: a failed lane keeps handing its frames back, so the
-        // ring never fills with slots nobody gives back.
-        {
-            const std::lock_guard lock(slots_mutex_);
-            pending_[frame] = {metrics, source_slot, distorted_slot};
-            ++held_[0][source_slot];
-            ++held_[1][distorted_slot];
-        }
-        for (const std::string& key : frame_keys_) {
-            scores_.at(key)->reserve(frame);
-        }
-        // Each frame metric's lanes are dealt pairs in turn; CVVDP's one
-        // takes every pair.
-        for (std::size_t metric = 0; metric < frame_keys_.size(); ++metric) {
-            lanes_[metric * lanes_per_metric + static_cast<std::size_t>(frame) % lanes_per_metric]->give(
-                {frame, source_slot, distorted_slot});
-        }
-        if (cvvdp_lane_) {
-            cvvdp_lane_->give({frame, source_slot, distorted_slot});
-        }
+        hold(0, source_slot);
+        hold(1, distorted_slot);
+        scorers_->give(frame, source_slot, distorted_slot);
         report_progress((frame + 1) * frames_.step, rate.frames_per_second(frame + 1));
     }
 
@@ -655,7 +521,7 @@ private:
         }
         // A metric whose handler failed (out of GPU memory on a smaller card,
         // say) is reported on its own, and the others keep their scores.
-        const std::vector<std::pair<std::string, std::exception_ptr>> errors = lane_errors();
+        const std::vector<std::pair<std::string, std::exception_ptr>> errors = scorers_->errors();
         if (errors.size() == plan_.keys.size()) {
             std::rethrow_exception(errors.front().second);
         }
@@ -664,7 +530,8 @@ private:
             set_failure(failures, key, message_of(error));
         }
         PerceptualTaskOutput output;
-        output.metrics = pass_results(request_, plan_, frames_, build_name(), lane_scores(pairs, failures));
+        output.metrics = pass_results(request_, plan_, frames_, scorers_->build_name(),
+                                      scorers_->scores(pairs, failures));
         output.source_crop = videos_[0].crop;
         output.distorted_crop = videos_[1].crop;
         const auto [first, last] = pairs_in_range(frames_, pairs);
@@ -688,33 +555,6 @@ private:
         return output;
     }
 
-    // The scores of every one of the `pairs` pairs, and CVVDP's seconds, of the metrics that did not fail.
-    PassScores lane_scores(long long pairs, const PerceptualFailures& failures) const {
-        PassScores scores;
-        scores.pairs = pairs;
-        for (const std::string& key : frame_keys_) {
-            if (failure_of(failures, key) == nullptr) {
-                scores.by_metric.emplace_back(key, scores_.at(key)->values(pairs));
-            }
-        }
-        if (cvvdp_lane_ && !cvvdp_lane_->error()) {
-            scores.cvvdp = PassScores::Cvvdp{*cvvdp_, cvvdp_lane_->windows()};
-        }
-        return scores;
-    }
-
-    // The build that calculated the scores, as their provenance names it:
-    // Vship-fast, or stock Vship with the version it says.
-    std::string build_name() const {
-        if (plan_.build == VshipBuild::fast) {
-            return "Vship-fast " + plan_.device.version;
-        }
-        const vship_api::Version version = library_.get_version();
-        const std::string api = plan_.build == VshipBuild::hip ? " HIP" : plan_.build == VshipBuild::cuda ? " CUDA" : "";
-        return "Vship " + std::to_string(version.major) + "." + std::to_string(version.minor) + "." +
-               std::to_string(version.minorMinor) + api;
-    }
-
     const PerceptualRequest& request_;
     const PassPlan& plan_;
     bool native_;
@@ -724,23 +564,15 @@ private:
     const VshipLibrary& library_;
     std::array<VideoPlan, 2> videos_;
     PassFrames frames_;
-    std::vector<std::string> frame_keys_;  // the metrics scored per frame: all but CVVDP
-    std::optional<CvvdpSettings> cvvdp_;   // with CVVDP, the display it models
     Rational numbering_rate_;
     bool read_near_range_ = false;  // a video of the pass starts near the range, not at its start
     std::mutex decode_mutex_;
     HardwareDecoding decode_;  // where each video is decoded, as statuses report it
     HardwareDecoding ffmpeg_gpu_;                      // the videos FFmpeg decodes on the GPU
     std::vector<std::unique_ptr<FrameRing>> streams_;  // the source's, then the test video's
-    Planes source_planes_;
-    Planes distorted_planes_;
-    std::vector<std::unique_ptr<MetricLane>> lanes_;  // each frame metric's, in turn
-    std::unique_ptr<CvvdpLane> cvvdp_lane_;
-    std::map<std::string, std::unique_ptr<ScoreArray>, std::less<>> scores_;
-    std::atomic<bool> abort_{false};
     std::mutex slots_mutex_;
-    std::map<long long, std::array<int, 3>> pending_;  // pair -> [metrics left, source slot, test slot]
-    std::array<std::map<int, int>, 2> held_;           // each stream's slots -> how many hold them
+    std::array<std::map<int, int>, 2> held_;  // each stream's slots -> how many hold them
+    std::optional<VshipScorers> scorers_;     // after the streams, whose slots its lanes read
     std::optional<std::chrono::steady_clock::time_point> last_report_;
 };
 

@@ -749,8 +749,8 @@ void HdrScorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFr
         // where the GPU does not take the pairs from the decoders.
         const std::size_t bytes = s.packed.bytes();
         s.downloaded.resize(2 * bytes);
-        reference.download(reference_slot, s.downloaded.data());
-        test.download(test_slot, s.downloaded.data() + bytes);
+        reference.download(reference_slot, {s.downloaded.data(), bytes});
+        test.download(test_slot, {s.downloaded.data() + bytes, bytes});
         const FramePlanes reference_planes = s.packed.planes(s.downloaded.data());
         const FramePlanes test_planes = s.packed.planes(s.downloaded.data() + bytes);
         if (takes_decoded()) {

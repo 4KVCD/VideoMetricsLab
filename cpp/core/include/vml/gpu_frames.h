@@ -38,6 +38,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -156,10 +157,12 @@ public:
     // GpuDecodeFailedError when FFmpeg gave none, and Cancelled.
     Rational time_base(const CancelToken& cancel);
 
-    // Copies the slot's picture, planes packed, to `host` (frame_bytes()
-    // of the plan long). vvdec-vulkan's decoder copies only into its
+    // Copies the slot's picture, planes packed, to `host`. The decoder writes
+    // the whole frame of its plan (frame_bytes(): the luma alone for a plan of
+    // it), so a `host` of less, for a luma out of whole frames say, is refused
+    // (std::logic_error). vvdec-vulkan's decoder copies only into its
     // importable_buffer() or memory it pinned.
-    void download(int slot, void* host);
+    void download(int slot, std::span<std::uint8_t> host);
 
     // vvdec-vulkan's decoder: a buffer of the plan's frame_bytes() that it
     // has imported, so that download() has its GPU copy each picture there,

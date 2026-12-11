@@ -38,12 +38,12 @@ auto fields_of(const VmafOptions& options) {
                  scale_direction, switches, model_choice_v1, model_v1, model_choice_hdr, model_hdr, range_start,
                  range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, vmaf_on_gpu, cambi_on_gpu, ciede2000_on_gpu,
                  ms_ssim_on_gpu, vship_build, crop_mode, manual_source_crop, manual_test_crop, resample_test,
-                 range_seeks, leads, source_lead_near, test_lead_near] = options;
+                 range_seeks, vship_beside, leads, source_lead_near, test_lead_near] = options;
     return std::tie(model, model_choice, custom_model_path, extra_features, n_threads, n_subsample, scale_algorithm,
                     scale_direction, switches, model_choice_v1, model_v1, model_choice_hdr, model_hdr, range_start,
                     range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, vmaf_on_gpu, cambi_on_gpu,
                     ciede2000_on_gpu, ms_ssim_on_gpu, vship_build, crop_mode, manual_source_crop, manual_test_crop,
-                    resample_test, range_seeks, leads, source_lead_near, test_lead_near);
+                    resample_test, range_seeks, vship_beside, leads, source_lead_near, test_lead_near);
 }
 
 // `check` of each field of the two, with its place in fields_of, for a failure to name it by.
@@ -164,6 +164,7 @@ TEST(RunJson, APassIsToldEveryOption) {
     options.manual_test_crop = {10, 12, 14, 16};
     options.resample_test = resample_target_of_width(1002);
     options.range_seeks.source = RangeSeek{};
+    options.vship_beside = {"ssimulacra2"};
     options.leads = {5, 7};
     options.source_lead_near = 1.5;
     options.test_lead_near = 2.5;
@@ -171,6 +172,7 @@ TEST(RunJson, APassIsToldEveryOption) {
 
     VmafOptions told = options;
     told.range_seeks = {};  // each process proves its own, as it hands the videos to FFmpeg
+    told.vship_beside.clear();  // a wish for the run; the pass is told what it became (GpuPlan::vship)
     expect_same_fields(options_from(options_json(options)), told);
     for (const RangeUnit unit : {RangeUnit::milliseconds, RangeUnit::seconds}) {
         options.range_unit = told.range_unit = unit;

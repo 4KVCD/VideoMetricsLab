@@ -73,6 +73,9 @@ nlohmann::json plan_json(const GpuPlan& plan) {
     if (plan.hdr.speed_on_cpu) {
         text["hdr_speed_on_cpu"] = true;
     }
+    if (plan.vship) {
+        text["vship"] = {{"keys", plan.vship->keys}, {"device", vship_device_json(plan.vship->device)}};
+    }
     return text;
 }
 
@@ -103,6 +106,10 @@ GpuPlan plan_from(const nlohmann::json& text) {
     plan.hdr.gpu = gpu_from(text.at("hdr_gpu"));
     plan.speed_on_cpu = text.value("speed_on_cpu", false);
     plan.hdr.speed_on_cpu = text.value("hdr_speed_on_cpu", false);
+    if (const auto vship = text.find("vship"); vship != text.end()) {
+        plan.vship = {vship->at("keys").get<std::vector<std::string>>(),
+                      vship_device_from(vship->at("device")).value()};
+    }
     return plan;
 }
 

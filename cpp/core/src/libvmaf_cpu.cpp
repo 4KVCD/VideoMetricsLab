@@ -30,13 +30,6 @@ namespace {
 
 const app_log::Logger logger("vml.libvmaf_cpu");
 
-// Copies `rows` rows of `row_bytes` from `from` to `to`, where they are written packed.
-void copy_strided_rows(Plane from, std::size_t row_bytes, std::size_t rows, std::uint8_t* to) {
-    for (std::size_t row = 0; row < rows; ++row) {
-        std::copy_n(from.data + row * from.stride, row_bytes, to + row * row_bytes);
-    }
-}
-
 using Value = CpuFeature::Value;
 using enum CpuMetricsCost;
 using enum ExtractorStart;
@@ -691,9 +684,9 @@ bool CpuScorer::give_gpu_alone(GpuFrameStream& reference, int reference_slot, Gp
     const auto row_bytes = static_cast<std::size_t>(packed.stride);
     const auto write = [&](GpuFrameStream& stream, int slot, std::uint8_t* plane) {
         if (stream.gives_planes()) {
-            copy_strided_rows(stream.slot_planes(slot)[0], row_bytes, decoded_bytes_ / row_bytes, plane);
+            copy_rows(stream.slot_planes(slot)[0], row_bytes, decoded_bytes_ / row_bytes, plane, packed.stride);
         } else {
-            stream.download(slot, plane);
+            stream.download(slot, {plane, decoded_bytes_});
         }
     };
     give_gpu([&] {
@@ -761,11 +754,11 @@ void CpuScorer::download(VmafPicture& picture, GpuFrameStream& stream, int slot,
     } else if (stream.gives_planes()) {
         fill(picture, stream.slot_planes(slot));  // one copy, whatever the picture's row spacings
     } else if (laid_out_packed(picture)) {
-        stream.download(slot, address);
+        stream.download(slot, {static_cast<std::uint8_t*>(address), decoded_bytes_});
     } else {
         std::vector<std::uint8_t>& staging = staging_[which];
         staging.resize(decoded_bytes_);
-        stream.download(slot, staging.data());
+        stream.download(slot, staging);
         fill(picture, packed_.planes(staging.data()));
     }
 }

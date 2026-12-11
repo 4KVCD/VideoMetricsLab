@@ -41,6 +41,8 @@ struct VmafJob {
     bool share_decode = false;
     // The GPU answers its tasks were planned with (plan_tasks's `gpu`), for a plan made anew.
     GpuAnswers gpu_answers;
+    // Whether VMAF's pass may score SSIMULACRA2 too (plan_tasks's share_vship), for a plan made anew.
+    bool share_vship = false;
 };
 
 }  // namespace vml

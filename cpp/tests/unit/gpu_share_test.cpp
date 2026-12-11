@@ -186,6 +186,19 @@ TEST(GpuShare, TheLedgerFollowsTheHeaviestTask) {
     EXPECT_FALSE(take({"ssimulacra2"}));  // 60 beside 70
 }
 
+// A task alone always starts; whether the memory free was enough for it is told, for VMAF's to leave SSIMULACRA2 to a
+// pass after it (JobRun::run_task).
+TEST(GpuShare, ATaskAloneIsToldWhetherItFitsTheFreeMemory) {
+    const int video = 0;
+    GpuCost both = at_4k(false, {"vmaf"});
+    both.memory_mb += at_4k(true, {"ssimulacra2"}).memory_mb;
+    GpuLedger large(&free_8_gb);
+    EXPECT_TRUE(large.try_take(both, &video, gpu_pass_capacity)->fits());
+    GpuLedger small(+[]() -> std::optional<GpuFreeMemory> { return GpuFreeMemory{std::uint64_t{3} << 30, true}; });
+    EXPECT_FALSE(small.try_take(both, &video, gpu_pass_capacity)->fits());
+    EXPECT_TRUE(small.try_take(at_4k(false, {"vmaf"}), &video, gpu_pass_capacity)->fits());
+}
+
 // A task that failed beside others runs again alone, once; one that ran alone does not. While it waits and runs,
 // nothing starts.
 TEST(GpuShare, AFailureBesideOthersRunsAgainAlone) {
@@ -298,6 +311,42 @@ TEST(GpuShare, TasksAreArrangedForSharedPasses) {
     const std::vector<MetricTask> cvvdp{{TaskKind::perceptual, {"cvvdp"}}};
     EXPECT_EQ(arrange_gpu_tasks(cvvdp, false, 3840, 2160, 24, false).at(0).gpu_cost.memory_mb,
               gpu_task_cost(true, {"cvvdp"}, 3840, 2160, false, 24, false).memory_mb);
+}
+
+// SSIMULACRA2 joins VMAF's task, whose pass then decodes the videos for both, where that pass can score it, it is all
+// Vship has to score on the GPU and the two fit a pass; else it stays a task of Vship's, beside VMAF's.
+TEST(GpuShare, Ssimulacra2JoinsVmafsTaskWhereItsPassCanScoreIt) {
+    MetricTask vmaf{TaskKind::gpu_vmaf, {"vmaf"}};
+    vmaf.feeds_vship = true;
+    const auto arranged = [](const MetricTask& first, const Keys& vship, int capacity) {
+        return share_vmafs_pass(arrange_gpu_tasks({first, {TaskKind::perceptual, vship}}, false, 3840, 2160),
+                                capacity, 3840, 2160);
+    };
+    const std::vector<MetricTask> joined = arranged(vmaf, {"ssimulacra2"}, gpu_pass_capacity);
+    ASSERT_EQ(joined.size(), 2u);
+    EXPECT_EQ(joined[0].metric_keys, (Keys{"vmaf", "ssimulacra2"}));
+    EXPECT_EQ(joined[0].vship_beside, Keys{"ssimulacra2"});
+    EXPECT_EQ(joined[0].gpu_cost.weight, 90);  // both libraries' (20 and 70)
+    EXPECT_EQ(joined[0].gpu_cost.memory_mb, at_4k(false, {"vmaf"}).memory_mb + 1400);  // the process's once
+    // Beside the pass, as beside the two apart: MS-SSIM (20) with VMAF (20), not CAMBI (25) too.
+    GpuLedger ledger(&free_8_gb);
+    const std::optional<GpuShare> both = ledger.try_take(joined[0].gpu_cost, &joined, gpu_pass_capacity);
+    EXPECT_FALSE(ledger.try_take(at_4k(false, {"ms_ssim", "cambi"}), &joined, gpu_pass_capacity));
+    EXPECT_TRUE(ledger.try_take(at_4k(false, {"ms_ssim"}), &joined, gpu_pass_capacity));
+    // Vship's own pass stands by, for what VMAF's leaves of it.
+    EXPECT_TRUE(joined[1].stands_by && joined[1].metric_keys.empty());
+    EXPECT_EQ(joined[1].gpu_cost.weight, 70);
+
+    MetricTask four = vmaf;  // 70 beside 70
+    four.metric_keys = {"vmaf", "vmaf_neg", "vmaf_v1", "vmaf_hdr"};
+    MetricTask cannot = vmaf;
+    cannot.feeds_vship = false;
+    for (const std::vector<MetricTask>& apart :
+         {arranged(cannot, {"ssimulacra2"}, gpu_pass_capacity), arranged(four, {"ssimulacra2"}, gpu_pass_capacity),
+          arranged(vmaf, {"ssimulacra2"}, gpu_pass_alone),
+          arranged(vmaf, {"ssimulacra2", "cvvdp"}, gpu_pass_capacity)}) {
+        EXPECT_TRUE(apart.size() > 1 && apart[0].vship_beside.empty() && !apart[1].stands_by);
+    }
 }
 
 }  // namespace

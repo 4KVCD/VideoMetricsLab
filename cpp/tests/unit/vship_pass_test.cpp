@@ -170,5 +170,44 @@ TEST(VshipPass, CvvdpKeepsItsRangesSeconds) {
                                ->score));
 }
 
+// VMAF's pass decodes a second before a range and a frame after it, and every frame: Vship takes those its own pass
+// would decode, from that pass's pictures.
+TEST(VshipPass, BesideVmafItTakesItsOwnPassesFrames) {
+    const PassFrames every_third = plan_frames(request_of({100, 110}, 3), {"ssimulacra2"});
+    std::vector<long long> taken;
+    for (long long frame = 72; frame < 111; ++frame) {
+        if (takes_frame(every_third, frame)) {
+            taken.push_back(frame);
+        }
+    }
+    EXPECT_EQ(taken, (std::vector<long long>{99, 102, 105, 108}));
+    const PassFrames whole = plan_frames(request_of(), {"ssimulacra2"});
+    EXPECT_TRUE(takes_frame(whole, 0) && takes_frame(whole, 1'000'000));  // the videos' end ends it
+}
+
+// Which pictures of VMAF's pass Vship scores as its own pass would, and how it reads an 8-bit video there that is
+// compared at 10 bits: its samples' depth changes, its colours do not.
+TEST(VshipPass, VmafsPicturesServeVshipUnlessAnEightBitVideoIsWidenedAndChanged) {
+    VideoInfo eight = video(1920, 1080, "yuv420p");
+    EXPECT_FALSE(vmaf_form_refusal(eight, true, 8));
+    EXPECT_FALSE(vmaf_form_refusal(eight, false, 10));
+    EXPECT_TRUE(vmaf_form_refusal(eight, true, 10));
+    EXPECT_FALSE(vmaf_form_refusal(video(1920, 1080, "yuv420p10le"), true, 10));
+    EXPECT_TRUE(vmaf_form_refusal(video(1920, 1080, "yuv422p10le"), false, 10));
+    EXPECT_TRUE(vmaf_form_refusal(video(1920, 1080, "yuv420p12le"), false, 12));
+    eight.color_range = "pc";
+    EXPECT_FALSE(vmaf_form_refusal(eight, false, 8));
+    EXPECT_TRUE(vmaf_form_refusal(eight, false, 10));
+
+    const VideoPlan own = plan_videos(request_of(), pass_of({"ssimulacra2"}))[0];
+    const VideoPlan widened = in_vmaf_form(own, 10);
+    EXPECT_EQ(own.image.pixel_format, "yuv420p");
+    EXPECT_EQ(widened.image.pixel_format, "yuv420p10le");
+    EXPECT_EQ(widened.layout.frame_bytes, 2 * own.layout.frame_bytes);
+    EXPECT_NE(widened.colour.sample, own.colour.sample);
+    EXPECT_EQ(widened.colour.YUVMatrix, own.colour.YUVMatrix);
+    EXPECT_EQ(in_vmaf_form(own, 8).image.pixel_format, "yuv420p");
+}
+
 }  // namespace
 }  // namespace vml

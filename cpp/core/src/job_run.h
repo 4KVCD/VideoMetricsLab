@@ -55,6 +55,8 @@ public:
         return planned.on_gpu() || planned.engine_lane ? Device::gpu : Device::cpu;
     }
     bool heavy_cpu(std::size_t task) const { return plan_[task].heavy_cpu; }
+    // Whether the task is not queued with the others (MetricTask::stands_by): take_again gives it, if needed.
+    bool stands_by(std::size_t task) const { return plan_[task].stands_by; }
 
     // The video's name in the log: "Video 2 'label'".
     std::string name() const { return "Video " + std::to_string(index_ + 1) + " '" + job_.label + "'"; }
@@ -71,11 +73,12 @@ public:
     // takes the video's, which the video holds while it tells its receivers.
     void take_waits(const TaskWaits& waits);
 
-    // Runs one task. True when it was the video's last task to end.
-    bool run_task(std::size_t task);
+    // Runs one task. True when it was the video's last task to end. `fits_gpu`: whether the GPU's memory that was
+    // free as it started is what its gpu_cost asks for (GpuShare::fits).
+    bool run_task(std::size_t task, bool fits_gpu = true);
 
-    // The finished tasks that are to be made again since it was last asked (make_wrong_tasks_again): they go back to
-    // their queues.
+    // The finished tasks that are to be made again since it was last asked (make_wrong_tasks_again), and the one
+    // that stood by and has metrics now (queue_vships_pass): they go to their queues.
     std::vector<std::size_t> take_again();
 
     // Reports the video's result once all of its tasks have ended, or why it
@@ -164,6 +167,13 @@ private:
     void withdraw(MetricResultSet own, const std::optional<ComparisonResult>& before);
     // With mutex_ held: what task `task`, or its finished passes, scored.
     MetricResultSet scores_of(std::size_t task) const;
+    // With mutex_ held: what VMAF's task `task` was to score of Vship's (MetricTask::vship_beside) and did not
+    // becomes the metrics of the task that stands by for it, logged with why: `output`'s metric_failures, or `why`.
+    // `restart`: what the video's lines say of it.
+    void leave_to_vships_pass(std::size_t task, ComparisonResult* output, std::string why, Restart restart);
+    // With mutex_ held, as VMAF's task ends: queues the task that stood by, if it has metrics now
+    // (take_again). Not before: one pair's passes never run at the same time.
+    void queue_vships_pass();
     // A GPU pass starts, of the metrics `keys`.
     void report_pass_start(std::size_t task, int number, int count, const std::vector<std::string>& keys);
     // From now on the task's progress figures are the CPU's, for `keys`.
@@ -249,8 +259,9 @@ private:
     const std::size_t index_;
     const VmafJob& job_;
     // Its tasks as the scheduler runs them (arranged_tasks): the job's, with each Vship metric in a task of its
-    // own unless they run in one pass, and each GPU task's cost of a pass.
-    const std::vector<MetricTask> plan_;
+    // own unless they run in one pass or VMAF's scores it, and each GPU task's cost of a pass.
+    // Changed, with mutex_ held, only as VMAF's task leaves metrics to Vship's own pass (leave_to_vships_pass).
+    std::vector<MetricTask> plan_;
     // What its tasks run on: a child of the run's token (Scheduler::job_cancels),
     // stopped with the run or alone (JobScheduler::cancel_job). Its own
     // decisions (cancelled or failed, its facts) are the run's token's.

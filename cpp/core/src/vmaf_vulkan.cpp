@@ -413,13 +413,26 @@ void VulkanScorer::add_decoded(const std::function<void(std::uint8_t*)>& referen
 }
 
 void VulkanScorer::add_shared(const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& reference,
-                              const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& distorted) {
+                              const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& distorted,
+                              bool at_once) {
     const SharedSlots::Next next = shared_->next();
     // Only one decoder's copies are waited for on the GPU (waits_on): at most one value is not 0.
-    std::uint64_t copied = reference(next.reference, next.pitch);
-    if (scores_next()) {
-        copied = std::max(copied, distorted(next.distorted, next.pitch));
+    std::uint64_t copied = 0;
+    std::uint64_t distorted_copied = 0;
+    const auto copy_reference = [&] { copied = reference(next.reference, next.pitch); };
+    const auto copy_distorted = [&] { distorted_copied = distorted(next.distorted, next.pitch); };
+    if (!scores_next()) {
+        copy_reference();
+    } else if (at_once) {
+        if (!side_) {
+            side_ = std::make_unique<SideThread>();
+        }
+        side_->both(copy_distorted, copy_reference);
+    } else {
+        copy_reference();
+        copy_distorted();
     }
+    copied = std::max(copied, distorted_copied);
     if (copied != 0) {
         check_vulkan(engine_, engine_.commit_after(context_, copied), "Scoring frame " + std::to_string(count_));
     }
