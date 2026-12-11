@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "ffmpeg_api.h"
+#include "vml/platform/system.h"
 
 namespace vml::app {
 
@@ -26,10 +27,33 @@ const std::string& probe_decoder_whitelist() {
     return whitelist;
 }
 
-bool restrict_probe_decoders(AVFormatContext& format) {
-    // avformat_free_context frees it, also after a failed avformat_open_input
-    format.codec_whitelist = av_strdup(probe_decoder_whitelist().c_str());
-    return format.codec_whitelist != nullptr;
+MediaOpening open_media(AVFormatContext*& format, const std::filesystem::path& path, const AVIOInterruptCB& interrupt) {
+    using Step = MediaOpening::Step;
+    format = avformat_alloc_context();
+    if (format == nullptr) {
+        return {Step::out_of_memory, AVERROR(ENOMEM)};
+    }
+    // Freed with the context, also after a failed avformat_open_input.
+    format->codec_whitelist = av_strdup(probe_decoder_whitelist().c_str());
+    if (format->codec_whitelist == nullptr) {
+        return {Step::out_of_memory, AVERROR(ENOMEM)};
+    }
+    format->interrupt_callback = interrupt;
+    if (const int error = avformat_open_input(&format, platform::path_text(path).c_str(), nullptr, nullptr); error < 0) {
+        return {Step::not_opened, error};
+    }
+    if (const int error = avformat_find_stream_info(format, nullptr); error < 0) {
+        return {Step::not_probed, error};
+    }
+    return {};
+}
+
+void read_only(AVFormatContext& format, int stream) {
+    for (unsigned index = 0; index < format.nb_streams; ++index) {
+        if (static_cast<int>(index) != stream) {
+            format.streams[index]->discard = AVDISCARD_ALL;
+        }
+    }
 }
 
 }  // namespace vml::app

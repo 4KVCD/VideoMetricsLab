@@ -535,20 +535,13 @@ void FfmpegSoundtrack::Player::fail(const playback::NoSound& why) {
 }
 
 bool FfmpegSoundtrack::Player::open_file() {
-    reader_.format = avformat_alloc_context();
-    if (reader_.format == nullptr || !restrict_probe_decoders(*reader_.format)) {
-        fail(QStringLiteral("Out of memory"));
-        return false;
-    }
-    reader_.format->interrupt_callback = AVIOInterruptCB{&FfmpegSoundtrack::interrupted, &soundtrack_};
-    const std::string name = platform::path_text(soundtrack_.path_);
-    int result = avformat_open_input(&reader_.format, name.c_str(), nullptr, nullptr);
-    if (result >= 0) {
-        result = avformat_find_stream_info(reader_.format, nullptr);
-    }
-    if (result < 0) {
-        if (!soundtrack_.stopping()) {
-            fail(QStringLiteral("the reference's audio could not be read: %1").arg(error_text(result)));
+    const MediaOpening opening =
+        open_media(reader_.format, soundtrack_.path_, AVIOInterruptCB{&FfmpegSoundtrack::interrupted, &soundtrack_});
+    if (!opening) {
+        if (opening.step == MediaOpening::Step::out_of_memory) {
+            fail(QStringLiteral("Out of memory"));
+        } else if (!soundtrack_.stopping()) {
+            fail(QStringLiteral("the reference's audio could not be read: %1").arg(error_text(opening.error)));
         }
         return false;
     }
@@ -559,11 +552,7 @@ bool FfmpegSoundtrack::Player::open_file() {
         return false;
     }
     reader_.video = av_find_best_stream(reader_.format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
-    for (unsigned index = 0; index < reader_.format->nb_streams; ++index) {
-        if (static_cast<int>(index) != reader_.stream) {
-            reader_.format->streams[index]->discard = AVDISCARD_ALL;
-        }
-    }
+    read_only(*reader_.format, reader_.stream);
     const AVStream* stream = reader_.format->streams[reader_.stream];
     reader_.time_base = stream->time_base;
     reader_.file_start_ms =
@@ -577,8 +566,7 @@ bool FfmpegSoundtrack::Player::open_file() {
         return false;
     }
     reader_.codec->pkt_timebase = stream->time_base;
-    result = avcodec_open2(reader_.codec, decoder, nullptr);
-    if (result < 0) {
+    if (const int result = avcodec_open2(reader_.codec, decoder, nullptr); result < 0) {
         fail(QStringLiteral("the reference's audio could not be read: %1").arg(error_text(result)));
         return false;
     }

@@ -505,25 +505,14 @@ private:
     }
 
     bool open_file() {
-        format_ = avformat_alloc_context();
-        if (format_ == nullptr || !restrict_probe_decoders(*format_)) {
-            return false;
-        }
-        format_->interrupt_callback = AVIOInterruptCB{&ContainerKeyframes::interrupted, this};
-        const std::string name = platform::path_text(path_);
-        if (avformat_open_input(&format_, name.c_str(), nullptr, nullptr) < 0 ||
-            avformat_find_stream_info(format_, nullptr) < 0) {
+        if (!open_media(format_, path_, AVIOInterruptCB{&ContainerKeyframes::interrupted, this})) {
             return false;
         }
         stream_ = av_find_best_stream(format_, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
         if (stream_ < 0) {
             return false;
         }
-        for (unsigned index = 0; index < format_->nb_streams; ++index) {
-            if (static_cast<int>(index) != stream_) {
-                format_->streams[index]->discard = AVDISCARD_ALL;
-            }
-        }
+        read_only(*format_, stream_);
         // The NAL units' length fields: their size is in the stream's
         // configuration record (avcC, hvcC, vvcC); none means start codes,
         // not read here.
@@ -839,21 +828,12 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const std::filesystem::p
         return open_av2(path, hardware, fps, error, grain);  // FFmpeg cannot read AV2
     }
     auto decoding = std::make_unique<FfmpegNativeVideo::Decoding>();
-    decoding->format = avformat_alloc_context();
-    if (decoding->format == nullptr || !restrict_probe_decoders(*decoding->format)) {
-        error = QStringLiteral("Out of memory");
-        return nullptr;
-    }
-    decoding->format->interrupt_callback = interrupt;
-    const std::string name = platform::path_text(path);
-    int result = avformat_open_input(&decoding->format, name.c_str(), nullptr, nullptr);
-    if (result < 0) {
-        error = QStringLiteral("Could not open the video: %1").arg(error_text(result));
-        return nullptr;
-    }
-    result = avformat_find_stream_info(decoding->format, nullptr);
-    if (result < 0) {
-        error = QStringLiteral("Could not read the video: %1").arg(error_text(result));
+    if (const MediaOpening opening = open_media(decoding->format, path, interrupt); !opening) {
+        using Step = MediaOpening::Step;
+        error = opening.step == Step::out_of_memory ? QStringLiteral("Out of memory")
+                : opening.step == Step::not_opened
+                    ? QStringLiteral("Could not open the video: %1").arg(error_text(opening.error))
+                    : QStringLiteral("Could not read the video: %1").arg(error_text(opening.error));
         return nullptr;
     }
     const AVCodec* codec = nullptr;
@@ -863,11 +843,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const std::filesystem::p
         return nullptr;
     }
     // Only the video is read: the soundtrack plays on its own.
-    for (unsigned index = 0; index < decoding->format->nb_streams; ++index) {
-        if (static_cast<int>(index) != decoding->stream) {
-            decoding->format->streams[index]->discard = AVDISCARD_ALL;
-        }
-    }
+    read_only(*decoding->format, decoding->stream);
     const AVStream* stream = decoding->format->streams[decoding->stream];
     decoding->time_base = stream->time_base;
     const AVRational rate = stream->avg_frame_rate.num > 0 ? stream->avg_frame_rate : stream->r_frame_rate;
@@ -935,7 +911,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const std::filesystem::p
     } else {
         decoding->codec->thread_count = 0;  // as many as the CPU has
     }
-    result = avcodec_open2(decoding->codec, codec, &options);
+    const int result = avcodec_open2(decoding->codec, codec, &options);
     av_dict_free(&options);
     if (result < 0) {
         error = QStringLiteral("Could not start the decoder: %1").arg(error_text(result));

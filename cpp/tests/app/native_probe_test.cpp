@@ -42,20 +42,35 @@ TEST(NativeProbe, AMonochromeVvcWithChromaGrainProbesWithoutFfmpegsDecoder) {
     if (!ffmpeg_loaded()) {
         GTEST_SKIP() << "the bundled FFmpeg libraries are not there";
     }
-    AVFormatContext* format = avformat_alloc_context();
-    ASSERT_NE(format, nullptr);
-    // Closed whatever the test ends on (avformat_open_input frees the context and nulls it when it fails)
+    AVFormatContext* format = nullptr;
+    // Closed whatever the test ends on
     const std::unique_ptr<AVFormatContext*, void (*)(AVFormatContext**)> closing(&format, avformat_close_input);
-    ASSERT_TRUE(restrict_probe_decoders(*format));
-    const std::string path = std::string(VML_TEST_MEDIA_DIR) + "/vvc_gray_afgs1_chroma.266";
-    ASSERT_GE(avformat_open_input(&format, path.c_str(), nullptr, nullptr), 0);
-    EXPECT_GE(avformat_find_stream_info(format, nullptr), 0);
+    ASSERT_TRUE(open_media(format, std::string(VML_TEST_MEDIA_DIR) + "/vvc_gray_afgs1_chroma.266", AVIOInterruptCB{}));
     ASSERT_EQ(format->nb_streams, 1u);
     const AVCodecParameters* stream = format->streams[0]->codecpar;
     EXPECT_EQ(stream->codec_id, AV_CODEC_ID_VVC);
     EXPECT_EQ(stream->width, 64);
     EXPECT_EQ(stream->height, 64);
     EXPECT_EQ(stream->format, AV_PIX_FMT_NONE);
+}
+
+// What playback says of a file comes from how far its opening came
+TEST(NativeProbe, AFileThatCannotBeOpenedSaysSo) {
+    if (!ffmpeg_loaded()) {
+        GTEST_SKIP() << "the bundled FFmpeg libraries are not there";
+    }
+    const auto opening_of = [](const std::string& name) {
+        AVFormatContext* format = nullptr;
+        const MediaOpening opening = open_media(format, std::string(VML_TEST_MEDIA_DIR) + "/" + name, AVIOInterruptCB{});
+        avformat_close_input(&format);
+        return opening;
+    };
+    const MediaOpening missing = opening_of("no such file.mp4");
+    EXPECT_EQ(missing.step, MediaOpening::Step::not_opened);
+    EXPECT_EQ(missing.error, AVERROR(ENOENT));
+    const MediaOpening no_video = opening_of("README.md");
+    EXPECT_EQ(no_video.step, MediaOpening::Step::not_opened);
+    EXPECT_EQ(no_video.error, AVERROR_INVALIDDATA);
 }
 
 }  // namespace vml::app
