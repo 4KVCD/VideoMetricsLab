@@ -125,14 +125,21 @@ enum class UnrunSizes { scaled, bars_decide, refused };
 UnrunSizes unrun_sizes(const VideoInfo& source, const VideoInfo& distorted, const std::optional<CropBox>& source_crop,
                        const std::optional<CropBox>& distorted_crop, bool finds_bars);
 
+// Why two videos cannot be compared, as the user reads it. lengths_alone: all else fits, so lining the two up by
+// their content may answer it (alignment.h).
+struct PairProblem {
+    std::string text;
+    bool lengths_alone = false;
+};
+
 // Why two videos cannot be compared over seconds [range_start, range_end)
 // (range_end 0: to the end; their timelines do not match there), or nothing.
-std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted, long long range_start,
+std::optional<PairProblem> pair_problem(const VideoInfo& source, const VideoInfo& distorted, long long range_start,
                                         long long range_end);
 // The same for a range in its unit, and with each video's lead: the frames
 // after the leads, paired from there, must hold the range, and for no range
 // end last as long (durations_match's tolerance, in frames).
-std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted,
+std::optional<PairProblem> pair_problem(const VideoInfo& source, const VideoInfo& distorted,
                                         const ComparedRange& range, const Leads& leads = {});
 
 // With leads and no range: the frames both videos have after their leads, as a range of the reference's frames

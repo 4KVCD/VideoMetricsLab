@@ -196,9 +196,9 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
         return exit_input;
     }
     // As compare refuses such a pair, before any alignment: frames cannot be paired by number.
-    if (const std::optional<std::string> problem = pair_problem(reference, test, ComparedRange{});
-        problem && !problem->starts_with("Durations do not match")) {
-        print_error("Not lined up: " + *problem);
+    if (const std::optional<PairProblem> problem = pair_problem(reference, test, ComparedRange{});
+        problem && !problem->lengths_alone) {
+        print_error("Not lined up: " + problem->text);
         return exit_failed;
     }
     if (reference.is_raw_stream() || test.is_raw_stream()) {

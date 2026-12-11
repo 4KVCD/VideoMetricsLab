@@ -26,7 +26,7 @@ const app_log::Logger logger("vml.vmaf_runner");
 
 void validate_video_pair(const VideoInfo& source, const VideoInfo& distorted, const VmafOptions& options) {
     if (const auto problem = pair_problem(source, distorted, options.compared_range(), options.pair_leads())) {
-        throw VmafRunError(*problem);
+        throw VmafRunError(problem->text);
     }
 }
 

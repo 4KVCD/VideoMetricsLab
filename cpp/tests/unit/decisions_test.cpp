@@ -440,13 +440,18 @@ VideoInfo video_from(const Json& item) {
     return info;
 }
 
+// Why pair_problem refuses a pair, as the user reads it; empty where it does not.
+template <typename... Range>
+std::string refusal(const VideoInfo& source, const VideoInfo& test, const Range&... range) {
+    const std::optional<PairProblem> problem = pair_problem(source, test, range...);
+    return problem ? problem->text : "";
+}
+
 TEST(Decisions, TwoVideosAreRefusedAsThePythonAppRefusesThem) {
     for (const Json& item : decisions()["pairs"]) {
         SCOPED_TRACE(item["name"].get<std::string>());
-        const std::optional<std::string> problem =
-            pair_problem(video_from(item["source"]), video_from(item["test"]), 0, item["range_end"].get<long long>());
-        EXPECT_EQ(problem.value_or("<none>"),
-                  item["problem"].is_null() ? std::string("<none>") : item["problem"].get<std::string>());
+        EXPECT_EQ(refusal(video_from(item["source"]), video_from(item["test"]), 0, item["range_end"].get<long long>()),
+                  item["problem"].is_null() ? "" : item["problem"].get<std::string>());
     }
 }
 
@@ -459,13 +464,15 @@ TEST(Decisions, ARangeIsRefusedWhereItCannotBeCompared) {
     source.duration = 60.0;
     VideoInfo shorter = source;
     shorter.duration = 30.0;
-    EXPECT_EQ(pair_problem(source, source, 20, 10), "The range ends before it starts.");
-    EXPECT_EQ(pair_problem(source, shorter, 40, 50), "The range starts after the end of one of the videos.");
-    EXPECT_EQ(pair_problem(source, shorter, 10, 20), std::nullopt);
-    EXPECT_TRUE(pair_problem(source, shorter, 10, 0)->starts_with("Durations do not match"));
+    EXPECT_EQ(refusal(source, source, 20, 10), "The range ends before it starts.");
+    EXPECT_EQ(refusal(source, shorter, 40, 50), "The range starts after the end of one of the videos.");
+    EXPECT_EQ(refusal(source, shorter, 10, 20), "");
+    EXPECT_TRUE(refusal(source, shorter, 10, 0).starts_with("Durations do not match"));
+    EXPECT_TRUE(pair_problem(source, shorter, 10, 0)->lengths_alone);
+    EXPECT_FALSE(pair_problem(source, shorter, 40, 0)->lengths_alone);  // starts past the shorter's end
     VideoInfo no_rate = source;
     no_rate.fps = 0.0;
-    EXPECT_EQ(pair_problem(no_rate, no_rate, 10, 20), "A range needs the videos' frame rates, which are not known.");
+    EXPECT_EQ(refusal(no_rate, no_rate, 10, 20), "A range needs the videos' frame rates, which are not known.");
 }
 
 // Lengths count from each video's first frame, as its frames are paired: a
@@ -480,10 +487,10 @@ TEST(Decisions, LengthsCountFromEachVideosFirstFrame) {
     VideoInfo encode = cut;
     encode.duration = 29.667;
     encode.lead_in = 0.0;
-    EXPECT_EQ(pair_problem(cut, encode, 0, 0), std::nullopt);
+    EXPECT_EQ(refusal(cut, encode, 0, 0), "");
     VideoInfo longer = encode;
     longer.duration = 29.833;
-    EXPECT_TRUE(pair_problem(longer, encode, 0, 0)->starts_with("Durations do not match (29.833 vs 29.667"));
+    EXPECT_TRUE(refusal(longer, encode, 0, 0).starts_with("Durations do not match (29.833 vs 29.667"));
 }
 
 // A range of frames: it must end after it starts, start within both videos
@@ -494,16 +501,16 @@ TEST(Decisions, ARangeOfFramesIsRefusedWhereItCannotBeCompared) {
     source.duration = 10.0;  // 500 frames
     VideoInfo shorter = source;
     shorter.duration = 4.0;  // 200 frames
-    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{100, 50, RangeUnit::frames}),
+    EXPECT_EQ(refusal(source, shorter, ComparedRange{100, 50, RangeUnit::frames}),
               "The range ends before it starts.");
-    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{200, 0, RangeUnit::frames}),
+    EXPECT_EQ(refusal(source, shorter, ComparedRange{200, 0, RangeUnit::frames}),
               "The range starts after the end of one of the videos.");
-    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{100, 201, RangeUnit::frames}),
+    EXPECT_EQ(refusal(source, shorter, ComparedRange{100, 201, RangeUnit::frames}),
               "The range extends beyond the end of one of the videos.");
-    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{100, 200, RangeUnit::frames}), std::nullopt);
-    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{0, 1, RangeUnit::frames}), std::nullopt);
+    EXPECT_EQ(refusal(source, shorter, ComparedRange{100, 200, RangeUnit::frames}), "");
+    EXPECT_EQ(refusal(source, shorter, ComparedRange{0, 1, RangeUnit::frames}), "");
     EXPECT_TRUE(
-        pair_problem(source, shorter, ComparedRange{100, 0, RangeUnit::frames})->starts_with("Durations do not match"));
+        refusal(source, shorter, ComparedRange{100, 0, RangeUnit::frames}).starts_with("Durations do not match"));
 }
 
 // Video Compare places a raw stream's frames by its rate: it refuses one
@@ -534,30 +541,30 @@ TEST(Decisions, ARangeEndingInAVideosLastPartialSecondComparesToItsEnd) {
     source.duration = 60.0;
     VideoInfo encode = source;
     encode.duration = 300 * 1001.0 / 24000.0;
-    EXPECT_EQ(pair_problem(source, encode, 0, 13), std::nullopt);
-    EXPECT_EQ(pair_problem(source, encode, 12, 13), std::nullopt);
-    EXPECT_EQ(pair_problem(encode, source, 0, 13), std::nullopt);
-    EXPECT_EQ(pair_problem(source, encode, 0, 14), "The range extends beyond the end of one of the videos.");
+    EXPECT_EQ(refusal(source, encode, 0, 13), "");
+    EXPECT_EQ(refusal(source, encode, 12, 13), "");
+    EXPECT_EQ(refusal(encode, source, 0, 13), "");
+    EXPECT_EQ(refusal(source, encode, 0, 14), "The range extends beyond the end of one of the videos.");
     VideoInfo whole_seconds = source;
     whole_seconds.duration = 288 * 1001.0 / 24000.0;
-    EXPECT_EQ(pair_problem(source, whole_seconds, 0, 12), std::nullopt);
-    EXPECT_EQ(pair_problem(source, whole_seconds, 0, 13), "The range extends beyond the end of one of the videos.");
-    EXPECT_EQ(pair_problem(source, whole_seconds, 12, 13), "The range starts after the end of one of the videos.");
-    EXPECT_EQ(pair_problem(source, whole_seconds, 12, 0), "The range starts after the end of one of the videos.");
+    EXPECT_EQ(refusal(source, whole_seconds, 0, 12), "");
+    EXPECT_EQ(refusal(source, whole_seconds, 0, 13), "The range extends beyond the end of one of the videos.");
+    EXPECT_EQ(refusal(source, whole_seconds, 12, 13), "The range starts after the end of one of the videos.");
+    EXPECT_EQ(refusal(source, whole_seconds, 12, 0), "The range starts after the end of one of the videos.");
     VideoInfo slides;
     slides.fps = 0.5;
     slides.duration = 6.0;  // frames at 0, 2 and 4 s
-    EXPECT_EQ(pair_problem(slides, slides, 1, 2), "The range contains no frame of the videos.");
-    EXPECT_EQ(pair_problem(slides, slides, 1, 3), std::nullopt);
+    EXPECT_EQ(refusal(slides, slides, 1, 2), "The range contains no frame of the videos.");
+    EXPECT_EQ(refusal(slides, slides, 1, 3), "");
     // Milliseconds, as the frames in them: between two frames, none; past
     // the shorter video's frames, beyond its end (288 frames end at 12.012 s).
-    EXPECT_EQ(pair_problem(slides, slides, ComparedRange{500, 1500, RangeUnit::milliseconds}),
+    EXPECT_EQ(refusal(slides, slides, ComparedRange{500, 1500, RangeUnit::milliseconds}),
               "The range contains no frame of the videos.");
-    EXPECT_EQ(pair_problem(slides, slides, ComparedRange{500, 2500, RangeUnit::milliseconds}), std::nullopt);
-    EXPECT_EQ(pair_problem(source, whole_seconds, ComparedRange{11500, 12011, RangeUnit::milliseconds}), std::nullopt);
-    EXPECT_EQ(pair_problem(source, whole_seconds, ComparedRange{11500, 12013, RangeUnit::milliseconds}),
+    EXPECT_EQ(refusal(slides, slides, ComparedRange{500, 2500, RangeUnit::milliseconds}), "");
+    EXPECT_EQ(refusal(source, whole_seconds, ComparedRange{11500, 12011, RangeUnit::milliseconds}), "");
+    EXPECT_EQ(refusal(source, whole_seconds, ComparedRange{11500, 12013, RangeUnit::milliseconds}),
               "The range extends beyond the end of one of the videos.");
-    EXPECT_EQ(pair_problem(source, whole_seconds, ComparedRange{2500, 1500, RangeUnit::milliseconds}),
+    EXPECT_EQ(refusal(source, whole_seconds, ComparedRange{2500, 1500, RangeUnit::milliseconds}),
               "The range ends before it starts.");
 }
 

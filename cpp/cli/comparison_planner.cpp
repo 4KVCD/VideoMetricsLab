@@ -469,8 +469,11 @@ std::string variant_suffix(const ComparisonEntry& entry) {
 void refuse(TestVideo& video, const ComparisonEntry& entry, const std::string& why) {
     video.error = why;
     video.error_code = codes::not_comparable;
-    if (video.error.starts_with("Durations do not match")) {
-        video.error += different_durations_hint(video.source, *video.info, entry.options.compared_range());
+    const ComparedRange range = entry.options.compared_range();
+    if (const std::optional<PairProblem> problem =
+            pair_problem(video.source, *video.info, range, entry.options.pair_leads());
+        problem && problem->lengths_alone && problem->text == why) {
+        video.error += different_durations_hint(video.source, *video.info, range);
     }
 }
 

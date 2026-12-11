@@ -438,12 +438,12 @@ TEST(FrameRange, Review2ARangeBeforeTheLeadHasNoFrame) {
     reference.duration = 78;
     VideoInfo test = reference;
     test.duration = 76;
-    EXPECT_EQ(pair_problem(reference, test, ComparedRange{0, 40, RangeUnit::frames}, Leads{48, 0}),
-              "The range contains no frame of the videos.");
-    EXPECT_EQ(pair_problem(reference, test, ComparedRange{0, 1, RangeUnit::seconds}, Leads{48, 0}),
-              "The range contains no frame of the videos.");
-    EXPECT_EQ(pair_problem(reference, test, ComparedRange{10, 60, RangeUnit::frames}, Leads{48, 0}),
-              std::nullopt);  // frames 48-59
+    const auto problem = [&](const ComparedRange& range) { return pair_problem(reference, test, range, Leads{48, 0}); };
+    ASSERT_TRUE(problem({0, 40, RangeUnit::frames}));
+    EXPECT_EQ(problem({0, 40, RangeUnit::frames})->text, "The range contains no frame of the videos.");
+    ASSERT_TRUE(problem({0, 1, RangeUnit::seconds}));
+    EXPECT_EQ(problem({0, 1, RangeUnit::seconds})->text, "The range contains no frame of the videos.");
+    EXPECT_FALSE(problem({10, 60, RangeUnit::frames}));  // frames 48-59
 }
 
 }  // namespace

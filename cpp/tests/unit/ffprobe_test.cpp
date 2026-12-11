@@ -105,8 +105,8 @@ TEST(Ffprobe, ReadsARotationTagAndAPairMustShareIt) {
     EXPECT_EQ(upright.rotation, 0);
     EXPECT_EQ(upside_down.rotation, 180);
     EXPECT_EQ(sideways.rotation, 90);
-    EXPECT_EQ(pair_problem(upside_down, upside_down, 0, 0), std::nullopt);
-    EXPECT_NE(pair_problem(upside_down, upright, 0, 0), std::nullopt);
+    EXPECT_FALSE(pair_problem(upside_down, upside_down, 0, 0));
+    EXPECT_TRUE(pair_problem(upside_down, upright, 0, 0));
 }
 
 // Whether the file has a soundtrack: Video Compare's FFmpeg playback starts

@@ -943,8 +943,8 @@ ComparisonResult resample_test_run(const RunEnvironment& environment, const Vide
         throw std::invalid_argument("not a resolution test");
     }
     if (!options.compared_range().whole()) {
-        if (const std::optional<std::string> problem = pair_problem(source, source, options.compared_range())) {
-            throw VmafRunError(*problem);
+        if (const std::optional<PairProblem> problem = pair_problem(source, source, options.compared_range())) {
+            throw VmafRunError(problem->text);
         }
     }
     // Every scaling of the run, and its result, with the test's own

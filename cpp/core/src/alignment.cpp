@@ -87,8 +87,8 @@ bool lengths_alone_differ(const VideoInfo& reference, const VideoInfo& test) {
         return false;
     }
     // Whatever else pair_problem says first (the rates) is its answer, not an alignment's.
-    const std::optional<std::string> problem = pair_problem(reference, test, ComparedRange{});
-    return problem && problem->starts_with("Durations do not match");
+    const std::optional<PairProblem> problem = pair_problem(reference, test, ComparedRange{});
+    return problem && problem->lengths_alone;
 }
 
 bool common_length_safe(const Alignment& alignment) {

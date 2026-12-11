@@ -40,7 +40,8 @@ std::optional<std::string> frame_rate_problem(const VideoInfo& source, const Vid
 }
 
 // Why the two videos' frame rates or durations do not allow a comparison of
-// `range` (seconds or frames; an end of 0: to the end).
+// `range` (seconds or frames; an end of 0: to the end, where lengths that
+// differ without leads are pair_problem's to say).
 std::optional<std::string> timeline_problem(const VideoInfo& source, const VideoInfo& distorted,
                                             const ComparedRange& given, const Leads& leads) {
     if (given.end > 0 && given.end <= given.start) {
@@ -98,11 +99,6 @@ std::optional<std::string> timeline_problem(const VideoInfo& source, const Video
                 return "Durations after the leads do not match (" +
                        format_fixed(static_cast<double>(source_frames) / fps, 3) + " vs " +
                        format_fixed(static_cast<double>(test_frames) / fps, 3) +
-                       " seconds). Set a range within both files if comparing only a part they share.";
-            }
-            if (!leads.any() && !durations_match(source, distorted)) {
-                return "Durations do not match (" + format_fixed(source.length_seconds(), 3) + " vs " +
-                       format_fixed(distorted.length_seconds(), 3) +
                        " seconds). Set a range within both files if comparing only a part they share.";
             }
         } else if (range_end > last_end) {
@@ -329,25 +325,37 @@ std::optional<std::string> untimed_pair_problem(const VideoInfo& source, const V
     return frame_rate_problem(source, distorted);
 }
 
-std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted, long long range_start,
+std::optional<PairProblem> pair_problem(const VideoInfo& source, const VideoInfo& distorted, long long range_start,
                                         long long range_end) {
     return pair_problem(source, distorted, ComparedRange{range_start, range_end, RangeUnit::seconds});
 }
 
-std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted,
+std::optional<PairProblem> pair_problem(const VideoInfo& source, const VideoInfo& distorted,
                                         const ComparedRange& range, const Leads& leads) {
     if (source.rotation != distorted.rotation) {
-        return "The two videos are stored at different rotations: reference " + std::to_string(source.rotation) +
-               " degrees versus test video " + std::to_string(distorted.rotation) +
-               " degrees. Compared as stored, one would be sideways or upside down against the other and the scores "
-               "would be meaningless.";
+        return PairProblem{"The two videos are stored at different rotations: reference " +
+                           std::to_string(source.rotation) + " degrees versus test video " +
+                           std::to_string(distorted.rotation) +
+                           " degrees. Compared as stored, one would be sideways or upside down against the other and "
+                           "the scores would be meaningless.",
+                           false};
     }
     for (const VideoInfo* video : {&source, &distorted}) {
         if (video->frame_rate_unknown()) {
-            return frame_rate_unknown_problem(*video);
+            return PairProblem{frame_rate_unknown_problem(*video), false};
         }
     }
-    return timeline_problem(source, distorted, range, leads);
+    if (std::optional<std::string> problem = timeline_problem(source, distorted, range, leads)) {
+        return PairProblem{*std::move(problem), false};
+    }
+    if (range.end <= 0 && !leads.any() && source.duration > 0 && distorted.duration > 0 &&
+        !durations_match(source, distorted)) {
+        return PairProblem{"Durations do not match (" + format_fixed(source.length_seconds(), 3) + " vs " +
+                               format_fixed(distorted.length_seconds(), 3) +
+                               " seconds). Set a range within both files if comparing only a part they share.",
+                           true};
+    }
+    return std::nullopt;
 }
 
 std::string frame_rate_unknown_problem(const VideoInfo& video) {

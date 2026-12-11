@@ -171,9 +171,9 @@ FrameComparison unscored_pair(const UnscoredPairRequest& request,
     }
     // As compare refuses such a pair: frames cannot be paired by number. A length alone is left to the
     // alignment.
-    if (const std::optional<std::string> problem = pair_problem(reference, test, ComparedRange{});
-        problem && !problem->starts_with("Durations do not match")) {
-        throw std::runtime_error("Not a pair: " + *problem);
+    if (const std::optional<PairProblem> problem = pair_problem(reference, test, ComparedRange{});
+        problem && !problem->lengths_alone) {
+        throw std::runtime_error("Not a pair: " + problem->text);
     }
     FrameComparison comparison;
     comparison.source_info = reference;
