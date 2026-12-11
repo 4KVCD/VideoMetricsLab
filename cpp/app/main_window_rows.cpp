@@ -929,7 +929,7 @@ void MainWindow::on_remove_all_distorted() {
 }
 
 void MainWindow::on_start_over() {
-    if (rows_.empty() && !rows_.reference() && !source_reading_) {
+    if (rows_.empty() && !rows_.reference() && !reading_reference()) {
         return;
     }
     const QString line =
@@ -943,7 +943,7 @@ void MainWindow::on_start_over() {
         return;
     }
     remove_all_rows();
-    clear_reference();
+    set_reference(std::nullopt, ReferenceFrom::start_over);
     bitrate_viewer_follows_videos(true);  // files added there by hand too: the window as it starts
 }
 

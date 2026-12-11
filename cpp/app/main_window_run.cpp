@@ -229,7 +229,7 @@ bool MainWindow::being_read(const RowData& row_data) const {
 }
 
 int MainWindow::videos_awaited(const std::vector<int>& checked) const {
-    int count = reading_videos(source_read_) ? 1 : 0;  // until its answer has been taken
+    int count = awaiting_reference() ? 1 : 0;
     for (const int row : checked) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         // A video read, whose length differs: its alignment check (main_window_alignment.cpp).
@@ -254,7 +254,7 @@ bool MainWindow::wait_for_reads(const std::vector<int>& checked) {
 bool MainWindow::checked_being_read() const {
     // Reads first: a video read may need its alignment checked next.
     const std::vector<int> checked = videos_->checked_rows();
-    return reading_videos(source_read_) || std::ranges::any_of(checked, [this](int row) {
+    return awaiting_reference() || std::ranges::any_of(checked, [this](int row) {
                return being_read(*rows_[static_cast<std::size_t>(row)]);
            });
 }

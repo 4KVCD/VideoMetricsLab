@@ -22,7 +22,6 @@
 #include "vml/results_summary.h"
 #include "vml/run_file.h"
 #include "vml/score_identity.h"
-#include "vml/time_format.h"
 #include "vml/vship.h"
 #include "window_helpers.h"
 
@@ -192,17 +191,17 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     }
     // A run of the very reference shown, scored as it is now: nothing of the rows' changes.
     const bool same_reference =
-        !source_reading_ && rows_.reference() && same_file(rows_.reference()->path, result.source) &&
+        !reading_reference() && rows_.reference() && same_file(rows_.reference()->path, result.source) &&
         film_grain_route_identity(*rows_.reference()) == film_grain_route_identity(result.source_info);
     // The reference chosen: one still being read, or the one shown.
-    const std::filesystem::path chosen = source_reading_      ? *source_reading_
+    const std::filesystem::path chosen = reading_reference()  ? reference_read_->path
                                          : rows_.reference() ? rows_.reference()->path
-                                                              : std::filesystem::path();
+                                                             : std::filesystem::path();
     if (!chosen.empty() && !same_file(chosen, result.source)) {
         if (!offer_to_switch_source(result, chosen)) {
             return;
         }
-    } else if (source_reading_ || !rows_.reference()) {
+    } else if (reading_reference() || !rows_.reference()) {
         // Nothing to contradict: the run's own reference is taken, so that
         // the window and the result agree about what was compared.
         adopt_source_from_run(result);
@@ -301,21 +300,8 @@ void MainWindow::take_read_details_of_file(const Probed& probed) {
 
 void MainWindow::adopt_source_from_run(const ComparisonResult& result) {
     // Makes the reference a loaded run was measured against the window's, as
-    // choosing it would: the rows are checked against it again. One still
-    // being read is not taken after it, which would remove the run's scores.
-    stop_reading_reference();
-    drop_opening_list_unless(result.source);
-    forget_recalculations_unless(result.source);
-    rows_.set_reference(result.source_info);
-    source_edit_->setText(text_of(result.source));
-    const VideoInfo& info = result.source_info;
-    source_info_label_->setText(app::tr("{media}, {bitrate}  ({duration})  [from saved run]",
-                                        {{"media", media_info_string(info)},
-                                         {"bitrate", bitrate_string(info)},
-                                         {"duration", QString::fromStdString(format_hms(info.duration, 1))}}));
-    source_info_label_->setToolTip(film_grain_note(info));
-    check_rows_against_new_source(result.source);
-    bitrate_viewer_follows_videos();  // the reference before, with no scores of it listed, goes
+    // choosing it would.
+    set_reference(result.source_info, ReferenceFrom::run_file);
 }
 
 bool MainWindow::offer_to_take_reference_film_grain(const ComparisonResult& result) {

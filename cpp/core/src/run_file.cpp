@@ -238,6 +238,29 @@ std::vector<std::string> saved_order(const MetricResultSet& results) {
     return keys;
 }
 
+// Whether `path`'s name ends as a variant's made-up one does (the
+// synthetic_..._variant_path functions).
+bool named_as_variant(const std::filesystem::path& path) {
+    const std::string stem = platform::path_text(path.stem());
+    return stem.ends_with(scale_direction_variant_suffix(ScaleDirection::source_to_distorted)) ||
+           stem.ends_with(scale_direction_variant_suffix(ScaleDirection::distorted_to_source)) ||
+           stem.ends_with(film_grain_variant_suffix(true)) || stem.ends_with(film_grain_variant_suffix(false)) ||
+           cvvdp_display_variant_parent(path).has_value();
+}
+
+// The details' paths are the run's files. A run file of v2.6 or older, made
+// from saved scores whose videos had been moved since, names the places they
+// were scored at. A variant keeps its own: the run's path for it is made up,
+// and only its details say which file it decodes.
+void name_the_runs_files(ComparisonResult& result) {
+    result.source_info.path = result.source;
+    if (result.resample_target) {
+        result.distorted_info.path = result.source;  // what the test decodes
+    } else if (!named_as_variant(result.distorted)) {
+        result.distorted_info.path = result.distorted;
+    }
+}
+
 }  // namespace
 
 std::string run_file_text(const ComparisonResult& result, const std::string& label) {
@@ -354,6 +377,7 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
             result.resample_target->scaler = result.scale_algorithm;
             result.distorted = synthetic_resample_distorted_path(result.source, *result.resample_target);
         }
+        name_the_runs_files(result);
         result.compared_frame_count = python_item(data, "compared_frame_count").get<long long>();
         // 0 too: the part's packets were read and gave it no rate.
         if (const nlohmann::json rate = data.value("scored_bit_rate", nlohmann::json());

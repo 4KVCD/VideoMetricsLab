@@ -10,6 +10,7 @@
 
 #include "reference.h"
 #include "vml/build_info.h"
+#include "vml/ffmpeg_commands.h"
 
 namespace vml {
 namespace {
@@ -84,6 +85,33 @@ TEST(RunFile, KeepsTheVideosProfile) {
     const auto [loaded, label] = run_from_text(text);
     EXPECT_EQ(loaded.source_info.profile, "High");
     EXPECT_EQ(loaded.distorted_info.profile, "");
+}
+
+// The details of a run name its files, also where an older app saved the
+// places they were scored at before they were moved; a variant's, whose own
+// path is made up, still say which file it decodes.
+TEST(RunFile, ItsDetailsNameTheRunsFiles) {
+    const nlohmann::json reference = test::load_reference("run_files.json");
+    ComparisonResult result = test::result_from(reference.at("saved").at(0).at("result"));
+    ASSERT_FALSE(result.resample_target);
+    const auto details_of = [&result](const std::filesystem::path& distorted) {
+        result.source = "new/reference.mkv";
+        result.source_info.path = "old/reference.mkv";
+        result.distorted = distorted;
+        result.distorted_info.path = "old/test.mkv";
+        const ComparisonResult loaded = run_from_text(run_file_text(result, "")).first;
+        EXPECT_EQ(loaded.source_info.path, "new/reference.mkv");
+        return loaded.distorted_info.path;
+    };
+    const std::filesystem::path video = "new/test.mkv";
+    EXPECT_EQ(details_of(video), video);
+    EXPECT_EQ(details_of(synthetic_film_grain_variant_path(video, false)), "old/test.mkv");
+    EXPECT_EQ(details_of(synthetic_cvvdp_display_variant_path(video, "TV")), "old/test.mkv");
+    EXPECT_EQ(details_of(synthetic_scale_direction_variant_path(video, ScaleDirection::distorted_to_source)),
+              "old/test.mkv");
+    result.resample_target = ResampleTarget{1280, "720p"};
+    EXPECT_EQ(details_of(synthetic_resample_distorted_path("new/reference.mkv", *result.resample_target)),
+              "new/reference.mkv");
 }
 
 // A part of the test video whose packets were read but gave it no rate is

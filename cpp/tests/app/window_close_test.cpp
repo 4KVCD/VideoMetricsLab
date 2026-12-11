@@ -123,9 +123,9 @@ protected:
         window_->settings_.remember_videos = true;
     }
     static void store_with_reference_read(const char* path) {
-        window_->source_reading_ = std::filesystem::path(path);
+        window_->reference_read_ = std::make_shared<MainWindow::ReferenceRead>(MainWindow::ReferenceRead{.path = path});
         window_->remembered_->store();
-        window_->source_reading_.reset();
+        window_->reference_read_.reset();
     }
     static void close_while_looked_for() {
         window_->remembered_->restoring_ = true;  // as restore leaves it until its thread answers

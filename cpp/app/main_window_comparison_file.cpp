@@ -131,7 +131,7 @@ void MainWindow::on_save_comparison() {
     }
     // A video not read yet has no film grain choice to save: the computer
     // that opens the file would make it with its own Settings.
-    if (source_reading_ || reading_videos()) {
+    if (reading_reference() || reading_videos()) {
         dialogs_.inform(app::tr("Videos are still being read"),
                         app::tr("Save the comparison once they are read: each video's film grain choice is saved "
                                 "with it."));
@@ -210,12 +210,12 @@ void MainWindow::open_comparison(const std::filesystem::path& file) {
         return;
     }
     if (const QString replaced =
-            replace_question(rows_.reference().has_value() || source_reading_, static_cast<long long>(rows_.size()));
+            replace_question(rows_.reference().has_value() || reading_reference(), static_cast<long long>(rows_.size()));
         !replaced.isEmpty() && !ask_to_change(app::tr("Open comparison"), replaced)) {
         return;
     }
     remove_all_rows();
-    clear_reference();
+    set_reference(std::nullopt, ReferenceFrom::start_over);
     show_metrics_of(list);  // with no rows yet, so no row is redrawn or looked up again for it
     choose_source(list.reference);
     // The test videos are read as Add files reads them, each row given its
@@ -289,7 +289,7 @@ void MainWindow::add_listed_variants() {
     // come after them; they also make this wait for their reading, and a
     // run started meanwhile (with them unticked) for its end, as rows are
     // not added during a run.
-    if (!opening_list_ || !rows_.reference() || source_reading_ || reading_videos() || run_active_) {
+    if (!opening_list_ || !rows_.reference() || reading_reference() || reading_videos() || run_active_) {
         return;
     }
     OpeningList opening = std::move(*opening_list_);

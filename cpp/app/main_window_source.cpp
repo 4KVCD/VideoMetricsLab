@@ -22,6 +22,7 @@
 #endif
 #include "vml/film_grain_scoring.h"
 #include "vml/platform/system.h"
+#include "vml/time_format.h"
 #include "window_helpers.h"
 
 namespace vml::app {
@@ -39,21 +40,35 @@ void MainWindow::on_browse_source() {
 }
 
 void MainWindow::choose_source(const std::filesystem::path& path) {
-    // Read as the new reference (picked, dropped or typed in); the box shows
-    // it once it is read (apply_source_info).
+    // Read as the new reference (picked, dropped or typed in), without
+    // freezing the window, in place of one still being read; the box shows
+    // it once it is read (set_reference).
     drop_opening_list_unless(path);
-    waits_->drop();
-    source_reading_ = path;
+    stop_reading_reference();
     source_info_label_->setText(app::tr("Reading {name}...", {{"name", name_of(path)}}));
     show_reading(app::tr("Reading reference video..."));
-    start_source_probe(path);
+    const auto read = std::make_shared<ReferenceRead>(ReferenceRead{.path = path});
+    reference_read_ = read;
+    read->batch =
+        start_read({text_of(path)}, StreamScan::every_codec,
+                   {.probed = [this, read](const Probed& probed) { on_source_probed(read, probed); },
+                    // Read: what waits for the reference need not wait for its rate.
+                    .lane_probed = [this, read] { on_source_lane_probed(read); },
+                    // Its rate comes after its details.
+                    .rate_estimated =
+                        [this, read](const RateEstimated& estimated) {
+                            if (read == reference_read_) {
+                                on_rate_estimated(estimated);
+                            }
+                        }});
 }
 
 void MainWindow::stop_reading_reference() {
     waits_->drop();
-    ++source_probe_generation_;  // no longer the latest reading (on_source_probed)
-    cancel_read(source_read_);
-    source_reading_.reset();
+    if (reference_read_) {
+        cancel_read(reference_read_->batch);  // its bitrate too, where only that is still to come
+        reference_read_.reset();
+    }
 }
 
 void MainWindow::drop_opening_list_unless(const std::filesystem::path& reference) {
@@ -88,7 +103,7 @@ bool MainWindow::on_source_path_entered(bool asked) {
         source_edit_->setText(shown);
         return true;
     }
-    if (source_reading_ && same_path(path_of(text), *source_reading_)) {
+    if (reading_reference() && same_path(path_of(text), reference_read_->path)) {
         return true;  // already being read: editingFinished comes for Enter and again for leaving the box
     }
     const std::filesystem::path path = path_of(text);
@@ -173,31 +188,11 @@ void MainWindow::remember_video_dir(const QString& kind, const std::filesystem::
     }
 }
 
-void MainWindow::start_source_probe(const std::filesystem::path& path) {
-    // Read without freezing the window. A newer choice replaces one still
-    // being read.
-    cancel_read(source_read_);
-    const int generation = ++source_probe_generation_;
-    source_read_ =
-        start_read({text_of(path)}, StreamScan::every_codec,
-                   {.probed = [this, generation](const Probed& probed) { on_source_probed(generation, probed); },
-                    // Read: what waits for the reference need not wait for its rate.
-                    .lane_probed = [this, generation] { on_source_lane_probed(generation); },
-                    // Its rate comes after its details; a newer choice's reading drops
-                    // an older one's.
-                    .rate_estimated =
-                        [this, generation](const RateEstimated& estimated) {
-                            if (generation == source_probe_generation_) {
-                                on_rate_estimated(estimated);
-                            }
-                        }});
-}
-
-void MainWindow::on_source_probed(int generation, const Probed& probed) {
-    if (generation != source_probe_generation_) {
+void MainWindow::on_source_probed(const std::shared_ptr<ReferenceRead>& read, const Probed& probed) {
+    if (read != reference_read_) {
         return;
     }
-    source_reading_.reset();
+    read->read = true;
     if (!probed.info) {
         source_edit_->setText(shown_source_path());  // a path typed in that would not read
         show_source_label();
@@ -205,7 +200,19 @@ void MainWindow::on_source_probed(int generation, const Probed& probed) {
                       tr_message(probed.error));
         return;
     }
-    apply_source_info(path_of(probed.path), *probed.info);
+    // A reference just read (chosen again too) has no film grain choice: a
+    // comparison file's being opened, Settings' default, or it is asked about
+    // at Calculate metrics.
+    VideoInfo reference = *probed.info;
+    const std::optional<bool> held = opening_list_ && same_path(read->path, opening_list_->list.reference)
+                                         ? opening_list_->list.reference_film_grain
+                                         : std::nullopt;
+    const std::optional<bool> with = film_grain_choice_on_read(held, std::nullopt, settings_.film_grain_default);
+    if (with && film_grain_choosable(reference) && !reference.with_film_grain) {
+        reference.with_film_grain = *with;
+    }
+    set_reference(reference, ReferenceFrom::its_read);
+    detect_bars_ahead();
 }
 
 void MainWindow::forget_recalculations_unless(const std::filesystem::path& reference) {
@@ -219,50 +226,34 @@ void MainWindow::forget_recalculations_unless(const std::filesystem::path& refer
     }
 }
 
-void MainWindow::apply_source_info(const std::filesystem::path& path, const VideoInfo& info) {
-    forget_recalculations_unless(path);
-    rows_.set_reference(info);
+void MainWindow::set_reference(const std::optional<VideoInfo>& reference, ReferenceFrom from) {
+    const std::filesystem::path path = reference ? reference->path : std::filesystem::path();
+    if (from != ReferenceFrom::its_read) {  // (choose_source has done both for it)
+        stop_reading_reference();
+        drop_opening_list_unless(path);  // a comparison being opened goes with its reference
+    }
+    if (reference) {
+        forget_recalculations_unless(path);
+        rows_.set_reference(*reference);
+    } else {
+        rows_.clear_reference();
+        show_ready();  // in place of a "Reading..."
+    }
     reference_frame_rate_asked_ = false;
-    // A reference just read (chosen again too) has no film grain choice: a
-    // comparison file's being opened, Settings' default, or it is asked about
-    // at Calculate metrics.
-    const std::optional<bool> held = opening_list_ && same_path(path, opening_list_->list.reference)
-                                         ? opening_list_->list.reference_film_grain
-                                         : std::nullopt;
-    const std::optional<bool> with = film_grain_choice_on_read(held, std::nullopt, settings_.film_grain_default);
-    if (with && film_grain_choosable(*rows_.reference()) && !rows_.reference()->with_film_grain) {
-        rows_.set_reference_film_grain(*with);
-    }
-    for (const std::shared_ptr<RowData>& row_data : rows_) {
-        if (row_data->options.resample_test && row_data->video_info) {
-            take_film_grain(*row_data->video_info, *rows_.reference());  // its copy of the reference
-        }
-    }
-    source_edit_->setText(text_of(path));
+    source_edit_->setText(shown_source_path());
     show_source_label();
-    check_rows_against_new_source(path);
-    // Video Compare lists unscored rows only once there is a reference: with
-    // the tab open while the reference was read, they stayed missing.
-    result_tabs_->sync_frame_compare();
+    if (from == ReferenceFrom::run_file) {
+        source_info_label_->setText(app::tr("{media}, {bitrate}  ({duration})  [from saved run]",
+                                            {{"media", media_info_string(*reference)},
+                                             {"bitrate", bitrate_string(*reference)},
+                                             {"duration", QString::fromStdString(format_hms(reference->duration, 1))}}));
+    }
+    check_rows_against_new_source(path);  // (and the Options panel: follow_reference_cvvdp)
+    // Video Compare lists unscored rows only once there is a reference, and
+    // the one remembered for the next start follows its list
+    // (ResultTabs::Window::rows_shown).
+    result_tabs_->sync_frame_compare_soon();
     bitrate_viewer_follows_videos();  // the reference before, with no scores of it listed, goes
-    detect_bars_ahead();
-}
-
-void MainWindow::clear_reference() {
-    // As the window starts: no reference.
-    stop_reading_reference();
-    rows_.clear_reference();
-    opening_list_.reset();  // a comparison being opened goes with its reference
-    reference_frame_rate_asked_ = false;
-    source_edit_->clear();
-    show_source_label();
-    show_ready();
-    follow_reference_cvvdp();
-    remembered_->changed();  // the reference remembered for the next start goes too
-    on_table_selection_changed();
-    result_tabs_->sync_frame_compare();
-    refresh_length_note();
-    bitrate_viewer_follows_videos();
 }
 
 void MainWindow::show_source_label() {
@@ -419,12 +410,12 @@ void MainWindow::show_ready() {
     }
 }
 
-void MainWindow::on_source_lane_probed(int generation) {
-    if (generation != source_probe_generation_) {
+void MainWindow::on_source_lane_probed(const std::shared_ptr<ReferenceRead>& read) {
+    if (read != reference_read_) {
         on_lane_probed();  // dropped, but perhaps the last read: what waits for them all goes on
         return;
     }
-    source_reading_.reset();  // also when it stopped without a result
+    read->read = true;  // also when it stopped without a result
     remembered_->changed();  // not saved while it was read (RememberedVideos)
     add_listed_variants();
     if (!run_active_) {

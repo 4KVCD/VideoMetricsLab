@@ -71,7 +71,7 @@ protected:
         window_->settings_.film_grain_default = "ask";
         window_->read_batches_.clear();
         window_->remove_all_rows();
-        window_->clear_reference();
+        window_->set_reference(std::nullopt, MainWindow::ReferenceFrom::start_over);
         window_->dialogs_ = dialogs_;
         window_->run_cvvdp_dialog_ = cvvdp_dialog_;
         window_->settings_.cvvdp_presets_json.clear();
@@ -157,14 +157,15 @@ protected:
         reference_read(start_reading_reference(path), path);
     }
     // A reference's read, its answers the test's: begun (which one it is), and ended.
-    static int start_reading_reference(const std::filesystem::path& path) {
-        window_->source_reading_ = path;
+    static std::shared_ptr<MainWindow::ReferenceRead> start_reading_reference(const std::filesystem::path& path) {
+        window_->reference_read_ = std::make_shared<MainWindow::ReferenceRead>(MainWindow::ReferenceRead{.path = path});
         window_->show_reading("Reading reference video...");
-        return ++window_->source_probe_generation_;
+        return window_->reference_read_;
     }
     static void end_other_reads() { window_->read_batches_.clear(); }
     static QString status() { return window_->status_label_->full_text(); }
-    static void reference_read(int reading, const std::filesystem::path& path) {
+    static void reference_read(const std::shared_ptr<MainWindow::ReferenceRead>& reading,
+                               const std::filesystem::path& path) {
         window_->on_source_probed(reading, Probed{QString::fromStdString(path.string()), video(path), {}});
         window_->on_source_lane_probed(reading);
         settle();
@@ -243,6 +244,7 @@ protected:
         window_->add_resample_test({320, "320p", "bicubic"});
         settle();
     }
+    static std::filesystem::path decoded_by(int row) { return window_->rows_[row]->video_info->path; }
     static void remove(int row) { window_->remove_distorted_rows({row}); }
     static void score_on_another_display(int row) {
         window_->add_cvvdp_display_rows({row}, builtin_cvvdp_presets().back());
@@ -302,7 +304,7 @@ protected:
     static std::filesystem::path reference() {
         return window_->rows_.reference() ? window_->rows_.reference()->path : std::filesystem::path();
     }
-    static bool reading_a_reference() { return window_->source_reading_.has_value(); }
+    static bool reading_a_reference() { return window_->reading_reference(); }
     static const Settings& settings() { return window_->settings_; }
     static Dialogs& dialogs() { return window_->dialogs_; }
     static std::function<int(CvvdpDisplayDialog&)>& cvvdp_dialog() { return window_->run_cvvdp_dialog_; }
@@ -518,7 +520,7 @@ TEST_F(WindowAskingTest, AnImportedRunKeepsItsReferenceWhileAnotherIsRead) {
         const std::string name = std::filesystem::path(run_reference).stem().string();
         save_run(result_of(run_reference, "C:/clips/" + name + "_imported.mkv"), folder / (name + ".metrics.json"), "");
         question.clear();
-        const int reading = start_reading_reference(being_read);
+        const auto reading = start_reading_reference(being_read);
         import_run(folder / (name + ".metrics.json"));
         end_other_reads();
         reference_read(reading, being_read);
@@ -553,6 +555,34 @@ TEST_F(WindowAskingTest, AnImportedRunsReferenceSaysWhatItTook) {
     EXPECT_EQ(removed_note(), "1 video's range or lead cleared: it was for the previous reference.");
     EXPECT_TRUE(removed_note_tip().endsWith("listed.mkv (Range: 0 - 47, Lead: 0 / 24)"))
         << removed_note_tip().toStdString();
+}
+
+// A run file of v2.6 or older can name, in its details, the place its videos
+// were scored at before they were moved: the window has the run's own paths
+// all the same, and another run of the reference is none of "another".
+TEST_F(WindowAskingTest, AnImportedRunsReferenceIsWhereTheRunSaysItIs) {
+    const test::Folder folder;
+    int asked = 0;
+    dialogs().ask = [&asked](const QString&, const QString&) {
+        ++asked;
+        return true;
+    };
+    ComparisonResult result = result_of("C:/clips/moved.mkv", "C:/clips/one.mkv");
+    result.source_info.path = "C:/old place/moved.mkv";
+    result.distorted_info.path = "C:/old place/one.mkv";
+    save_run(result, folder / "one.metrics.json", "");
+    import_run(folder / "one.metrics.json");
+    end_other_reads();
+    EXPECT_EQ(asked, 1);  // the reference shown before was another
+    EXPECT_EQ(reference(), "C:/clips/moved.mkv");
+    EXPECT_EQ(decoded_by(0), "C:/clips/one.mkv");
+    result.distorted = result.distorted_info.path = "C:/clips/two.mkv";
+    save_run(result, folder / "two.metrics.json", "");
+    import_run(folder / "two.metrics.json");
+    end_other_reads();
+    EXPECT_EQ(asked, 1);
+    EXPECT_TRUE(listed_with_scores("one"));
+    EXPECT_TRUE(listed_with_scores("two"));
 }
 
 // The run file of a "Test both" row gives that row back, its direction held

@@ -226,9 +226,10 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         .rows = rows_,
         .reference_text =
             [this] {
-                return source_reading_ ? platform::path_text(*source_reading_) : shown_source_path().toStdString();
+                return reading_reference() ? platform::path_text(reference_read_->path)
+                                           : shown_source_path().toStdString();
             },
-        .reference_reading = [this] { return source_reading_.has_value(); },
+        .reference_reading = [this] { return reading_reference(); },
         .run_active = [this] { return run_active_; },
         .closing = [this] { return closing_; },
         .choose_reference = [this](const std::filesystem::path& path) { choose_source(path); },

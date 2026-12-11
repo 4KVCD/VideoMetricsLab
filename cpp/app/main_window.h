@@ -427,10 +427,26 @@ private:
     bool on_source_path_entered(bool asked = false);
     QString video_dialog_dir(const QString& kind) const;
     void remember_video_dir(const QString& kind, const std::filesystem::path& path);
-    void start_source_probe(const std::filesystem::path& path);
-    void on_source_probed(int generation, const Probed& probed);
+    // A read of the reference: the last one begun (reference_read_), whose
+    // answers alone are taken.
+    struct ReferenceRead {
+        std::filesystem::path path;
+        std::optional<int> batch = std::nullopt;  // its number (start_read)
+        bool read = false;  // its details have come, or will not: only the bitrate may still
+    };
+    // The reference chosen is still to be read.
+    bool reading_reference() const { return reference_read_ && !reference_read_->read; }
+    // Its read still has answers a run waits for.
+    bool awaiting_reference() const { return reference_read_ && reading_videos(reference_read_->batch); }
+    void on_source_probed(const std::shared_ptr<ReferenceRead>& read, const Probed& probed);
     void forget_recalculations_unless(const std::filesystem::path& reference);
-    void apply_source_info(const std::filesystem::path& path, const VideoInfo& info);
+    // Where a reference comes from: its own read, a run file, or (none) the
+    // window started over.
+    enum class ReferenceFrom { its_read, run_file, start_over };
+    // The one way the reference changes: what is kept or shown of it, and
+    // each row's scores, follow. A read of another is stopped first: its
+    // answer would replace this one and take the scores away.
+    void set_reference(const std::optional<VideoInfo>& reference, ReferenceFrom from);
     void check_rows_against_new_source(const std::filesystem::path& path);
     void invalidate_completed_results(const std::vector<int>& rows);
     void show_reading(const QString& text);
@@ -487,7 +503,7 @@ private:
     // Black bars detect them, in the background (main_window_rows.cpp).
     void detect_bars_ahead();
     void on_rate_estimated(const RateEstimated& estimated);
-    void on_source_lane_probed(int generation);
+    void on_source_lane_probed(const std::shared_ptr<ReferenceRead>& read);
     // The current rate of `info`'s file, as the reference or a row has it
     // now, into `info`; unchanged when no row or reference is that file.
     void set_row_bitrate(int row, const VideoInfo& info);
@@ -592,7 +608,6 @@ private:
     // `everything` (Start over), every file leaves.
     void bitrate_viewer_follows_videos(bool everything = false);
     void on_start_over();
-    void clear_reference();
     void on_table_selection_changed();
     void on_highlight_toggled(bool on);
 
@@ -907,9 +922,7 @@ private:
     // The videos whose saved scores are looked up again once their probe
     // lane ends: reading them changed what the scores are filed under.
     std::vector<std::filesystem::path> probed_lookups_;
-    std::optional<int> source_read_;  // the reference's last read: a newer choice cancels its rate sample
-    int source_probe_generation_ = 0;
-    std::optional<std::filesystem::path> source_reading_;  // the reference being read, until it is
+    std::shared_ptr<ReferenceRead> reference_read_;  // none once a reference came another way (set_reference)
     // A comparison file being opened: its variants and resolution tests wait
     // until the reference and their videos are read (add_listed_variants),
     // and what could not be added is said then. Gone with the rows, the
