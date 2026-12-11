@@ -16,7 +16,9 @@
 #include <QString>
 
 #include <array>
+#include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -92,6 +94,10 @@ private:
         NativeFramePtr frame;
         Placement placement;
         std::optional<std::array<float, 16>> shading;
+        // Its time in its video after that of the frame handed over before it
+        // (dropped or drawn).
+        std::int64_t step_ns;
+        std::chrono::steady_clock::time_point handed;  // when it was handed over
     };
     // The presenter takes the window's present size.
     void follow_window();
@@ -104,6 +110,8 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable due_ready_;
     std::deque<Due> due_;
+    // The time in its video of the frame handed over last.
+    std::int64_t handed_ns_ = 0;
     bool stopping_ = false;
     std::optional<QString> error_;
 #ifndef _WIN32

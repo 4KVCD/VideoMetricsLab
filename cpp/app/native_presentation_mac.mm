@@ -29,6 +29,7 @@
 #include "native_common.h"
 #include "native_device.h"
 #include "native_metal.h"
+#include "native_pacing_mac.h"
 #include "video_surround.h"
 #include "vml/native_playback.h"
 
@@ -83,6 +84,10 @@ struct Presenter {
     // notifications last found it: its window shown and not wholly covered.
     // The drawing thread draws only then.
     std::atomic<bool> shown{true};
+    // The time between two refreshes of its display, in seconds.
+    std::atomic<double> refresh{1 / 120.0};
+    // Shared with the drawables' handlers, which may come after it has gone.
+    std::shared_ptr<NativePacing> pacing = std::make_shared<NativePacing>();
     // The window's notifications that it was covered, uncovered, minimised
     // or restored (removed with the presenter).
     std::vector<id> observers;
@@ -137,6 +142,9 @@ void follow(Presenter& presenter) {
         return;
     }
     presenter.shown = on_screen(presenter);
+    if (const NSInteger rate = parent.window.screen.maximumFramesPerSecond; rate > 0) {
+        presenter.refresh = 1.0 / static_cast<double>(rate);
+    }
     if (!NSEqualRects(presenter.view.frame, parent.bounds)) {
         presenter.view.frame = parent.bounds;
     }
@@ -490,7 +498,23 @@ void NativePresentation::draw(const Due& due) {
     [encoder setFragmentSamplerState:presenter->sampler atIndex:0];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     [encoder endEncoding];
-    [commands presentDrawable:drawable];
+    // While playing, the frame before keeps its time on the display
+    // (NativePacing), which is told how long after its hand-over this one is
+    // shown.
+    const std::shared_ptr<NativePacing> pacing = presenter->pacing;
+    const double handed =
+        CACurrentMediaTime() - std::chrono::duration<double>(std::chrono::steady_clock::now() - due.handed).count();
+    [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+      if (shown.presentedTime > 0) {  // 0: it never was
+          pacing->shown(shown.presentedTime - handed);
+      }
+    }];
+    if (const double least = pacing->least_time(static_cast<double>(due.step_ns) / 1e9, presenter->refresh);
+        least > 0) {
+        [commands presentDrawable:drawable afterMinimumDuration:least];
+    } else {
+        [commands presentDrawable:drawable];
+    }
     // The picture and its textures are kept until the GPU has drawn them.
     NativeFramePtr kept = due.frame;
     [commands addCompletedHandler:^(id<MTLCommandBuffer>) {

@@ -269,7 +269,7 @@ if(TARGET vml_app)
     if(APPLE AND native_playback_macos)
         # Native playback on macOS, where FFmpeg's libraries are built
         # (app/CMakeLists.txt).
-        target_sources(vml_app_tests PRIVATE app/decoder_mailbox_test.cpp app/frame_types_test.cpp app/native_pool_test.cpp app/native_probe_test.cpp app/soundtrack_test.cpp
+        target_sources(vml_app_tests PRIVATE app/decoder_mailbox_test.cpp app/frame_types_test.cpp app/native_pacing_test.cpp app/native_pool_test.cpp app/native_probe_test.cpp app/soundtrack_test.cpp
                                              app/native_upload_test.cpp app/sound_queue_test.cpp)
         target_include_directories(vml_app_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include)
     endif()

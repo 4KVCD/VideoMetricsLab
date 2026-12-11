@@ -32,7 +32,9 @@ void NativePresentation::present(NativeFramePtr frame, const Placement& placemen
     follow_window();
     {
         const std::lock_guard lock(mutex_);
-        due_.push_back({std::move(frame), placement, shading});
+        const std::int64_t step_ns = frame->time_ns - handed_ns_;
+        handed_ns_ = frame->time_ns;
+        due_.push_back({std::move(frame), placement, shading, step_ns, std::chrono::steady_clock::now()});
         // At most presenter_waiting_frames wait; past that the oldest is dropped.
         while (due_.size() > presenter_waiting_frames) {
             due_.pop_front();
