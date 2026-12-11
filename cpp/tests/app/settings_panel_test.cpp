@@ -1012,9 +1012,9 @@ TEST(SettingsPanel, TheExportFolderSavedIsUsedAsTheBoxTakesIt) {
 
 // settings.json there but not read as the app started (Settings::load):
 // Import settings is refused up front with the save's reason, as the import
-// would save the defaults merged with the file's over it. Profiles alone
-// are still asked for (their save keeps the refusal).
-TEST(SettingsPanel, ImportSettingsIsRefusedWhenSettingsWereNotOpened) {
+// would save the defaults merged with the file's over it. Import profiles
+// too: it said "Profiles imported." while their save was refused.
+TEST(SettingsPanel, ImportsAreRefusedWhenSettingsWereNotOpened) {
     Settings settings;
     settings.unopened = "settings.json could not be read as VideoMetricsLab started: the defaults are used, "
                         "and it is not saved over until VideoMetricsLab is started again";
@@ -1038,7 +1038,12 @@ TEST(SettingsPanel, ImportSettingsIsRefusedWhenSettingsWereNotOpened) {
     EXPECT_EQ(said[0].text, QString::fromStdString(settings.unopened));
 
     panel.import_file(true);
-    EXPECT_EQ(files_asked, 1);
+    EXPECT_EQ(files_asked, 0);
+    ASSERT_EQ(said.size(), 2u);
+    EXPECT_EQ(said[1].kind, MessageKind::failure);
+    EXPECT_EQ(said[1].title, "Import profiles");
+    EXPECT_EQ(said[1].headline, "Profiles can't be imported now.");
+    EXPECT_EQ(said[1].text, QString::fromStdString(settings.unopened));
 }
 
 // Import settings, locked during a run, whose question was answered once one

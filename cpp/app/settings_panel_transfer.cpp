@@ -140,15 +140,17 @@ void SettingsPanel::export_profiles_file(bool all) {
 }
 
 void SettingsPanel::import_file(bool profiles_only) {
-    if (!profiles_only && !settings_.unopened.empty()) {
+    if (!settings_.unopened.empty()) {
         // settings.json could not be read as the app started: an import
         // would save over it (the defaults merged with the file's), which
         // every other save is refused (Settings::save_to). Said up front,
-        // with the save's reason.
+        // with the save's reason. The profiles alone too: their save is
+        // refused as well, and "Profiles imported." would not be true.
         Message refused;
         refused.kind = MessageKind::failure;
-        refused.title = app::tr("Import settings");
-        refused.headline = app::tr("Settings can't be imported now.");
+        refused.title = profiles_only ? app::tr("Import profiles") : app::tr("Import settings");
+        refused.headline =
+            profiles_only ? app::tr("Profiles can't be imported now.") : app::tr("Settings can't be imported now.");
         refused.text = tr_message(QString::fromStdString(settings_.unopened));
         dialogs_.message(refused);
         return;

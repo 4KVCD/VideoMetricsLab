@@ -1632,6 +1632,7 @@
   "Import settings": "Importovat nastavení",
   "This file can't be imported.": "Tento soubor nelze importovat.",
   "Settings can't be imported now.": "Nastavení teď nelze importovat.",
+  "Profiles can't be imported now.": "Profily teď nelze importovat.",
   "Replace these settings with the file's?": "Nahradit tato nastavení nastaveními ze souboru?",
   "A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.": "Úplný export: jeho složky, složka FFmpeg, GPU a okno nahradí i ty z tohoto počítače.",
   "A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they are.": "Očištěný export: složky tohoto počítače, složka FFmpeg, GPU a okno zůstanou, jak jsou.",
