@@ -22,6 +22,7 @@
 #include "vml/results_summary.h"
 #include "vml/run_file.h"
 #include "vml/score_identity.h"
+#include "vml/variant_names.h"
 #include "vml/vship.h"
 #include "window_helpers.h"
 

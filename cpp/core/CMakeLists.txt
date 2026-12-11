@@ -170,6 +170,7 @@ add_library(vml_core
     src/text_case.cpp
     src/time_format.cpp
     src/update_check.cpp
+    src/variant_names.cpp
     src/video.cpp
     src/video_playback.cpp
     src/vship.cpp

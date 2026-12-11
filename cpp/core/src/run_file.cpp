@@ -14,6 +14,7 @@
 #include "vml/python_json.h"
 #include "vml/python_text.h"
 #include "vml/result_json.h"
+#include "vml/variant_names.h"
 
 namespace vml {
 
@@ -238,26 +239,22 @@ std::vector<std::string> saved_order(const MetricResultSet& results) {
     return keys;
 }
 
-// Whether `path`'s name ends as a variant's made-up one does (the
-// synthetic_..._variant_path functions).
-bool named_as_variant(const std::filesystem::path& path) {
-    const std::string stem = platform::path_text(path.stem());
-    return stem.ends_with(scale_direction_variant_suffix(ScaleDirection::source_to_distorted)) ||
-           stem.ends_with(scale_direction_variant_suffix(ScaleDirection::distorted_to_source)) ||
-           stem.ends_with(film_grain_variant_suffix(true)) || stem.ends_with(film_grain_variant_suffix(false)) ||
-           cvvdp_display_variant_parent(path).has_value();
-}
-
 // The details' paths are the run's files. A run file of v2.6 or older, made
 // from saved scores whose videos had been moved since, names the places they
-// were scored at. A variant keeps its own: the run's path for it is made up,
-// and only its details say which file it decodes.
+// were scored at. The run's path of a variant is made up, beside its video:
+// where the old file's name, in the run's folder, is the video that path is a
+// variant of, that is the video. A variant of a video renamed too keeps the
+// old place: nothing says what it is called now.
 void name_the_runs_files(ComparisonResult& result) {
     result.source_info.path = result.source;
+    std::filesystem::path& decoded = result.distorted_info.path;
+    const std::filesystem::path moved = result.distorted.parent_path() / decoded.filename();
     if (result.resample_target) {
-        result.distorted_info.path = result.source;  // what the test decodes
-    } else if (!named_as_variant(result.distorted)) {
-        result.distorted_info.path = result.distorted;
+        decoded = result.source;
+    } else if (variant_kind(result.distorted, moved)) {
+        decoded = moved;
+    } else if (moved == result.distorted || !named_as_variant(result.distorted)) {
+        decoded = result.distorted;
     }
 }
 

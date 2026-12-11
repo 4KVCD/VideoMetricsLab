@@ -11,6 +11,7 @@
 #include "reference.h"
 #include "vml/build_info.h"
 #include "vml/ffmpeg_commands.h"
+#include "vml/variant_names.h"
 
 namespace vml {
 namespace {
@@ -88,29 +89,37 @@ TEST(RunFile, KeepsTheVideosProfile) {
 }
 
 // The details of a run name its files, also where an older app saved the
-// places they were scored at before they were moved; a variant's, whose own
-// path is made up, still say which file it decodes.
+// places they were scored at before they were moved. A variant's own path is
+// made up: its video is the old file's name beside it, or, renamed too, the
+// old place.
 TEST(RunFile, ItsDetailsNameTheRunsFiles) {
     const nlohmann::json reference = test::load_reference("run_files.json");
     ComparisonResult result = test::result_from(reference.at("saved").at(0).at("result"));
     ASSERT_FALSE(result.resample_target);
-    const auto details_of = [&result](const std::filesystem::path& distorted) {
+    const auto decoded = [&result](const std::filesystem::path& distorted, const std::filesystem::path& details) {
         result.source = "new/reference.mkv";
         result.source_info.path = "old/reference.mkv";
         result.distorted = distorted;
-        result.distorted_info.path = "old/test.mkv";
+        result.distorted_info.path = details;
         const ComparisonResult loaded = run_from_text(run_file_text(result, "")).first;
         EXPECT_EQ(loaded.source_info.path, "new/reference.mkv");
         return loaded.distorted_info.path;
     };
     const std::filesystem::path video = "new/test.mkv";
-    EXPECT_EQ(details_of(video), video);
-    EXPECT_EQ(details_of(synthetic_film_grain_variant_path(video, false)), "old/test.mkv");
-    EXPECT_EQ(details_of(synthetic_cvvdp_display_variant_path(video, "TV")), "old/test.mkv");
-    EXPECT_EQ(details_of(synthetic_scale_direction_variant_path(video, ScaleDirection::distorted_to_source)),
-              "old/test.mkv");
+    EXPECT_EQ(decoded(video, "old/test.mkv"), video);
+    EXPECT_EQ(decoded(video, "old/another name.mkv"), video);
+    const std::filesystem::path without_grain = synthetic_film_grain_variant_path(video, false);
+    const std::filesystem::path on_tv = synthetic_cvvdp_display_variant_path(without_grain, "TV");
+    for (const std::filesystem::path& variant :
+         {without_grain, on_tv, synthetic_scale_direction_variant_path(video, ScaleDirection::distorted_to_source)}) {
+        EXPECT_EQ(decoded(variant, "old/test.mkv"), video) << variant;
+        EXPECT_TRUE(variant_kind(variant, video)) << variant;  // what its row is made of
+        EXPECT_EQ(decoded(variant, "old/another name.mkv"), "old/another name.mkv") << variant;
+    }
+    // A video whose own name ends as a variant's.
+    EXPECT_EQ(decoded(without_grain, "old" / without_grain.filename()), without_grain);
     result.resample_target = ResampleTarget{1280, "720p"};
-    EXPECT_EQ(details_of(synthetic_resample_distorted_path("new/reference.mkv", *result.resample_target)),
+    EXPECT_EQ(decoded(synthetic_resample_distorted_path("new/reference.mkv", *result.resample_target), "old/reference.mkv"),
               "new/reference.mkv");
 }
 
