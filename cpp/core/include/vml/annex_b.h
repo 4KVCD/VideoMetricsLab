@@ -20,6 +20,12 @@ bool h264_opens_cleanly(const std::vector<std::uint8_t>& packet);
 // Whether an H.264 packet's picture is an I picture, by its first slice (an IDR one too): some files' keyframes
 // are, and say nowhere that they are keyframes.
 bool h264_i_picture(std::span<const std::uint8_t> packet);
+// Whether an H.264 packet's picture is an IDR one, by its first slice. Its NAL units after start codes
+// (`length_bytes` 0), or each after its length in that many bytes, as in MP4 and Matroska.
+bool h264_idr_picture(std::span<const std::uint8_t> packet, int length_bytes);
+// What an H.264 packet (Annex B) holds before its first slice, where an SPS is in it: what a decoder starting
+// later must know first. Empty without one.
+std::span<const std::uint8_t> h264_sets_before_picture(std::span<const std::uint8_t> packet);
 
 // What kind of keyframe a keyframe's packet is (Annex B for H.264, HEVC and VVC), as vml-cli inspect lists
 // it, by the codec's own NAL types: "idr" (H.264's, HEVC's or VVC's IDR picture: nothing before it is

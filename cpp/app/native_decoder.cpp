@@ -15,6 +15,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <span>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -25,6 +26,8 @@
 #include "native_dav1d.h"
 #include "native_device.h"
 #include "native_probe.h"
+#include "vml/annex_b.h"
+#include "vml/app_log.h"
 #include "vml/av2_stream.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_frames.h"
@@ -651,6 +654,31 @@ std::shared_ptr<ContainerKeyframes> container_keyframes(const std::filesystem::p
     return map;
 }
 
+// A decoder of `stream`, not started yet: on the GPU `gpu`, or in software
+// without one. `exported`: the side data its frames carry (export_side_data).
+// Nothing when out of memory.
+AVCodecContext* make_decoder(const AVCodec* codec, const AVStream& stream, AVBufferRef* gpu, int exported) {
+    AVCodecContext* made = avcodec_alloc_context3(codec);
+    if (made == nullptr) {
+        return nullptr;
+    }
+    avcodec_parameters_to_context(made, stream.codecpar);
+    made->pkt_timebase = stream.time_base;
+    made->export_side_data |= exported;
+    if (gpu != nullptr) {
+        made->hw_device_ctx = av_buffer_ref(gpu);
+#ifdef _WIN32
+        made->get_format = direct3d_format;
+#else
+        made->get_format = videotoolbox_format;
+#endif
+        made->extra_hw_frames = held_frames;
+    } else {
+        made->thread_count = 0;  // as many as the CPU has
+    }
+    return made;
+}
+
 }  // namespace
 
 // What one opening of the video holds: the file read, the decoder, and for
@@ -704,7 +732,11 @@ struct FfmpegNativeVideo::Decoding {
     // unit, timed by its number, in a time base of one frame).
     int read(AVPacket* into) {
         if (!av2_reader) {
-            return av_read_frame(format, into);
+            const int result = av_read_frame(format, into);
+            if (result >= 0 && into->stream_index == stream && references_outlive_flush()) {
+                keep_configuration(*into);
+            }
+            return result;
         }
         const std::optional<av2::TemporalUnit> unit = av2_reader->next();
         if (!unit) {
@@ -721,14 +753,26 @@ struct FfmpegNativeVideo::Decoding {
         }
         return 0;
     }
-    int send(const AVPacket* given) { return software ? software->send(given) : avcodec_send_packet(codec, given); }
+    int send(const AVPacket* given) {
+        if (software) {
+            return software->send(given);
+        }
+        if (given != nullptr && std::exchange(flushed_, false)) {
+            start_after_flush(*given);
+        } else if (given != nullptr && shown_before_start(*given)) {
+            return 0;
+        }
+        return avcodec_send_packet(codec, given);
+    }
     int receive(AVFrame* into) { return software ? software->receive(into) : avcodec_receive_frame(codec, into); }
+    // After a seek: nothing from before it is used or given.
     void flush() {
         if (software) {
             software->flush();
             return;
         }
         avcodec_flush_buffers(codec);
+        flushed_ = true;
         // FFmpeg's HEVC decoder keeps the frames it had ready (9.0.2's
         // hevc_decode_flush leaves output_fifo): the first after a seek was
         // then one from before it.
@@ -743,6 +787,96 @@ struct FfmpegNativeVideo::Decoding {
             software->release();
         }
     }
+
+private:
+    // Whether the GPU's decoder can use pictures from before a seek. H.264
+    // takes a picture's references from those kept, in their order, and only
+    // an IDR picture empties them: sought to another keyframe (an open GOP's
+    // I picture), the wrong ones were used. HEVC names each reference, and
+    // VP9 and AV1 start anew at a keyframe.
+    bool references_outlive_flush() const {
+        return NativeDevice::keeps_references && hardware && codec->codec_id == AV_CODEC_ID_H264;
+    }
+    // `first`: the first packet after a seek. Where it is no IDR picture, a
+    // new decoder takes it; from an IDR picture the one there is right, and a
+    // seek some milliseconds sooner there (VideoToolbox's start).
+    void start_after_flush(const AVPacket& first) {
+        start_pts_ = AV_NOPTS_VALUE;
+        if (!references_outlive_flush() ||
+            h264_idr_picture({first.data, static_cast<std::size_t>(first.size)}, length_bytes())) {
+            return;
+        }
+        renew_decoder();
+        start_pts_ = first.pts;
+        start_dts_ = first.dts;
+    }
+    // Whether `given` is one of the pictures that follow the keyframe started
+    // at but are shown before it. Their references came before the seek, and
+    // VideoToolbox gave up at them; a seek starts at or before the frame
+    // sought, so none of them is it. They come right after the keyframe (and
+    // its second field, timed as it or not at all): the first picture shown
+    // after it ends them, or one timed before the keyframe's own decoding,
+    // as where a stream's times jump back.
+    bool shown_before_start(const AVPacket& given) {
+        if (start_pts_ == AV_NOPTS_VALUE || given.pts == AV_NOPTS_VALUE || given.pts == start_pts_) {
+            return false;
+        }
+        const bool before = given.pts < start_pts_ && (start_dts_ == AV_NOPTS_VALUE || given.pts >= start_dts_);
+        if (!before) {
+            start_pts_ = AV_NOPTS_VALUE;
+        }
+        return before;
+    }
+    // A new decoder in place of `codec`, set up alike.
+    void renew_decoder() {
+        AVCodecContext* made =
+            make_decoder(codec->codec, *format->streams[stream], codec->hw_device_ctx, codec->export_side_data);
+        if (made == nullptr || avcodec_open2(made, made->codec, nullptr) < 0) {
+            avcodec_free_context(&made);
+            app_log::write(app_log::Level::warning, "vml.playback",
+                           "Video Compare: no new decoder could be started after a seek: pictures can be wrong until "
+                           "the next IDR picture");
+            return;
+        }
+        avcodec_free_context(&codec);
+        codec = made;
+    }
+    // Keeps the stream's extradata, which a new decoder is given, that of the
+    // part being read. A video joined from several has one for each part,
+    // which FFmpeg gives with the part's first packet, and not again after a
+    // seek within it. An MPEG-TS has none (the app's FFmpeg is built without
+    // extract_extradata): its SPS and PPS are in the packets, in some files
+    // in the first alone.
+    void keep_configuration(const AVPacket& given) {
+        std::size_t size = 0;
+        const std::uint8_t* side = av_packet_get_side_data(&given, AV_PKT_DATA_NEW_EXTRADATA, &size);
+        std::span<const std::uint8_t> next(side, side != nullptr ? size : 0);
+        if (next.empty() && length_bytes() == 0) {
+            next = h264_sets_before_picture({given.data, static_cast<std::size_t>(given.size)});
+        }
+        if (next.empty()) {
+            return;
+        }
+        auto* copy = static_cast<std::uint8_t*>(av_mallocz(next.size() + AV_INPUT_BUFFER_PADDING_SIZE));
+        if (copy == nullptr) {
+            return;
+        }
+        std::ranges::copy(next, copy);
+        AVCodecParameters& kept = *format->streams[stream]->codecpar;
+        av_freep(&kept.extradata);
+        kept.extradata = copy;
+        kept.extradata_size = static_cast<int>(next.size());
+    }
+    // How many bytes the length before each of H.264's NAL units has (an avcC record says it); 0: start codes.
+    int length_bytes() const {
+        const AVCodecParameters& now = *format->streams[stream]->codecpar;
+        return now.extradata_size > 4 && now.extradata[0] == 1 ? (now.extradata[4] & 3) + 1 : 0;
+    }
+
+    bool flushed_ = false;  // and no packet decoded since
+    // The keyframe's times a new decoder was started at, while the pictures shown before it can follow.
+    std::int64_t start_pts_ = AV_NOPTS_VALUE;
+    std::int64_t start_dts_ = AV_NOPTS_VALUE;
 };
 
 FfmpegNativeVideo::FfmpegNativeVideo(std::shared_ptr<NativeDevice> device, FrameComparison comparison, FrameSide side,
@@ -889,27 +1023,12 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const std::filesystem::p
             export_grain = true;
         }  // else FFmpeg's own decoder, adding or leaving out its grain as the scores have it
     }
-    decoding->codec = avcodec_alloc_context3(codec);
+    decoding->codec = make_decoder(codec, *stream, hardware ? device.hardware() : nullptr,
+                                   export_grain ? AV_CODEC_EXPORT_DATA_FILM_GRAIN : 0);
     if (decoding->codec == nullptr) {
         av_dict_free(&options);
         error = QStringLiteral("Out of memory");
         return nullptr;
-    }
-    avcodec_parameters_to_context(decoding->codec, stream->codecpar);
-    decoding->codec->pkt_timebase = stream->time_base;
-    if (export_grain) {
-        decoding->codec->export_side_data |= AV_CODEC_EXPORT_DATA_FILM_GRAIN;
-    }
-    if (hardware) {
-        decoding->codec->hw_device_ctx = av_buffer_ref(device.hardware());
-#ifdef _WIN32
-        decoding->codec->get_format = direct3d_format;
-#else
-        decoding->codec->get_format = videotoolbox_format;
-#endif
-        decoding->codec->extra_hw_frames = held_frames;
-    } else {
-        decoding->codec->thread_count = 0;  // as many as the CPU has
     }
     const int result = avcodec_open2(decoding->codec, codec, &options);
     av_dict_free(&options);

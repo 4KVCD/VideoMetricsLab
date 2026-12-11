@@ -222,6 +222,17 @@ TEST(GpuFrames, H264OpensCleanlyAtAnIdrOrAnExactRecoveryPoint) {
     EXPECT_TRUE(h264_i_picture(bare_i));
     EXPECT_TRUE(h264_i_picture(idr));
     EXPECT_FALSE(h264_i_picture(packet(exact, p_slice)));
+    // An IDR picture by its first slice, its units after start codes or after their lengths, an SEI first.
+    EXPECT_TRUE(h264_idr_picture(idr, 0));
+    EXPECT_FALSE(h264_idr_picture(packet(exact, i_slice), 0));
+    EXPECT_TRUE(h264_idr_picture(std::vector<std::uint8_t>{0, 0, 0, 2, 0x06, 0x80, 0, 0, 0, 2, 0x65, 0x88}, 4));
+    EXPECT_TRUE(h264_idr_picture(std::vector<std::uint8_t>{0, 2, 0x06, 0x80, 0, 2, 0x65, 0x88}, 2));
+    EXPECT_FALSE(h264_idr_picture(std::vector<std::uint8_t>{0, 0, 0, 2, 0x06, 0x80, 0, 0, 0, 2, 0x41, 0x88}, 4));
+    EXPECT_FALSE(h264_idr_picture(std::vector<std::uint8_t>{0, 0, 0, 9, 0x65, 0x88}, 4));  // cut short
+    // What comes before the picture, where an SPS does.
+    const std::vector<std::uint8_t> with_sets{0, 0, 1, 0x67, 0x64, 0, 0, 1, 0x68, 0xEE, 0, 0, 1, 0x65, 0x88, 0x80};
+    EXPECT_EQ(h264_sets_before_picture(with_sets).size(), 10u);
+    EXPECT_TRUE(h264_sets_before_picture(idr).empty());
     // An SEI byte that needs emulation prevention (00 00 03) is read without it.
     // (another message first, of 3 bytes 00 00 01, written 00 00 03 01)
     const std::vector<std::uint8_t> escaped{0, 0, 0, 1, 0x06, 0x05, 0x03, 0x00, 0x00, 0x03, 0x01, 0x06, 0x01,

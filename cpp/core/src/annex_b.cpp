@@ -113,6 +113,43 @@ FirstSlice h264_first_slice(Bytes packet) {
 
 bool h264_i_picture(std::span<const std::uint8_t> packet) { return h264_first_slice(packet).intra; }
 
+bool h264_idr_picture(std::span<const std::uint8_t> packet, int length_bytes) {
+    if (length_bytes == 0) {
+        return h264_first_slice(packet).idr;
+    }
+    const auto prefix = static_cast<std::size_t>(length_bytes);
+    while (packet.size() > prefix) {
+        std::size_t length = 0;
+        for (const std::uint8_t byte : packet.first(prefix)) {
+            length = length << 8 | byte;
+        }
+        packet = packet.subspan(prefix);
+        const int type = h264_unit::type_of(packet.front());
+        if (length == 0 || length > packet.size() || type == h264_unit::slice) {
+            return false;
+        }
+        if (type == h264_unit::idr_slice) {
+            return true;
+        }
+        packet = packet.subspan(length);
+    }
+    return false;
+}
+
+std::span<const std::uint8_t> h264_sets_before_picture(std::span<const std::uint8_t> packet) {
+    bool sps = false;
+    std::size_t end = packet.size();
+    for_each_nal_unit(packet, NalCodec::h264, [&](const NalUnit& unit) {
+        if (unit.type == h264_unit::slice || unit.type == h264_unit::idr_slice) {
+            end = unit.at - 3;  // its start code
+            return false;
+        }
+        sps = sps || unit.type == h264_unit::sps;
+        return true;
+    });
+    return sps ? packet.first(end) : std::span<const std::uint8_t>();
+}
+
 bool h264_opens_cleanly(const std::vector<std::uint8_t>& packet) {
     const FirstSlice first = h264_first_slice(packet);
     return first.idr || (first.intra && h264_exact_recovery_point(packet));

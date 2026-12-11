@@ -54,6 +54,9 @@ public:
     // FFmpeg's D3D11VA device over it, for the decoders (a reference of
     // their own each).
     AVBufferRef* hardware() const { return hardware_; }
+    // Whether its decoders keep reference pictures of their own, which a
+    // flush by FFmpeg leaves in them: no, they are told them with each picture.
+    static constexpr bool keeps_references = false;
     // The lock every use of the device's immediate context takes: FFmpeg's
     // decoding (given it as its lock), uploads and the presenter's drawing.
     std::recursive_mutex& lock() { return mutex_; }
@@ -94,6 +97,8 @@ public:
     // FFmpeg's VideoToolbox decoding device, for the decoders (a reference
     // of their own each).
     AVBufferRef* hardware() const { return hardware_; }
+    // As on Windows: yes, FFmpeg (9.0.2) tells VideoToolbox of no flush.
+    static constexpr bool keeps_references = true;
     // The lock the device's work takes, as on Windows: the scaler's and the
     // presenter's.
     std::recursive_mutex& lock() { return mutex_; }
