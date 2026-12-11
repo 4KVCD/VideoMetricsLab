@@ -1136,7 +1136,7 @@ void VideoCompareView::tick() {
             // A video ended short of its stated length: the end, not falling behind ("Playing" and "slower than
             // real time" for good, the button left on Pause).
             check_end();
-            pace(true);
+            pace(!wanted_playing_);  // Loop can have started it again
             return;
         }
         if (wanted_playing_ && target - frame > 2) {
@@ -1261,7 +1261,9 @@ void VideoCompareView::show_pair(long long frame, long long target) {
         start_audio(frame_);
     }
     emit position_changed(static_cast<int>(std::nearbyint(frame / fps * 1000)));
-    pool_status();
+    // Whichever player is there now: told of the position, Loop's jump back
+    // can have brought the native one back.
+    playing_status();
     check_end();
     pace(false);  // the next tick starts the test videos decoded beside it
 }
@@ -1440,6 +1442,9 @@ void VideoCompareView::check_end() {
     // pair comes while playing with FFmpeg).
     if (wanted_playing_ && (at_end() || shown_video_ended())) {
         set_playing(false);
+        if (wanted_playing_) {
+            return;  // told of it, Loop started playback again
+        }
         log_playback("ended");
         say(playback::Ended{});
     }
