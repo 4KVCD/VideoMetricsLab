@@ -398,7 +398,7 @@ bool GpuFrameStream::skip_after_seek(long long count, const CancelToken& cancel,
                 throw_final_if_software_only(error);
                 throw;
             }
-            throw SeekRefused(error.what());
+            std::throw_with_nested(SeekRefused(error.what()));
         }
         if (!picture) {
             return false;

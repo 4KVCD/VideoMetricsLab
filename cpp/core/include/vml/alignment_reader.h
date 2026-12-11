@@ -1,6 +1,6 @@
 // The fingerprints an alignment compares (each frame's luma, cropped and scaled
 // down: content_alignment.h), how they are read, and the alignment of two files
-// read by FFmpeg (align_pair).
+// (align_pair).
 #pragma once
 
 #include <cstdint>
@@ -56,8 +56,8 @@ using FingerprintSpansReader = std::function<std::vector<Fingerprints>(
     const std::function<bool(const Fingerprints&)>& enough, const std::function<void(double)>& progress,
     const CancelToken& cancel)>;
 
-// The GPU decoder (FFmpeg's -hwaccel) each video's alignment reads may use;
-// none: software.
+// The GPU decoder each video's alignment reads may use, by FFmpeg's -hwaccel of
+// it (decoder_here names the app's); none: software.
 struct AlignmentDecoders {
     std::optional<std::string> reference;
     std::optional<std::string> test;
@@ -65,8 +65,8 @@ struct AlignmentDecoders {
 
 // The decoders alignment_decoders gives only to videos larger than this
 // (1280x720 in pixels; a Mac's VideoToolbox: larger than
-// videotoolbox_read_pixels). Whole reads, lone, 8 P-cores of a 285K, software
-// against an RTX 5090 (cuda) and the 285K's Intel GPU (d3d11va): 480p 0.19 s
+// videotoolbox_read_pixels). Whole reads by FFmpeg, lone, 8 P-cores of a 285K,
+// software against an RTX 5090 (cuda) and the 285K's Intel GPU (d3d11va): 480p 0.19 s
 // against 0.39 and 0.45 s; 720p 0.50 against 0.52 and 0.62 s; 1080p 1.01
 // against 0.71 and 0.88 s. Below 1080p the GPU decoder's start-up costs more
 // than it saves.
@@ -89,63 +89,54 @@ inline constexpr long long videotoolbox_read_pixels = 1920LL * 1080LL;
 
 // The decoders of a pair's alignment reads: pick_decode's for each video
 // (every rule of exact decoding applies; on a Mac, a video deeper than 8 bits
-// only: MacGpuDecoding::deep), Intel's QSV replaced by D3D11VA
-// (seek_safe_decoder: the reads start from seeks), kept where it is NVIDIA's
-// (cuda), D3D11VA (Intel's and AMD's) or a Mac's (videotoolbox) and the video
-// is large enough (gpu_read_pixels, videotoolbox_read_pixels). Where both get
-// one and either is no larger than shared_decoder_pixels, only the video
-// costlier to decode in software keeps it: the one with more pixels, then the
-// higher bitrate, then the reference. The frames are downloaded and scaled on
-// the CPU as in software: the same fingerprints, byte for byte (NVIDIA's,
-// Intel's D3D11VA and Apple's decoders, also from a seek into an open-GOP HEVC
-// film). On an M1 Pro, a 4K 10-bit HEVC film's two reads from a seek took
-// 4.5 s with VideoToolbox against 16.6 s in software, with a tenth of the CPU
-// (a 4K 8-bit pair, not measured, is decoded in software as on the libvmaf
-// routes). vml-cli align on 8 P-cores of a 285K, software against its Intel
-// GPU: a 4K HEVC 10-bit pair 16.0 s against 13.8 s; a 4K pair whose other
-// video is 10-bit H.264 (which Intel's does not decode) 16.2 s against
-// 18.0 s, slower but with a quarter of the CPU for the HEVC video's reads:
-// kept on the GPU, as asked for. AMD's decoder is not measured yet (the same
-// FFmpeg route as Intel's; a failed read is redone in software). A video
-// whose size changes is decoded in software (plan_hardware_decoding).
+// only: MacGpuDecoding::deep), where the video is large enough
+// (gpu_read_pixels, videotoolbox_read_pixels); Intel's videos in software, as
+// long as its decoder is slow to close (RB81). Where both get one and either
+// is no larger than shared_decoder_pixels, only the video costlier to decode
+// in software keeps it: the one with more pixels, then the higher bitrate,
+// then the reference. A video whose size changes is decoded in software
+// (plan_hardware_decoding).
 AlignmentDecoders alignment_decoders(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                      const VideoInfo& reference, const VideoInfo& test);
 
-// A FingerprintSpansReader decoding with `ffmpeg`, each video cropped by its
-// crop (none: the whole frame). A run read from partway in seeks only where
-// the file proves its pictures' numbers (ffmpeg_range_seek, which reads with
-// `ffprobe`); the runs it cannot seek to are decoded in one pass from the
-// start, the frames between them dropped by number. A read FFmpeg ends with
-// an error is not taken as the video's end. Throws std::runtime_error where
-// FFmpeg fails with nothing read, Cancelled (each read by the token it is
-// given: align_with stops one chain's reads when the other fails).
+// A FingerprintSpansReader of two files, each video cropped by its crop (none:
+// the whole frame) and decoded by the first of these that can: its GPU's
+// decoder in `decoders`, the app's software decoder (both hand the pictures
+// over small: grain_feed.h's SmallLuma), `ffmpeg`, where FFmpeg decodes its
+// codec (app_decoders.h). One that does not start is left
+// for the next, one that fails as it decodes for FFmpeg, and the read made
+// again: the prints are of one kind, whoever decodes.
+//
+// A run read from partway in seeks only where the file proves its pictures'
+// numbers (plan_range_seek; ffmpeg_range_seek for FFmpeg); the runs it cannot
+// seek to are decoded in one pass from the start, the frames between them
+// dropped by number. A read FFmpeg ends with an error is not taken as the
+// video's end. Throws std::runtime_error where nothing decodes the video,
+// Cancelled (each read by the token it is given: align_with stops one chain's
+// reads when the other fails).
 //
 // With `whole_reads` false (Settings' "Align by reading whole videos where
 // needed" off), a run it cannot seek to, and that starts where a seek would
 // pay (seek_is_worthwhile: past a video's first half minute), is not decoded:
 // WholeReadNeeded is thrown before anything of that video is read for it.
-//
-// A video with a decoder in `decoders` is decoded with it; a GPU read that
-// fails (an error, or no frame) is read again in software, and that video's
-// reads stay in software from then on.
-FingerprintSpansReader ffmpeg_fingerprints(const std::string& ffmpeg, const std::string& ffprobe,
-                                      const VideoInfo& reference, const VideoInfo& test,
-                                      const std::optional<CropBox>& reference_crop,
-                                      const std::optional<CropBox>& test_crop, bool whole_reads = true,
-                                      const AlignmentDecoders& decoders = {});
+FingerprintSpansReader video_fingerprints(const std::string& ffmpeg, const std::string& ffprobe,
+                                          const VideoInfo& reference, const VideoInfo& test,
+                                          const std::optional<CropBox>& reference_crop,
+                                          const std::optional<CropBox>& test_crop, bool whole_reads = true,
+                                          const AlignmentDecoders& decoders = {});
 
 // A pair that lining up would read from a video's start to a part well into
-// it, with such reads turned off (ffmpeg_fingerprints' whole_reads). Its
+// it, with such reads turned off (video_fingerprints' whole_reads). Its
 // text names the video that can't be read from the middle.
 class WholeReadNeeded : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
 
-// align_with by FFmpeg (lengths_alone_differ is the caller's). The confirming
-// PSNR is at the test's cropped shape. `whole_reads` as ffmpeg_fingerprints':
+// align_with of two files (lengths_alone_differ is the caller's). The confirming
+// PSNR is at the test's cropped shape. `whole_reads` as video_fingerprints':
 // false throws WholeReadNeeded where a video would be decoded from its start.
-// `decoders` as ffmpeg_fingerprints'.
+// `decoders` as video_fingerprints'.
 Alignment align_pair(const std::string& ffmpeg, const std::string& ffprobe, const VideoInfo& reference,
                      const VideoInfo& test, const std::optional<CropBox>& reference_crop,
                      const std::optional<CropBox>& test_crop, const AlignmentOptions& options,

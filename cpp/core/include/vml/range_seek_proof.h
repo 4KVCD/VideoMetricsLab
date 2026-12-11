@@ -19,6 +19,12 @@
 
 namespace vml {
 
+// How far a file's pictures must be proved to have the numbers their timestamps give.
+enum class GridReach {
+    whole_file,    // FFmpeg's graph, which cuts the range by time at both ends; and many seeks in one video
+    to_the_range,  // a decoded stream, which pairs the pictures in the range by their order
+};
+
 // Plans a seek into `plan` where a range starting at picture `decode_start` is
 // late enough and the file proves its pictures can be numbered from their
 // timestamps (range_seek.h): HEVC, VVC or H.264 opening at a picture that needs
@@ -30,7 +36,8 @@ namespace vml {
 // that (PicturesBeforeRange), not through. The file's checks are done once a
 // process. Throws Cancelled. VML_RANGE_SEEK=0 turns seeking off.
 void plan_range_seek(DecodePlan& plan, const VideoInfo& info, long long decode_start, const std::string& ffmpeg,
-                     const std::string& ffprobe, const CancelToken& cancel);
+                     const std::string& ffprobe, const CancelToken& cancel,
+                     GridReach reach = GridReach::to_the_range);
 
 // Whether a range starting at picture `decode_start` may be read from a seek at all:
 // seeking is on, and the range is late enough.

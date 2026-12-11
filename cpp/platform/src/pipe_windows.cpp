@@ -37,6 +37,15 @@ InboundPipe::InboundPipe(std::string_view name, std::size_t buffer_bytes)
     state_->pipe = pipe;
 }
 
+InboundPipe::InboundPipe(const std::string& path) : path_(path), state_(std::make_unique<State>()) {
+    const HANDLE reader = CreateFileW(widen(path).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (reader == INVALID_HANDLE_VALUE) {
+        throw PipeError("The pipe " + without_pipe_ids(path) + " could not be opened (Windows error " +
+                        std::to_string(GetLastError()) + ")");
+    }
+    state_->pipe = reader;
+}
+
 InboundPipe::~InboundPipe() {
     close();
 }

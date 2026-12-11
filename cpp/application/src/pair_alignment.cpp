@@ -138,8 +138,8 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
                 say("Not found near the start: looking for it in the whole reference, which is read whole");
             }
             const std::vector<long long> places = find_in_reference(
-                ffmpeg_fingerprints(request.ffmpeg, request.ffprobe, request.reference, request.test, reference_crop,
-                                    test_crop, true, decoders),
+                video_fingerprints(request.ffmpeg, request.ffprobe, request.reference, request.test, reference_crop,
+                                   test_crop, true, decoders),
                 request.reference.fps > 0 ? request.reference.fps : request.test.fps,
                 request.reference.estimated_frame_count(), request.test.estimated_frame_count(), cancel,
                 part_progress(first_share, 0.7));

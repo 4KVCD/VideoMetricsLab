@@ -9,6 +9,7 @@
 
 #include "gpu_frames_parts.h"
 #include "scale_filter.h"
+#include "vml/cancel.h"
 #include "vml/decode_plan.h"
 
 namespace vml::frames_parts {
@@ -65,10 +66,13 @@ inline constexpr Codec codecs[] = {
 // decode_plan.cpp: the codec FFmpeg names so, nullptr for one no decoder here has
 // (find_codec); how this FFmpeg rounds a scaled picture's columns, none where it
 // scales otherwise than the decoders, checked once for each FFmpeg and algorithm
-// (ffmpeg_column_rounding); a plan as the decoders' libraries take it
-// (native_params).
+// (ffmpeg_column_rounding), or told by the process that started this one
+// (note_column_rounding), as the check starts FFmpeg twice; a plan as the
+// decoders' libraries take it (native_params).
 const Codec* find_codec(std::string_view name);
-std::optional<Rounding> ffmpeg_column_rounding(const std::string& ffmpeg, const std::string& algorithm);
+std::optional<Rounding> ffmpeg_column_rounding(const std::string& ffmpeg, const std::string& algorithm,
+                                               const CancelToken& cancel = CancelToken());
+void note_column_rounding(const std::string& ffmpeg, const std::string& algorithm, Rounding rounding);
 NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device, int pool,
                            const std::vector<unsigned char>& extradata, bool handover = false);
 

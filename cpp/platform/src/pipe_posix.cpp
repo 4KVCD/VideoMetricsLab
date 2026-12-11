@@ -68,6 +68,18 @@ InboundPipe::InboundPipe(std::string_view, std::size_t buffer_bytes) : state_(st
     path_ = "pipe:" + std::to_string(ends[1]);
 }
 
+InboundPipe::InboundPipe(const std::string& path) : path_(path), state_(std::make_unique<State>()) {
+    // Opened without waiting: a FIFO whose writer was killed keeps its name a
+    // moment longer, and an open would wait there for another for ever. A
+    // writer still there has it open (OutboundPipe), so reads wait for it.
+    const int reader = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (reader < 0) {
+        throw PipeError("The pipe " + without_pipe_ids(path) + " could not be opened: " + std::strerror(errno));
+    }
+    fcntl(reader, F_SETFL, fcntl(reader, F_GETFL) & ~O_NONBLOCK);
+    state_->descriptor = reader;
+}
+
 InboundPipe::~InboundPipe() {
     close();
     no_writer_will_come();

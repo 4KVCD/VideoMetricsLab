@@ -34,9 +34,10 @@ struct RangeSeek {
 };
 
 // Thrown by a seeked stream whose pictures are not what the seek promised, or
-// which failed before reaching the range. Nothing has been scored yet: the pass
-// is made again (turn_off_range_seek), never by the GPU decoding fallbacks, as
-// the decoder did nothing wrong.
+// which failed before reaching the range (the decoder's failure is then nested
+// in it: std::rethrow_if_nested). Nothing has been scored yet: the pass is made
+// again (turn_off_range_seek), never by the GPU decoding fallbacks, as a run
+// cannot tell whether the decoder did anything wrong.
 class SeekRefused : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;

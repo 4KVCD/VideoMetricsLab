@@ -20,6 +20,7 @@
 
 #include "aligner.h"
 #include "alignment_matching.h"
+#include "small_reads.h"
 #include "test_scopes.h"
 #include "vml/geometry.h"
 #include "vml/pair_alignment.h"
@@ -355,8 +356,7 @@ TEST(ContentAlignment, AStillWindowIsNotTrustedAtAnyOffset) {
 // Which of a pair's alignment reads decode on the GPU (alignment_decoders):
 // videos larger than 1280x720 (a Mac's: larger than 1920x1080 and deeper than
 // 8 bits); both on its one decoder only where both are larger than 1920x1080,
-// else the costlier one; Intel's through D3D11VA, never QSV (wrong pictures
-// after a seek).
+// else the costlier one.
 TEST(ContentAlignment, AlignmentReadsDecodeOnTheGpuByTheirSize) {
     VideoInfo large;
     large.codec_name = "hevc";
@@ -391,8 +391,8 @@ TEST(ContentAlignment, AlignmentReadsDecodeOnTheGpuByTheirSize) {
     EXPECT_EQ(alignment_decoders(pc, GpuVendor::nvidia, hd, hd).reference, std::nullopt);  // 720p: faster in software
 
     const AlignmentDecoders intel = alignment_decoders(pc, GpuVendor::intel, large, large);
-    EXPECT_EQ(intel.reference, "d3d11va");
-    EXPECT_EQ(intel.test, "d3d11va");
+    EXPECT_EQ(intel.reference, std::nullopt);  // in software, whatever the size
+    EXPECT_EQ(intel.test, std::nullopt);
 
     DecodingCapabilities mac;
     mac.hwaccels = {"videotoolbox"};
@@ -401,6 +401,44 @@ TEST(ContentAlignment, AlignmentReadsDecodeOnTheGpuByTheirSize) {
     EXPECT_EQ(apple.reference, "videotoolbox");
     EXPECT_EQ(apple.test, std::nullopt);  // 8-bit: in software, as on the libvmaf routes
     EXPECT_EQ(alignment_decoders(mac, GpuVendor::automatic, full_hd, full_hd).reference, std::nullopt);
+}
+
+// A video's small pictures made into prints (RunPrints): each value the mean of
+// 4x4 samples at 8 bits, a limited range widened to the full one, whatever
+// the depth; the pictures of two runs apart kept apart; a run the video ends
+// in marked so.
+TEST(ContentAlignment, PrintsAreTheMeansOfSmallPictures) {
+    using namespace alignment_parts;
+    const ReadSize size = read_size(2, 1);
+    ASSERT_EQ(size.width, 8);
+    ASSERT_EQ(size.height, 4);
+    EXPECT_EQ(read_size(640, 268).box, 1);  // the PSNR checks' pictures: as they are
+    // The left box 16 and 235 in turn, limited range's black and white; the right one all 126
+    const auto picture = [](int depth) {
+        std::vector<std::uint8_t> samples;
+        for (int i = 0; i < 8 * 4; ++i) {
+            const int level = (i % 8 < 4 ? (i % 2 == 0 ? 16 : 235) : 126) << (depth - 8);
+            samples.push_back(static_cast<std::uint8_t>(level & 255));
+            if (depth > 8) {
+                samples.push_back(static_cast<std::uint8_t>(level >> 8));
+            }
+        }
+        return samples;
+    };
+    const std::vector<FrameRun> runs{{5, 6}, {9, 12}};
+    RunPrints prints(runs, size, {}, {});
+    prints.add(picture(8), 8, true);
+    ASSERT_TRUE(prints.wants());
+    prints.add(picture(10), 10, true);
+    ASSERT_TRUE(prints.wants());
+    prints.add(picture(8), 8, false);
+    EXPECT_EQ(prints.count(), 3);
+    const std::vector<Fingerprints> got = prints.take(true);
+    EXPECT_EQ(got[0].luma, (std::vector<std::uint8_t>{128, 128}));
+    EXPECT_FALSE(got[0].reached_end);
+    EXPECT_EQ(got[1].first, 9);
+    EXPECT_EQ(got[1].luma, (std::vector<std::uint8_t>{128, 128, 126, 126}));
+    EXPECT_TRUE(got[1].reached_end);
 }
 
 TEST(ContentAlignment, PsnrOfTheSamePicturesIsAHundred) {

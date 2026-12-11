@@ -17,17 +17,21 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "vml/cancel.h"
+#include "vml/decode_plan.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/frame_sync.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/hardware_decoding.h"
+#include "vml/isolated.h"
+#include "vml/range_seek.h"
 #include "vml/video.h"
 
 namespace vml {
@@ -140,6 +144,32 @@ std::optional<long long> ticks_between_starts(Rational time_base, double from, d
 // name the rawvideo decoder takes.
 std::optional<std::vector<std::string>> feed_input_options(const VideoInfo& info);
 
+// The filter small pictures are scaled with, as FFmpeg's scale filter names it. Bilinear: two encodes of one film at
+// different sizes then differ as little as with FFmpeg's `area` (46.5 and 47.0 dB, 4K against 1080p, both 640 wide);
+// bicubic's sharpening sets them 2 dB further apart.
+constexpr const char* small_luma_scaler = "bilinear";
+
+// Runs of a video's frames as small pictures, for a reader that only looks at them (lining up by content,
+// alignment_reader.h): the luma alone, its crop scaled to width x height by the decoder with small_luma_scaler,
+// without film grain.
+struct SmallLuma {
+    std::optional<CropBox> crop;
+    int width = 0;
+    int height = 0;
+    // Each run's first frame, counted from the video's start, and the frame after its last: in order, apart.
+    std::vector<std::pair<long long, long long>> runs;
+    // Each run read from a seek of its own, which the file proves to reach its first frame (small_luma_seek); else
+    // all in one reading from the video's start.
+    bool from_seeks = false;
+};
+// How the app decodes them: 8-bit samples, or 10 bits in the low bits of 16. Throws GpuDecodeUnavailableError where
+// none of the app's decoders takes the video.
+DecodePlan small_luma_plan(VideoInfo info, const SmallLuma& luma);
+// The seek to `first` for such a reading, or none: one proof of the whole file serves every read of it.
+std::optional<RangeSeek> small_luma_seek(const VideoInfo& info, const SmallLuma& luma, long long first,
+                                         const std::string& ffmpeg, const std::string& ffprobe,
+                                         const CancelToken& cancel);
+
 // One feeding of a video's pictures to one FFmpeg (a pipe has one reader:
 // each FFmpeg run, retries too, has its own). Made before the FFmpeg is
 // started, and destroyed after it has ended: a feeder blocked on a pipe whose
@@ -162,9 +192,18 @@ public:
     PictureFeed(const VideoInfo& info, const std::string& ffmpeg, const std::string& ffprobe,
                 const CancelToken& cancel, const std::vector<FeedWindow>& windows = {}, bool vvdec = false,
                 const StatusCallback& on_status = {}, const std::string& decoder = std::string(software_decoder));
+    // The frames of `luma`, run after run, for this process to read itself, from pipe_path(), once the decoder is
+    // open. Throws as above, GpuDecodeUnavailableError where the decoders do not scale as `ffmpeg` does, and
+    // SeekRefused where a stream's pictures are not those its file proves. A GPU's decoder that fails here says nothing
+    // of a run's (it is not distrusted: gpu_decoder() tells the caller).
+    PictureFeed(const VideoInfo& info, const SmallLuma& luma, const std::string& decoder, const std::string& ffmpeg,
+                const std::string& ffprobe, const CancelToken& cancel);
     ~PictureFeed();
     PictureFeed(const PictureFeed&) = delete;
     PictureFeed& operator=(const PictureFeed&) = delete;
+
+    // The pipe, which its one reader opens as a file.
+    const std::string& pipe_path() const;
 
     // The FFmpeg arguments of the fed input: feed_input_options, "-i" and
     // the pipe's path (given to FFmpeg as it is: opening it to look at it
@@ -181,11 +220,14 @@ public:
     // is no error of the feeding.
     void finish();
 
-    // After finish(): the pictures fed from each window, in order (the
-    // windows after FFmpeg stopped reading have none listed).
+    // After finish(): the pictures fed from each window, or run of SmallLuma's,
+    // in order (those after the reader stopped reading have none listed).
     std::vector<long long> fed_per_window() const;
 
 private:
+    // Runs the feeding of `request` (picture_feed_task's) and waits for its pipe.
+    void start(nlohmann::json request, const std::string& decoder, ChildGpu gpu, const CancelToken& cancel);
+
     struct State;
     std::unique_ptr<State> state_;
 };

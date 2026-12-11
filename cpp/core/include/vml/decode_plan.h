@@ -7,6 +7,7 @@
 #include <string>
 #include <utility>
 
+#include "vml/cancel.h"
 #include "vml/option_values.h"
 #include "vml/range_seek.h"
 #include "vml/video.h"
@@ -81,7 +82,9 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
 // FFmpeg's scale filter does, or nothing (nothing too for a plan that is not
 // scaled): so large a downscale that swscale makes it in two steps, or an
 // FFmpeg whose scale filter gives other pictures (checked once for each FFmpeg
-// and algorithm, at 8 and 10 bits). FFmpeg then scales the video.
-std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::string& ffmpeg);
+// and algorithm, at 8 and 10 bits; `cancel` ends the check with Cancelled).
+// FFmpeg then scales the video.
+std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::string& ffmpeg,
+                                           const CancelToken& cancel = CancelToken());
 
 }  // namespace vml

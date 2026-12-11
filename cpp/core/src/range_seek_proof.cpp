@@ -152,12 +152,6 @@ std::optional<PictureGrid> prove_to_the_range(const VideoInfo& info, std::string
     return PictureGrid{proof.origin(), *time_base};
 }
 
-// How far a file's pictures must be proved to have the numbers their timestamps give.
-enum class GridReach {
-    whole_file,    // FFmpeg's graph, which cuts the range by time at both ends
-    to_the_range,  // a decoded stream, which pairs the pictures in the range by their order
-};
-
 // The proof `reach` asks for. To the range: the whole-file proof where the file states its count (two short
 // reads), else, or where that fails, the read to the range.
 std::optional<PictureGrid> prove_picture_grid(const VideoInfo& info, std::string_view codec, long long decode_start,
@@ -454,8 +448,8 @@ bool range_may_seek(long long decode_start, Rational frame_rate) {
 }
 
 void plan_range_seek(DecodePlan& plan, const VideoInfo& info, long long decode_start, const std::string& ffmpeg,
-                     const std::string& ffprobe, const CancelToken& cancel) {
-    plan.seek = find_range_seek(info, plan.codec, decode_start, GridReach::to_the_range,
+                     const std::string& ffprobe, const CancelToken& cancel, GridReach reach) {
+    plan.seek = find_range_seek(info, plan.codec, decode_start, reach,
                                 grain_a_landing_must_restart(plan.film_grain != 0, plan.film_grain_kinds),
                                 SeekReader::app, ffmpeg, ffprobe, cancel);
 }

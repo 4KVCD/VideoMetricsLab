@@ -35,6 +35,10 @@ public:
     // much in each direction's buffer or the most the system gives (macOS: 8
     // MB, kern.ipc.maxsockbuf). Throws PipeError.
     InboundPipe(std::string_view name, std::size_t buffer_bytes);
+    // The reading end of another process's OutboundPipe at `path`, connected:
+    // only read, read_full and close are for it. It does not wait where that
+    // process has ended. Throws PipeError where there is no such pipe (left).
+    explicit InboundPipe(const std::string& path);
     ~InboundPipe();
     InboundPipe(const InboundPipe&) = delete;
     InboundPipe& operator=(const InboundPipe&) = delete;
