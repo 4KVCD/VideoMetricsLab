@@ -54,6 +54,7 @@ constexpr CodeFact table_codes[] = {
     {"film_grain_left_out", "note", R"(`note_codes`)", R"(A video's film grain was left out of its score.)", "2"},
     {"sdr_display", "note", R"(`note_codes`)", R"(HDR video, CVVDP modelled the app's default SDR display.)", "2"},
     {"near_miss_crop", "note", R"(`note_codes`)", R"(The two videos' pictures were a few lines apart, and one was scaled to the other.)", "2"},
+    {"shifted_crop", "note", R"(`note_codes`)", R"(The test video was cut a few lines off the reference's picture when it was encoded (keeping lines of its black bars, lacking lines of its picture): only the picture both show was compared.)", "2"},
     {"frame_counts", "note", R"(`note_codes`)", R"(Fewer frames were compared than the videos' length should have (`frame_sync` says more).)", "2"},
     {"resolution_test_width", "note", R"(`note_codes`)", R"(A `--resolution-test` width is tested at another one: made even and kept within the widths the reference can have.)", "2"},
     {"long_cpu_run", "note", R"(`note_codes`)", R"(SSIMULACRA2 or Butteraugli is calculated on the CPU (no GPU for them) over more than 10 minutes of video: many hours. The window asks first; the command line goes on.)", "2"},

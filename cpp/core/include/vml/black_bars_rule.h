@@ -39,8 +39,12 @@ struct BarEdges {
 // 16 of it), up to a quarter of the picture; the top and bottom from a
 // hundredth of the height in, the rows before deciding only where no bar
 // begins past them. Nothing for a picture with a quarter or more of bars on
-// an edge (a fade, credits): it says nothing of the bars.
-std::optional<BarEdges> picture_edges(const LumaPicture& picture);
+// an edge (a fade, credits): it says nothing of the bars. `passed_over`,
+// where given, gets the dark lines the rule left in the picture at each edge:
+// the top's or bottom's first hundredth, all dark, with no bar past it (an
+// encode cut a few lines off its source's picture keeps that many lines of
+// the source's bars: crop_placement.cpp); none at the sides.
+std::optional<BarEdges> picture_edges(const LumaPicture& picture, BarEdges* passed_over = nullptr);
 
 // How many pictures that said something HandBrake judges a video on, at
 // the fewest.
@@ -54,6 +58,9 @@ struct BarFindings {
     BarEdges taken;           // the bars cut, before rounding: the median, or the smallest where the shape changes
     bool shape_changes = false;  // four or more bars ten or more lines thinner: the smallest taken
     bool too_few = false;        // too few pictures said something: the whole frame
+    // Each edge's median of the dark lines the rule passed over (picture_edges), none where too few pictures said
+    // something or not counted (an answer kept by a build before them)
+    std::optional<BarEdges> passed_over;
     bool operator==(const BarFindings&) const = default;
 };
 
@@ -65,9 +72,11 @@ struct BarFindings {
 // HandBrake's EVEN() rounds it, the box's size down to even.
 // The whole frame where fewer than fewest_judged pictures (or than
 // `decoded`, for a video too short to give them) said something.
-// `findings`, where given, gets what the box was decided from.
+// `findings`, where given, gets what the box was decided from, with the
+// median of `passed_over` (each counted picture's, in the same order) where
+// given.
 CropBox handbrake_box(const std::vector<BarEdges>& counted, std::size_t decoded, int width, int height,
-                      BarFindings* findings = nullptr);
+                      BarFindings* findings = nullptr, const std::vector<BarEdges>* passed_over = nullptr);
 
 // Pictures read from FFmpeg's yuv4mpegpipe of luma alone (extractplanes=y
 // gives it in its own depth: Cmono at 8 bits, Cmono9, Cmono10, Cmono12 or

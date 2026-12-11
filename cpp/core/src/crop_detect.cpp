@@ -51,6 +51,20 @@ constexpr std::size_t remembered_answers = 512;
 // video's picture is even-sized; 6: odd bars rounded up to even and the
 // thinner bars counted edge by edge, as HandBrake does.
 constexpr int store_version = 6;
+// How many pairs' placements to remember, and the version of the decisions the store keeps: raised when
+// place_by_content's choice changes, so that older decisions are ignored.
+constexpr std::size_t remembered_placements = 512;
+constexpr int placement_version = 1;
+
+// A file's key as the store writes it: [path, size, modified, sampled duration, dark limit].
+nlohmann::ordered_json key_json(const AnswerKey& key) {
+    return nlohmann::ordered_json::array({key.path, key.size, key.modified_ns, key.sampled_duration, key.limit});
+}
+
+AnswerKey key_from(const nlohmann::json& text) {
+    return {text.at(0).get<std::string>(), text.at(1).get<long long>(), text.at(2).get<long long>(),
+            text.at(3).get<double>(), text.at(4).get<double>()};
+}
 
 // Bars as the store writes them: [top, bottom, left, right].
 nlohmann::ordered_json edges_json(const BarEdges& edges) {
@@ -64,10 +78,14 @@ BarEdges edges_from(const nlohmann::json& text) {
 // What an answer was decided from, as the store keeps it beside the box.
 nlohmann::ordered_json findings_json(const CropAnswer& answer) {
     const BarFindings& found = *answer.findings;
-    return {{"decoded", found.decoded},       {"judged", found.judged},
-            {"median", edges_json(found.median)}, {"taken", edges_json(found.taken)},
-            {"shape_changes", found.shape_changes}, {"too_few", found.too_few},
-            {"found_utc", answer.found_utc}, {"seconds", answer.seconds}};
+    nlohmann::ordered_json text{{"decoded", found.decoded},       {"judged", found.judged},
+                                {"median", edges_json(found.median)}, {"taken", edges_json(found.taken)},
+                                {"shape_changes", found.shape_changes}, {"too_few", found.too_few},
+                                {"found_utc", answer.found_utc}, {"seconds", answer.seconds}};
+    if (found.passed_over) {
+        text["passed_over"] = edges_json(*found.passed_over);
+    }
+    return text;
 }
 
 // The findings beside a stored box; left out where they are of another shape.
@@ -80,6 +98,9 @@ void read_findings(const nlohmann::json& text, CropAnswer& answer) {
         found.taken = edges_from(text.at("taken"));
         found.shape_changes = text.at("shape_changes").get<bool>();
         found.too_few = text.at("too_few").get<bool>();
+        if (text.contains("passed_over")) {  // not kept by builds before it
+            found.passed_over = edges_from(text.at("passed_over"));
+        }
         answer.found_utc = text.at("found_utc").get<std::string>();
         answer.seconds = text.at("seconds").get<double>();
         answer.findings = found;
@@ -105,18 +126,85 @@ public:
     void forget() {
         const std::lock_guard lock(mutex_);
         boxes_.clear();
+        placements_.clear();
         store_read_.reset();
     }
 
-    // Forgets one answer, in the store too (read first, so that its other
-    // answers stay); nothing is written when it had none.
+    // Forgets one answer, and the placements of the pairs the file is in, in
+    // the store too (read first, so that its other answers stay); nothing is
+    // written when it had none.
     void drop(const AnswerKey& key) {
         const std::lock_guard lock(mutex_);
         read_store();
+        bool dropped = false;
         if (const auto found = find(key); found != boxes_.end()) {
             boxes_.erase(found);
+            dropped = true;
+        }
+        for (auto at = placements_.begin(); at != placements_.end();) {
+            if (at->first.source == key || at->first.test == key) {
+                at = placements_.erase(at);
+                dropped = true;
+            } else {
+                ++at;
+            }
+        }
+        if (dropped) {
             write_store();
         }
+    }
+
+    // The answer this process holds for `key`, the store read once (as
+    // claim reads it), not again.
+    std::optional<CropAnswer> held(const AnswerKey& key) {
+        const std::lock_guard lock(mutex_);
+        read_store();
+        const auto found = find(key);
+        return found != boxes_.end() ? std::optional(found->second) : std::nullopt;
+    }
+
+    // The kept decision of a pair, or nothing once this caller has been
+    // given the job of deciding it (then it must call settle_placement).
+    std::optional<Placement> claim_placement(const PlacementKey& key, const CancelToken& cancel) {
+        std::unique_lock lock(mutex_);
+        while (true) {
+            read_store();
+            if (const auto found = find_placement(key); found != placements_.end()) {
+                placements_.splice(placements_.end(), placements_, found);
+                return found->second.chosen;
+            }
+            if (!placing_.contains(key)) {
+                placing_.insert(key);
+                return std::nullopt;
+            }
+            // Another caller is decoding its pictures: wait for its decision
+            settled_.wait_for(lock, 100ms);
+            if (cancel.cancelled()) {
+                throw Cancelled();
+            }
+        }
+    }
+
+    // Keeps a pair's decision (if any), in the store where `lasting`, and
+    // wakes the callers waiting for it.
+    void settle_placement(const PlacementKey& key, const std::optional<Placement>& decided, bool lasting) {
+        {
+            const std::lock_guard lock(mutex_);
+            if (decided) {
+                if (const auto found = find_placement(key); found != placements_.end()) {
+                    placements_.erase(found);
+                }
+                placements_.emplace_back(key, KeptPlacement{*decided, lasting});
+                while (placements_.size() > remembered_placements) {
+                    placements_.pop_front();
+                }
+                if (lasting) {
+                    write_store();
+                }
+            }
+            placing_.erase(key);
+        }
+        settled_.notify_all();
     }
 
     // The kept box, or nothing once this caller has been given the job of
@@ -171,8 +259,44 @@ public:
     }
 
 private:
+    // A pair's decision, and whether the store keeps it (not where its
+    // pictures could not be decoded, or came from a GPU found wrong).
+    struct KeptPlacement {
+        Placement chosen;
+        bool lasting = true;
+    };
+
     std::list<std::pair<AnswerKey, CropAnswer>>::iterator find(const AnswerKey& key) {
         return std::find_if(boxes_.begin(), boxes_.end(), [&key](const auto& item) { return item.first == key; });
+    }
+
+    std::list<std::pair<PlacementKey, KeptPlacement>>::iterator find_placement(const PlacementKey& key) {
+        return std::find_if(placements_.begin(), placements_.end(),
+                            [&key](const auto& item) { return item.first == key; });
+    }
+
+    // The placements the store keeps (beside the boxes, of their version).
+    void read_placements(const nlohmann::json& data) {
+        if (data.value("placements_version", 0) != placement_version || !data.contains("placements") ||
+            !data["placements"].is_array()) {
+            return;
+        }
+        for (const nlohmann::json& item : data["placements"]) {
+            try {
+                const PlacementKey key{key_from(item.at(0)), key_from(item.at(1)), item.at(2).get<std::string>()};
+                const nlohmann::json& chosen = item.at(3);
+                if (find_placement(key) == placements_.end()) {
+                    placements_.emplace_back(
+                        key, KeptPlacement{chosen.is_null() ? Placement() : Placement(chosen.get<std::size_t>()),
+                                           true});
+                }
+            } catch (const nlohmann::json::exception&) {
+                continue;
+            }
+        }
+        while (placements_.size() > remembered_placements) {
+            placements_.pop_front();
+        }
     }
 
     std::optional<std::filesystem::path> store_path() const {
@@ -209,12 +333,11 @@ private:
             !data["boxes"].is_array()) {
             return;
         }
+        read_placements(data);
         for (const nlohmann::json& item : data["boxes"]) {
             try {
-                const nlohmann::json& key = item.at(0);
+                const AnswerKey answer = key_from(item.at(0));
                 const nlohmann::json& box = item.at(1);
-                const AnswerKey answer{key.at(0).get<std::string>(), key.at(1).get<long long>(),
-                                       key.at(2).get<long long>(), key.at(3).get<double>(), key.at(4).get<double>()};
                 if (find(answer) == boxes_.end()) {
                     CropAnswer kept;
                     kept.box = CropBox{box.at(0).get<int>(), box.at(1).get<int>(), box.at(2).get<int>(),
@@ -243,14 +366,24 @@ private:
         nlohmann::ordered_json boxes = nlohmann::ordered_json::array();
         for (const auto& [key, answer] : boxes_) {
             const CropBox& box = answer.box;
-            nlohmann::ordered_json item{{key.path, key.size, key.modified_ns, key.sampled_duration, key.limit},
-                                        {box.w, box.h, box.x, box.y}};
+            nlohmann::ordered_json item{key_json(key), {box.w, box.h, box.x, box.y}};
             if (answer.findings) {
                 item.push_back(findings_json(answer));
             }
             boxes.push_back(std::move(item));
         }
-        const nlohmann::ordered_json data{{"version", store_version}, {"boxes", boxes}};
+        nlohmann::ordered_json placements = nlohmann::ordered_json::array();
+        for (const auto& [key, kept] : placements_) {
+            if (kept.lasting) {
+                placements.push_back(nlohmann::ordered_json::array(
+                    {key_json(key.source), key_json(key.test), key.places,
+                     kept.chosen ? nlohmann::ordered_json(*kept.chosen) : nlohmann::ordered_json()}));
+            }
+        }
+        const nlohmann::ordered_json data{{"version", store_version},
+                                          {"boxes", boxes},
+                                          {"placements_version", placement_version},
+                                          {"placements", placements}};
         try {
             // replace: Linux's file names need not be UTF-8.
             write_file_whole(*path, data.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace));
@@ -263,6 +396,8 @@ private:
     std::condition_variable settled_;
     std::list<std::pair<AnswerKey, CropAnswer>> boxes_;
     std::set<AnswerKey> in_flight_;
+    std::list<std::pair<PlacementKey, KeptPlacement>> placements_;  // newest last
+    std::set<PlacementKey> placing_;  // the pairs whose pictures are being decoded now
     std::function<std::filesystem::path()> store_;
     bool writes_ = true;  // false: the store is read, never written
     std::optional<std::filesystem::path> store_read_;
@@ -302,6 +437,20 @@ std::optional<AnswerKey> answer_key(const VideoInfo& info, double sampled_durati
     }
     return AnswerKey{std::move(name), static_cast<long long>(stamp->size), stamp->modified_ns,
                      python_round(sampled_duration, 3), python_round(dark_limit, 6)};
+}
+
+std::optional<CropAnswer> held_crop_answer(const VideoInfo& info) {
+    // (detect_crop's key: a video whose size changes keeps none)
+    const std::optional<AnswerKey> key = info.scaled_to ? std::nullopt : answer_key(info, info.duration);
+    return key ? answers().held(*key) : std::nullopt;
+}
+
+std::optional<Placement> claim_placement(const PlacementKey& key, const CancelToken& cancel) {
+    return answers().claim_placement(key, cancel);
+}
+
+void settle_placement(const PlacementKey& key, const std::optional<Placement>& decided, bool lasting) {
+    answers().settle_placement(key, decided, lasting);
 }
 
 }  // namespace crop_parts

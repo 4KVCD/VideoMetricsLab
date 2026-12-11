@@ -195,7 +195,7 @@ std::vector<Pictures> as_previews(const Pictures& first) {
 // The picture HandBrake judges of a preview: its second (a stream's first
 // may be a dummy picture), or its first where it gave one alone; nothing for
 // a preview that decoded none.
-std::optional<std::optional<BarEdges>> judged(const Pictures& preview) {
+std::optional<std::optional<JudgedPicture>> judged(const Pictures& preview) {
     if (preview.edges.empty()) {
         return std::nullopt;
     }
@@ -401,8 +401,9 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
     int height = 0;
     std::size_t decoded = 0;
     std::vector<BarEdges> counted;
+    std::vector<BarEdges> passed_over;  // each counted picture's
     for (const Pictures& sampled : previews) {
-        const std::optional<std::optional<BarEdges>> picture = judged(sampled);
+        const std::optional<std::optional<JudgedPicture>> picture = judged(sampled);
         if (!picture) {
             continue;
         }
@@ -413,7 +414,8 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
         height = sampled.height;
         ++decoded;
         if (*picture) {
-            counted.push_back(**picture);
+            counted.push_back((*picture)->bars);
+            passed_over.push_back((*picture)->passed_over);
         }
     }
     if (decoded == 0 && failures.empty()) {
@@ -428,7 +430,7 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
     logger.info("Black bars in " + platform::path_text(info.path.filename()) + ": " + std::to_string(counted.size()) +
                 " of " + std::to_string(decoded) + " previews judged" +
                 (counted.size() < std::min(fewest_judged, decoded) ? " (too few: the whole frame)" : ""));
-    return handbrake_box(counted, decoded, width, height, &findings);
+    return handbrake_box(counted, decoded, width, height, &findings, &passed_over);
 }
 
 // Pictures of a video for place_by_content, one at each of `times`: the

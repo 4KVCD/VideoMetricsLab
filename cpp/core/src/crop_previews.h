@@ -61,6 +61,13 @@ struct BeforeSampling {
 // (raw_previews_command) with copies of them.
 inline const std::vector<std::string> luma_output{"-fps_mode", "passthrough", "-f", "yuv4mpegpipe", "-strict", "-1", "-"};
 
+// A picture's bars as judged (picture_edges), and the dark lines the rule
+// passed over at its edges.
+struct JudgedPicture {
+    BarEdges bars;
+    BarEdges passed_over;
+};
+
 // The pictures a detection command decoded, judged as they came
 // (picture_edges: nothing for one too dark to say), and their size; their
 // luma too where it is asked for (Keep::luma); and each one's digest
@@ -68,7 +75,7 @@ inline const std::vector<std::string> luma_output{"-fps_mode", "passthrough", "-
 struct Pictures {
     int width = 0;
     int height = 0;
-    std::vector<std::optional<BarEdges>> edges;
+    std::vector<std::optional<JudgedPicture>> edges;
     std::vector<LumaPicture> lumas;
     std::vector<std::size_t> digests;
 };

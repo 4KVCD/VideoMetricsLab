@@ -1224,6 +1224,8 @@
   "Manual": "手動",
   "The crops entered are cut when this row runs (top:bottom:left:right): reference {source}, test video {test}.": "入力したクロップは、この行の実行時に切り取られます（上:下:左:右）：参照動画 {source}、テスト動画 {test}。",
   "The two pictures differ by only a few lines: the same picture cropped a little differently, and the scaling lowers every score. If the test video was cropped otherwise than its black bars were found, set Black-bar handling to \"Manual (enter the crops)\" and enter both crops.": "2 つの映像は数行しか違いません。同じ映像を少し違うクロップで切り出したもので、拡大縮小によってすべてのスコアが下がります。テスト動画が、検出された黒帯とは違う形でクロップされている場合は、［黒帯の扱い］を［手動（クロップを入力）］にして、両方のクロップを入力してください。",
+  "Crop shifted": "クロップのずれ",
+  "The test video was cut a few lines off the reference's picture when it was encoded: it keeps lines of the reference's black bars ({kept}) and lacks lines of its picture ({lacked}). Only the picture both show was compared ({size}); the lines it lacks are not scored.": "テスト動画はエンコード時に参照映像の画像から数行ずれてクロップされています。参照の黒帯の行を含み（{kept}）、画像の行が欠けています（{lacked}）。両方に映っている画像だけを比較しました（{size}）。欠けている行はスコアに含まれません。",
   "Also score CVVDP on": "CVVDP を別のディスプレイでも評価",
   "Adds a row for each selected video that scores CVVDP alone on another display, beside the display of its own row. The other metrics are not calculated again. Export results lists every display in the video's entry.": "選択した各動画に、別のディスプレイで CVVDP だけを評価する行を、その動画の行のディスプレイと並べて追加します。ほかの指標は再計算しません。結果のエクスポートでは、すべてのディスプレイを動画の項目に記載します。",
   "to frame:": "終了フレーム：",

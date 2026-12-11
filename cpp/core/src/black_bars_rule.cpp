@@ -37,8 +37,8 @@ bool dark_line(const std::uint8_t* first, std::ptrdiff_t step, int count) {
 // The bar's lines from one edge: `is_dark(i)` for the i-th line in from it,
 // at most `limit`, from `border` in; where no bar begins past the border,
 // the lines before it decide (all dark: no bar, so that a thin dark line at
-// the edge is not cut).
-int bar_lines(const std::function<bool(int)>& is_dark, int limit, int border) {
+// the edge is not cut; `passed_over`, where given, gets them).
+int bar_lines(const std::function<bool(int)>& is_dark, int limit, int border, int* passed_over = nullptr) {
     int lines = border;
     while (lines < limit && is_dark(lines)) {
         ++lines;
@@ -49,6 +49,9 @@ int bar_lines(const std::function<bool(int)>& is_dark, int limit, int border) {
     lines = 0;
     while (lines < border && is_dark(lines)) {
         ++lines;
+    }
+    if (lines >= border && passed_over != nullptr) {
+        *passed_over = lines;
     }
     return lines >= border ? 0 : lines;
 }
@@ -68,7 +71,7 @@ int mono_depth(std::string_view colour) {
 
 }  // namespace
 
-std::optional<BarEdges> picture_edges(const LumaPicture& picture) {
+std::optional<BarEdges> picture_edges(const LumaPicture& picture, BarEdges* passed_over) {
     const int width = picture.width;
     const int height = picture.height;
     if (width <= 0 || height <= 0 || picture.luma.size() < static_cast<std::size_t>(width) * height) {
@@ -79,11 +82,12 @@ std::optional<BarEdges> picture_edges(const LumaPicture& picture) {
     const int quarter_width = width / 4;
     const int border = height / 100;
     BarEdges edges;
+    BarEdges passed;
     edges.top = bar_lines([&](int row) { return dark_line(luma + static_cast<std::ptrdiff_t>(row) * width, 1, width); },
-                          quarter_height, border);
+                          quarter_height, border, &passed.top);
     edges.bottom = bar_lines(
         [&](int row) { return dark_line(luma + static_cast<std::ptrdiff_t>(height - 1 - row) * width, 1, width); },
-        quarter_height, border);
+        quarter_height, border, &passed.bottom);
     // The columns between the bars found above and below
     const int rows = height - edges.top - edges.bottom;
     const std::uint8_t* first_row = luma + static_cast<std::ptrdiff_t>(edges.top) * width;
@@ -97,11 +101,14 @@ std::optional<BarEdges> picture_edges(const LumaPicture& picture) {
         edges.right >= quarter_width) {
         return std::nullopt;
     }
+    if (passed_over != nullptr) {
+        *passed_over = passed;
+    }
     return edges;
 }
 
 CropBox handbrake_box(const std::vector<BarEdges>& counted, std::size_t decoded, int width, int height,
-                      BarFindings* findings) {
+                      BarFindings* findings, const std::vector<BarEdges>* passed_over) {
     BarFindings found;
     found.decoded = decoded;
     found.judged = counted.size();
@@ -138,6 +145,19 @@ CropBox handbrake_box(const std::vector<BarEdges>& counted, std::size_t decoded,
         }
     }
     found.median = {top[index], bottom[index], left[index], right[index]};
+    if (passed_over != nullptr && passed_over->size() == counted.size()) {
+        std::vector<int> passed[4];
+        for (const BarEdges& edges : *passed_over) {
+            passed[0].push_back(edges.top);
+            passed[1].push_back(edges.bottom);
+            passed[2].push_back(edges.left);
+            passed[3].push_back(edges.right);
+        }
+        for (std::vector<int>& edge : passed) {
+            std::nth_element(edge.begin(), edge.begin() + static_cast<std::ptrdiff_t>(index), edge.end());
+        }
+        found.passed_over = BarEdges{passed[0][index], passed[1][index], passed[2][index], passed[3][index]};
+    }
     if (thinner >= 4) {
         index = 0;
         found.shape_changes = true;

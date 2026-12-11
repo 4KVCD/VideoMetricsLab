@@ -225,6 +225,9 @@ using Comparisons = std::vector<std::unique_ptr<Comparison>>;
 // them; the note on a video whose name nearly matches another's.
 VideoInfo with_assumed_colour(VideoInfo info, const std::optional<std::string>& colour);
 std::optional<std::string> near_miss_note(const TestVideo& video);
+// The note on a video whose encode was cut a few lines off the reference's
+// picture (shifted_crop).
+std::optional<std::string> shifted_crop_note(const TestVideo& video);
 // `options`, of CVVDP on a further display, over the part its video is
 // scored over: where they ask for the part the video's own were `asked` for
 // (range, leads, black bars), the range and the leads those were `queued`
