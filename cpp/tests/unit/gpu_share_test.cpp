@@ -278,8 +278,7 @@ TEST(GpuShare, TwoFailuresRetryInTurn) {
     EXPECT_THROW(gpu_retry_alone(cancel), Cancelled);
 }
 
-// The tasks keep their order, each of Vship's metrics a task of its own unless they run in one pass. MS-SSIM set to the
-// CPU, calculated beside VMAF, is no work of the GPU's.
+// The tasks keep their order, each of Vship's metrics a task of its own unless they run in one pass.
 TEST(GpuShare, TasksAreArrangedForSharedPasses) {
     MetricTask engine{TaskKind::ffmpeg, {"ms_ssim"}};
     engine.engine_lane = true;
@@ -306,8 +305,6 @@ TEST(GpuShare, TasksAreArrangedForSharedPasses) {
                      {{"vmaf"}, 20},
                      {{"ssimulacra2", "butteraugli", "cvvdp"}, 325},
                      {{"ms_ssim"}, 20}}));
-    const std::vector<MetricTask> on_cpu{{TaskKind::gpu_vmaf, {"vmaf", "ms_ssim_yuv"}}};
-    EXPECT_EQ(shape(arrange_gpu_tasks(on_cpu, false, 3840, 2160)), (Shape{{{"vmaf", "ms_ssim_yuv"}, 20}}));
     const std::vector<MetricTask> cvvdp{{TaskKind::perceptual, {"cvvdp"}}};
     EXPECT_EQ(arrange_gpu_tasks(cvvdp, false, 3840, 2160, 24, false).at(0).gpu_cost.memory_mb,
               gpu_task_cost(true, {"cvvdp"}, 3840, 2160, false, 24, false).memory_mb);

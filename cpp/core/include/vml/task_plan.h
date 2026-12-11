@@ -127,12 +127,14 @@ struct PlanInputs {
 // With `share_decode` (shares_decode, ffmpeg_run.h), PSNR, SSIM and XPSNR
 // left to run on the CPU beside VMAF on the GPU join the GPU's task
 // (MetricTask::cpu_beside), which scores both from one decode of each video
-// rather than the CPU decoding a video once for each task.
+// rather than the CPU decoding a video once for each task. A slow one (a
+// metric with a GPU route that runs on the CPU) does not: it has a task of the
+// CPU's, with its own decoders, so that the GPU's passes never go at its pace.
 //
 // A metric that has a GPU route but runs on the CPU (heavy_cpu_unit in task_plan.cpp: set to the CPU, or
 // `gpu` says the GPU cannot take it) is heavy in CPU time and memory there: no task calculates two of them. The
 // CPU's task keeps the first with the CPU-only metrics (PSNR, SSIM, ...), and each other one gets a task of its
-// own; the GPU's task keeps at most one beside VMAF. Such tasks are heavy_cpu, which a video runs one at a time.
+// own. Such tasks are heavy_cpu, which a video runs one at a time.
 std::vector<MetricTask> plan_tasks(const PlanInputs& inputs);
 
 // A video's planned `tasks` as a run takes them, in their order: each Vship metric in a task of its own, unless they

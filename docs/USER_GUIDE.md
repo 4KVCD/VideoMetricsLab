@@ -857,7 +857,9 @@ fails VMAF YUV alone, with the reason.
 MS-SSIM, MS-SSIM YUV (6:1:1), PSNR-HVS-M, CAMBI and CIEDE2000 are the other
 metrics codec comparisons such as MSU's and Xiph's report. Only the app
 calculates them, with its libvmaf-fast, beside VMAF on the GPU or the CPU
-or alone, on every GPU maker's route:
+or alone, on every GPU maker's route. MS-SSIM, CAMBI and CIEDE2000 on the
+CPU are much slower than VMAF on the GPU, so they then go through the videos
+by themselves and VMAF does not wait for them:
 
 - MS-SSIM is SSIM of the luma at five scales (Wang et al. 2003); MS-SSIM YUV
   weighs its three planes' scores 6:1:1, as SSIM YUV does.

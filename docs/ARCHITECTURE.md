@@ -75,7 +75,10 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
    the app decodes a video on the CPU, or both on a GPU whose pictures reach
    them as in their own run (`pass_feeds_cpu_metrics`), PSNR, SSIM and XPSNR
    join the GPU's VMAF task (`MetricTask::cpu_beside`) and are scored from
-   its frames.
+   its frames. Metrics with a GPU route that run on the CPU (MS-SSIM, CAMBI,
+   CIEDE2000, SSIMULACRA2 and Butteraugli; HDR VMAF and VMAF YUV's U and V
+   without the Vulkan engine) never do: they are slow there, so they have
+   tasks and decoders of the CPU's, and the GPU's passes do not wait for them.
 3. Saved scores are looked up by the request's identity (`metric_cache.h`):
    the comparison recipe and each metric's request, not where or how it is
    calculated. A saved score fills in its metric, and a task whose metrics

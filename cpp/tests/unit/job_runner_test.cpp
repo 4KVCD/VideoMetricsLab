@@ -2087,6 +2087,56 @@ TEST(JobRunner, AMetricTheEngineRefusesIsAHeavyCpuMetric) {
               (Shape{{{"psnr", "cambi"}, false, true}, {{"ciede2000"}, true, false}}));
 }
 
+// VMAF's pass on the GPU takes the fast metrics of the CPU along (share_decode), never a slow one: MS-SSIM, CAMBI and
+// CIEDE2000 on the CPU, set there or refused by the engine, have tasks of the CPU's with their own decoders, and the
+// GPU's passes do not go at their pace.
+TEST(JobRunner, ASlowCpuMetricNeverJoinsVmafsPass) {
+    const VideoInfo source = full_hd("reference.mkv", "yuv420p10le");
+    VideoInfo test = full_hd("encode.mkv", "yuv420p10le");
+    using Keys = std::vector<std::string>;
+    using Shape = std::vector<std::tuple<TaskKind, Keys, Keys, bool>>;  // kind, metrics, those beside, heavy
+    VmafOptions options;
+    options.crop_mode = CropMode::none;
+    options.vmaf_on_gpu = true;
+    GpuAnswers gpu{std::nullopt, true, GpuVmafBackend{GpuApi::vulkan, 0, "Vulkan (test)", false}};
+    const auto planned = [&](const Keys& asked) {
+        Shape made;
+        for (const MetricTask& task : plan_tasks({.source = source,
+                                                  .test = test,
+                                                  .options = options,
+                                                  .metric_keys = asked,
+                                                  .perceptual_backends = {},
+                                                  .saved = {},
+                                                  .share_decode = true,
+                                                  .gpu = gpu})) {
+            made.emplace_back(task.kind, task.metric_keys, task.cpu_beside, task.heavy_cpu);
+        }
+        return made;
+    };
+    const TaskKind ffmpeg = TaskKind::ffmpeg;
+    const TaskKind vmaf = TaskKind::gpu_vmaf;
+
+    options.ms_ssim_on_gpu = options.cambi_on_gpu = options.ciede2000_on_gpu = false;
+    EXPECT_EQ(planned({"vmaf", "psnr", "ms_ssim", "cambi", "ciede2000"}),
+              (Shape{{ffmpeg, {"ms_ssim", "cambi"}, {}, true},
+                     {ffmpeg, {"ciede2000"}, {}, true},
+                     {vmaf, {"vmaf", "psnr"}, {"psnr"}, false}}));
+    EXPECT_EQ(planned({"vmaf", "ms_ssim"}), (Shape{{ffmpeg, {"ms_ssim"}, {}, false}, {vmaf, {"vmaf"}, {}, false}}));
+    // XPSNR alone needs every frame where only some are scored: it stays with CIEDE2000, whose task scores those.
+    options.n_subsample = 2;
+    EXPECT_EQ(planned({"vmaf", "xpsnr", "ciede2000"}),
+              (Shape{{ffmpeg, {"xpsnr", "ciede2000"}, {}, true}, {vmaf, {"vmaf"}, {}, false}}));
+    options.n_subsample = 1;
+
+    // Set to the GPU, and CAMBI refused by the engine: an 8-bit encode of a 10-bit source.
+    options.ms_ssim_on_gpu = options.cambi_on_gpu = options.ciede2000_on_gpu = true;
+    EXPECT_EQ(planned({"vmaf", "psnr", "cambi"}),
+              (Shape{{vmaf, {"vmaf", "psnr"}, {"psnr"}, false}, {ffmpeg, {"cambi"}, {}, false}}));
+    test.pix_fmt = "yuv420p";
+    EXPECT_EQ(planned({"vmaf", "psnr", "cambi"}),
+              (Shape{{ffmpeg, {"cambi"}, {}, true}, {vmaf, {"vmaf", "psnr"}, {"psnr"}, false}}));
+}
+
 // The engine's pass waits in the GPU's queue: it runs on the GPU's lane, after VMAF's pass and never beside it, and
 // the CPU's task on a lane of its own.
 TEST(JobRunner, TheEnginesPassRunsOnTheGpusLane) {
@@ -2117,11 +2167,11 @@ TEST(JobRunner, TheEnginesPassRunsOnTheGpusLane) {
 }
 
 // A video's tasks with a metric that has a GPU route on the CPU (heavy_cpu)
-// run one at a time, in either queue; a light one runs beside them. The
-// GPU's task with such a metric beside VMAF keeps the CPU's heavy task
-// waiting, and the CPU's lane takes the light task meanwhile, so the GPU's
-// task meets the light one (or, if the CPU's heavy task starts first, the
-// GPU's waits for it and then meets the light one).
+// run one at a time, in either queue; a light one runs beside them. A heavy
+// one in the GPU's queue (as Vship's is without a GPU for it) keeps the CPU's
+// heavy task waiting, and the CPU's lane takes the light task meanwhile, so
+// the GPU's task meets the light one (or, if the CPU's heavy task starts
+// first, the GPU's waits for it and then meets the light one).
 TEST(JobRunner, AVideosHeavyTasksRunOneAtATime) {
     std::vector<MetricTask> tasks{
         {TaskKind::gpu_vmaf, {"vmaf"}}, {TaskKind::ffmpeg, {"cambi"}}, {TaskKind::ffmpeg, {"psnr"}}};

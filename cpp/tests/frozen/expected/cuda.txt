@@ -343,7 +343,7 @@ the engine's metrics, CAMBI on the CPU
     = cambi: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
     = ciede2000: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
 VMAF with its U and V
-    planned: vmaf_gpu: vmaf psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v vmaf_yuv_u vmaf_yuv_v; beside: psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v vmaf_yuv_u vmaf_yuv_v; heavy
+    planned: ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | vmaf_gpu: vmaf psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v; beside: psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v
     cpu-metrics, but for:
         options.compute_psnr_yuv = true
         options.compute_vmaf = false
@@ -377,7 +377,7 @@ HDR VMAF
     = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"","model HDR":"path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json","model v1":""}
     = vmaf_hdr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\hdr_vmaf_v1.1.8\\\\hdr_vmaf_v1.1.8_3d0h.json\""}
 HDR VMAF beside the others
-    planned: vmaf_gpu: vmaf vmaf_v1 vmaf_hdr psnr; beside: vmaf_hdr psnr; heavy | ffmpeg: cambi; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy
+    planned: ffmpeg: vmaf_hdr; heavy | ffmpeg: cambi; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | vmaf_gpu: vmaf vmaf_v1 psnr; beside: psnr
     gpu-run, but for:
         options.compute_cambi = true
         options.compute_vmaf_v1 = true
@@ -403,7 +403,7 @@ HDR VMAF beside the others
     = vmaf: libvmaf/cuda, libvmaf-fast <version> (CUDA), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
     = vmaf_v1: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\vmaf_v1.0.16\\\\vmaf_v1.0.16_3d0h.json\""}
 HDR VMAF of SDR
-    planned: vmaf_gpu: vmaf vmaf_hdr; beside: vmaf_hdr; heavy
+    planned: ffmpeg: vmaf_hdr; heavy | vmaf_gpu: vmaf
     gpu-run, but for:
         distorted.color_transfer = "bt709"
         options.model_hdr = "path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json"
@@ -436,7 +436,7 @@ the 4K model chosen
     = vmaf: libvmaf/cuda, libvmaf-fast <version> (CUDA), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_4k_v0.6.1\""}
     = vmaf_neg: libvmaf/cuda, libvmaf-fast <version> (CUDA), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1neg\""}
 5 threads
-    planned: vmaf_gpu: vmaf vmaf_hdr psnr; beside: vmaf_hdr psnr; heavy
+    planned: ffmpeg: vmaf_hdr; heavy | vmaf_gpu: vmaf psnr; beside: psnr
     cpu-metrics, but for:
         options.compute_vmaf = false
         options.model_hdr = "path=<tree>\\resources\\models\\hdr_vmaf_v1.1.8\\hdr_vmaf_v1.1.8_3d0h.json"
@@ -485,7 +485,7 @@ decoded by NVIDIA's decoder
     = xpsnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-xpsnr-v2, {}
     = vmaf: libvmaf/cuda, libvmaf-fast <version> (CUDA), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
 4K, every VMAF model
-    planned: vmaf_gpu: vmaf vmaf_v1 vmaf_hdr; beside: vmaf_hdr; heavy | ffmpeg: cambi; heavy
+    planned: ffmpeg: vmaf_hdr; heavy | ffmpeg: cambi; heavy | vmaf_gpu: vmaf vmaf_v1
     gpu-run, but for:
         distorted.height = 2160
         distorted.width = 3840
@@ -510,7 +510,7 @@ decoded by NVIDIA's decoder
     = vmaf: libvmaf/cuda, libvmaf-fast <version> (CUDA), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_4k_v0.6.1\""}
     = vmaf_v1: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\vmaf_v1.0.16\\\\vmaf_v1.0.16_1d5h_2160.json\""}
 a 4K reference against 1080p, the bars cut by hand
-    planned: vmaf_gpu: vmaf vmaf_v1 psnr cambi; beside: psnr cambi; heavy
+    planned: ffmpeg: cambi; heavy | vmaf_gpu: vmaf vmaf_v1 psnr; beside: psnr
     gpu-run, but for:
         distorted_crop = not there
         distorted_crop.h = 802
@@ -542,7 +542,7 @@ a 4K reference against 1080p, the bars cut by hand
     = vmaf: libvmaf/cuda, libvmaf-fast <version> (CUDA), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
     = vmaf_v1: libvmaf/vulkan, libvmaf-fast <version> (Vulkan: ADM3, motion3, CAMBI, SpEED), gpu, ffmpeg-libvmaf-v1, {"model":"\"path=<tree>\\\\resources\\\\models\\\\vmaf_v1.0.16\\\\vmaf_v1.0.16_3d0h.json\""}
 a 1080p test scaled to its 4K reference
-    planned: vmaf_gpu: vmaf vmaf_v1 vmaf_hdr xpsnr; beside: vmaf_hdr xpsnr; heavy
+    planned: ffmpeg: vmaf_hdr; heavy | vmaf_gpu: vmaf vmaf_v1 xpsnr; beside: xpsnr
     gpu-run, but for:
         options.compute_vmaf_v1 = true
         options.compute_xpsnr = true
@@ -636,7 +636,7 @@ AV1's film grain, left out and added
     = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
     = vmaf: libvmaf/cuda, libvmaf-fast <version> (CUDA), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
 a resolution test
-    planned: vmaf_gpu: vmaf psnr cambi; beside: psnr cambi; heavy
+    planned: ffmpeg: cambi; heavy | vmaf_gpu: vmaf psnr; beside: psnr
     cpu-metrics, but for:
         distorted.path = "<videos>/reference.mkv"
         distorted.resample_via = [1280, 720]
@@ -660,7 +660,7 @@ a resolution test
     = vmaf: libvmaf/cuda, libvmaf-fast <version> (CUDA), gpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
 Every metric planned
     on the GPU: ffmpeg: vmaf_hdr psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; heavy | ffmpeg: cambi; heavy | ffmpeg: ciede2000; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | vmaf_gpu: vmaf vmaf_neg vmaf_v1 | perceptual: ssimulacra2 butteraugli cvvdp
-    on the GPU, decoded once: vmaf_gpu: vmaf vmaf_neg vmaf_v1 vmaf_hdr psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; beside: vmaf_hdr psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; heavy | ffmpeg: cambi; heavy | ffmpeg: ciede2000; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | perceptual: ssimulacra2 butteraugli cvvdp
+    on the GPU, decoded once: ffmpeg: vmaf_hdr ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v; heavy | ffmpeg: cambi; heavy | ffmpeg: ciede2000; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | vmaf_gpu: vmaf vmaf_neg vmaf_v1 psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; beside: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v | perceptual: ssimulacra2 butteraugli cvvdp
     on the CPU: ffmpeg: vmaf psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_v1; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: cambi; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | perceptual: cvvdp | perceptual_cpu: ssimulacra2 butteraugli; heavy
 Vship's metrics
     cpu-perceptual, the first, whole:

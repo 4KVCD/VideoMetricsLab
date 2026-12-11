@@ -50,12 +50,12 @@ inline constexpr int gpu_memory_reserve_mb = 512;
 // The most a pass may hold where what other programs hold is not known.
 inline constexpr int gpu_pass_memory_cap_mb = 6144;
 
-// The cost of a GPU task scoring `keys` (PSNR and others without a GPU route weigh nothing; a metric set to the CPU is
-// for the caller to leave out) at `width` x `height`, in a Vship process (`vship`) or libvmaf's (VMAF's task, the
-// engine's pass). Within a task, metrics that share work are counted once: VMAF and NEG compute VIF in one shader pass,
-// and MS-SSIM is MS-SSIM YUV's Y. A task that runs metrics with a GPU route on the CPU (`heavy_cpu`) runs alone. CVVDP
-// holds a quarter of a second of frames at `fps`, the reference's (0: not known, counted as 60), and the decoders more
-// where the videos are compared at more than 8 bits (`deep`).
+// The cost of a GPU task scoring `keys` (PSNR and others without a GPU route weigh nothing; one that has a route but
+// runs on the CPU is in no GPU task: plan_tasks) at `width` x `height`, in a Vship process (`vship`) or libvmaf's
+// (VMAF's task, the engine's pass). Within a task, metrics that share work are counted once: VMAF and NEG compute VIF
+// in one shader pass, and MS-SSIM is MS-SSIM YUV's Y. A task that runs metrics with a GPU route on the CPU
+// (`heavy_cpu`) runs alone. CVVDP holds a quarter of a second of frames at `fps`, the reference's (0: not known,
+// counted as 60), and the decoders more where the videos are compared at more than 8 bits (`deep`).
 GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int width, int height, bool heavy_cpu,
                       double fps = 0, bool deep = true);
 

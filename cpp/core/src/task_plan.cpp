@@ -126,8 +126,8 @@ std::string heavy_cpu_unit(const std::string& key, const TaskRoutes& routes) {
     if (is_chroma_vmaf(key)) {
         return routes.on_vulkan(key) && routes.chroma_on_gpu ? "" : "vmaf_yuv";
     }
-    // MS-SSIM on the CPU stays with the CPU-only metrics, as before its GPU route: libvmaf's helper threads split
-    // its pairs (cpu_threads), and a task of its own would decode the videos again.
+    // MS-SSIM on the CPU stays with the other metrics of the CPU's task, as before its GPU route: libvmaf's helper
+    // threads split its pairs (cpu_threads), and a task of its own would decode the videos again.
     if (helpers_share_pairs(key)) {
         return "";
     }
@@ -391,26 +391,45 @@ std::pair<MetricTask, std::vector<std::string>> take_engine_lane(const PlanInput
     return {std::move(engines), std::move(engine_refused)};
 }
 
+// Whether a pass that scores `key` on the CPU goes at its pace, far below VMAF's on the GPU, so that it never joins
+// VMAF's pass (share_decode_beside): the metrics with a GPU route that run on the CPU. Each alone at 4K on a Core
+// i7-10700, in frames a second: MS-SSIM 20, CIEDE2000 41, CAMBI 148; VMAF on that PC's RTX 3070 at least 298, and the
+// CPU-only metrics that do join it (PSNR, SSIM, XPSNR, PSNR-HVS) at least 312: its decoder sets their pace.
+bool slow_on_cpu(const std::string& key, const TaskRoutes& routes) {
+    return !heavy_cpu_unit(key, routes).empty() || (helpers_share_pairs(key) && !routes.on_vulkan(key));
+}
+
 // PSNR, SSIM, XPSNR and HDR VMAF beside VMAF on the GPU, from the GPU's decode, when both parts still run
-// (score_hdr_beside, score_gpu_and_cpu). Not metrics that cannot share its pass: in the GPU's task they would
-// decode the videos again while holding the GPU's queue. HDR VMAF does not change which those are.
-void share_decode_beside(const PlanInputs& inputs, const std::vector<std::string>& keys, const MetricTask& engines,
+// (score_hdr_beside, score_gpu_and_cpu). The slow ones (slow_on_cpu) stay in FFmpeg's task: the one more decode of
+// the videos is little beside them, and the GPU's passes go at their own pace. Not metrics that cannot share its
+// pass: in the GPU's task they would decode the videos again while holding the GPU's queue. HDR VMAF does not change
+// which those are.
+void share_decode_beside(const PlanInputs& inputs, const std::vector<std::string>& keys, const TaskRoutes& routes,
                          MetricTask& ffmpeg, MetricTask& gpu) {
-    std::vector<std::string> cpu_keys = ffmpeg.metric_keys;
+    if (!inputs.share_decode || gpu.metric_keys.empty() ||
+        !std::all_of(ffmpeg.metric_keys.begin(), ffmpeg.metric_keys.end(),
+                     [](const std::string& key) { return is_cpu_metric(key) || key == "vmaf_hdr"; })) {
+        return;
+    }
+    std::vector<std::string> slow;
+    std::vector<std::string> beside;
+    for (const std::string& key : ffmpeg.metric_keys) {
+        (slow_on_cpu(key, routes) ? slow : beside).push_back(key);
+    }
+    std::vector<std::string> cpu_keys = beside;
     std::erase(cpu_keys, "vmaf_hdr");
-    if (inputs.share_decode && !cpu_metrics_need_every_frame(cpu_keys, inputs.options.n_subsample) &&
-        !gpu.metric_keys.empty() && !ffmpeg.metric_keys.empty() &&
-        std::all_of(ffmpeg.metric_keys.begin(), ffmpeg.metric_keys.end(),
-                    [](const std::string& key) { return is_cpu_metric(key) || key == "vmaf_hdr"; })) {
-        gpu.cpu_beside = std::move(ffmpeg.metric_keys);
-        ffmpeg.metric_keys.clear();
-        gpu.metric_keys.clear();
-        for (const std::string& key : keys) {  // in the registry's order
-            if (!is_perceptual_metric(key) && !contains(engines.metric_keys, key)) {
-                gpu.metric_keys.push_back(key);
-            }
+    if (cpu_metrics_need_every_frame(cpu_keys, inputs.options.n_subsample)) {
+        return;
+    }
+    std::vector<std::string> scored;
+    for (const std::string& key : keys) {  // in the registry's order
+        if (contains(gpu.metric_keys, key) || contains(beside, key)) {
+            scored.push_back(key);
         }
     }
+    gpu.metric_keys = std::move(scored);
+    gpu.cpu_beside = std::move(beside);
+    ffmpeg.metric_keys = std::move(slow);
 }
 
 // A task's metrics that have a GPU route but run on the CPU (heavy_cpu_unit), but the first, each in a task of
@@ -448,8 +467,7 @@ void plan_chroma(MetricTask& task, const std::vector<std::string>& task_keys, bo
 // tasks in this order: VMAF's, Vship's, then the engine's (the maintainer's choice), one that fits the pass before one
 // that does not (Scheduler::take_next).
 std::vector<MetricTask> assemble(MetricTask ffmpeg, std::vector<MetricTask> from_ffmpeg, MetricTask gpu,
-                                 std::vector<MetricTask> from_gpu, MetricTask vship, MetricTask engines,
-                                 MetricTask perceptual_cpu) {
+                                 MetricTask vship, MetricTask engines, MetricTask perceptual_cpu) {
     std::vector<MetricTask> tasks;
     const auto add = [&tasks](MetricTask& task) {
         if (!task.metric_keys.empty()) {
@@ -459,7 +477,6 @@ std::vector<MetricTask> assemble(MetricTask ffmpeg, std::vector<MetricTask> from
     add(ffmpeg);
     std::for_each(from_ffmpeg.begin(), from_ffmpeg.end(), add);
     add(gpu);
-    std::for_each(from_gpu.begin(), from_gpu.end(), add);
     add(vship);
     add(engines);
     add(perceptual_cpu);
@@ -483,34 +500,21 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     // The CPU's task keeps VMAF, NEG or v1 (a model file, say), and with it VMAF YUV's U and V and HDR VMAF.
     const bool vmaf_on_cpu = has_vmaf_model_key(ffmpeg.metric_keys);
     auto [engines, engine_refused] = take_engine_lane(inputs, context, ffmpeg);
-    share_decode_beside(inputs, keys, engines, ffmpeg, gpu);
     // At most one metric that has a GPU route but runs on the CPU in a task (heavy_cpu_unit): FFmpeg's task keeps
-    // the first with the CPU-only metrics, the GPU's task the first beside VMAF, and each other one is calculated
-    // in a task of FFmpeg's own. The CPU's task with VMAF, NEG or v1 keeps VMAF YUV's U and V and HDR VMAF on the
-    // CPU (JobRun::execute_task), and so do the tasks split from it; CAMBI, CIEDE2000 and MS-SSIM go where they are
-    // set (TaskRoutes).
-    const VmafOptions& options = inputs.options;
-    const bool ffmpeg_vmaf_on_vulkan = options.vmaf_on_gpu && context.engine && !vmaf_on_cpu;
-    const bool gpu_vmaf_on_vulkan = options.vmaf_on_gpu && context.engine;
+    // the first with the CPU-only metrics, and each other one is calculated in a task of FFmpeg's own. The CPU's
+    // task with VMAF, NEG or v1 keeps VMAF YUV's U and V and HDR VMAF on the CPU (JobRun::execute_task), and so do
+    // the tasks split from it; CAMBI, CIEDE2000 and MS-SSIM go where they are set (TaskRoutes).
+    const bool vmaf_on_vulkan = inputs.options.vmaf_on_gpu && context.engine && !vmaf_on_cpu;
+    const TaskRoutes routes{inputs.options, context.engine, vmaf_on_vulkan, context.chroma_on_gpu, engine_refused};
+    share_decode_beside(inputs, keys, routes, ffmpeg, gpu);
     ffmpeg.vmaf_on_cpu = vmaf_on_cpu;
-    HeavyTasks from_ffmpeg = split_heavy(
-        ffmpeg.metric_keys,
-        TaskRoutes{options, context.engine, ffmpeg_vmaf_on_vulkan, context.chroma_on_gpu, engine_refused}, vmaf_on_cpu);
+    HeavyTasks from_ffmpeg = split_heavy(ffmpeg.metric_keys, routes, vmaf_on_cpu);
     ffmpeg.heavy_cpu = from_ffmpeg.kept_heavy;
-    HeavyTasks from_gpu = split_heavy(
-        gpu.cpu_beside, TaskRoutes{options, context.engine, gpu_vmaf_on_vulkan, context.chroma_on_gpu, engine_refused},
-        false);
-    gpu.heavy_cpu = from_gpu.kept_heavy;
-    for (const MetricTask& task : from_gpu.apart) {
-        for (const std::string& key : task.metric_keys) {
-            std::erase(gpu.metric_keys, key);  // no longer beside VMAF
-        }
-    }
-    plan_chroma(ffmpeg, ffmpeg.metric_keys, ffmpeg_vmaf_on_vulkan, context.chroma_on_gpu);
-    plan_chroma(gpu, gpu.cpu_beside, gpu_vmaf_on_vulkan, context.chroma_on_gpu);
+    plan_chroma(ffmpeg, ffmpeg.metric_keys, vmaf_on_vulkan, context.chroma_on_gpu);
+    plan_chroma(gpu, gpu.cpu_beside, vmaf_on_vulkan, context.chroma_on_gpu);
     gpu.feeds_vship = inputs.share_vship && inputs.gpu.vship_beside;
-    return assemble(std::move(ffmpeg), std::move(from_ffmpeg.apart), std::move(gpu), std::move(from_gpu.apart),
-                    std::move(vship), std::move(engines), std::move(perceptual_cpu));
+    return assemble(std::move(ffmpeg), std::move(from_ffmpeg.apart), std::move(gpu), std::move(vship),
+                    std::move(engines), std::move(perceptual_cpu));
 }
 
 std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int width, int height,
@@ -519,12 +523,8 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
     arranged.reserve(tasks.size() + 2);
     const auto add = [&](MetricTask task) {
         if (task.on_gpu() || task.engine_lane) {
-            std::vector<std::string> keys = task.metric_keys;
-            if (task.kind == TaskKind::gpu_vmaf) {
-                std::erase_if(keys, engine_takes_cpu_metric);  // MS-SSIM set to the CPU, beside VMAF
-            }
-            task.gpu_cost = gpu_task_cost(task.kind == TaskKind::perceptual, keys, width, height, task.heavy_cpu, fps,
-                                          deep);
+            task.gpu_cost = gpu_task_cost(task.kind == TaskKind::perceptual, task.metric_keys, width, height,
+                                          task.heavy_cpu, fps, deep);
         }
         arranged.push_back(std::move(task));
     };
