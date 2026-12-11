@@ -253,10 +253,6 @@ bool open_session(int adapter, int codec, int bit_depth, int width, int height,
 
 // ----------------------------------------------------------------- decoder
 
-// The decoder's own word that the size changes (AMF_RESOLUTION_CHANGED): the video is then decoded in software and
-// each frame scaled (size_changes.h), not by FFmpeg's GPU decoding, which follows no new size of AV1's.
-const Failure kSizeChanges{FAILURE_SIZE_CHANGES, "the video's picture size changes partway through"};
-
 struct Decoder : FrameQueue {
     Params params{};
     std::vector<unsigned char> extradata;
@@ -290,6 +286,20 @@ struct Decoder : FrameQueue {
     std::thread collector;
     bool drained = false;
 };
+
+// What changes in the video, once AMF answers AMF_RESOLUTION_CHANGED: it says so of a new bit depth too, and its
+// CurrentSize (the displayed size) tells the two apart. Where the size changes, the video is decoded in software and
+// each frame scaled (size_changes.h), not by FFmpeg's GPU decoding, which follows no new size of AV1's. A size AMF
+// does not tell counts as changed, for that reason. Another change is the decoder's failure, as it is of Windows'
+// decoder (mf_frames.cpp): what the GPU decoded is then scored again without it.
+Failure video_changes(const Decoder &d) {
+    amf::AMFVariantStruct now{};  // (a size holds nothing to free; the AMFVariant class would need ole32)
+    const bool same_size = d.session.decoder->GetProperty(AMF_VIDEO_DECODER_CURRENT_SIZE, &now) == AMF_OK
+                           && now.type == amf::AMF_VARIANT_SIZE && now.sizeValue.width == d.params.width
+                           && now.sizeValue.height == d.params.height;
+    if (same_size) return {FAILURE_OTHER, "the video's format changes partway through"};
+    return {FAILURE_SIZE_CHANGES, "the video's picture size changes partway through"};
+}
 
 void recycle(Decoder *d) {
     std::vector<amf::AMFSurface *> back;
@@ -641,7 +651,7 @@ bool collect(Decoder *d, bool draining) {
             continue;
         }
         if (result == AMF_RESOLUTION_CHANGED || result == AMF_RESOLUTION_UPDATED) {
-            d->fail(kSizeChanges);
+            d->fail(video_changes(*d));
             return false;
         }
         d->fail("AMD's GPU decoder failed (" + result_text(result) + ")");
@@ -700,7 +710,7 @@ void collect_thread(Decoder *d) {
             continue;
         }
         if (result == AMF_RESOLUTION_CHANGED || result == AMF_RESOLUTION_UPDATED)
-            d->fail(kSizeChanges);
+            d->fail(video_changes(*d));
         else
             d->fail("AMD's GPU decoder failed (" + result_text(result) + ")");
         break;
@@ -825,7 +835,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
             continue;
         }
         if (result == AMF_RESOLUTION_CHANGED) {
-            d->fail(kSizeChanges);
+            d->fail(video_changes(*d));
         } else if (result != AMF_OK && result != AMF_NEED_MORE_INPUT) {
             d->fail("AMD's GPU decoder failed (" + result_text(result) + ")");
         }
