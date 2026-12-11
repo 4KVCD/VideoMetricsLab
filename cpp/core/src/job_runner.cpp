@@ -180,14 +180,17 @@ std::optional<Scheduler::Taken> Scheduler::take_next(Device pool) {
     // split them so that their CPU time and memory do not add up). The GPU's
     // queue starts it beside the tasks already on the GPU when it fits their
     // pass (gpu_admits: the same video, within the pass's capacity and
-    // memory); otherwise it waits for them to end, and no task passes it.
+    // memory); otherwise it waits for them to end, and only its own video's
+    // tasks that do fit pass it.
     std::deque<Picked>& queue = queues_[slot_of(pool)];
+    const JobRun* waiting = nullptr;  // the video of a task that does not fit the pass
     for (auto entry = queue.begin(); entry != queue.end(); ++entry) {
         JobRun* run = entry->first;
         const std::size_t task = entry->second;
         const bool heavy = run->heavy_cpu(task);
         Admission& admission = admission_[run->index()];
-        if ((heavy && runs_heavy(run->index())) || (!admission.started && in_flight_.size() >= max_videos_in_flight)) {
+        if ((waiting != nullptr && run != waiting) || (heavy && runs_heavy(run->index())) ||
+            (!admission.started && in_flight_.size() >= max_videos_in_flight)) {
             continue;
         }
         std::optional<GpuShare> share =
@@ -195,7 +198,8 @@ std::optional<Scheduler::Taken> Scheduler::take_next(Device pool) {
         if (pool == Device::gpu) {
             gpu_held_elsewhere_ = !share && busy_[slot_of(pool)] == 0;
             if (!share) {
-                return std::nullopt;
+                waiting = run;
+                continue;
             }
         }
         queue.erase(entry);

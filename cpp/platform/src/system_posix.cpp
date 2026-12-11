@@ -248,6 +248,8 @@ std::optional<unsigned> first_gpu_adapter() { return 0; }
 
 std::vector<GpuAdapter> gpu_adapters() { return {}; }
 
+std::optional<std::uint64_t> gpu_free_memory(std::uint64_t) { return std::nullopt; }
+
 std::optional<std::set<std::string>> d3d11va_codecs(std::optional<unsigned>) { return std::nullopt; }
 
 #ifdef __APPLE__

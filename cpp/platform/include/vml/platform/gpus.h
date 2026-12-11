@@ -46,6 +46,9 @@ struct GpuAdapter {
 // (only VML_GPU_VENDOR's maker's when it is set), but for Windows' Basic
 // Render Driver. None on other systems.
 std::vector<GpuAdapter> gpu_adapters();
+// What no program holds now of the memory of its own that the GPU `luid` (GpuAdapter's) has, in bytes: Task Manager's
+// "Dedicated GPU memory", read in microseconds. Nothing where it is not known: other systems, or a GPU with none.
+std::optional<std::uint64_t> gpu_free_memory(std::uint64_t luid);
 // The codecs, as FFmpeg names them (h264, hevc, vp9, av1, vc1, mpeg2video),
 // for which the GPU that FFmpeg's D3D11VA decoding uses (adapter `adapter`,
 // or D3D11's default adapter, which FFmpeg takes when given none) offers one

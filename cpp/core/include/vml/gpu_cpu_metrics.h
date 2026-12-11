@@ -59,8 +59,9 @@ std::string cpu_metrics_text(const std::vector<std::string>& keys, const std::ve
 std::string cpu_metrics_text(const std::vector<std::string>& keys, const VmafOptions& options, bool vmaf_offered);
 
 // GpuMetricsScorer's metrics failed after they started (a lost device, say),
-// as CpuScorer says it: the pass is made again with them in libvmaf on the
-// CPU (score_plan), its other metrics failing for this alone otherwise.
+// or the GPU had no memory for them, as CpuScorer says it: the pass is made
+// again (score_plan_or_again in gpu_pass.cpp), its other metrics failing for
+// this alone otherwise.
 class GpuMetricsFailed : public LibvmafError {
 public:
     using LibvmafError::LibvmafError;

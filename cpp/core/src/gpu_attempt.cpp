@@ -198,8 +198,8 @@ std::optional<PairScores> GpuAttempt::finish(bool ffmpeg_succeeded) {
     // Frames cut short where FFmpeg failed are that failure, which the
     // caller reports and tries another decode plan for.
     if (s.error && !(holds<FramesCutError>(s.error) && !ffmpeg_succeeded)) {
-        // CIEDE2000's or CAMBI's on the GPU failing partway, which score_plan answers by making the pass again
-        // with them on the CPU: it must reach it as it is.
+        // CIEDE2000's or CAMBI's on the GPU failing partway, which the run answers by making the pass again
+        // (score_plan_or_again in gpu_pass.cpp): it must reach it as it is.
         if (holds<GpuMetricsFailed>(s.error)) {
             std::rethrow_exception(s.error);
         }

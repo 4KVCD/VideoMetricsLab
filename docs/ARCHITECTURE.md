@@ -80,13 +80,14 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
    calculated. A saved score fills in its metric, and a task whose metrics
    are all saved is left out.
 4. The CPU's queue runs one task at a time (a task on the CPU already uses
-   every core). The GPU's runs a video's tasks side by side while their
-   weights and memory fit one GPU pass (`gpu_share.h`; twice the weight with
-   Settings' "more GPU metrics at the same time", one task at a time on an
-   integrated GPU); each scores as it would alone. GPU work runs in a process of its own
-   (`isolated.h`): a crash in libvmaf, Vship or the GPU's driver ends that
-   process, not the run, and FFmpeg's filters then calculate VMAF and the
-   others on the CPU, and the app's engines SSIMULACRA2 and Butteraugli.
+   every core). The GPU's runs a video's tasks side by side while the
+   weights beside the heaviest and the memory of all fit one GPU pass
+   (`gpu_share.h`; twice the weight with Settings' "more GPU metrics at the
+   same time", one task at a time on an integrated GPU); each scores as it
+   would alone. GPU work runs in a process of its own (`isolated.h`): a
+   crash in libvmaf, Vship or the GPU's driver ends that process, not the
+   run, and FFmpeg's filters then calculate VMAF and the others on the CPU,
+   and the app's engines SSIMULACRA2 and Butteraugli.
 5. Each task's scores come back as a `MetricResultSet` (`results.h`): each
    metric's frame or sequence result, with its provenance.
 6. The window shows each result as it arrives, saves its scores off its

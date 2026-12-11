@@ -226,9 +226,8 @@ std::optional<VulkanDevice> best_vulkan_device(const std::vector<VulkanDevice>& 
 // the CPU, never on another GPU, which the choice may keep free.
 std::optional<VulkanDevice> chosen_vulkan_device(const std::vector<VulkanDevice>& found);
 
-// GPU `device`'s memory as the engine's `memory` reads it (-1: the one
-// chosen_vulkan_device gives), or nothing where the engine or the driver
-// cannot say. Never throws.
+// GPU `device`'s memory as the engine's `memory` reads it, or nothing where
+// the engine or the driver cannot say. Never throws.
 std::optional<GpuMemory> vulkan_memory(int device);
 
 // The buffers that a context made with vulkan_shared_flag reads each pair's

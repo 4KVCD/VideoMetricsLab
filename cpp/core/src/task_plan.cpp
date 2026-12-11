@@ -418,8 +418,8 @@ void plan_chroma(MetricTask& task, const std::vector<std::string>& task_keys, bo
 }
 
 // The video's tasks, those with metrics, in the order the queues take them. The GPU's queue takes a video's
-// tasks in this order: VMAF's, Vship's, then the engine's (the maintainer's choice), those that run alone last
-// (arrange_gpu_tasks).
+// tasks in this order: VMAF's, Vship's, then the engine's (the maintainer's choice), one that fits the pass before one
+// that does not (Scheduler::take_next).
 std::vector<MetricTask> assemble(MetricTask ffmpeg, std::vector<MetricTask> from_ffmpeg, MetricTask gpu,
                                  std::vector<MetricTask> from_gpu, MetricTask vship, MetricTask engines,
                                  MetricTask perceptual_cpu) {
@@ -485,67 +485,31 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
                     std::move(vship), std::move(engines), std::move(perceptual_cpu));
 }
 
-std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int capacity, int width,
-                                          int height) {
-    const auto cost_of = [width, height](const MetricTask& task) {
-        std::vector<std::string> keys = task.metric_keys;
-        keys.insert(keys.end(), task.cpu_beside.begin(), task.cpu_beside.end());
-        return gpu_task_cost(task.kind == TaskKind::perceptual, keys, width, height, task.heavy_cpu);
-    };
-    // The lightest of the video's other GPU tasks (VMAF's, the engine's), which a Vship metric could share a pass with.
-    int lightest_other = capacity + 1;
-    for (const MetricTask& task : tasks) {
-        if ((task.on_gpu() || task.engine_lane) && task.kind != TaskKind::perceptual) {
-            lightest_other = std::min(lightest_other, cost_of(task).weight);
-        }
-    }
+std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int width, int height,
+                                          double fps, bool deep) {
     std::vector<MetricTask> arranged;
     arranged.reserve(tasks.size() + 2);
+    const auto add = [&](MetricTask task) {
+        if (task.on_gpu() || task.engine_lane) {
+            std::vector<std::string> keys = task.metric_keys;
+            if (task.kind == TaskKind::gpu_vmaf) {
+                std::erase_if(keys, engine_takes_cpu_metric);  // MS-SSIM set to the CPU, beside VMAF
+            }
+            task.gpu_cost = gpu_task_cost(task.kind == TaskKind::perceptual, keys, width, height, task.heavy_cpu, fps,
+                                          deep);
+        }
+        arranged.push_back(std::move(task));
+    };
     for (MetricTask& task : tasks) {
-        if (task.kind != TaskKind::perceptual || together || capacity == gpu_pass_alone ||
-            task.metric_keys.size() < 2) {
-            arranged.push_back(std::move(task));
+        if (task.kind != TaskKind::perceptual || together) {
+            add(std::move(task));
             continue;
         }
-        // A Vship metric that fits a pass beside another of the video's GPU tasks (SSIMULACRA2 beside VMAF, say)
-        // is a task of its own, to run beside it. The others stay one task, a pass each in one process as before:
-        // they run alone either way, and a task of its own would cost its process's start (1.2 to 1.7 s at 4K on
-        // an RTX 5090, against 0.35 s between passes). On the CPU (no GPU for Vship) every metric is heavy, and
-        // the task stays whole.
-        MetricTask rest = task;
-        rest.metric_keys.clear();
         for (const std::string& key : task.metric_keys) {
             MetricTask one = task;
             one.metric_keys = {key};
-            if (cost_of(one).weight + lightest_other <= capacity) {
-                arranged.push_back(std::move(one));
-            } else {
-                rest.metric_keys.push_back(key);
-            }
+            add(std::move(one));
         }
-        if (!rest.metric_keys.empty()) {
-            arranged.push_back(std::move(rest));
-        }
-    }
-    std::vector<std::size_t> gpu_slots;  // the GPU queue's tasks' places
-    std::vector<MetricTask> gpu_tasks;
-    for (std::size_t slot = 0; slot < arranged.size(); ++slot) {
-        MetricTask& task = arranged[slot];
-        if (task.on_gpu() || task.engine_lane) {
-            task.gpu_cost = cost_of(task);
-            gpu_slots.push_back(slot);
-            gpu_tasks.push_back(std::move(task));
-        }
-    }
-    // Among the GPU's tasks (the CPU's keep their places, and with them the order of the video's metrics), one that
-    // runs alone goes after those that can share a pass, which then share it rather than wait for it. Where every
-    // task runs alone (gpu_pass_alone), they keep their order.
-    if (capacity != gpu_pass_alone) {
-        std::stable_partition(gpu_tasks.begin(), gpu_tasks.end(),
-                              [capacity](const MetricTask& task) { return task.gpu_cost.weight <= capacity; });
-    }
-    for (std::size_t at = 0; at < gpu_slots.size(); ++at) {
-        arranged[gpu_slots[at]] = std::move(gpu_tasks[at]);
     }
     return arranged;
 }

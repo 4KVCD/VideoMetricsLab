@@ -128,13 +128,11 @@ struct PlanInputs {
 // own; the GPU's task keeps at most one beside VMAF. Such tasks are heavy_cpu, which a video runs one at a time.
 std::vector<MetricTask> plan_tasks(const PlanInputs& inputs);
 
-// A video's planned `tasks` as a run takes them: unless `together` (Settings > GPU metrics: one pass), each Vship
-// metric that fits a pass beside another of the video's GPU tasks in a task of its own, the rest of Vship's in one;
-// each task of the GPU's queue with its gpu_cost at `width` x `height` (the size compared at); and those that run
-// alone (over the run's pass `capacity`, gpu_run_capacity) after the others, which can then share a pass. At
-// gpu_pass_alone (an integrated GPU) nothing shares a pass: Vship's metrics stay one task, all in their order.
-std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int capacity, int width,
-                                          int height);
+// A video's planned `tasks` as a run takes them, in their order: each Vship metric in a task of its own, unless they
+// run in one pass (`together`), and each task of the GPU's queue with its gpu_cost at `width` x `height` (the size
+// compared at), `fps` and `deep` (gpu_task_cost).
+std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int width, int height,
+                                          double fps = 0, bool deep = true);
 
 // The Y plane, with its scores as calculated, of each PSNR YUV, PSNR YUV
 // (MSE) and SSIM YUV in `asked` that `saved` has (its plane's or its plain

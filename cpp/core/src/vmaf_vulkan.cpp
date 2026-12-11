@@ -165,13 +165,6 @@ std::optional<GpuMemory> vulkan_memory(int device) {
         if (engine.memory == nullptr) {
             return std::nullopt;
         }
-        if (device < 0) {
-            const std::optional<VulkanDevice> chosen = chosen_vulkan_device(vulkan_devices());
-            if (!chosen) {
-                return std::nullopt;
-            }
-            device = chosen->index;
-        }
         GpuMemory memory;
         if (engine.memory(device, &memory.used, &memory.budget, &memory.spilled) < 0) {
             return std::nullopt;

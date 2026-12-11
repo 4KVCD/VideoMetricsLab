@@ -389,14 +389,14 @@ encoding, say) stays free. The choice takes effect when the app is next
 started; the command line's `--gpu` chooses for one run.
 
 A video's GPU metrics run side by side while they fit what a typical GPU (an
-RTX 3070) has room for: VMAF, SSIMULACRA2 and MS-SSIM together, say, while
-Butteraugli and CVVDP each run alone. Settings > Metrics > GPU metrics >
-**Calculate more GPU metrics at the same time** lets twice as much share the
-GPU (Butteraugli or CVVDP beside VMAF, say). It is faster only on a very
-powerful GPU: on most GPUs the metrics slow each other down, and they need
-more GPU memory. An integrated GPU always calculates one metric at a time
-(AMD's Radeon 8060S and 8065S and Apple's M chips share as other GPUs do). The
-scores are the same either way; a metric that fails beside others is
+RTX 3070) has room for: light ones beside a heavy one (VMAF beside
+SSIMULACRA2, Butteraugli or CVVDP, say), not two heavy ones. Settings >
+Metrics > GPU metrics > **Calculate more GPU metrics at the same time** lets
+twice as much share the GPU (SSIMULACRA2 beside Butteraugli or CVVDP, say). It
+is faster only on a very powerful GPU: on most GPUs the metrics slow each other
+down, and they need more GPU memory. An integrated GPU always calculates one
+metric at a time (AMD's Radeon 8060S and 8065S and Apple's M chips share as
+other GPUs do). The scores are the same either way; a metric that fails beside others is
 calculated again on its own first.
 
 Settings > Metrics > GPU metrics > VVC decoder chooses how a VVC video is

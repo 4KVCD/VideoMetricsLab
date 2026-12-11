@@ -22,6 +22,7 @@
 #include "test_scopes.h"
 #include "vml/app_log.h"
 #include "vml/film_grain_scoring.h"
+#include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/memory_fit.h"
@@ -233,6 +234,8 @@ TEST_F(Isolated, AnErrorTheRunAnswersByItsTypeKeepsIt) {
     const auto failed = exactly<PerceptualRunError>(across(PerceptualRunError("FFmpeg failed", "its last lines")));
     EXPECT_STREQ(failed.what(), "FFmpeg failed");
     EXPECT_EQ(failed.stderr_tail(), "its last lines");
+    EXPECT_STREQ(exactly<GpuMetricsFailed>(across(GpuMetricsFailed("CAMBI on the GPU failed"))).what(),
+                 "CAMBI on the GPU failed");
     // Not as its base, which the run would answer by another route
     EXPECT_STREQ(exactly<ComparisonCutShortError>(across(ComparisonCutShortError("it ends early"))).what(),
                  "it ends early");

@@ -1,12 +1,13 @@
 // GPU passes of mixed metrics. A video's GPU tasks (VMAF's family, each Vship metric, the Vulkan engine's metrics)
-// run at the same time while they fit one pass's share of the GPU: their weights (each metric's GPU time per frame)
-// within gpu_pass_capacity, and their memory within the pass's budget. Each task keeps its own process, decoders and
-// fallbacks, so its scores are those it has alone; only the waits between them go.
+// run at the same time while the weights (each metric's GPU time per frame) beside the heaviest fit gpu_pass_capacity,
+// and their memory the pass's budget. Each task keeps its own process, decoders and fallbacks, so its scores are those
+// it has alone; only the waits between them go.
 //
-// The weights are each metric's GPU time per frame on an RTX 3070 (a typical GPU: 8 GB, one NVDEC) at 4K, with the
-// four VMAF metrics alone summing to 100 (12.4 ms), rounded to 5. Weights scale alike at every size. Measured side by
-// side there, VMAF + SSIMULACRA2 + MS-SSIM (105) took 17.1 -> 15.0 s at 4K and 8.3 -> 5.6 s at 1080p; tasks over the
-// capacity together gained nothing, as a busy GPU does not get faster by sharing.
+// The weights are each metric's GPU time per frame on an RTX 3070 (a typical GPU: 8 GB, one NVDEC) at 3840x1608, 100
+// being 12.4 ms, rounded to 5. They scale about alike at every size. A light task spends much of its time waiting for
+// the decoder, which the heaviest one fills, however heavy that is: measured there, against one after the other, VMAF
+// (20) beside SSIMULACRA2, CVVDP or Butteraugli took 2 to 17 % less time, VMAF and MS-SSIM YUV (50) beside SSIMULACRA2
+// up to 2 % less, and the Vulkan engine's four metrics (60) beside SSIMULACRA2 or CVVDP 3 to 4 % more at 4K.
 #pragma once
 
 #include <chrono>
@@ -30,30 +31,40 @@ struct GpuCost {
     int memory_mb = 0;  // the GPU memory it is estimated to hold
 };
 
-// One pass's GPU time: VMAF + SSIMULACRA2 + MS-SSIM (105) fit, as four VMAF metrics (85) or the engine's four (70)
-// do; Butteraugli (145) and CVVDP (130) run alone.
-inline constexpr int gpu_pass_capacity = 110;
-// With Settings > GPU metrics' "Calculate more GPU metrics at the same time": twice the GPU work at once, for very
-// powerful GPUs. Butteraugli or CVVDP then run beside VMAF's task, though not beside each other (275).
-inline constexpr int gpu_pass_capacity_doubled = 2 * gpu_pass_capacity;
+// The GPU time that may run beside a pass's heaviest task.
+inline constexpr int gpu_pass_capacity = 50;
+// With Settings > GPU metrics' "Calculate more GPU metrics at the same time", for very powerful GPUs: twice as much.
+// VMAF and SSIMULACRA2 (90) then run beside Butteraugli or CVVDP, though not those two (CVVDP: 105) beside each other.
+inline constexpr int gpu_pass_capacity_doubled = 100;
 // A pass of one task at a time: an integrated GPU (gpu_is_small_integrated), or scorers in this process, whose
 // libraries are not reentrant.
 inline constexpr int gpu_pass_alone = 0;
 // The weight of a task that runs alone at any capacity.
 inline constexpr int gpu_runs_alone_weight = 1000;
-// The most GPU memory a pass's tasks may hold together, and what is left free for the rest of the PC.
-inline constexpr int gpu_pass_memory_cap_mb = 6144;
+// What a pass leaves free of the GPU's memory, for other programs and for what it does not count (HDR VMAF, or VMAF
+// YUV's U and V, calculated from the CPU's queue without VMAF beside them).
 inline constexpr int gpu_memory_reserve_mb = 512;
+// The most a pass may hold where what other programs hold is not known.
+inline constexpr int gpu_pass_memory_cap_mb = 6144;
 
-// The cost of a GPU task scoring `keys` (its metric_keys and cpu_beside; metrics the CPU scores weigh nothing) at
-// `width` x `height`, in a Vship process (`vship`) or libvmaf's (VMAF's task, the engine's pass). Within a task,
-// metrics that share work are counted once: VMAF and NEG compute VIF in one shader pass, and MS-SSIM is MS-SSIM
-// YUV's Y. A task that runs metrics with a GPU route on the CPU (`heavy_cpu`) runs alone.
-GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int width, int height, bool heavy_cpu);
+// The cost of a GPU task scoring `keys` (PSNR and others without a GPU route weigh nothing; a metric set to the CPU is
+// for the caller to leave out) at `width` x `height`, in a Vship process (`vship`) or libvmaf's (VMAF's task, the
+// engine's pass). Within a task, metrics that share work are counted once: VMAF and NEG compute VIF in one shader pass,
+// and MS-SSIM is MS-SSIM YUV's Y. A task that runs metrics with a GPU route on the CPU (`heavy_cpu`) runs alone. CVVDP
+// holds a quarter of a second of frames at `fps`, the reference's (0: not known, counted as 60), and the decoders more
+// where the videos are compared at more than 8 bits (`deep`).
+GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int width, int height, bool heavy_cpu,
+                      double fps = 0, bool deep = true);
 
-// The memory a pass's tasks may hold together: gpu_pass_memory_cap_mb, or less where the GPU has less free
-// (`free_bytes`, as its driver reports it, with gpu_memory_reserve_mb kept back). Unknown: the cap.
-int gpu_memory_budget_mb(std::optional<std::uint64_t> free_bytes);
+// The GPU's free memory, in bytes.
+struct GpuFreeMemory {
+    std::uint64_t bytes = 0;
+    bool of_all_programs = false;  // what no program holds; else only this process's use is taken off
+};
+
+// The memory a pass's tasks may hold together: what is free less gpu_memory_reserve_mb, and at most
+// gpu_pass_memory_cap_mb unless it is free of all programs.
+int gpu_memory_budget_mb(const std::optional<GpuFreeMemory>& free);
 
 // The tasks a pass runs, all of one video (`owner`).
 struct GpuLoad {
@@ -61,10 +72,12 @@ struct GpuLoad {
     int weight = 0;
     int memory_mb = 0;
     const void* owner = nullptr;
+    int heaviest = 0;  // the weight of its heaviest task
 };
 
 // Whether a task of `owner` costing `next` may start beside `running`: always when nothing runs; else only for the
-// same video, within `capacity` and `memory_budget_mb`, and never at gpu_pass_alone.
+// same video, with the weights beside the heaviest within `capacity` and all within `memory_budget_mb`, and never at
+// gpu_pass_alone nor beside a task that runs alone (gpu_runs_alone_weight).
 bool gpu_admits(const GpuLoad& running, const GpuCost& next, const void* owner, int memory_budget_mb, int capacity);
 
 struct VulkanDevice;  // vmaf_vulkan.h
@@ -130,7 +143,7 @@ private:
 // The process's GPU passes: what runs on the GPU now, for every run.
 class GpuLedger {
 public:
-    using FreeReader = std::optional<std::uint64_t> (*)();
+    using FreeReader = std::optional<GpuFreeMemory> (*)();
     explicit GpuLedger(FreeReader free_memory) : free_memory_(free_memory) {}
 
     // A share for a task of `owner` costing `cost`, when gpu_admits lets it start now; nothing otherwise, or while a
@@ -158,13 +171,14 @@ private:
     const GpuShare::Held* closed_for_ = nullptr;
 };
 
-// The process's ledger: free memory read from the Vulkan engine's GPU (VK_EXT_memory_budget).
+// The process's ledger. What is free is read of the GPU that Vulkan scores on: of all programs where its memory is its
+// own and the system tells (platform::gpu_free_memory), else as Vulkan's driver reports it (VK_EXT_memory_budget).
 GpuLedger& gpu_ledger();
 
 // Loads what the ledger's first free-memory read loads (the Vulkan engine and its driver, ~0.3 s), on the caller's
 // thread, ahead of a run's first GPU task, which would wait for it there: once the GPU checks are done, and only
 // where the read will be made (Vulkan proven here or in a check's process; the GPU not a small integrated one,
-// whose passes run alone and read nothing). Each task still reads the memory free as it starts.
+// whose passes run alone and read nothing). Each pass still reads the memory free as it begins.
 void prepare_gpu_memory_reads();
 
 // For a GPU task's failure path, on the task's own thread (GpuShare::Bound): when other tasks ran beside it, stops

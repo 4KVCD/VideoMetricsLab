@@ -5,8 +5,8 @@
    "FFmpeg cannot score it at 8, 10 bits": "not asked",
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
-    145,
-    2510
+    150,
+    3250
    ],
    "a CPU metric": false,
    "a VMAF model's score": false,
@@ -41,8 +41,8 @@
    ],
    "GPU switch": "CAMBI's",
    "GPU weight and MB at 4K": [
-    35,
-    1190
+    25,
+    1660
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -80,8 +80,8 @@
    ],
    "GPU switch": "CIEDE2000's",
    "GPU weight and MB at 4K": [
-    10,
-    1140
+    5,
+    1650
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -116,8 +116,8 @@
    "FFmpeg cannot score it at 8, 10 bits": "not asked",
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
-    130,
-    2580
+    105,
+    5277
    ],
    "a CPU metric": false,
    "a VMAF model's score": false,
@@ -153,7 +153,7 @@
    "GPU switch": "MS-SSIM's",
    "GPU weight and MB at 4K": [
     20,
-    1150
+    1610
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -191,8 +191,8 @@
    ],
    "GPU switch": "MS-SSIM's",
    "GPU weight and MB at 4K": [
-    25,
-    1230
+    30,
+    1680
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -230,8 +230,8 @@
    ],
    "GPU switch": "MS-SSIM's",
    "GPU weight and MB at 4K": [
-    25,
-    1230
+    30,
+    1680
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -269,8 +269,8 @@
    ],
    "GPU switch": "MS-SSIM's",
    "GPU weight and MB at 4K": [
-    25,
-    1230
+    30,
+    1680
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -308,8 +308,8 @@
    ],
    "GPU switch": "MS-SSIM's",
    "GPU weight and MB at 4K": [
-    25,
-    1230
+    30,
+    1680
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -348,7 +348,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -387,7 +387,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -426,7 +426,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -465,7 +465,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -504,7 +504,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -543,7 +543,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -582,7 +582,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -621,7 +621,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -660,7 +660,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -699,7 +699,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -738,7 +738,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -777,7 +777,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -816,7 +816,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -855,7 +855,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -894,7 +894,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -929,8 +929,8 @@
    "FFmpeg cannot score it at 8, 10 bits": "not asked",
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
-    65,
-    1860
+    70,
+    2400
    ],
    "a CPU metric": false,
    "a VMAF model's score": false,
@@ -966,7 +966,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     20,
-    1100
+    1560
    ],
    "a CPU metric": false,
    "a VMAF model's score": true,
@@ -1004,8 +1004,8 @@
    ],
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
-    50,
-    1630
+    40,
+    2380
    ],
    "a CPU metric": false,
    "a VMAF model's score": false,
@@ -1044,7 +1044,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     20,
-    1100
+    1560
    ],
    "a CPU metric": false,
    "a VMAF model's score": true,
@@ -1082,8 +1082,8 @@
    ],
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
-    15,
-    1380
+    10,
+    1840
    ],
    "a CPU metric": false,
    "a VMAF model's score": true,
@@ -1122,7 +1122,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -1160,8 +1160,8 @@
    ],
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
-    10,
-    1150
+    5,
+    1445
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -1199,8 +1199,8 @@
    ],
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
-    10,
-    1150
+    5,
+    1445
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -1239,7 +1239,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,
@@ -1278,7 +1278,7 @@
    "GPU switch": "VMAF's",
    "GPU weight and MB at 4K": [
     0,
-    1000
+    1180
    ],
    "a CPU metric": true,
    "a VMAF model's score": false,

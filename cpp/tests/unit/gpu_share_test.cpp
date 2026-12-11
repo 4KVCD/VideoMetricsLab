@@ -10,6 +10,7 @@
 
 #include "vml/job_runner.h"
 #include "vml/vmaf_vulkan.h"
+#include "vml/vship_run.h"
 
 namespace vml {
 namespace {
@@ -20,45 +21,62 @@ GpuCost at_4k(bool vship, const Keys& keys) {
     return gpu_task_cost(vship, keys, 3840, 2160, false);
 }
 
+GpuCost at_1080p(const Keys& keys) {
+    return gpu_task_cost(is_perceptual_metric(keys.front()), keys, 1920, 1080, false);
+}
+
 // Metrics that share work weigh once: NEG beside VMAF, MS-SSIM beside MS-SSIM YUV.
 TEST(GpuShare, SharedWorkIsCountedOnce) {
     EXPECT_EQ(at_4k(false, {"vmaf"}).weight, 20);
     EXPECT_EQ(at_4k(false, {"vmaf", "vmaf_neg"}).weight, 20);
-    EXPECT_EQ(at_4k(false, {"vmaf", "vmaf_neg", "vmaf_v1"}).weight, 35);
-    EXPECT_EQ(at_4k(false, {"vmaf", "vmaf_neg", "vmaf_v1", "vmaf_hdr"}).weight, 85);
-    EXPECT_EQ(at_4k(false, {"vmaf", "vmaf_yuv_u", "vmaf_yuv_v"}).weight, 30);
-    EXPECT_EQ(at_4k(false, {"ms_ssim", "ms_ssim_yuv", "cambi", "ciede2000"}).weight, 70);
+    EXPECT_EQ(at_4k(false, {"vmaf", "vmaf_neg", "vmaf_v1"}).weight, 30);
+    EXPECT_EQ(at_4k(false, {"vmaf", "vmaf_neg", "vmaf_v1", "vmaf_hdr"}).weight, 70);
+    EXPECT_EQ(at_4k(false, {"vmaf", "vmaf_yuv_u", "vmaf_yuv_v"}).weight, 25);
+    EXPECT_EQ(at_4k(false, {"ms_ssim", "ms_ssim_yuv", "cambi", "ciede2000"}).weight, 60);
     // The CPU's metrics beside VMAF on the GPU weigh nothing.
     EXPECT_EQ(at_4k(false, {"vmaf", "psnr", "ssim"}).weight, 20);
 }
 
-// VMAF + SSIMULACRA2 + MS-SSIM fit one pass at 4K (105, 4,110 MB: the RTX 3070 measured 4,107); Butteraugli and
-// CVVDP each run alone, as does a task with a metric that has a GPU route running on the CPU.
+GpuLoad one_running(const GpuCost& cost, const void* owner) {
+    return {1, cost.weight, cost.memory_mb, owner, cost.weight};
+}
+
+// The weights beside a pass's heaviest task are what counts: VMAF runs beside any Vship metric, with MS-SSIM too where
+// the memory allows, and the engine's four metrics beside VMAF, not beside SSIMULACRA2. A task with a metric that has
+// a GPU route running on the CPU runs alone.
 TEST(GpuShare, APassTakesWhatFits) {
+    const int video = 0;
+    const auto joins = [&](const GpuLoad& load, const GpuCost& cost) {
+        return gpu_admits(load, cost, &video, gpu_pass_memory_cap_mb, gpu_pass_capacity);
+    };
     const GpuCost vmaf = at_4k(false, {"vmaf"});
     const GpuCost ssimulacra2 = at_4k(true, {"ssimulacra2"});
-    const GpuCost ms_ssim = at_4k(false, {"ms_ssim"});
-    EXPECT_EQ(vmaf.memory_mb + ssimulacra2.memory_mb + ms_ssim.memory_mb, 4110);
-    const int video = 0;
-    GpuLoad load{1, vmaf.weight, vmaf.memory_mb, &video};
-    ASSERT_TRUE(gpu_admits(load, ssimulacra2, &video, gpu_pass_memory_cap_mb, gpu_pass_capacity));
-    load = {2, load.weight + ssimulacra2.weight, load.memory_mb + ssimulacra2.memory_mb, &video};
-    EXPECT_TRUE(gpu_admits(load, ms_ssim, &video, gpu_pass_memory_cap_mb, gpu_pass_capacity));
-
-    for (const char* alone : {"butteraugli", "cvvdp"}) {
-        const GpuCost cost = at_4k(true, {alone});
-        EXPECT_GT(cost.weight, gpu_pass_capacity) << alone;
-        EXPECT_TRUE(gpu_admits({}, cost, &video, gpu_pass_memory_cap_mb, gpu_pass_capacity)) << alone;
-        EXPECT_FALSE(gpu_admits({1, 10, 500, &video}, cost, &video, gpu_pass_memory_cap_mb, gpu_pass_capacity)) << alone;
+    const GpuCost engine = at_4k(false, {"ms_ssim_yuv", "cambi", "ciede2000"});
+    for (const char* heavy : {"ssimulacra2", "cvvdp", "butteraugli"}) {
+        const GpuCost cost = gpu_task_cost(true, {heavy}, 3840, 2160, false, 24);
+        EXPECT_TRUE(joins(one_running(vmaf, &video), cost)) << heavy;
+        EXPECT_TRUE(joins(one_running(cost, &video), vmaf)) << heavy;
+        EXPECT_FALSE(joins(one_running(cost, &video), engine)) << heavy;
+        EXPECT_TRUE(joins(one_running(cost, &video), at_4k(false, {"ms_ssim", "cambi"}))) << heavy;
+        EXPECT_FALSE(joins(one_running(cost, &video), at_4k(false, {"ms_ssim_yuv", "cambi"}))) << heavy;
     }
-    EXPECT_GT(gpu_task_cost(false, {"vmaf", "cambi"}, 3840, 2160, true).weight, gpu_pass_capacity);
+    const GpuLoad both{2, vmaf.weight + ssimulacra2.weight, vmaf.memory_mb + ssimulacra2.memory_mb, &video,
+                       ssimulacra2.weight};
+    EXPECT_TRUE(joins(both, at_4k(false, {"ms_ssim"})));
+    EXPECT_FALSE(joins(both, engine));
+    EXPECT_TRUE(joins(one_running(vmaf, &video), engine));
+
+    const GpuCost on_cpu = gpu_task_cost(false, {"cambi"}, 3840, 2160, true);
+    EXPECT_TRUE(joins({}, on_cpu));
+    EXPECT_FALSE(joins(one_running(vmaf, &video), on_cpu));
+    EXPECT_FALSE(joins(one_running(on_cpu, &video), vmaf));
 }
 
 // Never beside another video's task, nor one at a time (gpu_pass_alone), nor past the memory budget.
 TEST(GpuShare, APassWaitsForOtherVideosMemoryAndSerialScorers) {
     const int video = 0;
     const int other = 1;
-    const GpuLoad load{1, 20, 1100, &video};
+    const GpuLoad load{1, 20, 1100, &video, 20};
     const GpuCost cambi = at_4k(false, {"cambi"});
     EXPECT_FALSE(gpu_admits(load, cambi, &other, gpu_pass_memory_cap_mb, gpu_pass_capacity));
     EXPECT_FALSE(gpu_admits(load, cambi, &video, gpu_pass_memory_cap_mb, gpu_pass_alone));
@@ -66,21 +84,20 @@ TEST(GpuShare, APassWaitsForOtherVideosMemoryAndSerialScorers) {
     EXPECT_TRUE(gpu_admits(load, cambi, &video, 1100 + cambi.memory_mb, gpu_pass_capacity));
 }
 
-// "Calculate more GPU metrics at the same time" doubles a pass: Butteraugli or CVVDP beside VMAF, not beside each
-// other; a task running metrics on the CPU still runs alone. One at a time (an integrated GPU), nothing joins, not
-// even a task that weighs nothing.
+// With "Calculate more GPU metrics at the same time", VMAF and SSIMULACRA2 run beside Butteraugli or CVVDP, though not
+// those two beside each other. One at a time (an integrated GPU), nothing joins, not even a task that weighs nothing.
 TEST(GpuShare, CapacityDecidesWhatJoins) {
     const int video = 0;
-    const GpuCost vmaf = at_4k(false, {"vmaf"});
-    const GpuCost butteraugli = at_4k(true, {"butteraugli"});
-    const GpuLoad vmaf_running{1, vmaf.weight, vmaf.memory_mb, &video};
-    EXPECT_TRUE(gpu_admits(vmaf_running, butteraugli, &video, gpu_pass_memory_cap_mb, gpu_pass_capacity_doubled));
-    const GpuLoad butteraugli_running{1, butteraugli.weight, butteraugli.memory_mb, &video};
-    EXPECT_FALSE(gpu_admits(butteraugli_running, at_4k(true, {"cvvdp"}), &video, gpu_pass_memory_cap_mb,
+    const GpuCost vmaf = at_1080p({"vmaf"});
+    const GpuCost ssimulacra2 = at_1080p({"ssimulacra2"});
+    const GpuCost butteraugli = at_1080p({"butteraugli"});
+    const GpuLoad two{2, vmaf.weight + butteraugli.weight, vmaf.memory_mb + butteraugli.memory_mb, &video,
+                      butteraugli.weight};
+    EXPECT_FALSE(gpu_admits(two, ssimulacra2, &video, gpu_pass_memory_cap_mb, gpu_pass_capacity));
+    EXPECT_TRUE(gpu_admits(two, ssimulacra2, &video, gpu_pass_memory_cap_mb, gpu_pass_capacity_doubled));
+    EXPECT_FALSE(gpu_admits(one_running(butteraugli, &video), at_1080p({"cvvdp"}), &video, gpu_pass_memory_cap_mb,
                             gpu_pass_capacity_doubled));
-    EXPECT_FALSE(gpu_admits(vmaf_running, gpu_task_cost(false, {"cambi"}, 3840, 2160, true), &video,
-                            gpu_pass_memory_cap_mb, gpu_pass_capacity_doubled));
-    EXPECT_FALSE(gpu_admits(vmaf_running, GpuCost{}, &video, gpu_pass_memory_cap_mb, gpu_pass_alone));
+    EXPECT_FALSE(gpu_admits(one_running(vmaf, &video), GpuCost{}, &video, gpu_pass_memory_cap_mb, gpu_pass_alone));
     EXPECT_TRUE(gpu_admits({}, butteraugli, &video, gpu_pass_memory_cap_mb, gpu_pass_alone));
 
     EXPECT_EQ(gpu_run_capacity(false, false), gpu_pass_capacity);
@@ -111,18 +128,32 @@ TEST(GpuShare, SmallIntegratedGpus) {
     EXPECT_FALSE(gpu_is_small_integrated(device("Intel(R) Arc(TM) B580 Graphics", 0x8086, discrete)));
 }
 
-// Memory scales with the picture, a quarter of it fixed; the budget is the cap or what the GPU has free less a
-// reserve.
+// Memory scales with the picture, a fifth of it fixed, and is less for 8-bit videos; the engine's metrics share one
+// context; CVVDP's grows with the frame rate. The budget is what the GPU has free; less a reserve and at most the cap
+// where what other programs hold is not known.
 TEST(GpuShare, MemoryFollowsSizeAndFreeMemory) {
-    EXPECT_EQ(gpu_task_cost(true, {"ssimulacra2"}, 1920, 1080, false).memory_mb, 814);  // 1,860 MB at 4K x 0.4375
+    EXPECT_EQ(at_4k(true, {"ssimulacra2"}).memory_mb, 2400);
+    EXPECT_EQ(at_1080p({"ssimulacra2"}).memory_mb, 960);  // 2,400 MB x 0.4
+    EXPECT_LT(gpu_task_cost(true, {"ssimulacra2"}, 3840, 2160, false, 24, false).memory_mb, 2400);
+    EXPECT_EQ(at_4k(false, {"cambi", "ciede2000"}).memory_mb,
+              at_4k(false, {"cambi"}).memory_mb + at_4k(false, {"ciede2000"}).memory_mb -
+                  at_4k(false, {"ms_ssim"}).memory_mb);
+    const auto cvvdp_at = [](double fps) { return gpu_task_cost(true, {"cvvdp"}, 3840, 2160, false, fps).memory_mb; };
+    EXPECT_EQ(cvvdp_at(60) - cvvdp_at(24), 1898);  // ten more frames of 190 MB
+    EXPECT_EQ(cvvdp_at(0), cvvdp_at(60));
     EXPECT_EQ(gpu_memory_budget_mb(std::nullopt), gpu_pass_memory_cap_mb);
-    EXPECT_EQ(gpu_memory_budget_mb(std::uint64_t{4096} << 20), 4096 - gpu_memory_reserve_mb);
-    EXPECT_EQ(gpu_memory_budget_mb(std::uint64_t{24} << 30), gpu_pass_memory_cap_mb);
-    EXPECT_EQ(gpu_memory_budget_mb(std::uint64_t{100} << 20), 0);
+    const auto budget = [](std::uint64_t free_mb, bool of_all_programs) {
+        return gpu_memory_budget_mb(GpuFreeMemory{free_mb << 20, of_all_programs});
+    };
+    EXPECT_EQ(budget(4096, false), 4096 - gpu_memory_reserve_mb);
+    EXPECT_EQ(budget(16384, false), gpu_pass_memory_cap_mb);
+    EXPECT_EQ(budget(100, false), 0);
+    EXPECT_EQ(budget(100, true), 0);
+    EXPECT_EQ(budget(16384, true), 16384 - gpu_memory_reserve_mb);
 }
 
-std::optional<std::uint64_t> free_8_gb() {
-    return std::uint64_t{8} << 30;
+std::optional<GpuFreeMemory> free_8_gb() {
+    return GpuFreeMemory{std::uint64_t{8} << 30, true};
 }
 
 // A ledger's shares: a second task of the video joins, another video's waits until the pass is over.
@@ -138,6 +169,21 @@ TEST(GpuShare, TheLedgerKeepsAPassToOneVideo) {
     first->reset();
     second.reset();
     EXPECT_TRUE(ledger.try_take(at_4k(false, {"cambi"}), &other, gpu_pass_capacity));
+}
+
+// What may join is judged beside the heaviest task still running.
+TEST(GpuShare, TheLedgerFollowsTheHeaviestTask) {
+    GpuLedger ledger(&free_8_gb);
+    const int video = 0;
+    const auto take = [&](const Keys& keys) { return ledger.try_take(at_1080p(keys), &video, gpu_pass_capacity); };
+    const std::optional<GpuShare> vmaf = take({"vmaf"});
+    std::optional<GpuShare> butteraugli = take({"butteraugli"});
+    ASSERT_TRUE(vmaf && butteraugli);
+    EXPECT_FALSE(take({"ssimulacra2"}));  // 90 beside 150
+    butteraugli->reset();
+    const std::optional<GpuShare> engine = take({"ms_ssim_yuv", "cambi", "ciede2000"});
+    ASSERT_TRUE(engine);
+    EXPECT_FALSE(take({"ssimulacra2"}));  // 60 beside 70
 }
 
 // A task that failed beside others runs again alone, once; one that ran alone does not. While it waits and runs,
@@ -219,8 +265,8 @@ TEST(GpuShare, TwoFailuresRetryInTurn) {
     EXPECT_THROW(gpu_retry_alone(cancel), Cancelled);
 }
 
-// Unless Vship's metrics run in one pass, one that fits beside another GPU task is a task of its own, the others
-// one task; those that run alone go last, where the others share a pass first.
+// The tasks keep their order, each of Vship's metrics a task of its own unless they run in one pass. MS-SSIM set to the
+// CPU, calculated beside VMAF, is no work of the GPU's.
 TEST(GpuShare, TasksAreArrangedForSharedPasses) {
     MetricTask engine{TaskKind::ffmpeg, {"ms_ssim"}};
     engine.engine_lane = true;
@@ -235,35 +281,23 @@ TEST(GpuShare, TasksAreArrangedForSharedPasses) {
         }
         return made;
     };
-    EXPECT_EQ(shape(arrange_gpu_tasks(planned, false, gpu_pass_capacity, 3840, 2160)),
-              (std::vector<std::pair<Keys, int>>{{{"psnr"}, 0},
-                                                 {{"vmaf"}, 20},
-                                                 {{"ssimulacra2"}, 65},
-                                                 {{"ms_ssim"}, 20},
-                                                 {{"butteraugli", "cvvdp"}, 275}}));
-    EXPECT_EQ(shape(arrange_gpu_tasks(planned, true, gpu_pass_capacity, 3840, 2160)),
-              (std::vector<std::pair<Keys, int>>{{{"psnr"}, 0},
-                                                 {{"vmaf"}, 20},
-                                                 {{"ms_ssim"}, 20},
-                                                 {{"ssimulacra2", "butteraugli", "cvvdp"}, 340}}));
-    // A doubled pass splits Butteraugli and CVVDP off too, each to run beside VMAF's and the engine's tasks. One at a
-    // time, nothing is split, and the GPU's tasks keep the plan's order.
-    EXPECT_EQ(shape(arrange_gpu_tasks(planned, false, gpu_pass_capacity_doubled, 3840, 2160)),
-              (std::vector<std::pair<Keys, int>>{{{"psnr"}, 0},
-                                                 {{"vmaf"}, 20},
-                                                 {{"ssimulacra2"}, 65},
-                                                 {{"butteraugli"}, 145},
-                                                 {{"cvvdp"}, 130},
-                                                 {{"ms_ssim"}, 20}}));
-    EXPECT_EQ(shape(arrange_gpu_tasks(planned, false, gpu_pass_alone, 3840, 2160)),
-              (std::vector<std::pair<Keys, int>>{{{"psnr"}, 0},
-                                                 {{"vmaf"}, 20},
-                                                 {{"ssimulacra2", "butteraugli", "cvvdp"}, 340},
-                                                 {{"ms_ssim"}, 20}}));
-    // With nothing to share a pass with, Vship's metrics stay one task (one process's start).
-    const std::vector<MetricTask> vship_only{{TaskKind::perceptual, {"ssimulacra2", "butteraugli"}}};
-    EXPECT_EQ(shape(arrange_gpu_tasks(vship_only, false, gpu_pass_capacity, 3840, 2160)),
-              (std::vector<std::pair<Keys, int>>{{{"ssimulacra2", "butteraugli"}, 210}}));
+    using Shape = std::vector<std::pair<Keys, int>>;
+    EXPECT_EQ(shape(arrange_gpu_tasks(planned, false, 3840, 2160)), (Shape{{{"psnr"}, 0},
+                                                                           {{"vmaf"}, 20},
+                                                                           {{"ssimulacra2"}, 70},
+                                                                           {{"butteraugli"}, 150},
+                                                                           {{"cvvdp"}, 105},
+                                                                           {{"ms_ssim"}, 20}}));
+    EXPECT_EQ(shape(arrange_gpu_tasks(planned, true, 3840, 2160)),
+              (Shape{{{"psnr"}, 0},
+                     {{"vmaf"}, 20},
+                     {{"ssimulacra2", "butteraugli", "cvvdp"}, 325},
+                     {{"ms_ssim"}, 20}}));
+    const std::vector<MetricTask> on_cpu{{TaskKind::gpu_vmaf, {"vmaf", "ms_ssim_yuv"}}};
+    EXPECT_EQ(shape(arrange_gpu_tasks(on_cpu, false, 3840, 2160)), (Shape{{{"vmaf", "ms_ssim_yuv"}, 20}}));
+    const std::vector<MetricTask> cvvdp{{TaskKind::perceptual, {"cvvdp"}}};
+    EXPECT_EQ(arrange_gpu_tasks(cvvdp, false, 3840, 2160, 24, false).at(0).gpu_cost.memory_mb,
+              gpu_task_cost(true, {"cvvdp"}, 3840, 2160, false, 24, false).memory_mb);
 }
 
 }  // namespace

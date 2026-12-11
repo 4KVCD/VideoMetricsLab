@@ -2,16 +2,20 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <map>
 #include <set>
 
 #include <nlohmann/json.hpp>
 
+#include "vml/app_log.h"
 #include "vml/chroma_vmaf.h"
 #include "vml/gpu_checks.h"
 #include "vml/gpu_choice.h"
+#include "vml/gpu_cpu_metrics.h"
 #include "vml/isolated.h"
 #include "vml/metrics.h"
+#include "vml/platform/gpus.h"
 #include "vml/platform/system.h"
 #include "vml/vmaf_vulkan.h"
 
@@ -19,33 +23,47 @@ namespace vml {
 
 namespace {
 
+const app_log::Logger logger("vml.gpu_share");
+
 // A metric's weight and its GPU memory at 4K, beyond its process's own (decoders, frame rings, the device). Measured
-// on an RTX 3070 at 3840x1608 and 1920x1080 (memory above idle, nvidia-smi; the gpu_pass_mixing notes).
+// on an RTX 3070 (2026-12-10): GPU time from timestamps, Vship's from its passes at a full GPU; the process's peak
+// dedicated memory at 1920x1080, 3840x1608 and 3840x2160.
 struct MetricCost {
     std::string_view key;
     int weight;
     int memory_mb;
 };
 constexpr MetricCost metric_costs[] = {
-    {"vmaf", 20, 100},  // with NEG: VIF's two gain limits come from one shader pass
-    {"vmaf_v1", 15, 380},
-    {"vmaf_hdr", 50, 630},
-    {"vmaf_yuv_uv", 10, 150},  // VMAF YUV's U and V beside VMAF
-    {"ms_ssim", 20, 150},
-    {"ms_ssim_yuv", 25, 230},  // MS-SSIM is its Y
-    {"cambi", 35, 190},
-    {"ciede2000", 10, 140},
-    {"ssimulacra2", 65, 840},
-    {"cvvdp", 130, 1560},
-    {"butteraugli", 145, 1490},
+    {"vmaf", 20, 380},  // with NEG: VIF's two gain limits come from one shader pass
+    {"vmaf_v1", 10, 660},
+    {"vmaf_hdr", 40, 1200},
+    {"vmaf_yuv_uv", 5, 265},  // VMAF YUV's U and V beside VMAF
+    {"ms_ssim", 20, 0},
+    {"ms_ssim_yuv", 30, 70},  // MS-SSIM is its Y
+    {"cambi", 25, 50},  // its time is 15: with MS-SSIM YUV beside SSIMULACRA2 it took longer than in turn at 4K
+    {"ciede2000", 5, 40},
+    {"ssimulacra2", 70, 1400},
+    {"cvvdp", 105, 1050},  // 100 at 24 fps, more at higher rates; its frames: cvvdp_frames_mb
+    {"butteraugli", 150, 2250},
 };
-// A scorer process's own memory at 4K: libvmaf's (VMAF's task, the engine's pass) and Vship's.
-constexpr int libvmaf_process_mb = 1000;
-constexpr int vship_process_mb = 1020;
-// GPU memory against picture size: about a quarter stays at any size (the measured 1080p figures are 41-50 % of
-// 4K's, for a quarter of the pixels).
-constexpr double fixed_memory_share = 0.25;
+// The one context of the Vulkan engine that MS-SSIM, CAMBI and CIEDE2000 share, at 4K: held once, whichever run.
+constexpr int shared_context_mb = 430;
+// A scorer process's own memory at 4K, where the videos are compared at 8 bits and at more: libvmaf's (VMAF's task, the
+// engine's pass) and Vship's.
+constexpr int libvmaf_process_mb[] = {520, 1180};
+constexpr int vship_process_mb[] = {370, 1000};
+// GPU memory against picture size: about a fifth stays at any size (the measured 1080p figures are 34-50 % of 4K's, for
+// a quarter of the pixels).
+constexpr double fixed_memory_share = 0.2;
 constexpr double pixels_4k = 3840.0 * 2160.0;
+
+// The memory of the frames CVVDP holds: of each video, a quarter of a second and one more, three planes of floats, at
+// the size compared at even where CVVDP fills the display (a 1080p pair on a 4K display then takes 600 MB more, not
+// counted).
+double cvvdp_frames_mb(double pixels, double fps) {
+    const double held = 2 * std::ceil((std::isfinite(fps) && fps > 0 ? fps : 60.0) / 8) + 1;
+    return 2 * held * 3 * sizeof(float) * pixels / (1 << 20);
+}
 
 // The entry of metric_costs a key is counted under: planes as their metric, VMAF YUV's U and V as one, NEG as VMAF.
 std::string_view costed_as(const std::string& key) {
@@ -66,7 +84,24 @@ struct BoundShare {
 };
 thread_local BoundShare bound_share;
 
-std::optional<std::uint64_t> vulkan_free_memory() {
+// What no program holds of `device`'s memory (platform::gpu_free_memory), found among the system's GPUs by its name:
+// the least of those of one name. Nothing for an integrated GPU, whose memory is the PC's.
+std::optional<std::uint64_t> free_of_all_programs(const VulkanDevice& device) {
+    constexpr std::uint32_t discrete = 2;
+    std::optional<std::uint64_t> least;
+    if (device.kind == discrete) {
+        for (const platform::GpuAdapter& adapter : platform::gpu_adapters()) {
+            const std::optional<std::uint64_t> free =
+                adapter.name == device.name ? platform::gpu_free_memory(adapter.luid) : std::nullopt;
+            if (free && (!least || *free < *least)) {
+                least = free;
+            }
+        }
+    }
+    return least;
+}
+
+std::optional<GpuFreeMemory> free_gpu_memory() {
     // Read here (Vulkan's driver loading into this process) only once a GPU check, in a process of its own, has found
     // Vulkan working on this GPU, as the scorers' processes use it: a driver unproven, unable, or crashing on its
     // check is never loaded into the window. Unread (CUDA's VMAF beside no Vulkan Vship), the pass's fixed memory cap
@@ -76,18 +111,48 @@ std::optional<std::uint64_t> vulkan_free_memory() {
     }
     // One read at a time: prepare_gpu_memory_reads' may still be loading the engine as a task reads.
     static std::mutex reading;
-    std::unique_lock lock(reading);
-    const std::optional<GpuMemory> memory = vulkan_memory(-1);
-    lock.unlock();
-    if (!memory || memory->budget == 0) {
-        return std::nullopt;
+    const std::lock_guard lock(reading);
+    try {
+        const std::optional<VulkanDevice> device = chosen_vulkan_device(vulkan_devices());
+        if (!device) {
+            return std::nullopt;
+        }
+        // An ended pass's process still going would count, though the pass waits for it to be gone
+        // (wait_for_ended_gpu_work): the driver then says what is free, but not what other programs hold, which the
+        // last reading of all programs on this GPU still does.
+        static std::optional<std::pair<int, std::uint64_t>> last_free;  // the GPU's number, and that reading
+        if (gpu_work_ending() == 0) {
+            if (const std::optional<std::uint64_t> free = free_of_all_programs(*device)) {
+                last_free = {device->index, *free};
+                return GpuFreeMemory{*free, true};
+            }
+            last_free.reset();
+        }
+        const std::optional<GpuMemory> memory = vulkan_memory(device->index);
+        if (!memory || memory->budget == 0) {
+            return std::nullopt;
+        }
+        const std::uint64_t free = memory->budget > memory->used ? memory->budget - memory->used : 0;
+        return GpuFreeMemory{last_free && last_free->first == device->index ? std::min(free, last_free->second) : free,
+                             false};
+    } catch (const std::exception&) {
+        return std::nullopt;  // Vulkan cannot be loaded, or fails to list
     }
-    return memory->budget > memory->used ? memory->budget - memory->used : 0;
+}
+
+// Which of gpu_memory_budget_mb's rules gave a pass its budget, for the log.
+std::string budget_rule(const std::optional<GpuFreeMemory>& free) {
+    if (!free) {
+        return "a fixed limit: what is free is not known";
+    }
+    return free->of_all_programs ? "what no program holds, less a reserve"
+                                 : "what the driver reports free, less a reserve and up to a limit";
 }
 
 }  // namespace
 
-GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int width, int height, bool heavy_cpu) {
+GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int width, int height, bool heavy_cpu,
+                      double fps, bool deep) {
     std::set<std::string_view> counted;
     for (const std::string& key : keys) {
         counted.insert(costed_as(key));
@@ -96,7 +161,10 @@ GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int widt
         counted.erase("ms_ssim");
     }
     GpuCost cost;
-    int memory_4k = vship ? vship_process_mb : libvmaf_process_mb;
+    int memory_4k = (vship ? vship_process_mb : libvmaf_process_mb)[deep ? 1 : 0];
+    if (std::any_of(counted.begin(), counted.end(), engine_takes_cpu_metric)) {
+        memory_4k += shared_context_mb;
+    }
     for (const MetricCost& metric : metric_costs) {
         if (counted.contains(metric.key)) {
             cost.weight += metric.weight;
@@ -108,24 +176,27 @@ GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int widt
     }
     const double pixels = width > 0 && height > 0 ? static_cast<double>(width) * height : pixels_4k;
     const double scale = fixed_memory_share + (1.0 - fixed_memory_share) * pixels / pixels_4k;
-    cost.memory_mb = static_cast<int>(memory_4k * scale + 0.5);
+    cost.memory_mb =
+        static_cast<int>(memory_4k * scale + (counted.contains("cvvdp") ? cvvdp_frames_mb(pixels, fps) : 0.0) + 0.5);
     return cost;
 }
 
-int gpu_memory_budget_mb(std::optional<std::uint64_t> free_bytes) {
-    if (!free_bytes) {
+int gpu_memory_budget_mb(const std::optional<GpuFreeMemory>& free) {
+    if (!free) {
         return gpu_pass_memory_cap_mb;
     }
-    const long long free_mb = static_cast<long long>(*free_bytes >> 20);
-    return static_cast<int>(std::clamp<long long>(free_mb - gpu_memory_reserve_mb, 0, gpu_pass_memory_cap_mb));
+    const int usable_mb = std::max(static_cast<int>(free->bytes >> 20) - gpu_memory_reserve_mb, 0);
+    return free->of_all_programs ? usable_mb : std::min(usable_mb, gpu_pass_memory_cap_mb);
 }
 
 bool gpu_admits(const GpuLoad& running, const GpuCost& next, const void* owner, int memory_budget_mb, int capacity) {
     if (running.tasks == 0) {
         return true;  // a task alone always starts, whatever it costs
     }
+    const int heaviest = std::max(running.heaviest, next.weight);
     // At gpu_pass_alone nothing joins, not even a task weighing nothing (its metrics all on the CPU).
-    return capacity != gpu_pass_alone && owner == running.owner && running.weight + next.weight <= capacity &&
+    return capacity != gpu_pass_alone && owner == running.owner && heaviest < gpu_runs_alone_weight &&
+           running.weight + next.weight - heaviest <= capacity &&
            running.memory_mb + next.memory_mb <= memory_budget_mb;
 }
 
@@ -182,7 +253,10 @@ std::optional<GpuShare> GpuLedger::try_take(const GpuCost& cost, const void* own
         return std::nullopt;
     }
     if (load_.tasks == 0 && capacity != gpu_pass_alone) {
-        memory_budget_mb_ = gpu_memory_budget_mb(free_memory_ != nullptr ? free_memory_() : std::nullopt);
+        const std::optional<GpuFreeMemory> free = free_memory_ != nullptr ? free_memory_() : std::nullopt;
+        memory_budget_mb_ = gpu_memory_budget_mb(free);
+        logger.info("GPU metrics side by side may hold " + std::to_string(memory_budget_mb_) +
+                    " MB of the GPU's memory (" + budget_rule(free) + ")");
     }
     if (!gpu_admits(load_, cost, owner, memory_budget_mb_, capacity)) {
         return std::nullopt;
@@ -195,6 +269,7 @@ std::optional<GpuShare> GpuLedger::try_take(const GpuCost& cost, const void* own
     ++load_.tasks;
     load_.weight += cost.weight;
     load_.memory_mb += cost.memory_mb;
+    load_.heaviest = std::max(load_.heaviest, cost.weight);
     load_.owner = owner;
     return GpuShare(this, held);
 }
@@ -212,6 +287,10 @@ void GpuLedger::give_back(std::list<GpuShare::Held>::iterator held) {
     }
     std::erase(alone_queue_, &*held);
     held_.erase(held);
+    load_.heaviest = 0;
+    for (const GpuShare::Held& left : held_) {
+        load_.heaviest = std::max(load_.heaviest, left.cost.weight);
+    }
     alone_.notify_all();
 }
 
@@ -258,13 +337,13 @@ void GpuLedger::note_beside() {
 }
 
 GpuLedger& gpu_ledger() {
-    static GpuLedger ledger(&vulkan_free_memory);
+    static GpuLedger ledger(&free_gpu_memory);
     return ledger;
 }
 
 void prepare_gpu_memory_reads() {
     if (!known_small_integrated_gpu()) {
-        (void)vulkan_free_memory();  // gated as the ledger's reads are
+        (void)free_gpu_memory();  // gated as the ledger's reads are
     }
 }
 

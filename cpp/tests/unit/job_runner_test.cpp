@@ -618,12 +618,84 @@ TEST(JobRunner, AFailedTasksPassOfPicturesFoundWrongIsMadeAgain) {
             }
             return output_with({{"ssimulacra2", {0, 1}}, {"cvvdp", {0, 1}}}, 2);
         },
-        false, gpu_pass_capacity, CancelToken());
+        true, gpu_pass_capacity, CancelToken());  // both in one task
     EXPECT_EQ(vship_runs, 2);
     EXPECT_EQ(withdrawn, std::vector<std::string>{"ssimulacra2"});
     ASSERT_EQ(reported.finished.size(), 1u);  // not partly failed
     EXPECT_EQ(reported.finished.at(0).metric_results.keys(),
               (std::vector<std::string>{"psnr", "ssimulacra2", "cvvdp"}));
+}
+
+// The same with a task for each of Vship's metrics: the one that failed is made again, the other stays as it is.
+TEST(JobRunner, OnlyTheTaskOfPicturesFoundWrongIsMadeAgain) {
+    const test::DecodingTrusted trusted;
+    VmafJob job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
+    append(job.metric_keys, std::vector<std::string>{"ssimulacra2", "cvvdp"});
+    job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2", "cvvdp"}});
+    Reported reported;
+    RunEvents events = reported.events();
+    std::vector<std::string> withdrawn;
+    events.scores_withdrawn = [&withdrawn](std::size_t, const MetricResultSet& scores) {
+        append(withdrawn, scores.keys());
+    };
+    std::promise<void> other_made;
+    std::atomic<int> ssimulacra2_runs = 0;
+    std::atomic<int> cvvdp_runs = 0;
+    run_jobs(
+        {job}, events,
+        [&other_made](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
+                      const CancelToken&) {
+            // CVVDP's task starts after SSIMULACRA2's has failed.
+            EXPECT_EQ(other_made.get_future().wait_for(std::chrono::seconds(30)), std::future_status::ready);
+            distrust_gpu_decoding("a wrong picture");
+            ComparisonResult result = result_with({{"psnr", {0, 1}}});
+            result.source_crop = output_with({}).source_crop;  // the same black bars found: CVVDP's scores stand
+            return result;
+        },
+        [&](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks& hooks,
+            const CancelToken&) -> PerceptualTaskOutput {
+            if (keys == std::vector<std::string>{"cvvdp"}) {
+                if (++cvvdp_runs == 1) {
+                    other_made.set_value();
+                }
+                return output_with({{"cvvdp", {0, 1}}}, 2);
+            }
+            EXPECT_EQ(keys, std::vector<std::string>{"ssimulacra2"});
+            if (++ssimulacra2_runs == 1) {
+                note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, hooks.on_status);
+                hooks.on_pass_done(output_with({{"ssimulacra2", {0}}}, 1));
+                throw std::runtime_error("the device was lost");
+            }
+            return output_with({{"ssimulacra2", {0, 1}}}, 2);
+        },
+        false, gpu_pass_capacity, CancelToken());
+    EXPECT_EQ(ssimulacra2_runs, 2);
+    EXPECT_EQ(cvvdp_runs, 1);
+    EXPECT_EQ(withdrawn, std::vector<std::string>{"ssimulacra2"});
+    ASSERT_EQ(reported.finished.size(), 1u);  // not partly failed
+    EXPECT_EQ(reported.finished.at(0).metric_results.keys(),
+              (std::vector<std::string>{"psnr", "ssimulacra2", "cvvdp"}));
+}
+
+// A video found to end early by one of Vship's metrics fails the others waiting too, without decoding it again.
+TEST(JobRunner, AVideoCutShortIsFoundOnce) {
+    VmafJob job = job_of({});
+    job.metric_keys = {"ssimulacra2", "cvvdp"};
+    job.tasks = {{TaskKind::perceptual, {"ssimulacra2", "cvvdp"}}};
+    Reported reported;
+    int runs = 0;
+    run_jobs(
+        {job}, reported.events(),
+        [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&)
+            -> ComparisonResult { throw std::logic_error("no task of FFmpeg's"); },
+        [&runs](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&,
+                const CancelToken&) -> PerceptualTaskOutput {
+            ++runs;
+            throw ComparisonCutShortError("Only 120 of the 1440 frames expected could be compared");
+        },
+        false, gpu_pass_alone, CancelToken());
+    EXPECT_EQ(runs, 1);
+    EXPECT_EQ(reported.causes.at(0), FailureCause::cut_short);
 }
 
 // A task made again starts while the later videos' tasks of the other queue run, though its own queue had run out.

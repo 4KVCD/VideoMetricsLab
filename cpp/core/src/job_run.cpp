@@ -27,6 +27,7 @@
 #include "vml/frame_pairing.h"
 #include "vml/geometry.h"
 #include "vml/gpu_cpu_metrics.h"
+#include "vml/hardware_decoding.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
 #include "vml/options.h"
@@ -107,17 +108,18 @@ std::string took_since(std::chrono::steady_clock::time_point started) {
     return format_hms(std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
 }
 
-// A job's tasks as the scheduler runs them (arrange_gpu_tasks), costed at the size compared at where it is known
-// before the run, else the source's.
-std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_together, int gpu_capacity) {
-    std::optional<std::pair<int, int>> size;
+// A job's tasks as the scheduler runs them (arrange_gpu_tasks), costed at the size compared at: before the run
+// finds the black bars, the size with them.
+std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_together) {
+    std::pair<int, int> size{job.source_info.width, job.source_info.height};
     try {
-        size = planned_size(job.source_info, job.distorted_info, job.options);
+        size = planned_size(job.source_info, job.distorted_info, job.options)
+                   .value_or(analysis_dimensions(job.source_info, job.distorted_info, job.options));
     } catch (const std::exception&) {
         // Not known before the run (its run says why): the source's size
     }
-    return arrange_gpu_tasks(job.tasks, gpu_metrics_together, gpu_capacity, size ? size->first : job.source_info.width,
-                             size ? size->second : job.source_info.height);
+    return arrange_gpu_tasks(job.tasks, gpu_metrics_together, size.first, size.second, job.source_info.fps,
+                             bit_depth(analysis_pix_fmt({job.source_info.pix_fmt, job.distorted_info.pix_fmt})) > 8);
 }
 
 // Where metric `key` of the task is calculated, as planned.
@@ -160,7 +162,7 @@ JobRun::JobRun(Scheduler& scheduler, std::size_t index, const VmafJob& job)
     : scheduler_(scheduler),
       index_(index),
       job_(job),
-      plan_(arranged_tasks(job, scheduler.gpu_metrics_together, scheduler.gpu_capacity)),
+      plan_(arranged_tasks(job, scheduler.gpu_metrics_together)),
       cancel_(scheduler.job_cancels.at(index)),
       options_(job.options),
       tasks_(plan_.size()),
@@ -357,6 +359,20 @@ PerceptualTaskOutput JobRun::execute_perceptual(std::size_t task) {
     };
     hooks.on_cpu = [this, task](const std::vector<std::string>& keys) { report_cpu(task, keys); };
     return scheduler_.perceptual_runner(job_, plan_[task].metric_keys, scheduler_.gpu_metrics_together, hooks, cancel_);
+}
+
+std::exception_ptr JobRun::cut_short_before(std::size_t task) const {
+    if (plan_[task].kind != TaskKind::perceptual) {
+        return nullptr;
+    }
+    const std::lock_guard lock(mutex_);
+    for (const std::size_t other : failed_) {
+        if (plan_[other].kind == TaskKind::perceptual &&
+            failure_cause(tasks_[other].error) == FailureCause::cut_short) {
+            return tasks_[other].error;
+        }
+    }
+    return nullptr;
 }
 
 void JobRun::report_pass(std::size_t task, const PerceptualTaskOutput& output) {
@@ -708,6 +724,9 @@ bool JobRun::run_task(std::size_t task) {
     std::optional<PerceptualTaskOutput> perceptual;
     std::exception_ptr error;
     try {
+        if (const std::exception_ptr cut_short = cut_short_before(task)) {
+            std::rethrow_exception(cut_short);
+        }
         if (plan_[task].perceptual()) {
             perceptual = execute_perceptual(task);
         } else {

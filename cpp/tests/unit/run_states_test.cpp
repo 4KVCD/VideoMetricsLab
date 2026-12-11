@@ -397,7 +397,34 @@ TEST(RunStates, AFailedMetricIsNotWaitedFor) {
             }
             return output_with({{"ssimulacra2", {0, 1}}}, 2);
         },
+        true, gpu_pass_capacity, CancelToken());  // both in one task
+}
+
+// The same with a task for each of Vship's metrics: after CVVDP's has failed, VMAF waits for SSIMULACRA2's alone.
+TEST(RunStates, AFailedTaskIsNotWaitedFor) {
+    VmafJob job = job_of({{TaskKind::ffmpeg, {"vmaf"}}});
+    job.tasks[0].heavy_cpu = true;
+    job.metric_keys = {"vmaf", "cvvdp", "ssimulacra2"};
+    job.tasks.insert(job.tasks.begin(), {TaskKind::perceptual, {"cvvdp", "ssimulacra2"}});
+    job.tasks[0].heavy_cpu = true;
+    Watched watched;
+    run_jobs(
+        {job}, watched.events(),
+        [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
+            return result_with({{"vmaf", {0, 1}}});
+        },
+        [&](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks&,
+            const CancelToken&) -> PerceptualTaskOutput {
+            if (keys == std::vector<std::string>{"cvvdp"}) {
+                throw std::runtime_error("no memory left");
+            }
+            if (watched.now().find("VMAF v0.6.1 (done)") == std::string::npos) {  // VMAF's may have been first
+                EXPECT_TRUE(watched.comes_to_say("VMAF v0.6.1 (waiting for SSIMULACRA2 to finish)")) << watched.now();
+            }
+            return output_with({{"ssimulacra2", {0, 1}}}, 2);
+        },
         false, gpu_pass_capacity, CancelToken());
+    EXPECT_NE(watched.now().find("CVVDP (failed)"), std::string::npos) << watched.now();
 }
 
 // Vship's check fails for SSIMULACRA2 alone: CVVDP, which its task calculates too, is not said to move.

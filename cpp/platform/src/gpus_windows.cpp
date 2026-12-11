@@ -5,6 +5,9 @@
 
 #include <d3d11.h>
 #include <dxgi.h>
+#include <winternl.h>  // before d3dkmthk.h, which takes its NTSTATUS
+
+#include <d3dkmthk.h>
 
 #include <algorithm>
 #include <array>
@@ -257,6 +260,32 @@ std::vector<GpuAdapter> gpu_adapters() {
     }
     factory->Release();
     return adapters;
+}
+
+std::optional<std::uint64_t> gpu_free_memory(std::uint64_t luid) {
+    D3DKMT_QUERYSTATISTICS asked{};
+    asked.Type = D3DKMT_QUERYSTATISTICS_ADAPTER;
+    std::memcpy(&asked.AdapterLuid, &luid, sizeof(luid));
+    if (D3DKMTQueryStatistics(&asked) < 0) {
+        return std::nullopt;
+    }
+    // The GPU's memory is listed in segments: its own, and the PC's that it reaches (apertures).
+    const ULONG segments = asked.QueryResult.AdapterInformation.NbSegments;
+    std::uint64_t size = 0;
+    std::uint64_t used = 0;
+    for (ULONG segment = 0; segment < segments; ++segment) {
+        asked.Type = D3DKMT_QUERYSTATISTICS_SEGMENT;
+        asked.QuerySegment.SegmentId = segment;
+        if (D3DKMTQueryStatistics(&asked) < 0) {
+            return std::nullopt;
+        }
+        const auto& said = asked.QueryResult.SegmentInformation;
+        if (!said.Aperture) {
+            size += said.CommitLimit;
+            used += said.BytesResident;
+        }
+    }
+    return size == 0 ? std::nullopt : std::optional(size > used ? size - used : 0);
 }
 
 std::optional<std::set<std::string>> d3d11va_codecs(std::optional<unsigned> adapter_index) {

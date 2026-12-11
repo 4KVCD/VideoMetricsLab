@@ -18,6 +18,7 @@
 #include "vml/gpu_plan.h"
 #include "vml/hardware_decoding.h"
 #include "vml/host_frames.h"
+#include "vml/memory_fit.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
 #include "vml/pair_pass.h"
@@ -50,10 +51,9 @@ FramePlanes planes_of(const VmafPicture& picture) {
     return planes;
 }
 
-// `scorer`'s `error` after it started, as GpuMetricsFailed: score_plan then
-// calculates its metrics in libvmaf instead.
-GpuMetricsFailed gpu_failed(const GpuMetricsScorer& scorer, const std::exception& error) {
-    return GpuMetricsFailed(metric_labels(scorer.metrics(), " and ") + " on the GPU failed: " + error.what());
+// The `error` of the GPU's scorer of `metrics` as GpuMetricsFailed, which the pass's caller answers.
+GpuMetricsFailed gpu_failed(const std::vector<std::string>& metrics, const std::exception& error) {
+    return GpuMetricsFailed(metric_labels(metrics, " and ") + " on the GPU failed: " + error.what());
 }
 
 // libvmaf's CAMBI score without options; with them it is named from them
@@ -522,6 +522,10 @@ void CpuScorer::start_gpu(int width, int height, int bit_depth, const CpuPart& h
         gpu_ = std::make_unique<GpuMetricsScorer>(width, height, bit_depth, *how.gpu, wanted, static_cast<int>(step_),
                                                   cambi_with, how.vmaf_model, shared_decoder);
     } catch (const LibvmafError& error) {  // VmafVulkanError among them
+        if (memory_refused(error) == true) {
+            // Other GPU tasks may hold it: for the pass's caller, which knows of them, to answer
+            throw gpu_failed(wanted, error);
+        }
         logger.warning(metric_labels(wanted, " and ") + " are calculated on the CPU: " + error.what());
         return;
     }
@@ -576,7 +580,7 @@ void CpuScorer::give_gpu(const std::function<void()>& give) {
     } catch (const GpuDecodeFailedError&) {
         throw;  // the decoder's, which the run answers as it does any (not a GPU metric's)
     } catch (const std::exception& error) {
-        throw gpu_failed(*gpu_, error);
+        throw gpu_failed(gpu_->metrics(), error);
     }
 }
 

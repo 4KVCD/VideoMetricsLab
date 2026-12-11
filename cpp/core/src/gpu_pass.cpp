@@ -315,15 +315,10 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
 // copies and pipes behind it. Otherwise, or when that decoding fails after
 // it has started, FFmpeg decodes them. libvmaf's CUDA code takes only
 // NVIDIA's decoder's pictures and the software decoder's, so with it VMAF
-// and NEG without VMAF v1 are decoded here only by those. CIEDE2000 and
-// CAMBI on the GPU (CpuPart::gpu) that fail partway make the pass again with
-// them in libvmaf on the CPU. score_plan watches it for memory.
+// and NEG without VMAF v1 are decoded here only by those. score_plan watches
+// it for memory.
 ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
-                                  const ProgressCallback& on_progress, const StatusCallback& on_status);
-
-// score_plan_unwatched, without making the pass again for CIEDE2000, CAMBI and MS-SSIM.
-ParsedScores score_plan_as_planned(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
-                                   const ProgressCallback& on_progress, const StatusCallback& on_status) {
+                                  const ProgressCallback& on_progress, const StatusCallback& on_status) {
     std::optional<std::pair<std::string, std::string>> decoders =
         app_decoders(run.source, run.distorted, run.decoding);
     if (decoders && packets_repeat_timestamps(run.environment.ffprobe, run.source.path, run.distorted.path)) {
@@ -385,25 +380,6 @@ std::vector<std::string> extra_gpu_metrics(const GpuPlan& plan) {
     return may_run_on_gpu(pass_keys(plan), plan.cpu.gpu.has_value(), plan.cpu.vmaf_on_vulkan, plan.cpu.kept_on_cpu);
 }
 
-ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
-                                  const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    try {
-        return score_plan_as_planned(run, options, plan, on_progress, on_status);
-    } catch (const GpuMetricsFailed& error) {
-        // Here, in the process that scores, so that the caller's fallbacks (vvdec-vulkan turned off, FFmpeg's
-        // filters, which cannot score the app's own metrics) are not taken for a failure of these alone.
-        logger.warning(std::string(error.what()) + "; the pass is made again with them on the CPU");
-        if (on_status) {
-            on_status({.text = std::string(error.what()) + "; calculating them on the CPU\xE2\x80\xA6",
-                       .restart = Restart::gpu_error,
-                       .to_cpu = extra_gpu_metrics(plan)});
-        }
-        GpuPlan on_cpu = plan;
-        on_cpu.cpu.gpu.reset();
-        return score_plan_as_planned(run, options, on_cpu, on_progress, on_status);
-    }
-}
-
 // The pass's GPU's memory (MemoryWatch): the GPU the Vulkan engine scores
 // its metrics on. None where it uses none (libvmaf's CUDA code alone, whose
 // memory Vulkan's budget may not see, and the CPU).
@@ -462,6 +438,9 @@ ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>&
         }
         std::optional<MemoryShortage> shortage = watch.shortage();
         if (!shortage) {
+            if (dynamic_cast<const GpuMetricsFailed*>(&error) != nullptr) {
+                throw;  // refused memory too: the pass is made again whole (score_plan_or_again)
+            }
             const std::optional<bool> on_gpu = memory_refused(error);
             if (!on_gpu || memory_split_groups(keys, *on_gpu) < 2) {
                 throw;
@@ -713,57 +692,90 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
 // app's run_isolated(..., what="libvmaf")). A child that opened vvdec-vulkan
 // and then failed or crashed, where it did not turn vvdec-vulkan off itself,
 // is run once more with it off (the app's VVdeC on the CPU), still in the
-// caller's GPU turn. Throws what run_isolated throws.
+// caller's GPU turn; not for the GPU's metrics beside VMAF that failed
+// (GpuMetricsFailed), which no decoder mends. Throws what run_isolated throws.
 ParsedScores score_plan_apart(std::string_view task, const RunFrames& run, const VmafOptions& options,
                               const GpuPlan& plan, const ProgressCallback& on_progress,
                               const StatusCallback& on_status) {
     return again_without_vvdec(
-        [&](bool& vvdec_used) { return run_plan_child(task, run, options, plan, on_progress, on_status, vvdec_used); },
+        [&](bool& vvdec_used) {
+            try {
+                return run_plan_child(task, run, options, plan, on_progress, on_status, vvdec_used);
+            } catch (const GpuMetricsFailed&) {
+                vvdec_used = false;
+                throw;
+            }
+        },
         on_status);
+}
+
+// Whether the pass whose GPU metrics `failed` by `error` is made again as it was, on the GPU alone: where other GPU
+// tasks ran beside it (retry_alone_on_gpu), as running side by side must never change a score. Otherwise it is made
+// again with them on the CPU, which is logged and said here, calling them `them`.
+bool again_alone_on_gpu(const std::exception& error, const std::vector<std::string>& failed, const std::string& them,
+                        const CancelToken& cancel, const StatusCallback& on_status) {
+    const std::string why = error.what();
+    if (retry_alone_on_gpu(cancel, failed, on_status)) {
+        logger.warning(why + ", beside other GPU tasks; the pass is made again alone");
+        return true;
+    }
+    logger.warning(why + "; the pass is made again with " + them + " on the CPU");
+    if (on_status) {
+        on_status({.text = why + "; calculating " + them + " on the CPU\xE2\x80\xA6",
+                   .restart = Restart::gpu_error,
+                   .to_cpu = failed});
+    }
+    return false;
+}
+
+// `plan` scored, in a process of its own where a program to run it is set (score_plan_apart, `task`), else here, and
+// made again where metrics the Vulkan engine scores beside VMAF or without it (CIEDE2000, CAMBI, MS-SSIM, VMAF YUV's
+// U and V: CpuPart::gpu) fail: on the GPU alone, then with them in libvmaf on the CPU (again_alone_on_gpu). So is a
+// "cpu-metrics" process that crashed with them or with HDR VMAF's features on the GPU (a driver crash or reset that
+// ends it rather than losing the device): FFmpeg's filters, the caller's fallback, cannot score them. One with VMAF
+// on the GPU is run_on_gpu's to answer.
+ParsedScores score_plan_or_again(std::string_view task, const RunFrames& run, const VmafOptions& options,
+                                 GpuPlan plan, const ProgressCallback& on_progress, const StatusCallback& on_status) {
+    while (true) {
+        try {
+            return isolation_program() ? score_plan_apart(task, run, options, plan, on_progress, on_status)
+                                       : score_plan(run, options, plan, on_progress, on_status);
+        } catch (const GpuMetricsFailed& error) {
+            if (!plan.cpu.gpu) {
+                throw;
+            }
+            if (!again_alone_on_gpu(error, extra_gpu_metrics(plan), "them", run.cancel, on_status)) {
+                plan.cpu.gpu.reset();  // VMAF YUV's U and V go with it (CpuScorer: vmaf_on_vulkan uses its GPU)
+            }
+        } catch (const IsolatedCrashError& error) {
+            if (task != "cpu-metrics" || (!plan.cpu.gpu && !plan.hdr.gpu)) {
+                throw;
+            }
+            std::vector<std::string> failed = extra_gpu_metrics(plan);
+            if (plan.hdr.gpu) {
+                failed.emplace_back("vmaf_hdr");
+            }
+            if (!again_alone_on_gpu(error, failed, metric_labels(failed, " and "), run.cancel, on_status)) {
+                plan.cpu.gpu.reset();
+                plan.hdr.gpu.reset();
+            }
+        }
+    }
 }
 
 }  // namespace
 
 namespace run_parts {
 
-// The plan's CPU metrics (and HDR VMAF's) scored in the app: in a process of its own where a program to run it is
-// set (score_plan_apart's "cpu-metrics"), else here. A process that crashed while the plan had the Vulkan engine
-// score CIEDE2000, CAMBI, MS-SSIM, VMAF YUV's U and V or HDR VMAF's features (a driver crash or reset that ends it
-// rather than losing the device, which score_plan_unwatched redoes in the process itself) is made once more with
-// them in libvmaf on the CPU: FFmpeg's filters, the caller's fallback, cannot score them. Throws what they throw.
+// The plan's CPU metrics (and HDR VMAF's) scored in the app (score_plan_or_again). Throws what that throws.
 ParsedScores score_cpu_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                             const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    if (!isolation_program()) {
-        return score_plan(run, options, plan, on_progress, on_status);
-    }
-    try {
-        return score_plan_apart("cpu-metrics", run, options, plan, on_progress, on_status);
-    } catch (const IsolatedCrashError& error) {
-        if (!plan.cpu.gpu && !plan.hdr.gpu) {
-            throw;
-        }
-        logger.warning(std::string(error.what()) + "; the pass is made again with its GPU metrics on the CPU");
-        if (on_status) {
-            std::vector<std::string> to_cpu = extra_gpu_metrics(plan);
-            if (plan.hdr.gpu) {
-                to_cpu.emplace_back("vmaf_hdr");
-            }
-            on_status({.text = std::string(error.what()) + "; calculating " + metric_names(plan) +
-                               " again on the CPU\xE2\x80\xA6",
-                       .restart = Restart::gpu_error,
-                       .to_cpu = std::move(to_cpu)});
-        }
-        GpuPlan on_cpu = plan;
-        on_cpu.cpu.gpu.reset();  // VMAF YUV's U and V go with it (CpuScorer: vmaf_on_vulkan uses its GPU)
-        on_cpu.hdr.gpu.reset();
-        return score_plan_apart("cpu-metrics", run, options, on_cpu, on_progress, on_status);
-    }
+    return score_plan_or_again("cpu-metrics", run, options, plan, on_progress, on_status);
 }
 
 // VMAF, NEG and VMAF v1 on the GPU (score_plan), with the plan's CPU metrics
 // beside them, beside the video's other GPU tasks where they fit one pass
-// (gpu_share.h), in a process of its own where a
-// program to run it is set (score_plan_apart). Throws what they throw.
+// (gpu_share.h; score_plan_or_again). Throws what that throws.
 ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                           const ProgressCallback& on_progress, const StatusCallback& on_status) {
     std::string models;
@@ -793,10 +805,7 @@ ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, cons
     }
     logger.info("VMAF on the GPU (" + models +
                 "): " + (plan.backend == PlanRoute::vulkan ? vulkan_library_build() : cuda_library_build()) + beside);
-    if (!isolation_program()) {
-        return score_plan(run, options, plan, on_progress, on_status);
-    }
-    return score_plan_apart("gpu-run", run, options, plan, on_progress, on_status);
+    return score_plan_or_again("gpu-run", run, options, plan, on_progress, on_status);
 }
 
 // score_on_gpu without metrics beside, or nothing when it fails for any

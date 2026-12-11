@@ -13,6 +13,7 @@
 #include "vml/gpu_frames.h"
 #include "vml/gpu_vmaf_backend.h"
 #include "vml/libvmaf_cpu.h"
+#include "vml/memory_fit.h"
 #include "vml/metrics.h"
 #include "vml/vmaf_v1_gpu.h"
 #include "vml/vmaf_vulkan.h"
@@ -242,6 +243,8 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
         if (s.shared) {
             refused = metric_labels(keys, " and ") + ": " + why;
             unusable = true;
+        } else if (const VmafVulkanError error(why); memory_refused(error) == true) {
+            throw error;  // not a metric the GPU cannot calculate: the caller decides (CpuScorer::start_gpu)
         } else {
             logger.warning(metric_labels(keys, " and ") + " on the CPU: the GPU did not start " +
                            (keys.size() == 1 ? "it" : "them") + " (" + why + ")");

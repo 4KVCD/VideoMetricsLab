@@ -164,6 +164,9 @@ private:
     std::optional<long long> rate_of_the_part();
     ComparisonResult execute_task(std::size_t task);
     PerceptualTaskOutput execute_perceptual(std::size_t task);
+    // For one of Vship's tasks, the error of another of them that found a video ending early
+    // (ComparisonCutShortError): this one would decode the videos as far to find the same.
+    std::exception_ptr cut_short_before(std::size_t task) const;
     void report_progress(std::size_t task, long long current, long long total, double fps);
     void report_status(std::size_t task, const RunStatus& status);
     // Keeps the scores of a GPU pass that finished while its task still runs,
@@ -279,8 +282,8 @@ private:
     Scheduler& scheduler_;
     const std::size_t index_;
     const VmafJob& job_;
-    // Its tasks as the scheduler runs them (arranged_tasks): the job's, with Vship's metrics each in a task of its
-    // own where they may run side by side, and each GPU task's cost of a pass.
+    // Its tasks as the scheduler runs them (arranged_tasks): the job's, with each Vship metric in a task of its
+    // own unless they run in one pass, and each GPU task's cost of a pass.
     const std::vector<MetricTask> plan_;
     // What its tasks run on: a child of the run's token (Scheduler::job_cancels),
     // stopped with the run or alone (JobScheduler::cancel_job). Its own

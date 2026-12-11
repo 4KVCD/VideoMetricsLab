@@ -75,7 +75,7 @@ ComparisonResult run_job_task(const RunEnvironment& environment, const VmafJob& 
 // `cancel` (CancelToken::child), given to `runner` and `perceptual`. `runner`
 // calculates FFmpeg's and VMAF's tasks, `perceptual` the perceptual ones,
 // Vship's GPU metrics in one task and pass when `gpu_metrics_together`
-// (the command line's --vship-pass one), and otherwise one task each
+// (the command line's --vship-pass one), and otherwise a task each
 // (arrange_gpu_tasks). A GPU pass holds tasks within `gpu_capacity`
 // (gpu_run_capacity).
 void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
