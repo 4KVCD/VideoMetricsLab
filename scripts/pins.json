@@ -26,7 +26,7 @@
   "libvmaf_fast_release_sha256": "9be26497ae1f38a95a94a576b5270be536ac89b89e2a6a0a2f4288478f5cfc1f",
 
   "macos_vmaf_vulkan_about": "The commit vmaf_vulkan.dylib is built from: Windows' (libvmaf-fast.json's). Moved with it once the engine has been checked on a Mac",
-  "macos_vmaf_vulkan_commit": "57cf46fdf078bf4fd3c1444555d40b745cc53c35",
+  "macos_vmaf_vulkan_commit": "211f5657fe762f406fb150b4e3df6c9bf9657cfb",
 
   "macos_zimg_about": "Linked into libvmaf.dylib, with scripts/patches/zimg. Windows' libvmaf.dll has the same commit: libvmaf-fast's build_libvmaf_cuda.ps1",
   "macos_zimg_version": "3.0.6",
@@ -38,7 +38,7 @@
 
   "vship_fast_about": "Its perf-metrics branch on 2026-12-10",
   "vship_fast_url": "https://github.com/4KVCD/Vship-fast.git",
-  "vship_fast_commit": "a184934180b5970d216a026fc626ff348a534e68",
+  "vship_fast_commit": "dea0cc56c30956773d282841d582df443d8c7de1",
 
   "vship51_about": "Stock Vship v5.1.2, 2026-10-06, taken from Vship-fast's history; Windows' DLL of it is committed, built by v2.1",
   "vship51_commit": "5a627933274196219f782b3b74e13fad47cd6370",

@@ -170,6 +170,11 @@ add_test(NAME engine_includes COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_CURR
                                       ${CMAKE_CURRENT_SOURCE_DIR}/check_engine_includes.cmake)
 set_tests_properties(engine_includes PROPERTIES LABELS unit)
 
+# The bundled libraries are those docs/THIRD_PARTY.md names.
+add_test(NAME bundled_dlls COMMAND ${CMAKE_COMMAND} -DREPOSITORY=${CMAKE_CURRENT_SOURCE_DIR}/../.. -P
+                                   ${CMAKE_CURRENT_SOURCE_DIR}/check_bundled_dlls.cmake)
+set_tests_properties(bundled_dlls PROPERTIES LABELS unit)
+
 # The window's tests, where the window is built (app/CMakeLists.txt). They
 # run with no screen, each in a profile of its own (app/main.cpp).
 if(TARGET vml_app)

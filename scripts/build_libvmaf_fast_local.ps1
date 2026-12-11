@@ -75,7 +75,7 @@ try {
     # What the fork's scripts download (nv-codec-headers, zimg, Slang, the Vulkan headers) is kept for the next build.
     # They take a clone there as it is: a damaged one goes first.
     $libvmafWork, $vulkanWork = (Join-Path $buildCache 'libvmaf-fast'), (Join-Path $buildCache 'vmaf-vulkan')
-    foreach ($clone in "$libvmafWork/nv-codec-headers", "$libvmafWork/zimg", "$vulkanWork/Vulkan-Headers") {
+    foreach ($clone in "$libvmafWork/nv-codec-headers", "$libvmafWork/zimg") {
         if ((Test-Path $clone) -and -not (Test-Clone $clone)) { Remove-Item -Recurse -Force $clone }
     }
     $scripts = Join-Path $source 'fast/scripts'
