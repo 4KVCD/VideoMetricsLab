@@ -153,13 +153,9 @@ AlignmentStep settle_alignment(RowData& row_data, const std::optional<VideoInfo>
     }
     // Checked, or being, with whole reads as they were: checked again as they are now (a pair that
     // needed them lined up once they are on; a check under way that may read whole videos stopped).
-    // So is one not searched for in the whole reference for want of them (whole_search_off), once they
-    // are on.
     if (alignment && alignment->whole_reads != settings.whole_video &&
         (alignment->state == RowAlignment::State::needs_whole_read ||
-         alignment->state == RowAlignment::State::checking ||
-         (alignment->state == RowAlignment::State::done && alignment->found &&
-          alignment->found->whole_search_off))) {
+         alignment->state == RowAlignment::State::checking)) {
         alignment.reset();
     }
     if (!alignment_due(row_data, reference, settings.by_content)) {
@@ -460,10 +456,7 @@ MainWindow::AlignmentNote MainWindow::alignment_note(const RowData& row_data) co
                         {{"name", name_of(row_data.path)}}),
                 AlignmentNote::Kind::good};
     }
-    QString found = tr_message(QString::fromStdString(alignment.found->message));
-    if (alignment.found->whole_search_off) {
-        found += " " + whole_search_note();
-    }
+    const QString found = tr_message(QString::fromStdString(alignment.found->message));
     return {app::tr("{name}: {found}", {{"name", name_of(row_data.path)}, {"found", found}}),
             alignment.found->common ? AlignmentNote::Kind::good : AlignmentNote::Kind::warning};
 }
@@ -512,12 +505,6 @@ QString MainWindow::alignment_mark(const RowData& row_data) const {
     return kept ? app::tr("not sure: common length") : app::tr("not lined up");
 }
 
-QString MainWindow::whole_search_note() const {
-    return app::tr("It may be a part of the reference from further in: type where it starts in the reference's "
-                   "Lead, as a time (8:00, say), or allow whole reads (Settings > Storage > Reading videos) to "
-                   "search the whole reference.");
-}
-
 QString MainWindow::whole_read_note() const {
     return app::tr("Its length differs from the reference's, and lining them up means decoding a video from its "
                    "start, as it can't be read from the middle; that's turned off (Settings > Storage > Reading "
@@ -542,11 +529,7 @@ QString MainWindow::alignment_refusal(const RowData& row_data) const {
         row_data.alignment->reference != rows_.reference()->path) {
         return {};
     }
-    QString refused = tr_message(QString::fromStdString(row_data.alignment->found->message));
-    if (row_data.alignment->found->whole_search_off) {
-        refused += " " + whole_search_note();
-    }
-    return refused;
+    return tr_message(QString::fromStdString(row_data.alignment->found->message));
 }
 
 void MainWindow::restart_stopped_alignments(const std::vector<int>& checked) {

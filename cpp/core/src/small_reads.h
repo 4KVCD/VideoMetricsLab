@@ -2,6 +2,8 @@
 // FFmpeg. Private to vml_core.
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -40,6 +42,12 @@ inline ReadSize read_size(int width, int height) {
     return width * box <= widest ? ReadSize{width * box, height * box, box} : ReadSize{width, height, 1};
 }
 
+// An 8-bit level as a print holds it: a limited range widened to the full one, as FFmpeg's grey is.
+inline std::uint8_t full_range_level(double level, bool limited) {
+    const double full = limited ? (level - 16.0) * 255.0 / 219.0 : level;
+    return static_cast<std::uint8_t>(std::clamp(std::lround(full), 0L, 255L));
+}
+
 // The prints of `runs` of one video's frames (in order, apart), made as its pictures come, one after another.
 class RunPrints {
 public:
@@ -52,7 +60,7 @@ public:
     bool wants();
 
     // The next picture's luma, `depth` bits a sample (above 8 in the low bits of 16); `limited`: in the limited
-    // range, which a print has widened to the full one, as FFmpeg's grey is.
+    // range.
     void add(const std::vector<std::uint8_t>& picture, int depth, bool limited);
 
     // The prints, each marked where the video ended in it or before it (`ended`: read until the video's end).

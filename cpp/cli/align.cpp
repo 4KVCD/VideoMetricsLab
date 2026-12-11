@@ -89,12 +89,20 @@ std::string unchecked_options(PairAlignment& found) {
     return options;
 }
 
+std::string lead_hint(const Alignment& found) {
+    if (found.found_at.size() > 1) {
+        return " On the command line: compare with --source-lead " + std::to_string(found.found_at.front()) + " or " +
+               std::to_string(found.found_at.back()) + ".";
+    }
+    return found.not_ruled_out != Alignment::NotRuledOut::no ? " On the command line: --source-lead 8:00, say." : "";
+}
+
 std::string alignment_text(const PairAlignment& found, const std::optional<std::string>& unchecked) {
     const Alignment& alignment = found.alignment;
     const double fps = alignment.fps;
     std::vector<std::string> lines;
     lines.push_back("Outcome: " + std::string(outcome_word(alignment.outcome)));
-    lines.push_back(alignment_message(alignment));
+    lines.push_back(alignment_message(alignment) + lead_hint(alignment));
     if (unchecked) {
         // Lengths within durations_match's tolerance: compare (and the window) pair them from their first
         // frames, with no check, whatever this one found.
@@ -233,12 +241,8 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
         print_error(std::string("The alignment check failed: ") + error.what());
         return exit_failed;
     }
-    if (found.searched_whole) {
+    if (found.common && found.alignment.searched_whole) {
         progress.message("Found by searching the whole reference.");
-    }
-    if (found.whole_search_off) {
-        progress.message("Not found near the start. It may be a part of the reference from further in: give where it "
-                         "starts (--source-lead 8:00, say), or --align-whole-video on to search the whole reference.");
     }
     if (found.from_saved) {
         progress.message("Read from the saved results: checked before.");

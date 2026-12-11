@@ -101,6 +101,7 @@ add_executable(vml_tests
 target_link_libraries(vml_tests PRIVATE vml_cli vml_core vml_compile_options vml_miniz vml_sqlite nlohmann_json gtest)  # its own main (unit/main.cpp)
 target_include_directories(vml_tests PRIVATE ../../native)  # the decoders' headers the app shares (av2/display_order.h, av2/splot_api.h, software/one_keyframe.h)
 target_include_directories(vml_tests PRIVATE ../core/src)  # core's parts its tests reach (temp_files_parts.h)
+target_include_directories(vml_tests PRIVATE ../application/src)  # (sample_search.h)
 if(WIN32 AND MSVC)
     # Video Compare's presenter (native/d3d11_tonemap.cpp), its shader and
     # its window, drawn by Direct3D 11's software rasteriser. One file: it

@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -20,6 +22,8 @@
 
 #include "aligner.h"
 #include "alignment_matching.h"
+#include "keyframe_places.h"
+#include "sample_search.h"
 #include "small_reads.h"
 #include "test_scopes.h"
 #include "vml/geometry.h"
@@ -148,9 +152,124 @@ VideoInfo video_of(double seconds, long long frames = 0) {
     return info;
 }
 
-// A sample cut from far into the reference (a 30 s clip from minute 8, say): the search near the start can't
-// reach it; the whole reference, searched, gives its place, and the search around there finds the frame and
-// scores the sample. With its lead given by hand instead, the frames both have after it are scored.
+// A video's keyframes, one in every `apart` frames, and all of its pictures, as the search reads them.
+alignment_parts::KeyframePrints keyframes_of(const Video& video, std::size_t apart) {
+    alignment_parts::KeyframePrints keyframes;
+    for (std::size_t frame = 0; frame < video.size(); frame += apart) {
+        keyframes.at.push_back(static_cast<double>(frame) / fps);
+        const Fingerprints one = read(video, static_cast<long long>(frame), 1, alignment_parts::keyframe_print_width,
+                                      alignment_parts::keyframe_print_height, nullptr);
+        keyframes.luma.insert(keyframes.luma.end(), one.luma.begin(), one.luma.end());
+    }
+    return keyframes;
+}
+
+alignment_parts::KeyframePlaces places_of(const Video& clip, const Video& reference, std::size_t apart) {
+    return {read(clip, 0, static_cast<long long>(clip.size()), alignment_parts::keyframe_print_width,
+                 alignment_parts::keyframe_print_height, nullptr),
+            keyframes_of(reference, apart), static_cast<long long>(reference.size()), fps};
+}
+
+// Where a clip may be in a film, by the film's keyframes: its place to half a second, and every other ruled out; each of two where a
+// scene comes twice; none where it isn't in the film. A place between keyframes too far apart, and black against
+// black, is left open, not ruled out, and the times of the keyframes that would tell are asked for.
+TEST(ContentAlignment, AFilmsKeyframesTellWhereAClipMayBe) {
+    const auto within_half_a_second = [](long long found, long long place) {
+        return 2 * std::llabs(found - place) <= std::llround(fps);
+    };
+    const Video reference = with(with(film(0, 600), film(300, 100)), film(700, 300));
+    const auto at_700 = places_of(film(700, 120), reference, 30);
+    ASSERT_EQ(at_700.best(29.0).size(), 1U);
+    EXPECT_TRUE(within_half_a_second(at_700.best(29.0).front(), 700));
+    EXPECT_FALSE(at_700.any_open());
+
+    std::vector<long long> twice = places_of(film(300, 90), reference, 30).best(29.0);
+    std::ranges::sort(twice);
+    ASSERT_EQ(twice.size(), 2U);
+    EXPECT_TRUE(within_half_a_second(twice[0], 300));
+    EXPECT_TRUE(within_half_a_second(twice[1], 600));
+
+    const auto elsewhere = places_of(film(5000, 120), reference, 30);
+    EXPECT_TRUE(elsewhere.best(29.0).empty());
+    EXPECT_FALSE(elsewhere.any_open());
+
+    const auto too_few = places_of(film(5000, 120), reference, 200);
+    EXPECT_TRUE(too_few.best(29.0).empty());
+    EXPECT_TRUE(too_few.any_open());
+    EXPECT_FALSE(too_few.would_tell().empty());
+
+    const auto black = places_of(repeat(-1, 120), with(film(0, 300), repeat(-1, 400)), 30);
+    EXPECT_TRUE(black.best(29.0).empty());
+    EXPECT_TRUE(black.any_open());
+}
+
+// A clip looked for in all of a film (align_sample), its keyframes' places and the proofs made up: a place proven is the
+// answer, two are named and neither scored, and "not found" is said only where every place is ruled out; else why not.
+TEST(ContentAlignment, ASearchOfTheWholeReferenceSaysWhatItFoundOrWhyItIsNotSure) {
+    const auto at = [](Alignment::Outcome outcome, long long offset) {
+        Alignment look;
+        look.fps = fps;
+        look.outcome = outcome;
+        look.offset = offset;
+        look.test_frames = 200;
+        return look;
+    };
+    const Alignment nothing = at(Alignment::Outcome::no_match, 0);
+    // As like the film at two offsets, `apart` frames from each other
+    const auto twice = [&](long long offset, long long apart) {
+        Alignment look = at(Alignment::Outcome::uncertain, offset);
+        WindowMatch match;
+        match.verdict = WindowMatch::Verdict::ambiguous;
+        match.offset = offset;
+        match.runner_up_offset = offset - apart;
+        match.score = match.runner_up = 0.99;
+        look.windows = {match};
+        return look;
+    };
+    using NotRuledOut = Alignment::NotRuledOut;
+    struct Case {
+        const char* what;
+        SamplePlaces places;
+        std::vector<Alignment> proofs;  // of each place, then near the start
+        double test_seconds;
+        Alignment::Outcome outcome;
+        NotRuledOut why = NotRuledOut::no;
+        std::vector<long long> found_at{};
+    };
+    using enum Alignment::Outcome;
+    const std::vector<Case> cases = {
+        {"found at its second place", {{-900, -5000}, true}, {nothing, at(offset, -5000)}, 20, offset},
+        {"a scene twice", {{-900, -5000}, true}, {at(offset, -900), at(offset, -5000)}, 20, uncertain,
+         NotRuledOut::no, {900, 5000}},
+        {"a loop of 15 s", {{-900}, true}, {twice(-900, 150)}, 20, uncertain, NotRuledOut::no, {900, 1050}},
+        {"a still scene, 3 frames", {{-900}, true}, {twice(-900, 3), nothing}, 20, uncertain},
+        {"nowhere", {{}, true}, {nothing}, 20, no_match},
+        {"nowhere, too short", {{}, false}, {nothing}, 20, uncertain, NotRuledOut::too_short},
+        {"nowhere, places left open", {{}, false}, {nothing}, 60, uncertain, NotRuledOut::other},
+        {"no index", {{}, false, true}, {nothing}, 20, uncertain, NotRuledOut::no_index},
+    };
+    for (const Case& one : cases) {
+        SCOPED_TRACE(one.what);
+        PairAlignmentRequest request;
+        request.reference = video_of(3600);
+        request.test = video_of(one.test_seconds);
+        std::size_t proofs = 0;
+        const Alignment found = align_sample(
+            request, [&](const FrameSpan&, const std::function<void(double)>&) { return one.places; },
+            [&](long long, const std::function<void(double)>&) { return one.proofs.at(proofs++); }, {}, {});
+        EXPECT_EQ(proofs, one.proofs.size());
+        EXPECT_EQ(found.outcome, one.outcome);
+        EXPECT_EQ(found.not_ruled_out, one.why);
+        EXPECT_EQ(found.found_at, one.found_at);
+        const std::optional<Alignment> back = alignment_from_json(alignment_json(found));
+        ASSERT_TRUE(back);
+        EXPECT_EQ(back->not_ruled_out, one.why);
+    }
+}
+
+// A sample cut from far into the reference (a 30 s clip from minute 8, say): the look near the start can't
+// reach it; the look around its place, roughly known, finds the frame and scores the sample. With its lead
+// given by hand instead, the frames both have after it are scored.
 TEST(ContentAlignment, ASampleFromFarIntoTheReferenceIsFoundAndScored) {
     const Video reference = film(0, 3000);
     const Video test = film(1800, 300);
@@ -158,11 +277,8 @@ TEST(ContentAlignment, ASampleFromFarIntoTheReferenceIsFoundAndScored) {
     EXPECT_TRUE(may_be_a_sample(fps, 3000, 300, small_options()));
     EXPECT_FALSE(may_be_a_sample(fps, 400, 390, small_options()));
     const FingerprintReader reader = reader_of(reference, test);
-    const std::vector<long long> places = find_in_reference(read_each(reader), fps, 3000, 300, CancelToken());
-    ASSERT_FALSE(places.empty());
-    EXPECT_EQ(places.front(), -1800);
     const Alignment found = align_with(read_each(reader), fps, 3000, 300, 32, 18, small_options(), CancelToken(), {},
-                                       {}, places.front() + 7);  // roughly there, as a lead typed as a time
+                                       {}, -1800 + 7);  // roughly there, as a keyframe or a lead typed as a time says
     EXPECT_EQ(found.outcome, Alignment::Outcome::offset) << alignment_message(found);
     EXPECT_EQ(found.offset, -1800);
     EXPECT_EQ(found.common_frames, 300);

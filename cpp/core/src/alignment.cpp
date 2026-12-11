@@ -53,6 +53,20 @@ std::string_view outcome_word(Alignment::Outcome outcome) {
     return "no_match";
 }
 
+std::string_view not_ruled_out_word(Alignment::NotRuledOut why) {
+    switch (why) {
+        case Alignment::NotRuledOut::too_short:
+            return "too_short";
+        case Alignment::NotRuledOut::no_index:
+            return "no_index";
+        case Alignment::NotRuledOut::other:
+            return "other";
+        case Alignment::NotRuledOut::no:
+            break;
+    }
+    return "";
+}
+
 std::string_view verdict_word(WindowMatch::Verdict verdict) {
     switch (verdict) {
         case WindowMatch::Verdict::trusted:
@@ -99,6 +113,11 @@ bool common_length_safe(const Alignment& alignment) {
         }
     }
     return at_zero && !alignment.checks.empty();
+}
+
+bool found_no_place(const Alignment& alignment) {
+    return alignment.outcome == Alignment::Outcome::no_match ||
+           (alignment.outcome == Alignment::Outcome::uncertain && std::ranges::none_of(alignment.windows, trusted));
 }
 
 std::optional<ComparedRange> common_length_range(const Alignment& alignment, const VideoInfo& reference,
@@ -167,6 +186,27 @@ bool compares_masters(const Alignment& alignment) {
                return at_offset(check) && check.passed && !check.by_agreement;
            });
 }
+
+namespace {
+
+// Why a test that was not found may be in the reference all the same, as alignment_message begins.
+std::string not_ruled_out_text(const Alignment& alignment) {
+    switch (alignment.not_ruled_out) {
+        case Alignment::NotRuledOut::too_short:
+            return "Not sure: no part of the reference looks like this video, but at " +
+                   seconds_text(alignment.test_frames, alignment.fps) + " it is too short to rule the reference out.";
+        case Alignment::NotRuledOut::no_index:
+            return "Not sure: this video was not found near the reference's start, and the reference's file has no "
+                   "index to look further in it by.";
+        case Alignment::NotRuledOut::no:
+        case Alignment::NotRuledOut::other:
+            break;
+    }
+    return "Not sure: this video was not found in the reference, but not every part of the reference could be ruled "
+           "out.";
+}
+
+}  // namespace
 
 std::string alignment_message(const Alignment& alignment) {
     // Times and numbers only in what changes, so that the window finds each sentence among its
@@ -260,6 +300,21 @@ std::string alignment_message(const Alignment& alignment) {
                    ": the two no longer line up after that. Not scored.";
         }
         case Alignment::Outcome::uncertain:
+            if (alignment.found_at.size() > 1) {
+                // By their frames: around a time the other may be found again, where the two are close (a loop).
+                const auto place = [&](std::size_t i) {
+                    return time_text(alignment.found_at[i], fps) + " (frame " + std::to_string(alignment.found_at[i]) +
+                           ")";
+                };
+                return "It lines up with more than one place in the reference, at " + place(0) + " and at " + place(1) +
+                       ": a scene that comes twice. Type the frame of the one you mean in the reference's Lead. Not "
+                       "scored.";
+            }
+            if (alignment.not_ruled_out != Alignment::NotRuledOut::no) {
+                return not_ruled_out_text(alignment) +
+                       " If it is from this reference, type where it starts in the reference's Lead, as a time (8:00, "
+                       "say), and run it again; if it is not, choose another reference. Not scored.";
+            }
             if (common_length_safe(alignment)) {
                 return "Not sure these line up: one end matched from the start, the other could not be told "
                        "(black, credits or a still). Not scored unless you score the common length anyway.";
@@ -335,7 +390,11 @@ nlohmann::ordered_json alignment_json(const Alignment& alignment) {
                 {"windows", windows},
                 {"checks", checks},
                 {"seconds", rounded(alignment.seconds, 3)},
-                {"searched_whole_reference", alignment.searched_whole}};
+                {"searched_whole_reference", alignment.searched_whole},
+                {"found_at_frames", alignment.found_at},
+                {"not_ruled_out", alignment.not_ruled_out == Alignment::NotRuledOut::no
+                                      ? Json(nullptr)
+                                      : Json(not_ruled_out_word(alignment.not_ruled_out))}};
 }
 
 std::optional<Alignment> alignment_from_json(const nlohmann::json& json) {
@@ -373,6 +432,15 @@ std::optional<Alignment> alignment_from_json(const nlohmann::json& json) {
         alignment.head_frames = json.value("head_frames", 0LL);
         alignment.tail_frames = json.value("tail_frames", 0LL);
         alignment.searched_whole = json.value("searched_whole_reference", false);
+        alignment.found_at = json.value("found_at_frames", std::vector<long long>{});
+        if (const auto why = json.find("not_ruled_out"); why != json.end() && why->is_string()) {
+            for (const Alignment::NotRuledOut each :
+                 {Alignment::NotRuledOut::too_short, Alignment::NotRuledOut::no_index, Alignment::NotRuledOut::other}) {
+                if (not_ruled_out_word(each) == why->get<std::string>()) {
+                    alignment.not_ruled_out = each;
+                }
+            }
+        }
         for (const nlohmann::json& item : json.at("windows")) {
             WindowMatch match;
             match.place = item.at("place").get<std::string>();

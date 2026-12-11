@@ -82,6 +82,7 @@
 #include "software/libraries.h"
 #include "software/packet_listing.h"
 #include "software/planar_pictures.h"
+#include "software/sampled_keyframes.h"
 #include "software/splot_decoding.h"
 #ifdef __APPLE__
 #include "videotoolbox_frames.h"
@@ -184,6 +185,7 @@ NVF_API int nvf_set_demuxer(void *avutil, void *avcodec, void *avformat, char *e
                            && bind(avformat, d.avformat_close_input, "avformat_close_input", missing)
                            && bind(avcodec, d.avcodec_find_decoder, "avcodec_find_decoder", missing)
                            && bind(avcodec, d.avcodec_parameters_to_context, "avcodec_parameters_to_context", missing)
+                           && bind(avcodec, d.avcodec_flush_buffers, "avcodec_flush_buffers", missing)
                            && bind(avutil, d.av_frame_apply_cropping, "av_frame_apply_cropping", missing)
                            && bind(avutil, d.av_pix_fmt_desc_get, "av_pix_fmt_desc_get", missing)
                            && bind(avutil, d.av_get_pix_fmt_name, "av_get_pix_fmt_name", missing)
@@ -233,6 +235,30 @@ NVF_API int nvf_keyframe_luma(const char *path, long long start_us, StopCall sto
         result = decode_keyframe(k, path, start_us, alone, stop, target, context, why);
         // Its packet alone gave no picture: with those after it
         if (result == NVF_FRAME || result == NVF_ABORTED || !k.ended_early) break;
+    }
+    copy_text(error, error_size, why);
+    return result;
+}
+
+// The keyframes of `path` a seek to each of `count` times lands on (`times_us`, in microseconds from the file's
+// start, in order), each given to `sink` once: its time from the video's start and its luma as it was decoded. The
+// file and the decoder stay open from one to the next, and a keyframe that fails to decode is left out. `stop` as
+// nvf_keyframe_luma's. NVF_END: all done; NVF_ABORTED: stopped; NVF_TIMEOUT: given up, as the file has no index and
+// a seek reads on and on through it; NVF_ERROR: left to ffmpeg.exe, why in `error` (as nvf_keyframe_luma's).
+NVF_API int nvf_sampled_keyframes(const char *path, const long long *times_us, int count, StopCall stop,
+                                  KeyframeSink sink, void *context, char *error, int error_size) {
+    {
+        std::lock_guard<std::mutex> lock(g_libraries_lock);
+        if (!g_demux_ready) {
+            copy_text(error, error_size, g_demux_error);
+            return NVF_ERROR;
+        }
+    }
+    std::string why;
+    int result;
+    {
+        KeyframeDecode k;
+        result = sample_keyframes(k, path, times_us, count, stop, sink, context, why);
     }
     copy_text(error, error_size, why);
     return result;

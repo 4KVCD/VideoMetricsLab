@@ -209,6 +209,8 @@
             "common_frames": {"type": "integer"},
             "head_frames": {"type": "integer"},
             "tail_frames": {"type": "integer"},
+            "found_at_frames": {"type": "array", "items": {"type": "integer"}},
+            "not_ruled_out": {"enum": ["too_short", "no_index", "other", null]},
             "windows": {"type": "array", "items": {"type": "object"}},
             "checks": {"type": "array", "items": {"type": "object"}},
             "seconds": {"type": "number"},

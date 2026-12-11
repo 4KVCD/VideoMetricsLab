@@ -100,6 +100,7 @@ struct DecoderLibrary {
             set_demuxer = optional_function<decltype(set_demuxer)>(library, "nvf_set_demuxer");
             keyframe_luma = optional_function<decltype(keyframe_luma)>(library, "nvf_keyframe_luma");
             previews_luma = optional_function<decltype(previews_luma)>(library, "nvf_previews_luma");
+            sampled_keyframes = optional_function<decltype(sampled_keyframes)>(library, "nvf_sampled_keyframes");
             list_packets = optional_function<decltype(list_packets)>(library, "nvf_list_packets");
         }
         if (backend == intel_decoder || amd) {
@@ -153,11 +154,13 @@ struct DecoderLibrary {
     decltype(&::nvf_slot_planes) slot_planes = nullptr;
     // Its black-bar keyframe previews (software_keyframe_luma): libavformat
     // handed over too, and a keyframe's luma decoded; a preview's own frames'
-    // lumas (software_previews_luma); a video's packets as ffprobe lists them
+    // lumas (software_previews_luma); a film's keyframes at many times
+    // (software_sampled_keyframes); a video's packets as ffprobe lists them
     // (software_list_packets). Not in older builds.
     decltype(&::nvf_set_demuxer) set_demuxer = nullptr;
     decltype(&::nvf_keyframe_luma) keyframe_luma = nullptr;
     decltype(&::nvf_previews_luma) previews_luma = nullptr;
+    decltype(&::nvf_sampled_keyframes) sampled_keyframes = nullptr;
     decltype(&::nvf_list_packets) list_packets = nullptr;
     // Intel's and AMD's, which scale the pictures on the GPU when they can:
     // why they were scaled on the CPU instead.

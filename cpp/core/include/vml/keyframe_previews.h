@@ -1,7 +1,10 @@
-// Pictures of a video decoded in this process for its black-bar previews: a
-// keyframe's luma, or that of the frames at a time.
+// Pictures of a video decoded in this process for its black-bar previews (a
+// keyframe's luma, or that of the frames at a time) and for the search for a
+// clip in it (its keyframes at many times).
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -47,7 +50,28 @@ KeyframeLuma software_previews_luma(const std::filesystem::path& path, const std
                                     const std::function<unsigned char*(int, int, std::string_view)>& target,
                                     std::vector<int>& pictures, std::string& why);
 
-// The same for an AV2 video, which no ffmpeg.exe reads: the luma of its last
+// A decoded keyframe, lent for a call: its time in seconds from the video's start, and its luma, `pitch` bytes a row
+// (above 8 bits in 16-bit words, the value in the low bits).
+struct KeyframePicture {
+    double at = 0.0;
+    const std::uint8_t* luma = nullptr;
+    std::ptrdiff_t pitch = 0;
+    int width = 0;
+    int height = 0;
+    int depth = 8;
+};
+
+// The keyframes of a video that seeks to `times` (seconds from its start, in order) land on, each given to `sink`
+// once, from one open file and decoder: a third of the CPU time of software_keyframe_luma for each, and a twentieth
+// of the reading. One that fails to decode is left out. no_index: given up, as a seek in the file reads on and on;
+// refused as software_keyframe_luma is.
+enum class SampledKeyframes { done, no_index, refused, stopped };
+SampledKeyframes software_sampled_keyframes(const std::filesystem::path& path, const std::vector<double>& times,
+                                            const std::function<bool()>& stop,
+                                            const std::function<void(const KeyframePicture&)>& sink,
+                                            std::string& why);
+
+// software_keyframe_luma for an AV2 video, which no ffmpeg.exe reads: the luma of its last
 // closed-loop keyframe at or before `start` seconds, that keyframe's unit
 // alone read by the app's AV2 reader and decoded by the software decoder's
 // splot, without film grain (as the scorer decodes it, without the grain);

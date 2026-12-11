@@ -165,12 +165,9 @@ struct KeyframeDecode {
 // probe sets the stream's video_delay, which the seek and the decoder use.
 enum class Probe { keyframes, frames };
 
-// Opens `path` and seeks it to `start_us` as ffmpeg.exe's `-ss` does
-// (ffmpeg_demux.c's ifile_open; an accurate seek seeks the same way): its
-// stream picked as `-map 0:V:0` picks it, the others discarded. The
-// stream's index, or NVF_ERROR (why) or NVF_ABORTED.
-int open_at(KeyframeDecode &k, const char *path, long long start_us, Probe probing, StopCall stop, void *context,
-            std::string &why) {
+// Opens `path` as ffmpeg.exe opens it (ffmpeg_demux.c's ifile_open), its stream picked as `-map 0:V:0` picks
+// it. The stream's index, or NVF_ERROR (why) or NVF_ABORTED.
+int open_video(KeyframeDecode &k, const char *path, Probe probing, StopCall stop, void *context, std::string &why) {
     k.input = g_demux.avformat_alloc_context();
     if (!k.input) {
         why = "out of memory";
@@ -215,6 +212,12 @@ int open_at(KeyframeDecode &k, const char *path, long long start_us, Probe probi
         why = "its container crops its pictures";
         return NVF_ERROR;
     }
+    return index;
+}
+
+// Seeks the open file to `start_us` as ffmpeg.exe's `-ss` does (an accurate seek seeks the same way). 0, or
+// NVF_ERROR (why) or NVF_ABORTED.
+int seek_to(KeyframeDecode &k, long long start_us, StopCall stop, void *context, std::string &why) {
     // From the file's start time; a stream that holds pictures back has its
     // packets' decode times earlier than their pictures' times, so a demuxer
     // that seeks by decode time seeks a little earlier (ffmpeg.exe's
@@ -228,12 +231,17 @@ int open_at(KeyframeDecode &k, const char *path, long long start_us, Probe probi
             }
         }
     }
-    result = g_demux.avformat_seek_file(k.input, -1, INT64_MIN, target, target, 0);
+    const int result = g_demux.avformat_seek_file(k.input, -1, INT64_MIN, target, target, 0);
     if (result < 0) {
         // ffmpeg.exe would read on from where the probe left off
         why = "it could not be seeked: " + av_error(result);
         return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
     }
+    return 0;
+}
+
+// Every stream but `index` passed over as the file is read.
+void discard_all_but(KeyframeDecode &k, int index) {
     for (unsigned i = 0; i < k.input->nb_streams; i++) {
         k.input->streams[i]->discard = static_cast<int>(i) == index ? AVDISCARD_NONE : AVDISCARD_ALL;
     }
@@ -244,6 +252,15 @@ int open_at(KeyframeDecode &k, const char *path, long long start_us, Probe probi
             if (static_cast<int>(program->stream_index[i]) == index) program->discard = AVDISCARD_DEFAULT;
         }
     }
+}
+
+// open_video, then at `start_us`, the other streams discarded.
+int open_at(KeyframeDecode &k, const char *path, long long start_us, Probe probing, StopCall stop, void *context,
+            std::string &why) {
+    const int index = open_video(k, path, probing, stop, context, why);
+    if (index < 0) return index;
+    if (const int sought = seek_to(k, start_us, stop, context, why); sought < 0) return sought;
+    discard_all_but(k, index);
     return index;
 }
 
@@ -312,21 +329,27 @@ bool open_decoder(KeyframeDecode &k, const AVCodec *codec, AVDictionary *options
     return result >= 0;
 }
 
-// plane at `plane`, `pitch` bytes a row, written where `target` says, at 8
-// bits: as it is, or its 9- to 16-bit samples shifted down, as ffmpeg.exe's
-// `-vf extractplanes=y` gives it and Y4mLumaReader reads it. A format whose
-// first plane is not the luma alone (RGB's gbrp: G) is left to ffmpeg.exe.
-int write_plane_luma(AVPixelFormat pixel_format, const uint8_t *plane, ptrdiff_t pitch, int width, int height,
-                     LumaTarget target, void *context, std::string &why) {
+// The depth of a format whose first plane is the luma alone, one sample to a byte or a word (RGB's gbrp has G
+// there); 0 for any other, which is left to ffmpeg.exe.
+int plain_luma_depth(AVPixelFormat pixel_format) {
     const AVPixFmtDescriptor *format = g_demux.av_pix_fmt_desc_get(pixel_format);
-    const char *name = g_demux.av_get_pix_fmt_name(pixel_format);
     const int depth = format ? format->comp[0].depth : 0;
     const uint64_t not_plain = AV_PIX_FMT_FLAG_BE | AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_BITSTREAM;
-    // The luma alone in the first plane, one sample to a byte or a word
-    const bool plain = format && name && depth >= 8 && depth <= 16 && !(format->flags & not_plain)
+    const bool plain = format && depth >= 8 && depth <= 16 && !(format->flags & not_plain)
                        && format->comp[0].plane == 0 && format->comp[0].offset == 0 && format->comp[0].shift == 0
                        && format->comp[0].step == (depth > 8 ? 2 : 1);
-    unsigned char *luma = plain ? target(context, width, height, name) : nullptr;
+    return plain ? depth : 0;
+}
+
+// plane at `plane`, `pitch` bytes a row, written where `target` says, at 8
+// bits: as it is, or its 9- to 16-bit samples shifted down, as ffmpeg.exe's
+// `-vf extractplanes=y` gives it and Y4mLumaReader reads it. Of a format with
+// plain_luma_depth alone; another is left to ffmpeg.exe.
+int write_plane_luma(AVPixelFormat pixel_format, const uint8_t *plane, ptrdiff_t pitch, int width, int height,
+                     LumaTarget target, void *context, std::string &why) {
+    const char *name = g_demux.av_get_pix_fmt_name(pixel_format);
+    const int depth = plain_luma_depth(pixel_format);
+    unsigned char *luma = depth && name ? target(context, width, height, name) : nullptr;
     if (!luma) {
         why = std::string("its pictures' format (") + (name ? name : "unknown") + ") is left to " + ffmpeg_program;
         return NVF_ERROR;

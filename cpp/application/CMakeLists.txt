@@ -11,6 +11,7 @@ add_library(vml_application STATIC
     src/pair_job.cpp
     src/encoding_loop.cpp
     src/quality_gates.cpp
+    src/sample_search.cpp
     src/session.cpp
     src/settings_writer.cpp
     src/stills.cpp

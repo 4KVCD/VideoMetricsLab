@@ -25,8 +25,9 @@ namespace {
 
 // The decoder of `stream` as ffmpeg.exe's `-thread_type slice -skip_frame
 // nokey` opens it (ffmpeg_dec.c's dec_open): keyframes alone, on slice
-// threads; its pictures' cropping applied by the caller.
-bool open_keyframe_decoder(KeyframeDecode &k, const AVStream *stream, std::string &why) {
+// threads (`threads` as the option takes them); its pictures' cropping applied
+// by the caller.
+bool open_keyframe_decoder(KeyframeDecode &k, const AVStream *stream, const char *threads, std::string &why) {
     // VVdeC's pictures without their grain, as the app's feed gave VVC's
     // previews before; it decodes every picture (no skip_frame), so only
     // its key frames are taken (decode_keyframe).
@@ -36,7 +37,7 @@ bool open_keyframe_decoder(KeyframeDecode &k, const AVStream *stream, std::strin
                                    : g_demux.avcodec_find_decoder(stream->codecpar->codec_id);
     if (!new_decoder(k, codec, stream, why)) return false;
     AVDictionary *options = nullptr;
-    g_av.av_dict_set(&options, "threads", "auto", 0);
+    g_av.av_dict_set(&options, "threads", threads, 0);
     g_av.av_dict_set(&options, "thread_type", "slice", 0);
     g_av.av_dict_set(&options, "skip_frame", "nokey", 0);
     g_av.av_dict_set(&options, "apply_cropping", "0", 0);
@@ -127,6 +128,36 @@ bool open_dav1d_keyframes(Dav1dKeyframe &d) {
     return g_dav1d.open(&d.dav, &settings) >= 0;
 }
 
+// k.packet given to dav1d, all of it, and the first picture it gives taken into `d`: `result` is dav1d's answer (0:
+// a picture may be there). 0, or NVF_ERROR (why) or NVF_ABORTED.
+int send_to_dav1d(KeyframeDecode &k, Dav1dKeyframe &d, StopCall stop, void *context, int &result, std::string &why) {
+    Dav1dData data{};
+    uint8_t *buffer = g_dav1d.data_create(&data, static_cast<size_t>(k.packet->size));
+    if (!buffer) {
+        g_av.av_packet_unref(k.packet);
+        why = "out of memory";
+        return NVF_ERROR;
+    }
+    memcpy(buffer, k.packet->data, static_cast<size_t>(k.packet->size));
+    g_av.av_packet_unref(k.packet);
+    // All of the packet to dav1d, its pictures taken as it wants them taken
+    while (data.sz > 0) {
+        result = g_dav1d.send_data(d.dav, &data);
+        if (result < 0 && result != kDav1dAgain) break;
+        const int picture = g_dav1d.get_picture(d.dav, &d.picture);
+        if (picture == 0 || (picture < 0 && picture != kDav1dAgain)) {
+            result = picture;
+            break;
+        }
+        if (stop(context)) {
+            g_dav1d.data_unref(&data);
+            return NVF_ABORTED;
+        }
+    }
+    g_dav1d.data_unref(&data);
+    return 0;
+}
+
 // An AV1 stream's keyframe preview (decode_keyframe's): its packets read on
 // from where the seek landed, and given to dav1d, which decodes the key
 // frames alone, as ffmpeg.exe's libdav1d does; the first picture it gives.
@@ -157,30 +188,7 @@ int decode_av1_keyframe(KeyframeDecode &k, int index, StopCall stop, LumaTarget 
                 return NVF_ERROR;
             }
             if (!note_key_packet(k, why)) return NVF_ERROR;
-            Dav1dData data{};
-            uint8_t *buffer = g_dav1d.data_create(&data, static_cast<size_t>(k.packet->size));
-            if (!buffer) {
-                g_av.av_packet_unref(k.packet);
-                why = "out of memory";
-                return NVF_ERROR;
-            }
-            memcpy(buffer, k.packet->data, static_cast<size_t>(k.packet->size));
-            g_av.av_packet_unref(k.packet);
-            // All of the packet to dav1d, its pictures taken as it wants them taken
-            while (data.sz > 0) {
-                result = g_dav1d.send_data(d.dav, &data);
-                if (result < 0 && result != kDav1dAgain) break;
-                const int picture = g_dav1d.get_picture(d.dav, &d.picture);
-                if (picture == 0 || (picture < 0 && picture != kDav1dAgain)) {
-                    result = picture;
-                    break;
-                }
-                if (stop(context)) {
-                    g_dav1d.data_unref(&data);
-                    return NVF_ABORTED;
-                }
-            }
-            g_dav1d.data_unref(&data);
+            if (const int failed = send_to_dav1d(k, d, stop, context, result, why); failed < 0) return failed;
         } else {
             result = g_dav1d.get_picture(d.dav, &d.picture);  // one frame in flight: all of them
         }
@@ -212,7 +220,7 @@ int decode_keyframe(KeyframeDecode &k, const char *path, long long start_us, boo
     if (k.input->streams[index]->codecpar->codec_id == AV_CODEC_ID_AV1) {
         return decode_av1_keyframe(k, index, stop, target, context, why);
     }
-    if (!open_keyframe_decoder(k, k.input->streams[index], why)) return NVF_ERROR;
+    if (!open_keyframe_decoder(k, k.input->streams[index], "auto", why)) return NVF_ERROR;
     bool key_sent = false;  // the keyframe's packet has been given to the decoder
     while (true) {
         const int read = read_stream_packet(k, index, stop, context, why);

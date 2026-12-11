@@ -158,13 +158,21 @@ struct Alignment {
     std::vector<WindowMatch> windows;         // in the order tried
     std::vector<AlignmentCheck> checks;
     double seconds = 0.0;                     // wall time; 0 for one read back from the saved results
-    // The whole reference was searched for the test (find_in_reference), found there or not: an answer of
-    // not found without it, saved before that search was made, is asked again.
+    // The whole reference was searched for the test (find_in_reference), found there or not.
     bool searched_whole = false;
+    // Uncertain alone: the reference's frames the test lines up from, where that is more than one place (a scene
+    // that comes twice).
+    std::vector<long long> found_at;
+    // Uncertain alone: not found in all of the reference, and why it may be in it all the same: too short for the
+    // reference's keyframes to rule every part out; no index in the reference's file to find them by; or another
+    // reason (a rate that varies, black).
+    enum class NotRuledOut { no, too_short, no_index, other };
+    NotRuledOut not_ruled_out = NotRuledOut::no;
 };
 
 std::string_view outcome_word(Alignment::Outcome outcome);  // "aligned", "offset"...
 std::string_view verdict_word(WindowMatch::Verdict verdict);
+std::string_view not_ruled_out_word(Alignment::NotRuledOut why);  // "too_short"...; empty for no
 
 // Whether two videos differ in length and in nothing else that stops a run of
 // their whole lengths (frame rates known, equal and constant): the pairs an
@@ -176,6 +184,10 @@ bool lengths_alone_differ(const VideoInfo& reference, const VideoInfo& test);
 // 0 and was confirmed, nothing matched at another offset, and no check
 // failed. Always true of `aligned`, false of every other outcome.
 bool common_length_safe(const Alignment& alignment);
+
+// Whether looking near one place found none for the test: no match, or not sure with no window trusted, only
+// likenesses that any two videos have. Not so a drift, or a place one window is sure of.
+bool found_no_place(const Alignment& alignment);
 
 // The range of frames that scores the common length: [0, end) in frames, the
 // end the frames both have (Alignment::common_frames), at most the shorter

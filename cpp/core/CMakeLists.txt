@@ -27,6 +27,8 @@ add_library(vml_core
     src/notification_message.cpp
     src/notification_sending.cpp
     src/notification_services.cpp
+    src/film_keyframes.cpp
+    src/keyframe_places.cpp
     src/small_reads.cpp
     src/stored_secrets.cpp
     src/rate_table.cpp

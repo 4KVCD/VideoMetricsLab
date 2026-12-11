@@ -442,13 +442,12 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
                 "read at the share's speed before any decoding: at 1 Gb/s, about 110 MB a second (a 50 GB UHD "
                 "remux: about 8 minutes).\n\nA pair aligned before is read back from the saved results either way, "
                 "which reads none of its videos."),
-        app::tr("Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from "
-                "further into the reference be found in it. Only H.264, HEVC, VVC and AV1 video in an MKV or MP4 "
-                "file can be read from the middle. Any other video (MPEG-2, VC-1 or VP9) is decoded from its start "
+        app::tr("Lets a pair be aligned even when its videos can't be read from the middle. Only H.264, HEVC, VVC "
+                "and AV1 video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1 "
+                "or VP9) is decoded from its start "
                 "to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at "
-                "2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, "
-                "which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its "
-                "row asks for a range within both videos, or where the clip starts."),
+                "2160p, depending on the PC, more on a network share. Stores no more than the box above. Off: such a "
+                "pair isn't aligned, and its row asks for a range within both videos, or where the clip starts."),
         true);
     // Only with the box above: grayed, line and all, while it's off.
     const auto follow_align = [this, whole_line] {

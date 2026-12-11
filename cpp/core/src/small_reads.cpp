@@ -1,7 +1,6 @@
 #include "small_reads.h"
 
 #include <algorithm>
-#include <cmath>
 #include <numeric>
 #include <stdexcept>
 #include <utility>
@@ -51,9 +50,7 @@ void RunPrints::add(const std::vector<std::uint8_t>& picture, int depth, bool li
     const double whole = static_cast<double>(size_.box) * size_.box * (1 << (depth - 8));
     for (int y = 0; y < prints.height; ++y) {
         for (int x = 0; x < prints.width; ++x) {
-            const double level = box_sum(picture, depth > 8, x, y) / whole;
-            const double full = limited ? (level - 16.0) * 255.0 / 219.0 : level;
-            prints.luma.push_back(static_cast<std::uint8_t>(std::clamp(std::lround(full), 0L, 255L)));
+            prints.luma.push_back(full_range_level(box_sum(picture, depth > 8, x, y) / whole, limited));
         }
     }
     if (enough_ && runs_.size() == 1 && enough_(prints)) {

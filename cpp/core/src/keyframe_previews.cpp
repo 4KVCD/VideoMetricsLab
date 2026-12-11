@@ -106,6 +106,33 @@ KeyframeLuma keyframe_luma_result(int status) {
     }
 }
 
+// software_sampled_keyframes' callbacks, the same.
+struct SampledCalls {
+    const std::function<bool()>& stop;
+    const std::function<void(const KeyframePicture&)>& sink;
+    bool failed = false;  // the sink threw
+};
+
+int sampled_stop(void* context) {
+    auto* calls = static_cast<SampledCalls*>(context);
+    try {
+        return calls->failed || calls->stop() ? 1 : 0;
+    } catch (...) {
+        return 1;
+    }
+}
+
+void sampled_sink(void* context, long long at_us, const unsigned char* luma, long long pitch, int width, int height,
+                  int bit_depth) {
+    auto* calls = static_cast<SampledCalls*>(context);
+    try {
+        calls->sink({static_cast<double>(at_us) / 1e6, luma, static_cast<std::ptrdiff_t>(pitch), width, height,
+                     bit_depth});
+    } catch (...) {
+        calls->failed = true;
+    }
+}
+
 // software_list_packets' callbacks, as the library calls them: no
 // exception may leave them (one stops the read, which ffprobe then does).
 struct PacketCalls {
@@ -320,6 +347,40 @@ KeyframeLuma software_previews_luma(const std::filesystem::path& path, const std
     pictures.erase(std::find(pictures.begin(), pictures.end(), -1), pictures.end());
     why = buffer_text(said.data(), said.size());
     return keyframe_luma_result(result);
+}
+
+SampledKeyframes software_sampled_keyframes(const std::filesystem::path& path, const std::vector<double>& times,
+                                            const std::function<bool()>& stop,
+                                            const std::function<void(const KeyframePicture&)>& sink,
+                                            std::string& why) {
+    const DecoderLibrary* library = keyframe_library(why);
+    if (library == nullptr) {
+        return SampledKeyframes::refused;
+    }
+    if (library->sampled_keyframes == nullptr) {
+        why = "the software decoder is out of date: build it again (scripts/build_gpu_frames.ps1)";
+        return SampledKeyframes::refused;
+    }
+    std::vector<long long> microseconds;
+    for (const double time : times) {
+        microseconds.push_back(std::llround(time * 1e6));
+    }
+    SampledCalls calls{stop, sink};
+    std::array<char, 512> said{};
+    const int result = library->sampled_keyframes(platform::path_text(path).c_str(), microseconds.data(),
+                                                  static_cast<int>(microseconds.size()), sampled_stop, sampled_sink,
+                                                  &calls, said.data(), static_cast<int>(said.size()));
+    why = buffer_text(said.data(), said.size());
+    switch (result) {
+    case NVF_END:
+        return SampledKeyframes::done;
+    case NVF_TIMEOUT:
+        return SampledKeyframes::no_index;
+    case NVF_ABORTED:
+        return SampledKeyframes::stopped;
+    default:
+        return SampledKeyframes::refused;
+    }
 }
 
 KeyframeLuma av2_keyframe_luma(const VideoInfo& info, double start, const std::function<bool()>& stop,

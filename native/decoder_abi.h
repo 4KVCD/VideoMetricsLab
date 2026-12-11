@@ -94,9 +94,12 @@ constexpr const char *LEFT_TO_FFMPEG_DOWNSCALE =
 
 // What the app gives a reading of a whole file: whether to stop (nonzero), asked between steps and as
 // libavformat waits; where a picture's luma goes, given its size and pixel format's name (null: the format is
-// left to ffmpeg.exe); what takes a batch of packets (nonzero: stop).
+// left to ffmpeg.exe); what takes a keyframe's time and luma (samples above 8 bits in 16-bit words, the value in
+// the low bits), lent for the call; what takes a batch of packets (nonzero: stop).
 using StopCall = int (*)(void *context);
 using LumaTarget = unsigned char *(*)(void *context, int width, int height, const char *pix_fmt);
+using KeyframeSink = void (*)(void *context, long long at_us, const unsigned char *luma, long long pitch, int width,
+                              int height, int bit_depth);
 using PacketSink = int (*)(void *context, const PacketFacts *packets, int count);
 
 // The functions, each described where the libraries define it. Declared here so that a definition with other
@@ -159,6 +162,8 @@ int nvf_set_demuxer(void *avutil, void *avcodec, void *avformat, char *error, in
 int nvf_slot_planes(void *decoder, int slot, const void **planes, long long *pitches);
 int nvf_keyframe_luma(const char *path, long long start_us, StopCall stop, LumaTarget target, void *context,
                       char *error, int error_size);
+int nvf_sampled_keyframes(const char *path, const long long *times_us, int count, StopCall stop, KeyframeSink sink,
+                          void *context, char *error, int error_size);
 int nvf_previews_luma(const char *path, const long long *starts_us, int previews, int count, int threads,
                       StopCall stop, LumaTarget target, void *context, int *pictures, char *error, int error_size);
 int nvf_list_packets(const char *path, const char *format_name, const PacketQuery *query, StopCall stop,

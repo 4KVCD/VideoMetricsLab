@@ -169,6 +169,15 @@
         "common_frames": {
           "type": "integer"
         },
+        "found_at_frames": {
+          "description": "Uncertain alone: the reference's frames the test video lines up from, where that is more than one place (a scene that comes twice); else empty.",
+          "type": "array",
+          "items": {"type": "integer"}
+        },
+        "not_ruled_out": {
+          "description": "Uncertain alone: not found in all of the reference, and why it may be in it all the same: too short for the reference's keyframes to rule every part out; no index in the reference's file to find them by (not saved); or another reason. Else null.",
+          "enum": ["too_short", "no_index", "other", null]
+        },
         "head_frames": {
           "description": "Aligned and offset: the test video's first frames left out, their pictures not the reference's (another opening or logo).",
           "type": "integer"

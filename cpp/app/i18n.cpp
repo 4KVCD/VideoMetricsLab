@@ -347,6 +347,17 @@ const char* const templates[] = {
     "Starts {seconds} earlier than the reference: the reference's first frames are passed over, and the rest lines "
     "up. The common length is scored: {length}.",
     "A part of the reference, from its {time} (frame {frame}): that part is scored: {length}.",
+    "It lines up with more than one place in the reference, at {time} (frame {frame}) and at {second} (frame "
+    "{other}): a scene that comes twice. Type the frame of the one you mean in the reference's Lead. Not scored.",
+    "Not sure: no part of the reference looks like this video, but at {length} it is too short to rule the "
+    "reference out. If it is from this reference, type where it starts in the reference's Lead, as a time (8:00, "
+    "say), and run it again; if it is not, choose another reference. Not scored.",
+    "Not sure: this video was not found near the reference's start, and the reference's file has no index to look "
+    "further in it by. If it is from this reference, type where it starts in the reference's Lead, as a time (8:00, "
+    "say), and run it again; if it is not, choose another reference. Not scored.",
+    "Not sure: this video was not found in the reference, but not every part of the reference could be ruled out. "
+    "If it is from this reference, type where it starts in the reference's Lead, as a time (8:00, say), and run it "
+    "again; if it is not, choose another reference. Not scored.",
     "Its opening, up to {time}, doesn't line up with the reference's (another logo, or frames added or dropped) and "
     "is left out; after it, it lines up with the reference. The rest is scored: {length}.",
     "Its ending, from {time}, doesn't line up with the reference's (another ending, or frames added or dropped) and "

@@ -15,6 +15,7 @@
 #include <tuple>
 #include <utility>
 
+#include "align.h"
 #include "codes.h"
 #include "common.h"
 #include "report.h"
@@ -616,12 +617,7 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
             video.note(codes::aligned_by_content, found.message);
             return common;
         }
-        video.error = found.message;
-        if (found.whole_search_off) {
-            video.error += " It may be a part of the reference from further in: give where it starts in the "
-                           "reference (--source-lead 8:00, say), or --align-whole-video on to search the whole "
-                           "reference.";
-        }
+        video.error = found.message + lead_hint(found.alignment);
         // Not sure, but what matched matched from the start: the user may score the common length.
         if (const std::optional<ComparedRange> anyway =
                 common_length_range(found.alignment, source_, *video.info)) {

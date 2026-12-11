@@ -2,9 +2,11 @@
 
 #include <exception>
 
+#include "sample_search.h"
 #include "vml/app_log.h"
 #include "vml/crop_detect.h"
 #include "vml/file_fingerprint.h"
+#include "vml/sample_place.h"
 #include "vml/time_format.h"
 
 namespace vml {
@@ -13,6 +15,17 @@ namespace {
 
 const app_log::Logger logger("vml.pair_alignment");
 
+// Whether the test may be a sample of the reference from anywhere in it (find_in_reference), with no place given.
+bool may_be_searched(const PairAlignmentRequest& request) {
+    return !request.center && may_be_a_sample(request.reference.fps > 0 ? request.reference.fps : request.test.fps,
+                                              request.reference.estimated_frame_count(),
+                                              request.test.estimated_frame_count(), request.options);
+}
+
+// The version of the search for a test in the whole reference: a pair it may be made for is filed by it, so that an
+// answer of another search (a scene's first place of two, "not found" by fewer looks) is not used.
+constexpr int sample_search_version = 2;
+
 // The key the pair's result is saved under; empty where a file cannot be read.
 std::string key_of(const PairAlignmentRequest& request) {
     const std::optional<std::string> reference = sampled_file_hash(request.reference.path);
@@ -20,24 +33,11 @@ std::string key_of(const PairAlignmentRequest& request) {
     if (!reference || !test) {
         return {};
     }
-    // A place given is part of the question: its answer is filed apart from the plain search's.
     const std::string key = alignment_key(*reference, *test, request.crops, request.options);
-    return request.center ? key + "-at" + std::to_string(*request.center) : key;
-}
-
-// Whether a test the search near the start found nothing for may be a sample of the reference from further
-// in (find_in_reference), with no place given.
-bool may_be_searched(const PairAlignmentRequest& request) {
-    return !request.center && may_be_a_sample(request.reference.fps > 0 ? request.reference.fps : request.test.fps,
-                                              request.reference.estimated_frame_count(),
-                                              request.test.estimated_frame_count(), request.options);
-}
-
-// A saved answer still taken: not one of not found, saved before the whole reference was searched, where
-// whole reads now allow that search.
-bool saved_still_answers(const Alignment& saved, const PairAlignmentRequest& request) {
-    return !(saved.outcome == Alignment::Outcome::no_match && !saved.searched_whole && request.whole_reads &&
-             may_be_searched(request));
+    if (request.center) {  // a place given is part of the question: its answer is filed apart from the plain search's
+        return key + "-at" + std::to_string(*request.center);
+    }
+    return may_be_searched(request) ? key + "-search" + std::to_string(sample_search_version) : key;
 }
 
 PairAlignment taken(const Alignment& alignment, const PairAlignmentRequest& request, bool from_saved) {
@@ -45,8 +45,6 @@ PairAlignment taken(const Alignment& alignment, const PairAlignmentRequest& requ
     pair.alignment = alignment;
     pair.from_saved = from_saved;
     pair.message = alignment_message(alignment);
-    pair.searched_whole = alignment.searched_whole && (alignment.outcome == Alignment::Outcome::aligned ||
-                                                       alignment.outcome == Alignment::Outcome::offset);
     if (const std::optional<Leads> leads = alignment_leads(alignment)) {
         pair.common = aligned_range(alignment, request.reference, request.test);
         if (pair.common) {
@@ -74,7 +72,7 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
     const std::string key = request.saved_folder.empty() ? std::string() : key_of(request);
     if (request.read_saved && !key.empty()) {
         const std::optional<Alignment> saved = load_saved_alignment(request.saved_folder, key);
-        if (saved && saved_still_answers(*saved, request)) {
+        if (saved) {
             if (progress) {
                 progress(1.0);
             }
@@ -110,56 +108,26 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
             }
         }
     }
-    const bool search_may_follow = may_be_searched(request);
-    // Near the start (or the place given) first: a share of the progress, where a whole search may follow.
-    const double first_share = search_may_follow && request.whole_reads ? 0.2 : 1.0;
-    const auto part_progress = [&progress](double from, double share) {
-        return [&progress, from, share](double done) {
-            if (progress) {
-                progress(from + share * done);
-            }
-        };
-    };
     const auto align_at = [&](long long center, const std::function<void(double)>& to) {
         return align_pair(request.ffmpeg, request.ffprobe, request.reference, request.test, reference_crop, test_crop,
                           request.options, cancel, request.whole_reads, say, to, center, decoders);
     };
-    const auto lines_up = [](const Alignment& found) {
-        return found.outcome == Alignment::Outcome::aligned || found.outcome == Alignment::Outcome::offset;
-    };
-    Alignment alignment = align_at(request.center.value_or(0), part_progress(0.0, first_share));
-    bool search_off = false;
-    // Only where nothing was found near the start: a drift or a pair not sure of was found there.
-    if (search_may_follow && alignment.outcome == Alignment::Outcome::no_match) {
-        if (!request.whole_reads) {
-            search_off = true;
-        } else {
-            if (say) {
-                say("Not found near the start: looking for it in the whole reference, which is read whole");
-            }
-            const std::vector<long long> places = find_in_reference(
-                video_fingerprints(request.ffmpeg, request.ffprobe, request.reference, request.test, reference_crop,
-                                   test_crop, true, decoders),
-                request.reference.fps > 0 ? request.reference.fps : request.test.fps,
-                request.reference.estimated_frame_count(), request.test.estimated_frame_count(), cancel,
-                part_progress(first_share, 0.7));
-            const double each = places.empty() ? 0.0 : 0.1 / static_cast<double>(places.size());
-            for (std::size_t i = 0; i < places.size(); ++i) {
-                Alignment found = align_at(places[i], part_progress(0.9 + each * static_cast<double>(i), each));
-                if (lines_up(found)) {
-                    alignment = std::move(found);
-                    break;
-                }
-            }
-            alignment.searched_whole = true;  // found or not: not asked again
-            if (progress) {
-                progress(1.0);
-            }
-        }
+    Alignment alignment;
+    if (may_be_searched(request)) {
+        const FingerprintSpansReader read =
+            video_fingerprints(request.ffmpeg, request.ffprobe, request.reference, request.test, reference_crop,
+                               test_crop, request.whole_reads, decoders);
+        const double fps = request.reference.fps > 0 ? request.reference.fps : request.test.fps;
+        const auto find = [&](const FrameSpan& part, const std::function<void(double)>& to) {
+            return find_in_reference(request.ffmpeg, request.reference, reference_crop, read, part, fps,
+                                     request.options, cancel, to);
+        };
+        alignment = align_sample(request, find, align_at, say, progress);
+    } else {
+        alignment = align_at(request.center.value_or(0), progress);
     }
-    // Not saved where the whole search was skipped for want of whole reads: with them allowed, the next
-    // check searches.
-    if (request.save && !key.empty() && !search_off) {
+    // (an answer for want of an index is no answer: asked again)
+    if (request.save && !key.empty() && alignment.not_ruled_out != Alignment::NotRuledOut::no_index) {
         try {
             save_alignment(request.saved_folder, key, alignment);
         } catch (const std::exception& error) {
@@ -167,9 +135,7 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
             logger.warning(std::string("The alignment could not be saved: ") + error.what());
         }
     }
-    PairAlignment pair = taken(alignment, request, false);
-    pair.whole_search_off = search_off;
-    return pair;
+    return taken(alignment, request, false);
 }
 
 }  // namespace vml

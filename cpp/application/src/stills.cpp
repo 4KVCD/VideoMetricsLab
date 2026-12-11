@@ -211,11 +211,6 @@ FrameComparison unscored_pair(const UnscoredPairRequest& request,
         } catch (const std::exception& error) {
             throw std::runtime_error(std::string("The alignment check failed: ") + error.what());
         }
-        if (!found.common && found.whole_search_off) {
-            throw WholeReadNeeded(found.message +
-                                  " It may be a part of the reference from further in, which only searching the "
-                                  "whole reference finds.");
-        }
         if (!found.common) {
             throw std::runtime_error("Not lined up: " + found.message);
         }

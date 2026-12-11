@@ -561,11 +561,9 @@ private:
     // A checked row whose alignment is not sure: said over Calculate metrics,
     // with "Score the common length anyway" where that is safe. Whether one was.
     bool call_for_alignment(const std::vector<int>& checked);
-    // Why a row whose alignment found no common length is not compared; empty otherwise.
     // Why a pair isn't lined up when that needs whole reads, turned off (RowAlignment::State::needs_whole_read).
     QString whole_read_note() const;
-    // Said after "not found" where the whole reference wasn't searched for want of whole reads.
-    QString whole_search_note() const;
+    // Why a row whose alignment found no common length is not compared; empty otherwise.
     QString alignment_refusal(const RowData& row_data) const;
     // Whether the row's range is the one its alignment set, whatever its leads now are.
     bool alignment_range_set(const RowData& row_data) const;

@@ -39,7 +39,8 @@
 
 namespace vml::crop_parts {
 
-// The command that decodes the keyframe at or before `start` alone: with
+// The beginning of a command that decodes the keyframe at or before `start` alone, through `filters`; its output's
+// options follow. With
 // -noaccurate_seek the first picture is that keyframe, where the seek lands;
 // -skip_frame nokey decodes no frame after it (HEVC would decode the ones it
 // holds back to put the pictures in order); slice threads keep one picture in
@@ -47,14 +48,22 @@ namespace vml::crop_parts {
 // decoder in more time than it takes to decode one picture. preview_command's
 // exact frame decodes every frame from that keyframe up to `start`: for a 4K
 // HEVC film's ten previews, 6.2 s against 1.9 s for their keyframes.
-inline std::vector<std::string> keyframe_preview_command(const std::string& ffmpeg, const std::string& path,
-                                                         const std::vector<std::string>& input, double start,
-                                                         const BeforeSampling& before) {
+inline std::vector<std::string> one_keyframe_command(const std::string& ffmpeg, const std::string& path,
+                                                     const std::vector<std::string>& input, double start,
+                                                     const std::string& filters) {
     std::vector<std::string> command = ffmpeg_command_start(ffmpeg, {"-nostats"});
     append(command, input);
     command.insert(command.end(), {"-thread_type", "slice", "-skip_frame", "nokey", "-noaccurate_seek", "-ss",
                                    format_fixed(start, 3), as_stored, "-i", path, "-map",
-                                   "0:" + std::string(video_stream), "-frames:v", "1", "-vf", before.luma({})});
+                                   "0:" + std::string(video_stream), "-frames:v", "1", "-vf", filters});
+    return command;
+}
+
+// A keyframe preview's: its luma alone.
+inline std::vector<std::string> keyframe_preview_command(const std::string& ffmpeg, const std::string& path,
+                                                         const std::vector<std::string>& input, double start,
+                                                         const BeforeSampling& before) {
+    std::vector<std::string> command = one_keyframe_command(ffmpeg, path, input, start, before.luma({}));
     append(command, luma_output);
     return command;
 }

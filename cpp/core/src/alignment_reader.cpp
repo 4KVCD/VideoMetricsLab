@@ -61,14 +61,16 @@ std::string read_key(const VideoInfo& info, const std::optional<CropBox>& crop, 
            small_luma_scaler + "|" + std::to_string(width) + "x" + std::to_string(height);
 }
 
-// Frames [first, end) of a kept read, or nothing: within it, or from it to the video's end it reached.
-std::optional<Fingerprints> kept_read(const std::string& key, long long first, long long end) {
+// Frames [first, end) of a kept read, or nothing: within it, or from it to the video's end it reached. As many as
+// are `enough`, where that is asked.
+std::optional<Fingerprints> kept_read(const std::string& key, long long first, long long end,
+                                      const std::function<bool(const Fingerprints&)>& enough) {
     const std::lock_guard lock(kept_mutex);
     for (const KeptRead& kept : kept_reads()) {
         if (kept.key != key) {
             continue;
         }
-        if (std::optional<Fingerprints> answer = cut_frames(kept.prints, first, end)) {
+        if (std::optional<Fingerprints> answer = cut_frames(kept.prints, first, end, enough)) {
             return answer;
         }
     }
@@ -297,23 +299,23 @@ std::vector<Fingerprints> VideoReads::read(const std::vector<FrameSpan>& spans, 
         const long long first = std::max(0LL, span.first);
         asked.push_back({first, span.max_frames >= to_the_end - first ? to_the_end : first + span.max_frames});
     }
-    // Read before, every span: cut from what was kept (not with `enough`, which stops a read early).
+    // `enough` stops a read of one span alone
+    const std::function<bool(const Fingerprints&)> enough_of_one = spans.size() == 1 ? enough : nullptr;
+    // Read before, every span: cut from what was kept.
     const std::string key = read_key(info, video_.crop, width, height);
-    if (!enough) {
-        std::vector<Fingerprints> answers;
-        for (const FrameRun& want : asked) {
-            std::optional<Fingerprints> kept = kept_read(key, want.first, want.end);
-            if (!kept) {
-                break;
-            }
-            answers.push_back(std::move(*kept));
+    std::vector<Fingerprints> kept;
+    for (const FrameRun& want : asked) {
+        std::optional<Fingerprints> one = kept_read(key, want.first, want.end, enough_of_one);
+        if (!one) {
+            break;
         }
-        if (answers.size() == asked.size()) {
-            if (progress) {
-                progress(1.0);
-            }
-            return answers;
+        kept.push_back(std::move(*one));
+    }
+    if (kept.size() == asked.size()) {
+        if (progress) {
+            progress(1.0);
         }
+        return kept;
     }
     std::vector<FrameRun> merged = asked;
     std::ranges::sort(merged, {}, &FrameRun::first);
@@ -336,8 +338,8 @@ std::vector<Fingerprints> VideoReads::read(const std::vector<FrameSpan>& spans, 
     while (true) {
         const std::size_t tried = decoder_;
         try {
-            read = read_merged(runs, decoders_[tried], read_size(width, height), spans.size() == 1 ? enough : nullptr,
-                               onward, cancel);
+            read = read_merged(runs, decoders_[tried], read_size(width, height), enough_of_one, onward,
+                               cancel);
             break;
         } catch (const Cancelled&) {
             throw;

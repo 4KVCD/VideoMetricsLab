@@ -261,6 +261,7 @@ struct Demuxer {
     decltype(&::avformat_close_input) avformat_close_input;
     decltype(&::avcodec_find_decoder) avcodec_find_decoder;
     decltype(&::avcodec_parameters_to_context) avcodec_parameters_to_context;
+    decltype(&::avcodec_flush_buffers) avcodec_flush_buffers;
     decltype(&::av_frame_apply_cropping) av_frame_apply_cropping;
     decltype(&::av_pix_fmt_desc_get) av_pix_fmt_desc_get;
     decltype(&::av_get_pix_fmt_name) av_get_pix_fmt_name;
