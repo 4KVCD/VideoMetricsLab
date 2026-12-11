@@ -2171,9 +2171,7 @@ videos' results.
 video as Exports include say once its run ends: **Save to** puts it next to
 the test video, or in the export folder (next to the video while none is
 set). No file is replaced: where a name is taken, the new files are
-numbered. Settings from before these
-choices carry over: results and graphs in a .zip, and weak segments as loose
-files where they were exported alone.
+numbered.
 
 ### Weak segment profiles
 

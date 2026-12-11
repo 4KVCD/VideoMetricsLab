@@ -69,11 +69,6 @@ struct Settings {
     // that is empty).
     bool after_run_export = false;
     std::string after_run_place = "beside";
-    // Before export_items, read only to carry their choice over (never
-    // saved): after each run, results and graphs as a .zip ("" not,
-    // "beside", "folder"), and weak segments as JSON and CSV, likewise.
-    std::string auto_export;
-    std::string auto_export_segments;
 
     // What a newly added video starts with (each row's own settings are
     // edited in the window's Options panel).

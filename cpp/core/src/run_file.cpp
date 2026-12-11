@@ -1,14 +1,13 @@
 #include "vml/run_file.h"
 
-#include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <variant>
 
 #include "vml/build_info.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/metrics.h"
-#include "vml/model_select.h"
 #include "vml/platform/system.h"
 #include "vml/temp_files.h"
 #include "vml/python_json.h"
@@ -192,51 +191,19 @@ std::string python_type_name(const nlohmann::json& value) {
     }
 }
 
-// A file saved while VMAF v1 was a model of the one VMAF column holds its v1
-// scores as "vmaf": they become VMAF v1's, so that they show in the VMAF v1
-// column and are never taken for VMAF v0.6.1's (_v1_from_old_vmaf_column).
+// An old file's VMAF v1 scores become VMAF v1's, so that they show in the
+// VMAF v1 column and are never taken for VMAF v0.6.1's (the Python app's
+// _v1_from_old_vmaf_column).
 void v1_from_old_vmaf_column(ComparisonResult& result) {
-    const FrameMetricResult* vmaf = result.metric_results.frame("vmaf");
-    const bool v1_choice = result.model_choice && !result.model_choice->empty() &&
-                           is_builtin_model_choice(*result.model_choice);
-    if (!v1_choice || vmaf == nullptr || result.metric_results.has("vmaf_v1")) {
+    std::optional<MetricResultSet> scores = with_v1_in_its_column(result);
+    if (!scores) {
         return;
     }
-    MetricResultSet moved;
-    for (const std::string& key : result.metric_results.keys()) {
-        if (key == "vmaf") {
-            moved.add(FrameMetricResult{"vmaf_v1", vmaf->frame, vmaf->time, vmaf->values, vmaf->provenance,
-                                        vmaf->av1_grain_dav1d});
-        } else if (const FrameMetricResult* frame = result.metric_results.frame(key)) {
-            moved.add(*frame);
-        } else if (const SequenceMetricResult* sequence = result.metric_results.sequence(key)) {
-            moved.add(*sequence);
-        }
-    }
-    result.metric_results = std::move(moved);
+    result.metric_results = std::move(*scores);
     result.model_v1 = result.model;
     result.model_choice_v1 = result.model_choice;
     result.model.clear();
     result.model_choice = std::string(auto_model_choice);
-}
-
-// The result's metrics in the registry's order (metrics()), then any other
-// it has in its own order. A result keeps them in the order they came in,
-// which a run's passes and its saved scores give differently: the same
-// scores, saved after a run or from saved scores, would be different files.
-std::vector<std::string> saved_order(const MetricResultSet& results) {
-    std::vector<std::string> keys;
-    for (const MetricDefinition& metric : metrics()) {
-        if (results.has(std::string(metric.key))) {
-            keys.emplace_back(metric.key);
-        }
-    }
-    for (const std::string& key : results.keys()) {
-        if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
-            keys.push_back(key);
-        }
-    }
-    return keys;
 }
 
 // The details' paths are the run's files. A run file of v2.6 or older, made
@@ -261,8 +228,10 @@ void name_the_runs_files(ComparisonResult& result) {
 }  // namespace
 
 std::string run_file_text(const ComparisonResult& result, const std::string& label) {
+    // In the app's order: a result keeps its metrics as they came in, which a run's passes and its saved scores give
+    // differently, and the same scores would be different files.
     Json metrics = Json::array();
-    for (const std::string& key : saved_order(result.metric_results)) {
+    for (const std::string& key : in_metric_order(result.metric_results.keys())) {
         if (const FrameMetricResult* frame = result.metric_results.frame(key)) {
             metrics.push_back(metric_to_dict(*frame));
         } else if (const SequenceMetricResult* sequence = result.metric_results.sequence(key)) {

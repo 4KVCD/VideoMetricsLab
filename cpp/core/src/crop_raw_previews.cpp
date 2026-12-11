@@ -185,21 +185,6 @@ std::string pieced_input(const std::string& path, const std::vector<ByteRange>& 
     return input;
 }
 
-// The command that decodes a raw stream's preview from `input` (the input
-// options and -i): its first `frames` pictures from there.
-std::vector<std::string> byte_preview_command(const std::string& ffmpeg, const std::vector<std::string>& input,
-                                              int frames, const std::optional<std::string>& hwaccel,
-                                              const BeforeSampling& before) {
-    std::vector<std::string> command = ffmpeg_command_start(ffmpeg, {"-nostats"});
-    const std::vector<std::string> decoding = hwaccel_args(hwaccel);
-    append(command, decoding);
-    append(command, input);
-    command.insert(command.end(), {"-map", "0:" + std::string(video_stream), "-frames:v", std::to_string(frames), "-vf",
-                                   before.luma(hwaccel)});
-    append(command, luma_output);
-    return command;
-}
-
 // The command that decodes a video's preview frames `frames` (in order, each
 // once) in one pass from its start, for a raw stream that cannot be read from
 // a byte partway (reads_from_a_byte), or a video whose previews found no
@@ -268,7 +253,7 @@ std::pair<std::vector<Pictures>, std::vector<std::string>> run_byte_previews(
         try {
             previews.push_back(run_detection(
                 [&](const std::optional<std::string>& attempt) {
-                    return byte_preview_command(ffmpeg, input, 2, attempt, before);
+                    return first_pictures_command(ffmpeg, input, 2, attempt, before);
                 },
                 path, cancel, hwaccel, 60s));
         } catch (const CropDetectError& error) {

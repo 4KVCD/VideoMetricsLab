@@ -15,7 +15,6 @@
 #include "vml/append.h"
 #include "vml/difference.h"
 #include "vml/metrics.h"
-#include "vml/model_select.h"
 #include "vml/number_format.h"
 #include "vml/platform/paths.h"
 #include "vml/python_json.h"
@@ -57,28 +56,10 @@ std::vector<std::string> column_keys(const MetricResultSet& scores) {
     return keys;
 }
 
-// A result's metrics as they are exported: an old result whose VMAF was
-// scored with a bundled VMAF v1 model (from before VMAF v1 had a column of
-// its own) has that VMAF in the vmaf_v1 column.
+// A result's metrics as they are exported: an old result's VMAF v1 scores in
+// the vmaf_v1 column.
 MetricResultSet portable_metric_results(const ComparisonResult& result) {
-    const FrameMetricResult* vmaf = result.metric_results.frame("vmaf");
-    const bool v1_choice = result.model_choice && is_builtin_model_choice(*result.model_choice);
-    if (!v1_choice || vmaf == nullptr || result.metric_results.has("vmaf_v1")) {
-        return result.metric_results;
-    }
-    MetricResultSet moved;
-    for (const std::string& key : result.metric_results.keys()) {
-        if (key == "vmaf") {
-            FrameMetricResult renamed = *vmaf;
-            renamed.key = "vmaf_v1";
-            moved.add(renamed);
-        } else if (const FrameMetricResult* frame = result.metric_results.frame(key)) {
-            moved.add(*frame);
-        } else if (const SequenceMetricResult* sequence = result.metric_results.sequence(key)) {
-            moved.add(*sequence);
-        }
-    }
-    return moved;
+    return with_v1_in_its_column(result).value_or(result.metric_results);
 }
 
 // A result's scores as export_csv lays them out: every frame any metric

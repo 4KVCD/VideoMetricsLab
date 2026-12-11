@@ -184,6 +184,7 @@ struct VshipLibrary {
 
     platform::DynamicLibrary library;
     vship_api::Version (*get_version)();
+    std::string version_text() const;  // get_version's: "5.1.2"
     int (*get_device_count)(int* count);
     int (*get_device_info)(vship_api::DeviceInfo* info, int gpu_id);
     int (*gpu_full_check)(int gpu_id);
@@ -273,8 +274,10 @@ struct VshipDevice {
     std::vector<VulkanGpu> gpus{};
 };
 
-// The build `device` was found by, as the app shows it: "Vship-fast 5.1.2",
-// "Vship 5.1.2", "Vship 5.1.1 HIP" or "Vship 5.1.2 CUDA".
+// A build by its library's version, as the app shows it and saved scores record
+// it: "Vship-fast 5.1.2", "Vship 5.1.2", "Vship 5.1.1 HIP" or "Vship 5.1.2 CUDA".
+std::string vship_build_name(VshipBuild build, const std::string& version);
+// The build `device` was found by.
 std::string vship_build_name(const VshipDevice& device);
 
 // A build's library, loaded once in this process: a process loads only one

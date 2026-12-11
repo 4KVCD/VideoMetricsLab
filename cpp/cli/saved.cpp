@@ -55,14 +55,11 @@ bool is_hex(const std::string& text) {
            std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
 }
 
-// `keys` in the app's order of metrics.
-std::vector<std::string> in_metric_order(const std::vector<std::string>& keys) {
-    std::vector<std::string> ordered;
-    for (const MetricDefinition& metric : metrics()) {
-        if (std::find(keys.begin(), keys.end(), metric.key) != keys.end()) {
-            ordered.emplace_back(metric.key);
-        }
-    }
+// The metrics `keys` that the reports can give, in the app's order: not a newer version's, of which this build does
+// not know whether higher is better.
+std::vector<std::string> reported_metrics(const std::vector<std::string>& keys) {
+    std::vector<std::string> ordered = in_metric_order(keys);
+    std::erase_if(ordered, [](const std::string& key) { return find_metric(key) == nullptr; });
     return ordered;
 }
 
@@ -73,7 +70,7 @@ TestVideo video_of(ComparisonResult result) {
     video.path = result.distorted;
     video.info = result.distorted_info;
     video.source = result.source_info;
-    video.metrics = in_metric_order(result.metric_results.keys());
+    video.metrics = reported_metrics(result.metric_results.keys());
     video.save_scores = false;
     video.from_cache = true;
     video.result = std::move(result);
@@ -122,7 +119,7 @@ bool report_groups(OutputArguments output, const Settings& settings, std::vector
             }
         }
     }
-    asked = in_metric_order(asked);
+    asked = reported_metrics(asked);
     if (output.segments_saved) {
         take_saved_segments_of_scores(output, settings, asked, reporter.message);
     }

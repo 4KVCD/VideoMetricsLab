@@ -257,21 +257,30 @@ bool luma_in_its_own_depth(const std::string& pix_fmt) {
     return std::regex_match(pix_fmt, planar);
 }
 
+// The command that decodes the first `frames` pictures of `input` (the input
+// options and -i).
+std::vector<std::string> first_pictures_command(const std::string& ffmpeg, const std::vector<std::string>& input,
+                                                int frames, const std::optional<std::string>& hwaccel,
+                                                const BeforeSampling& before) {
+    std::vector<std::string> command = ffmpeg_command_start(ffmpeg, {"-nostats"});
+    const std::vector<std::string> decoding = hwaccel_args(hwaccel);
+    append(command, decoding);
+    append(command, input);
+    command.insert(command.end(), {"-map", "0:" + std::string(video_stream), "-frames:v", std::to_string(frames), "-vf",
+                                   before.luma(hwaccel)});
+    append(command, luma_output);
+    return command;
+}
+
 // The command that decodes `frames` pictures from `start` seconds (-ss, an
 // accurate seek: the pictures from that time on, as the app's decoder feeds
 // them), `input` the video's input options (a raw YUV file's size and
 // format, VideoInfo::input_options).
 std::vector<std::string> preview_command(const std::string& ffmpeg, const std::string& path,
-                                         const std::vector<std::string>& input, double start, int frames,
+                                         std::vector<std::string> input, double start, int frames,
                                          const std::optional<std::string>& hwaccel, const BeforeSampling& before) {
-    std::vector<std::string> command = ffmpeg_command_start(ffmpeg, {"-nostats"});
-    const std::vector<std::string> decoding = hwaccel_args(hwaccel);
-    append(command, decoding);
-    append(command, input);
-    command.insert(command.end(), {"-ss", format_fixed(start, 3), as_stored, "-i", path, "-map", "0:" + std::string(video_stream),
-                                   "-frames:v", std::to_string(frames), "-vf", before.luma(hwaccel)});
-    append(command, luma_output);
-    return command;
+    input.insert(input.end(), {"-ss", format_fixed(start, 3), as_stored, "-i", path});
+    return first_pictures_command(ffmpeg, input, frames, hwaccel, before);
 }
 
 // A decoded picture's luma judged into `pictures`, and kept if asked.

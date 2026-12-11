@@ -296,6 +296,12 @@ VshipLibrary::VshipLibrary(platform::DynamicLibrary loaded) : library(std::move(
         reinterpret_cast<decltype(compute_handler_from_device)>(library.find("Vship_ComputeHandlerFromDevice"));
 }
 
+std::string VshipLibrary::version_text() const {
+    const vship_api::Version version = get_version();
+    return std::to_string(version.major) + "." + std::to_string(version.minor) + "." +
+           std::to_string(version.minorMinor);
+}
+
 std::string VshipLibrary::message(std::optional<int> code) const {
     std::array<char, 1024> buffer{};
     if (code) {
@@ -373,10 +379,12 @@ std::optional<std::string> size_refusal(const VshipDevice& device, const std::st
            detail + ")";
 }
 
-std::string vship_build_name(const VshipDevice& device) {
-    const VshipBuildFacts& facts = vship_build_facts(device.build);
-    return std::string(facts.name) + device.version + std::string(facts.name_end);
+std::string vship_build_name(VshipBuild build, const std::string& version) {
+    const VshipBuildFacts& facts = vship_build_facts(build);
+    return std::string(facts.name) + version + std::string(facts.name_end);
 }
+
+std::string vship_build_name(const VshipDevice& device) { return vship_build_name(device.build, device.version); }
 
 VshipProbe probe_vship_device(VshipBuild build, const SkippedGpus& skipped,
                               const std::function<void(int gpu_id, const std::string& name)>& checking) {
@@ -489,14 +497,10 @@ VshipProbe probe_vship_device(VshipBuild build, const SkippedGpus& skipped,
         return {std::nullopt, reasons, others_unchecked_after};
     }
     const auto& [integrated, gpu_id, name] = usable.front();
-    const vship_api::Version version = library->get_version();
     const VshipBuildFacts& facts = vship_build_facts(build);
     const std::optional<GpuVendor> vendor =
         facts.vendor != GpuVendor::none ? std::optional(facts.vendor) : vulkan_vendor_of(name);
-    VshipDevice device{std::string(facts.backend), name, gpu_id,
-                       std::to_string(version.major) + "." + std::to_string(version.minor) + "." +
-                           std::to_string(version.minorMinor),
-                       vendor, build};
+    VshipDevice device{std::string(facts.backend), name, gpu_id, library->version_text(), vendor, build};
     device.gpus = vulkan_gpus();
     return {device, ""};
 }

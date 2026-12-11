@@ -1639,7 +1639,7 @@ TEST(MetricCache, SavedComparisonsAreListedReadAndDeleted) {
     // Deleted: only its own folder; another path is refused.
     SavedComparison elsewhere = list[1];
     elsewhere.folder = folder / "s.mp4";  // not a folder under v2
-    EXPECT_FALSE(delete_saved_comparison(cache, elsewhere));
+    EXPECT_FALSE(delete_saved_comparisons(cache, {elsewhere}).front());
     EXPECT_TRUE(std::filesystem::exists(folder / "s.mp4"));
     // v2's .deleted a link someone made (a symlink, or on Windows a junction):
     // refused, and the folder it points to left alone (clearing the old
@@ -1654,7 +1654,7 @@ TEST(MetricCache, SavedComparisonsAreListedReadAndDeleted) {
         std::error_code no_link;
         std::filesystem::create_directory_symlink(pointed, aside, no_link);
         if (!no_link) {
-            EXPECT_FALSE(delete_saved_comparison(cache, list[1]));
+            EXPECT_FALSE(delete_saved_comparisons(cache, {list[1]}).front());
             EXPECT_TRUE(std::filesystem::exists(pointed / "keep.txt"));
             EXPECT_TRUE(std::filesystem::exists(second / "context.json"));
             std::filesystem::remove(aside);  // the link, not what it points to
@@ -1670,7 +1670,7 @@ TEST(MetricCache, SavedComparisonsAreListedReadAndDeleted) {
         const std::filesystem::path held = list[1].scores.front().file;
         std::FILE* open = _wfsopen(held.c_str(), L"rb", _SH_DENYNO);
         ASSERT_NE(open, nullptr);
-        EXPECT_FALSE(delete_saved_comparison(cache, list[1]));
+        EXPECT_FALSE(delete_saved_comparisons(cache, {list[1]}).front());
         EXPECT_TRUE(std::filesystem::exists(second / "context.json"));
         EXPECT_EQ(list_saved_comparisons(cache).size(), 2U);
         std::fclose(open);
@@ -1683,7 +1683,7 @@ TEST(MetricCache, SavedComparisonsAreListedReadAndDeleted) {
     std::FILE* still_open = _wfsopen((leftover / "vmaf_0.npz").c_str(), L"rb", _SH_DENYNO);
     ASSERT_NE(still_open, nullptr);
 #endif
-    EXPECT_TRUE(delete_saved_comparison(cache, list[1]));
+    EXPECT_TRUE(delete_saved_comparisons(cache, {list[1]}).front());
     EXPECT_FALSE(std::filesystem::exists(second));
 #ifdef _WIN32
     std::fclose(still_open);

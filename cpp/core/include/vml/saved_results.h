@@ -213,16 +213,13 @@ std::map<std::string, std::filesystem::path> saved_scores_by_rule(const SavedCom
                                                                   const SavedScoreRule& rule, SavedScoreReads& reads,
                                                                   VideosWouldUse* videos_would_use = nullptr);
 
-// Deletes the comparison's folder, which must be one under `base`'s v2
-// folder: whether it is gone. Whole or not at all: where one of its files
-// is in use, either nothing of it is deleted (it is still listed), or it is
-// moved out of the comparisons (v2/.deleted) and what was in use is deleted
-// at the next delete.
-bool delete_saved_comparison(const std::filesystem::path& base, const SavedComparison& comparison);
-
-// Deletes each, as delete_saved_comparison does, the index brought up to
-// date once for them all: whether each is gone, in the list's order. One
-// that could not be deleted is tried once more after the others.
+// Deletes each comparison's folder, which must be one under `base`'s v2
+// folder: whether each is gone, in the list's order. Whole or not at all:
+// where one of its files is in use, either nothing of it is deleted (it is
+// still listed), or it is moved out of the comparisons (v2/.deleted) and what
+// was in use is deleted at the next delete. One that could not be deleted is
+// tried once more after the others. The index is brought up to date once for
+// them all.
 std::vector<bool> delete_saved_comparisons(const std::filesystem::path& base,
                                            const std::vector<SavedComparison>& comparisons);
 

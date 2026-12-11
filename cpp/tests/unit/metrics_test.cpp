@@ -159,6 +159,11 @@ TEST(Metrics, OrderedMetricsPutTheUsersOrderFirst) {
     EXPECT_EQ(keys_of(ordered_metrics({})), registry);
 }
 
+// Saved metrics in the registry's order, each once; one of a newer version, which this build does not know, stays, last.
+TEST(Metrics, SavedMetricsThisBuildDoesNotKnowComeLast) {
+    EXPECT_EQ(in_metric_order({"newer", "xpsnr", "vmaf", "newer"}), (std::vector<std::string>{"vmaf", "xpsnr", "newer"}));
+}
+
 // A run saves the planes of the YUV metrics it asks for, which are
 // calculated with them (with_planes), and the views drop the planes not
 // shown (drop_planes_not_in), keeping every other metric.

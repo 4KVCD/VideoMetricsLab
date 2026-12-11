@@ -541,8 +541,8 @@ std::optional<std::filesystem::path> emptied_aside(const std::filesystem::path& 
     return error ? std::nullopt : std::optional(aside);
 }
 
-// delete_saved_comparison's work, within the caller's `edit`, with `v2`'s
-// canonical path and its `aside` (emptied_aside): whether it deleted it.
+// delete_saved_comparisons' work on one of them, within its `edit`, with
+// `v2`'s canonical path and its `aside` (emptied_aside): whether it deleted it.
 //
 // Moved aside first, whole or not at all, then deleted: deleted where it is,
 // file by file, a file open without leave to delete it (a details reader, a
@@ -580,10 +580,6 @@ bool gone_already(const std::filesystem::path& base, const std::filesystem::path
 }
 
 }  // namespace
-
-bool delete_saved_comparison(const std::filesystem::path& base, const SavedComparison& comparison) {
-    return delete_saved_comparisons(base, {comparison}).front();
-}
 
 std::vector<bool> delete_saved_comparisons(const std::filesystem::path& base,
                                            const std::vector<SavedComparison>& comparisons) {

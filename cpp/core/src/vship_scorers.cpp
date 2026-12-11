@@ -135,13 +135,8 @@ PassScores VshipScorers::scores(long long pairs, const PerceptualFailures& failu
 }
 
 std::string VshipScorers::build_name() const {
-    if (plan_.build == VshipBuild::fast) {
-        return "Vship-fast " + plan_.device.version;
-    }
-    const vship_api::Version version = library_.get_version();
-    const std::string api = plan_.build == VshipBuild::hip ? " HIP" : plan_.build == VshipBuild::cuda ? " CUDA" : "";
-    return "Vship " + std::to_string(version.major) + "." + std::to_string(version.minor) + "." +
-           std::to_string(version.minorMinor) + api;
+    // The pass's build: `plan_.device` was found by Vship-fast where stock Vship calculates again what that failed
+    return vship_build_name(plan_.build, library_.version_text());
 }
 
 }  // namespace vml::vship_parts

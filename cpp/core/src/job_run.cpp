@@ -52,16 +52,6 @@
 
 namespace vml::job_parts {
 
-bool is_cancel(const std::exception_ptr& error) {
-    try {
-        std::rethrow_exception(error);
-    } catch (const Cancelled&) {
-        return true;
-    } catch (...) {
-        return false;
-    }
-}
-
 namespace {
 
 // Why a saved score is not kept beside a run's new scores (JobRun::saved_scores_fit).
@@ -753,7 +743,7 @@ bool JobRun::run_task(std::size_t task, bool fits_gpu) {
         // does not lose the others' metrics too.
         error = std::current_exception();
     }
-    if (error && is_cancel(error)) {
+    if (error && holds<Cancelled>(error)) {
         logger.info(name() + ": " + half + " cancelled after " + took_since(began));
     } else if (error) {
         const auto [why, tail] = failure_of(error);
@@ -768,7 +758,7 @@ bool JobRun::run_task(std::size_t task, bool fits_gpu) {
     }
     const std::lock_guard lock(mutex_);
     TaskState& state = tasks_[task];
-    if (!error || (!is_cancel(error) && failure_cause(error) == FailureCause::other)) {
+    if (!error || (!holds<Cancelled>(error) && failure_cause(error) == FailureCause::other)) {
         leave_to_vships_pass(task, output ? &*output : nullptr,
                              error ? "VMAF failed: " + failure_of(error).first : std::string(), Restart::error);
     }
@@ -778,9 +768,9 @@ bool JobRun::run_task(std::size_t task, bool fits_gpu) {
     // An FFmpeg or VMAF task's frames are its result's: its last progress report comes before its end. A perceptual
     // task's passes have told their scores themselves (report_pass)
     close_pass(task,
-               output                      ? "done"
-               : error && is_cancel(error) ? "cancelled"
-                                           : "failed",
+               output                             ? "done"
+               : error && holds<Cancelled>(error) ? "cancelled"
+                                                  : "failed",
                output ? std::optional(output->compared_frame_count) : std::nullopt);
     if (error) {
         state.error = error;
@@ -806,7 +796,7 @@ bool JobRun::run_task(std::size_t task, bool fits_gpu) {
 
 std::pair<std::string, std::string> JobRun::why_failed(std::size_t task) const {
     const std::exception_ptr& error = tasks_[task].error;
-    if (is_cancel(error) && cancel_.cancelled_itself()) {
+    if (holds<Cancelled>(error) && cancel_.cancelled_itself()) {
         return {stopped_at_the_time_limit, ""};  // the video alone: Cancelled says that the user stopped the run
     }
     return failure_of(error);
@@ -830,7 +820,7 @@ MetricEnd JobRun::metric_end(std::size_t task, const std::string& key) const {
         return {};
     }
     if (state.error) {
-        if (scheduler_.cancel.cancelled() && is_cancel(state.error)) {
+        if (scheduler_.cancel.cancelled() && holds<Cancelled>(state.error)) {
             return {MetricPhase::canceled, {}};
         }
         return {MetricPhase::failed, why_failed(task).first};
@@ -989,7 +979,7 @@ void JobRun::finish() {
 std::vector<std::size_t> JobRun::failures_to_report(bool cancelled) const {
     std::vector<std::size_t> failed;
     for (const std::size_t task : failed_) {
-        if (!cancelled || !is_cancel(tasks_[task].error)) {
+        if (!cancelled || !holds<Cancelled>(tasks_[task].error)) {
             failed.push_back(task);
         }
     }
@@ -1152,7 +1142,7 @@ void JobRun::report_no_result(const std::vector<std::size_t>& failed, bool cance
         }
         return;
     }
-    if (cancelled || (!failed.empty() && is_cancel(tasks_[failed.front()].error))) {
+    if (cancelled || (!failed.empty() && holds<Cancelled>(tasks_[failed.front()].error))) {
         logger.info(name() + ": cancelled");
         scheduler_.report_cancelled_once();
         return;

@@ -198,11 +198,6 @@ constexpr KeyedField saved_fields[] = {
     {"saved_score_engine", &Settings::saved_score_engine},
     {"saved_details_columns", &Settings::saved_details_columns},
 };
-// Read from the files of before export_items, to carry their choice over, and never saved.
-constexpr KeyedField old_fields[] = {
-    {"auto_export", &Settings::auto_export},
-    {"auto_export_segments", &Settings::auto_export_segments},
-};
 
 // A line copied with its old key or member left in it would save two settings as one.
 constexpr bool each_once(std::span<const KeyedField> fields) {
@@ -219,14 +214,8 @@ static_assert(each_once(saved_fields), "a key or a member stands twice in saved_
 
 // Where the setting `key` is kept, or nullptr where there is none.
 const Field* field_of(std::string_view key) {
-    for (const std::span<const KeyedField> fields : {std::span<const KeyedField>(saved_fields),
-                                                     std::span<const KeyedField>(old_fields)}) {
-        const auto found = std::ranges::find(fields, key, &KeyedField::key);
-        if (found != fields.end()) {
-            return &found->field;
-        }
-    }
-    return nullptr;
+    const auto found = std::ranges::find(saved_fields, key, &KeyedField::key);
+    return found != std::end(saved_fields) ? &found->field : nullptr;
 }
 
 // Whether `value` is a list whose every item `fits`.
@@ -410,60 +399,6 @@ std::vector<std::string> exported_items(const Settings& settings) {
 
 namespace {
 
-// The exports after each run as a file from before export_items chose
-// them: results (JSON) and graphs in a .zip, weak segments as files of their
-// own, each next to the test video or in the export folder; both on, all in
-// the .zip, where the results and graphs went. Neither: the defaults.
-void carry_over_auto_export(Settings& settings) {
-    const auto chosen = [](const std::string& place) { return place == "beside" || place == "folder"; };
-    const bool results = chosen(settings.auto_export);
-    const bool segments = chosen(settings.auto_export_segments);
-    if (!results && !segments) {
-        return;
-    }
-    settings.export_items.clear();
-    if (results) {
-        settings.export_items = {"results", "graphs"};
-    }
-    if (segments) {
-        settings.export_items.push_back("weak_segments");
-    }
-    settings.after_run_export = true;
-    settings.after_run_place = results ? settings.auto_export : settings.auto_export_segments;
-    // Results were JSON alone, weak segments JSON and CSV: with weak
-    // segments, both (the results as CSV too, which there was no choice of).
-    settings.export_formats = segments ? std::vector<std::string>{"json", "csv"} : std::vector<std::string>{"json"};
-    settings.export_zip = results;
-}
-
-// Exports as the first v2.7 builds chose them, results by format
-// ("results_json", "results_csv") and weak segments always as JSON and CSV:
-// Results in the formats its boxes ticked, or, with weak segments alone,
-// both formats as they were written.
-void carry_over_result_formats(Settings& settings) {
-    std::vector<std::string> formats;
-    std::vector<std::string> items;
-    bool results = false;
-    for (const std::string& item : settings.export_items) {
-        if (item == "results_json" || item == "results_csv") {
-            formats.push_back(item == "results_json" ? "json" : "csv");
-            if (!results) {
-                items.push_back("results");
-                results = true;
-            }
-        } else {
-            items.push_back(item);
-        }
-    }
-    if (results) {
-        std::sort(formats.begin(), formats.end(), std::greater<>());  // json, then csv
-        settings.export_formats = formats;
-    } else if (std::find(items.begin(), items.end(), "weak_segments") != items.end()) {
-        settings.export_formats = export_format_keys();
-    }
-    settings.export_items = items;
-}
-
 // The metrics hidden at first that the window did not have when these
 // settings were saved (not in listed_metrics): hidden, and ticked so that
 // showing one in Add/remove metrics calculates it. A file without
@@ -613,11 +548,6 @@ Settings from_object(Json data, ReadPast read_past = ReadPast::logged) {
     if (settings.theme == "mocha") {  // a theme before there were looks
         settings.theme = "dark";
         settings.dark_look = "mocha";
-    }
-    if (!data.contains("export_items")) {
-        carry_over_auto_export(settings);
-    } else if (!data.contains("export_formats")) {
-        carry_over_result_formats(settings);
     }
     hide_new_metrics(settings);
     // CAMBI, CIEDE2000 and MS-SSIM followed VMAF's place before they had their own.

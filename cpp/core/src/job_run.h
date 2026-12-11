@@ -38,9 +38,6 @@ struct TaskWaits {
     std::vector<std::optional<TaskWait>> tasks;
 };
 
-// Whether a task ended because it was cancelled.
-bool is_cancel(const std::exception_ptr& error);
-
 // One video: its tasks, which the scheduler's CPU and GPU lanes run, their
 // progress, and the result they make together (the Python app's JobRun).
 class JobRun {

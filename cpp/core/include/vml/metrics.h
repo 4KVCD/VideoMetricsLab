@@ -155,6 +155,10 @@ std::span<const MetricDefinition> metrics();
 // after its metric. Unknown keys, planes and repeats in `order` are skipped.
 std::vector<const MetricDefinition*> ordered_metrics(const std::vector<std::string>& order);
 
+// `keys`, each once, in metrics()' order, then those this build does not know
+// (a newer version's, in a saved score or a run file) in their own.
+std::vector<std::string> in_metric_order(const std::vector<std::string>& keys);
+
 // The metric with this key, or nullptr if there is none.
 const MetricDefinition* find_metric(std::string_view key);
 

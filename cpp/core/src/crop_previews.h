@@ -85,14 +85,18 @@ public:
 };
 
 // crop_previews.cpp: whether a pixel format's luma is taken as it is
-// (luma_in_its_own_depth); FFmpeg's command for the pictures from a time on
-// (preview_command); a picture judged into the others (add_picture); a command
-// run, on the GPU's decoder and else in software (run_detection); one preview by
-// FFmpeg (run_preview), by whichever decodes the video's codec (exact_preview),
-// or several by one feeding of the app's decoder (fed_previews_at).
+// (luma_in_its_own_depth); FFmpeg's command for an input's first pictures
+// (first_pictures_command), and for those from a time on (preview_command); a
+// picture judged into the others (add_picture); a command run, on the GPU's
+// decoder and else in software (run_detection); one preview by FFmpeg
+// (run_preview), by whichever decodes the video's codec (exact_preview), or
+// several by one feeding of the app's decoder (fed_previews_at).
 bool luma_in_its_own_depth(const std::string& pix_fmt);
+std::vector<std::string> first_pictures_command(const std::string& ffmpeg, const std::vector<std::string>& input,
+                                                int frames, const std::optional<std::string>& hwaccel,
+                                                const BeforeSampling& before);
 std::vector<std::string> preview_command(const std::string& ffmpeg, const std::string& path,
-                                         const std::vector<std::string>& input, double start, int frames,
+                                         std::vector<std::string> input, double start, int frames,
                                          const std::optional<std::string>& hwaccel, const BeforeSampling& before);
 void add_picture(Pictures& pictures, LumaPicture&& picture, Keep keep);
 Pictures run_detection(const std::function<std::vector<std::string>(const std::optional<std::string>&)>& command,

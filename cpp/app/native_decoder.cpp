@@ -640,20 +640,6 @@ private:
     bool failed_ = false;
 };
 
-// The keyframes of the video at `path`, shared for the life of the process
-// by the file's path, size and time (a file written again is read again).
-std::shared_ptr<ContainerKeyframes> container_keyframes(const std::filesystem::path& path, CountedCodec codec) {
-    const std::string key = platform::file_key(path) + '|' + std::to_string(static_cast<int>(codec));
-    static std::mutex mutex;
-    static std::map<std::string, std::shared_ptr<ContainerKeyframes>> maps;
-    const std::lock_guard lock(mutex);
-    std::shared_ptr<ContainerKeyframes>& map = maps[key];
-    if (!map) {
-        map = std::make_shared<ContainerKeyframes>(path, codec);
-    }
-    return map;
-}
-
 // A decoder of `stream`, not started yet: on the GPU `gpu`, or in software
 // without one. `exported`: the side data its frames carry (export_side_data).
 // Nothing when out of memory.
@@ -1500,9 +1486,9 @@ RawKeyframes* FfmpegNativeVideo::Session::raw_map() {
         const AVFormatContext* format = decoding_->format;
         const std::string_view demuxer = format != nullptr ? format->iformat->name : "";
         if (demuxer == "vvc") {
-            raw_map_ = raw_keyframes(path_, RawCodec::vvc);
+            raw_map_ = shared_keyframes<RawKeyframes>(path_, RawCodec::vvc);
         } else if (demuxer == "hevc") {
-            raw_map_ = raw_keyframes(path_, RawCodec::hevc);
+            raw_map_ = shared_keyframes<RawKeyframes>(path_, RawCodec::hevc);
         }
     }
     return raw_map_.get();
@@ -1536,11 +1522,11 @@ ContainerKeyframes* FfmpegNativeVideo::Session::container_map() {
         if (always_counted_ && format != nullptr) {
             const AVCodecID codec = format->streams[decoding_->stream]->codecpar->codec_id;
             if (codec == AV_CODEC_ID_HEVC) {
-                container_map_ = container_keyframes(path_, CountedCodec::hevc);
+                container_map_ = shared_keyframes<ContainerKeyframes>(path_, CountedCodec::hevc);
             } else if (codec == AV_CODEC_ID_VVC) {
-                container_map_ = container_keyframes(path_, CountedCodec::vvc);
+                container_map_ = shared_keyframes<ContainerKeyframes>(path_, CountedCodec::vvc);
             } else if (codec == AV_CODEC_ID_H264) {
-                container_map_ = container_keyframes(path_, CountedCodec::h264);
+                container_map_ = shared_keyframes<ContainerKeyframes>(path_, CountedCodec::h264);
             }
         }
     }

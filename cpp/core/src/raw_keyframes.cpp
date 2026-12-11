@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <map>
-#include <string>
 #include <utility>
 
 #include "bitstream.h"
@@ -285,18 +283,6 @@ void H264Keyframes::close_keyframe() {
         keyframes_.push_back({*open_offset_, open_before_ + open_leading_});
     }
     open_offset_.reset();
-}
-
-std::shared_ptr<RawKeyframes> raw_keyframes(const std::filesystem::path& path, RawCodec codec) {
-    const std::string key = platform::file_key(path) + '|' + std::to_string(static_cast<int>(codec));
-    static std::mutex mutex;
-    static std::map<std::string, std::shared_ptr<RawKeyframes>> maps;
-    const std::lock_guard lock(mutex);
-    std::shared_ptr<RawKeyframes>& map = maps[key];
-    if (!map) {
-        map = std::make_shared<RawKeyframes>(path, codec);
-    }
-    return map;
 }
 
 }  // namespace vml

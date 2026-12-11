@@ -36,19 +36,6 @@ void add_once(std::vector<std::string>& list, const std::string& text) {
     }
 }
 
-std::vector<std::string> in_metric_order(const std::vector<std::string>& keys) {
-    std::vector<std::string> ordered;
-    for (const MetricDefinition& metric : metrics()) {
-        if (std::find(keys.begin(), keys.end(), metric.key) != keys.end()) {
-            add_once(ordered, std::string(metric.key));
-        }
-    }
-    for (const std::string& key : keys) {  // a metric this build doesn't know, last
-        add_once(ordered, key);
-    }
-    return ordered;
-}
-
 bool is_plane(const std::string& key) {
     const MetricDefinition* metric = find_metric(key);
     return metric != nullptr && metric->is_plane();

@@ -4,6 +4,7 @@
 
 #include "vml/build_info.h"
 #include "vml/metrics.h"
+#include "vml/model_select.h"
 #include "vml/score_identity.h"
 #include "vml/stats.h"
 
@@ -135,6 +136,26 @@ const FrameMetricResult* MetricResultSet::frame(const std::string& key) const {
 const SequenceMetricResult* MetricResultSet::sequence(const std::string& key) const {
     const auto found = sequences_.find(key);
     return found == sequences_.end() ? nullptr : &found->second;
+}
+
+std::optional<MetricResultSet> with_v1_in_its_column(const ComparisonResult& result) {
+    const MetricResultSet& scores = result.metric_results;
+    const FrameMetricResult* vmaf = scores.frame("vmaf");
+    const bool v1_choice = result.model_choice && is_builtin_model_choice(*result.model_choice);
+    if (!v1_choice || vmaf == nullptr || scores.has("vmaf_v1")) {
+        return std::nullopt;
+    }
+    MetricResultSet moved;
+    for (const std::string& key : scores.keys()) {
+        if (key == "vmaf") {
+            FrameMetricResult v1 = *vmaf;
+            v1.key = "vmaf_v1";
+            moved.add(std::move(v1));
+        } else {
+            moved.copy_from(scores, key);
+        }
+    }
+    return moved;
 }
 
 FrameScores frame_scores_from_results(const MetricResultSet& results) {

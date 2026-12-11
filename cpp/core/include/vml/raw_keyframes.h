@@ -25,10 +25,14 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
+
+#include "vml/platform/paths.h"
 
 namespace vml {
 
@@ -143,8 +147,20 @@ private:
     std::vector<RawKeyframe> keyframes_;
 };
 
-// The map of the raw stream at `path`, shared for the life of the process
-// by the file's path, size and time (a file written again is read again).
-std::shared_ptr<RawKeyframes> raw_keyframes(const std::filesystem::path& path, RawCodec codec);
+// The keyframes of the video at `path` as a `Map` (RawKeyframes, or another
+// made from a path and a codec), shared for the life of the process by the
+// file's path, size and time (a file written again is read again).
+template <class Map, class Codec>
+std::shared_ptr<Map> shared_keyframes(const std::filesystem::path& path, Codec codec) {
+    const std::string key = platform::file_key(path) + '|' + std::to_string(static_cast<int>(codec));
+    static std::mutex mutex;
+    static std::map<std::string, std::shared_ptr<Map>> maps;
+    const std::lock_guard lock(mutex);
+    std::shared_ptr<Map>& map = maps[key];
+    if (!map) {
+        map = std::make_shared<Map>(path, codec);
+    }
+    return map;
+}
 
 }  // namespace vml

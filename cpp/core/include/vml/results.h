@@ -247,4 +247,9 @@ struct ComparisonResult {
     bool has_metric(const std::string& key) const { return metric_results.has(key); }
 };
 
+// The metrics of a result saved while VMAF v1 was a model of the one VMAF
+// column (its model choice is a bundled v1 model): its "vmaf" scores as
+// "vmaf_v1", the rest as they are. Nothing for any other result.
+std::optional<MetricResultSet> with_v1_in_its_column(const ComparisonResult& result);
+
 }  // namespace vml

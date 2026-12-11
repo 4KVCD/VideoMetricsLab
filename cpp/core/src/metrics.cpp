@@ -343,6 +343,21 @@ std::vector<const MetricDefinition*> ordered_metrics(const std::vector<std::stri
     return ordered;
 }
 
+std::vector<std::string> in_metric_order(const std::vector<std::string>& keys) {
+    std::vector<std::string> ordered;
+    for (const MetricDefinition& metric : registry) {
+        if (std::find(keys.begin(), keys.end(), metric.key) != keys.end()) {
+            ordered.emplace_back(metric.key);
+        }
+    }
+    for (const std::string& key : keys) {
+        if (std::find(ordered.begin(), ordered.end(), key) == ordered.end()) {
+            ordered.push_back(key);
+        }
+    }
+    return ordered;
+}
+
 const MetricDefinition* find_metric(std::string_view key) {
     for (const MetricDefinition& metric : registry) {
         if (metric.key == key) {
