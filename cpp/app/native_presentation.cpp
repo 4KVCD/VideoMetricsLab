@@ -7,7 +7,9 @@
 #include "native_common.h"
 #include "native_device.h"
 #include "video_surround.h"
+#include "vml/app_log.h"
 #include "vml/model_select.h"
+#include "vml/platform/driver_threads.h"
 #include "vml/platform/library.h"
 
 namespace vml::app {
@@ -102,6 +104,12 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, HWN
     }
     if (presenter_ == nullptr) {
         throw std::runtime_error("Could not set up the native video presentation");
+    }
+    // Now that it has presented: the display's driver starts its threads with that where the display is another
+    // GPU's than the device (a laptop with two). None started later, while it played.
+    if (const int raised = platform::raise_driver_threads(); raised > 0) {
+        app_log::write(app_log::Level::info, "vml.native_playback",
+                       std::to_string(raised) + " threads of the graphics driver given normal priority");
     }
     try {
         thread_ = std::thread([this] { present_paced(); });

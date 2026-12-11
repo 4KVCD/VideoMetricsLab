@@ -27,6 +27,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+
+#include "vml/platform/driver_threads.h"
 #else
 #include <fcntl.h>
 #include <poll.h>
@@ -244,6 +246,21 @@ TEST(Paths, ASymbolicLinksTimeIsThatOfTheFileItLeadsTo) {
     } while (before != platform::modified_ns(target));
     ASSERT_TRUE(before);
     EXPECT_EQ(through_the_link, before);
+}
+#endif
+
+#ifdef _WIN32
+// Only a display driver's threads are raised: one of the app's own below
+// normal keeps its priority.
+TEST(DriverThreads, TheAppsOwnKeepTheirPriority) {
+    std::atomic<bool> done{false};
+    std::thread own([&done] { done.wait(false); });
+    SetThreadPriority(own.native_handle(), THREAD_PRIORITY_LOWEST);
+    raise_driver_threads();
+    EXPECT_EQ(GetThreadPriority(own.native_handle()), THREAD_PRIORITY_LOWEST);
+    done = true;
+    done.notify_one();
+    own.join();
 }
 #endif
 
