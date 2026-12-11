@@ -35,6 +35,8 @@ add_library(vml_core
     src/planned_gpu_checks.cpp
     src/task_plan.cpp
     src/task_snapshot.cpp
+    src/state_writer.cpp
+    src/video_state.cpp
     src/yuv_scores.cpp
     src/saved_context.cpp
     src/saved_score_files.cpp

@@ -101,9 +101,18 @@ void Scheduler::run() {
             if (admission_[run->index()].started && !run->finalized() && run->has_results()) {
                 run->finish();
             }
-            run->report_stopped();  // its facts, where nothing sent them: a video with no result
+            run->report_stopped(VideoEnd::canceled);  // its facts, where nothing sent them: a video with no result
         }
         report_cancelled_once();
+    } else if (lane_error_) {
+        // An event's receiver failed, and the run ends with it: so do the videos it was at.
+        for (const std::unique_ptr<JobRun>& run : runs_) {
+            try {
+                run->report_stopped(VideoEnd::failed);
+            } catch (const std::exception& error) {  // a receiver again: the first error is the run's
+                logger.warning(std::string("A video could not be told that the run failed: ") + error.what());
+            }
+        }
     }
     logger.info(std::string("Run ended") + (cancel.cancelled() ? " (cancelled)" : ""));
     if (lane_error_) {

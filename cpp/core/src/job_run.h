@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "state_writer.h"
 #include "vml/cancel.h"
 #include "vml/device.h"
 #include "vml/ffmpeg_run.h"
@@ -30,14 +31,6 @@
 namespace vml::job_parts {
 
 class Scheduler;
-
-// What keeps a task in its queue (Scheduler::wait_of): the video's own tasks under way that hold its place, and
-// whether another video's or run's do. With neither it starts in a moment.
-struct TaskWait {
-    std::vector<std::size_t> tasks;
-    bool by_others = false;
-    bool operator==(const TaskWait&) const = default;
-};
 
 // What each of a video's tasks waits for, none for those a lane has taken. The greater `number` is the later.
 struct TaskWaits {
@@ -113,6 +106,7 @@ private:
         std::optional<PerceptualTaskOutput> perceptual;
         std::exception_ptr error;  // once it has failed or was cancelled
         std::optional<Counts> progress;
+        long long counted = 0;  // its scorer's count over the passes that go on counting from each other
         // The task's metrics the CPU is calculating since the GPU failed;
         // its progress figures are then theirs.
         std::vector<std::string> cpu_keys;
@@ -146,6 +140,7 @@ private:
         // Its passes' times: those that ended, and the one under way.
         std::vector<PassTiming> timings;
         PassClock pass_clock;
+        bool pass_gave_scores = false;  // whether the one under way has told its scores (report_pass)
 
         bool finished() const { return result.has_value() || perceptual.has_value(); }
     };
@@ -177,8 +172,8 @@ private:
     // Forgets them, and withdraws them from the result so far: the task is made again from its start.
     void drop_pass_scores(std::size_t task);
     // With mutex_ held, once the GPU's video decoding was found wrong: the tasks that have ended, also those that
-    // failed after a pass, whose scores may come from wrong pictures, as FFmpeg decoded them on the GPU, or whose black bars are not those of `ended`, found since
-    // from the CPU's.
+    // failed after a pass, whose scores may come from wrong pictures, as FFmpeg decoded them on the GPU, or whose
+    // black bars are not those of `ended`, found since from the CPU's.
     std::vector<std::size_t> made_from_wrong_pictures(std::optional<std::size_t> ended) const;
     // With mutex_ held, as task `ended` ends: has those made again (take_again), their videos decoded on the CPU.
     // Whether there are any.
@@ -208,14 +203,36 @@ private:
     // Task `task`'s snapshot for its metrics `keys`, as a task of `kind` shown in `lane`.
     TaskSnapshot snapshot_of(std::size_t task, TaskKind kind, Device lane, const std::vector<std::string>& keys) const;
     void send_snapshots() const;
+    void send_state() const;
+    // Changes what the video is said to do. A fault in that is logged, once, and never ends a run.
+    void tell_state(const std::function<void(StateWriter& video)>& change);
+    // The video's state has ended as `end`. What no lane came to do is canceled.
+    void end_state(VideoEnd end);
+    // Without mutex_ held: the video is at `step` of what follows its passes.
+    void does(VideoStep step);
+    // How metric `key` of task `task`, which has ended, came out.
+    MetricEnd metric_end(std::size_t task, const std::string& key) const;
+    // With mutex_ held: where `status` says that what failed on the GPU runs there once more, alone, or goes to the
+    // CPU, the pass under way ends with what it counted. The next one's time and speed are its own.
+    void begin_another_attempt(std::size_t task, const RunStatus& status);
+    // With mutex_ held: the pass under way ends without scores, and what the task calculates begins once more, from 0.
+    void begin_anew(std::size_t task);
+    // With mutex_ held: a pass of `keys` begins: the one that begin_anew or the task's start opened, or the next one,
+    // whose frames go on counting from the last one's or begin at 0 (`counts_anew`).
+    void name_pass(std::size_t task, const std::vector<std::string>& keys, bool counts_anew);
+    // Why the task failed, and the end of the tool's error output.
+    std::pair<std::string, std::string> why_failed(std::size_t task) const;
+    // Whether the task, or one of its finished passes, scored `key`.
+    bool scored(std::size_t task, const std::string& key) const;
     std::optional<PerceptualTaskOutput> perceptual_so_far() const;
     std::optional<ComparisonResult> merged() const;
     bool saved_scores_fit() const;
     bool task_calculates(const std::string& key) const;
     void send_result_so_far() const;
-    // A pass of `task` begins with `keys`; the one under way ends as `end`.
+    // A pass of `task` begins with `keys`, its frames counted on from TaskState::counted.
     void open_pass(std::size_t task, const std::vector<std::string>& keys);
-    // `frames`, where given, is how many it compared (a finished task's result's).
+    // The pass under way, if any, ends as `end`, or as done where it has given scores. `frames`, where given, is how
+    // many it compared (a finished task's result's).
     void close_pass(std::size_t task, const std::string& end, std::optional<long long> frames = std::nullopt);
     // Sends the video's facts, once: each metric's outcome from `result`
     // and the metrics that failed (`failed`, each with why).
@@ -276,6 +293,9 @@ private:
     // after the finished result would replace it.
     mutable std::mutex mutex_;
     std::vector<TaskState> tasks_;
+    // What the video does, in terms of its passes, written by the same reports as tasks_.
+    StateWriter video_;
+    bool state_fault_logged_ = false;
     // The scores of the GPU passes of Vship's task that have finished while
     // the task still runs.
     std::vector<std::pair<std::size_t, PerceptualTaskOutput>> pass_outputs_;
@@ -293,10 +313,11 @@ private:
     std::string started_utc_;
 
 public:
-    // Sends the facts of a video a cancel stopped before it had a result,
-    // its metrics cancelled, unless they were sent (Scheduler::run, once the
-    // lanes have ended).
-    void report_stopped();
+    // Ends the state, as `end`, of a video that a cancel, or an event's
+    // receiver that failed, stopped before it had a result, and sends its
+    // facts, unless they were sent (Scheduler::run, once the lanes have
+    // ended).
+    void report_stopped(VideoEnd end);
 };
 
 }  // namespace vml::job_parts

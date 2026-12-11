@@ -449,15 +449,15 @@ TEST(PerceptualRouting, OnTheCpuEachMetricIsScoredInAPassOfItsOwn) {
     hooks.on_pass = [&passes](int number, int count, const std::vector<std::string>& keys) {
         passes.push_back(std::to_string(number) + "/" + std::to_string(count) + " " + keys.front());
     };
-    std::vector<std::string> shown;
-    hooks.on_pass_done = [&shown](const PerceptualTaskOutput& output) { shown = output.metrics.keys(); };
+    std::vector<std::vector<std::string>> shown;
+    hooks.on_pass_done = [&shown](const PerceptualTaskOutput& output) { shown.push_back(output.metrics.keys()); };
     const PerceptualTaskOutput output =
         run_perceptual_task(routed_request(), {"ssimulacra2", "butteraugli"}, false, hooks, CancelToken(), routes);
     EXPECT_EQ(calls, (std::vector<std::vector<std::string>>{{"ssimulacra2"}, {"butteraugli"}}));
     EXPECT_EQ(output.metrics.keys(), (std::vector<std::string>{"ssimulacra2", "butteraugli"}));
     EXPECT_EQ(output.compared_frame_count, 1);
     EXPECT_EQ(passes, (std::vector<std::string>{"1/2 ssimulacra2", "2/2 butteraugli"}));
-    EXPECT_EQ(shown, std::vector<std::string>{"ssimulacra2"});
+    EXPECT_EQ(shown, calls);
     EXPECT_EQ(routed.events, (std::vector<std::string>{"cpu: ssimulacra2, butteraugli", "10/20 at 5", "20/20 at 5"}));
 }
 

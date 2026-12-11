@@ -52,7 +52,7 @@ TEST(CancelToken, CancelEndsEveryProgramOfTheRunEvenPausedAndAnyAttachedAfter) {
 // A child token (a video's, a pass's) stops its own part alone: its programs
 // end, the run and the other parts go on. The run's cancel reaches the
 // child, which says it was not cancelled itself (a video stopped alone
-// fails "Stopped"; one stopped with the run is cancelled). Pause is the
+// fails; one stopped with the run is cancelled). Pause is the
 // run's, asked of a child too.
 TEST(CancelToken, AChildStopsItsPartAloneAndFollowsTheRun) {
     CancelToken run;

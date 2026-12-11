@@ -18,6 +18,7 @@
 #include "vml/run_errors.h"
 #include "vml/run_record.h"
 #include "vml/task_snapshot.h"
+#include "vml/video_state.h"
 #include "vml/video.h"
 #include "vml/vmaf_job.h"
 #include "vml/vship_run.h"
@@ -45,6 +46,9 @@ struct RunEvents {
     // The state of each of the video's tasks (TaskSnapshot), in its tasks'
     // order, whenever one changes.
     std::function<void(std::size_t index, const std::vector<TaskSnapshot>& tasks)> task_progress;
+    // What the video does, whole, after each change of it (video_state.h). Nothing shown is made of it yet: it takes
+    // task_progress's place.
+    std::function<void(std::size_t index, const VideoState& state)> video_state;
     // The video's result. Also sent, with the metrics that had finished, for
     // a video a cancel stopped after some of them finished.
     std::function<void(std::size_t index, const ComparisonResult& result)> job_finished;

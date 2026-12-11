@@ -151,6 +151,7 @@ struct StepProgress {
     long long done = 0;
     long long total = 0;
     std::optional<double> seconds_left{};
+    bool operator==(const StepProgress&) const = default;
 };
 
 // A run's status. Its text is English for the log (and the video's note, where fallback_note_code gives it one): no

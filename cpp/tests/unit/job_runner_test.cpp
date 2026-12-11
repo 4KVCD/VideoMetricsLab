@@ -115,6 +115,7 @@ struct Reported {
 
     RunEvents events() {
         RunEvents events;
+        test::hold_to_the_rules(events);
         events.job_started = [this](std::size_t index) {
             const std::lock_guard lock(mutex);
             started.push_back(index);

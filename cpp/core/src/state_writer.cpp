@@ -1,0 +1,540 @@
+#include "state_writer.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <iterator>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "job_parts.h"
+#include "vml/append.h"
+#include "vml/video_state.h"
+
+namespace vml::job_parts {
+
+namespace {
+
+bool under_way(const PassState& pass) { return pass.phase != PassPhase::queued && pass.phase != PassPhase::ended; }
+
+bool same_keys(const std::vector<std::string>& some, const std::vector<std::string>& others) {
+    return some.size() == others.size() &&
+           std::all_of(some.begin(), some.end(), [&others](const std::string& key) { return contains(others, key); });
+}
+
+std::vector<std::string> keys_of(const PassState& pass) {
+    std::vector<std::string> keys;
+    for (const MetricState& metric : pass.metrics) {
+        keys.push_back(metric.key);
+    }
+    return keys;
+}
+
+bool among(const std::vector<int>& ids, int id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); }
+
+// The state of a pass from here on:
+
+void run(PassState& pass) {
+    pass.phase = PassPhase::starting;
+    for (MetricState& metric : pass.metrics) {
+        if (metric.phase == MetricPhase::to_do) {
+            metric.phase = MetricPhase::running;
+        }
+    }
+}
+
+void queue(PassState& pass) {
+    pass.phase = PassPhase::queued;
+    pass.check.reset();
+    for (MetricState& metric : pass.metrics) {
+        if (metric.phase == MetricPhase::running) {
+            metric.phase = MetricPhase::to_do;
+        }
+    }
+}
+
+void forget_reason(PassState& pass) {
+    pass.restart = Restart::none;
+    pass.restarting.clear();
+    pass.to_cpu.clear();
+}
+
+// The pass is over. What it gave no score of is to do again or given up: that is told next.
+void close(PassState& pass) {
+    queue(pass);
+    pass.phase = PassPhase::ended;
+    forget_reason(pass);
+}
+
+// The pass's next attempt, from its first frame, where it has counted one or is over.
+void begin_again(PassState& pass) {
+    if (pass.frames == 0 && pass.phase != PassPhase::ended) {
+        return;  // still this one
+    }
+    ++pass.attempt;
+    pass.phase = PassPhase::queued;
+    pass.frames = 0;
+    pass.fps = 0.0;
+    pass.past_length = false;
+}
+
+// Why the metrics `about` of the pass start over. With none of them there the reason is not its own.
+void give_reason(PassState& pass, Restart why, const std::vector<std::string>& about,
+                 const std::vector<std::string>& to_cpu) {
+    forget_reason(pass);
+    if (why == Restart::none) {
+        return;
+    }
+    for (MetricState& metric : pass.metrics) {
+        if (metric.phase == MetricPhase::done || !contains(about, metric.key)) {
+            continue;
+        }
+        pass.restart = why;
+        pass.restarting.push_back(metric.key);
+        if (contains(to_cpu, metric.key)) {
+            pass.to_cpu.push_back(metric.key);
+            metric.place = Device::cpu;
+        }
+    }
+}
+
+// The pass has gone through `frames` frames of `length` (none: not known any more). Its scorer says that the last is in
+// with as many in all as it has done, and one more than it has done where the files promised no more (whole_so_far).
+void count(PassState& pass, long long frames, std::optional<long long> length, double fps) {
+    pass.frames = frames;
+    pass.fps = fps;
+    if (frames > 0) {
+        pass.phase = length == frames ? PassPhase::finishing : PassPhase::playing;
+        pass.check.reset();
+        forget_reason(pass);  // said until now
+    }
+    const bool last_promised = length == frames + 1 && pass.length == frames;
+    pass.past_length = !length && pass.length && frames >= *pass.length;
+    if (length && !last_promised) {
+        pass.length = length;
+    }
+}
+
+}  // namespace
+
+StateWriter::StateWriter(const std::vector<std::vector<PlannedPass>>& tasks) {
+    for (const std::vector<PlannedPass>& plan : tasks) {
+        tasks_.push_back({.plan = plan, .passes = add_passes(plan)});
+    }
+    changed();
+}
+
+PassState& StateWriter::pass(int id) {
+    const auto found =
+        std::find_if(state_.passes.begin(), state_.passes.end(), [id](const PassState& pass) { return pass.id == id; });
+    if (found == state_.passes.end()) {
+        throw std::logic_error("the video has no pass " + std::to_string(id));
+    }
+    return *found;
+}
+
+void StateWriter::remove_pass(Task& task, int id) {
+    std::erase(task.passes, id);
+    std::erase(task.now, id);
+    std::erase_if(state_.passes, [id](const PassState& pass) { return pass.id == id; });
+}
+
+std::vector<int> StateWriter::add_passes(const std::vector<PlannedPass>& plan) {
+    std::vector<int> ids;
+    for (const PlannedPass& planned : plan) {
+        PassState pass;
+        pass.id = ++last_id_;
+        pass.queue = planned.queue;
+        for (const auto& [key, place] : planned.metrics) {
+            pass.metrics.push_back({.key = key, .place = place, .failure = {}});
+        }
+        state_.passes.push_back(std::move(pass));
+        ids.push_back(last_id_);
+    }
+    return ids;
+}
+
+int StateWriter::pass_for(Task& task, const std::vector<std::string>& keys) {
+    for (const int id : task.passes) {
+        const PassState& found = pass(id);
+        if (same_keys(found.left(), keys) || same_keys(keys_of(found), keys)) {
+            return id;
+        }
+    }
+    return hand_over(task, keys);
+}
+
+int StateWriter::hand_over(Task& task, const std::vector<std::string>& keys) {
+    PassState taken;
+    taken.id = ++last_id_;
+    for (const int id : std::vector<int>(task.passes)) {
+        PassState& from = pass(id);
+        taken.queue = from.queue;
+        const auto leaves = [&keys](const MetricState& metric) { return contains(keys, metric.key); };
+        if (std::none_of(from.metrics.begin(), from.metrics.end(), leaves)) {
+            continue;
+        }
+        taken.decoding = from.decoding;
+        taken.length = from.length;
+        std::copy_if(from.metrics.begin(), from.metrics.end(), std::back_inserter(taken.metrics), leaves);
+        std::erase_if(from.metrics, leaves);
+        if (from.restart != Restart::none) {  // the metrics take their reason along
+            const std::vector<std::string> about = from.restarting;
+            const std::vector<std::string> to_cpu = from.to_cpu;
+            give_reason(taken, from.restart, about, to_cpu);
+            give_reason(from, from.restart, about, to_cpu);
+        }
+        if (from.metrics.empty()) {
+            remove_pass(task, id);
+        }
+    }
+    const int before = task.passes.empty() ? 0 : task.passes.back();
+    const auto last = std::find_if(state_.passes.begin(), state_.passes.end(),
+                                   [before](const PassState& pass) { return pass.id == before; });
+    task.passes.push_back(taken.id);
+    state_.passes.insert(last == state_.passes.end() ? last : std::next(last), std::move(taken));
+    return last_id_;
+}
+
+void StateWriter::comes_next(Task& task, int id) {
+    const auto first = std::find_if(task.passes.begin(), task.passes.end(),
+                                    [&](int other) { return other == id || pass(other).phase != PassPhase::ended; });
+    if (first == task.passes.end() || *first == id) {
+        return;
+    }
+    const int before = *first;
+    const PassState moved = pass(id);
+    std::erase_if(state_.passes, [id](const PassState& pass) { return pass.id == id; });
+    state_.passes.insert(std::find_if(state_.passes.begin(), state_.passes.end(),
+                                      [before](const PassState& pass) { return pass.id == before; }),
+                         moved);
+    std::erase(task.passes, id);
+    task.passes.insert(std::find(task.passes.begin(), task.passes.end(), before), id);
+}
+
+void StateWriter::leave(Task& task, const std::vector<int>& but) {
+    for (const int id : std::exchange(task.now, {})) {
+        PassState& before = pass(id);
+        if (among(but, id)) {
+            continue;
+        }
+        // One that was only said to start, and has not, has its turn after these
+        before.frames == 0 && !task.named && !before.left().empty() ? queue(before) : close(before);
+    }
+}
+
+void StateWriter::waits(const std::vector<std::optional<TaskWait>>& tasks) {
+    for (std::size_t task = 0; task < tasks_.size(); ++task) {
+        tasks_[task].wait = tasks[task];
+    }
+    changed();
+}
+
+void StateWriter::takes(std::size_t task) {
+    Task& own = tasks_[task];
+    own.wait.reset();
+    if (!own.passes.empty()) {
+        own.now = {own.passes.front()};
+        run(pass(own.passes.front()));
+    }
+    changed();
+}
+
+void StateWriter::begins_pass(std::size_t task, const std::vector<std::string>& keys, int passes_left,
+                              bool counts_anew) {
+    Task& own = tasks_[task];
+    const int next = pass_for(own, keys);
+    leave(own, {next});
+    comes_next(own, next);
+    PassState& begun = pass(next);
+    begin_again(begun);
+    for (MetricState& metric : begun.metrics) {
+        metric.phase = contains(keys, metric.key) ? MetricPhase::to_do : metric.phase;
+    }
+    run(begun);
+    own.now = {next};
+    own.named = true;
+    own.alone = false;
+    own.reached = counts_anew ? 0 : own.reached;
+    own.before = own.reached;
+    own.passes_left = std::max(1, passes_left);
+    changed();
+}
+
+void StateWriter::goes_on_on_cpu(std::size_t task, const std::vector<std::string>& keys) {
+    Task& own = tasks_[task];
+    own.named = false;
+    leave(own, {});
+    for (const std::string& key : keys) {
+        PassState& moved = pass(pass_for(own, {key}));
+        begin_again(moved);
+        for (MetricState& metric : moved.metrics) {
+            metric.place = metric.key == key ? Device::cpu : metric.place;
+        }
+        if (own.now.empty()) {
+            own.now = {moved.id};
+            run(moved);
+        }
+    }
+    own.alone = false;
+    own.before = own.reached = 0;
+    own.passes_left = 1;
+    changed();
+}
+
+void StateWriter::counts(std::size_t task, const TaskCount& counted) {
+    Task& own = tasks_[task];
+    goes_on(own);
+    if (counted.done < own.before) {
+        own.before = 0;  // the task counts from its start again: stock Vship after the app's own
+    }
+    own.reached = counted.done;
+    const long long frames = counted.done - own.before;
+    std::optional<long long> length;
+    if (counted.total >= counted.done && counted.total > 0) {
+        length = (counted.total - own.before) / own.passes_left;
+    }
+    const bool fell = !own.now.empty() &&
+                      std::all_of(own.now.begin(), own.now.end(), [&](int id) { return frames < pass(id).frames; });
+    for (const int id : own.now) {
+        PassState& now = pass(id);
+        if (fell) {
+            // Its scorer began again without a word of why: still a start over, not a count that falls. The attempt's
+            // number stays, so that nothing that follows is taken for another's
+            now.frames = 0;
+            now.fps = 0.0;
+            now.phase = PassPhase::starting;
+            give_reason(now, Restart::error, now.left(), {});
+        } else if (frames >= now.frames) {  // else the report is of the part behind, which started over
+            count(now, frames, length, counted.fps);
+        }
+    }
+    changed();
+}
+
+void StateWriter::starts_over(Task& task, Restart why, const std::vector<std::string>& about,
+                              const std::vector<std::string>& to_cpu, bool waits) {
+    std::vector<int> again;          // these passes: their next attempt, or the reason for one that has not counted yet
+    std::vector<std::string> apart;  // these metrics leave a pass whose others go on
+    for (const int id : task.passes) {
+        const PassState& found = pass(id);
+        const std::vector<std::string> left = found.left();
+        std::vector<std::string> of_it;
+        std::copy_if(left.begin(), left.end(), std::back_inserter(of_it),
+                     [&about](const std::string& key) { return contains(about, key); });
+        if (of_it.empty()) {
+            continue;
+        }
+        if (of_it.size() == left.size() || (found.frames == 0 && !waits)) {
+            again.push_back(id);
+        } else {
+            append(apart, of_it);
+        }
+    }
+    for (const int id : again) {
+        begin_again(pass(id));
+        give_reason(pass(id), why, about, to_cpu);
+    }
+    const auto is_now = [&task](int id) { return among(task.now, id); };
+    const bool others_go_on =
+        std::any_of(task.now.begin(), task.now.end(), [&again](int id) { return !among(again, id); });
+    // One scorer makes all that is under way side by side. But a Vship pass that has ended with its failures is
+    // followed by those that make them again, one after the other
+    const bool in_turn =
+        task.named && !again.empty() && !(others_go_on && std::any_of(again.begin(), again.end(), is_now));
+    if (in_turn) {
+        task.named = false;
+        leave(task, again);
+        task.now = {again.front()};
+    }
+    for (const int id : again) {
+        is_now(id) ? run(pass(id)) : queue(pass(id));
+    }
+    if (!apart.empty()) {  // beside the rest of their pass
+        const int beside = hand_over(task, apart);
+        give_reason(pass(beside), why, about, to_cpu);
+        run(pass(beside));
+        task.now.push_back(beside);
+    }
+}
+
+void StateWriter::goes_on(Task& task) {
+    for (const int id : task.now) {
+        if (pass(id).phase == PassPhase::queued) {
+            run(pass(id));
+        }
+    }
+    task.alone = false;
+}
+
+void StateWriter::says(std::size_t task, const RunStatus& status) {
+    Task& own = tasks_[task];
+    const bool waits = status.activity == Activity::waiting;
+    std::vector<int> about_these = own.now;  // the passes the status is about
+    if (status.restart != Restart::none) {
+        std::vector<std::string> about = status.restarting;
+        for (const int id : own.now) {
+            if (status.restarting.empty()) {
+                append(about, pass(id).left());
+            }
+        }
+        starts_over(own, status.restart, about, status.to_cpu, waits);
+        about_these.clear();
+        std::copy_if(own.now.begin(), own.now.end(), std::back_inserter(about_these), [&](int id) {
+            const std::vector<std::string> keys = keys_of(pass(id));
+            return std::any_of(keys.begin(), keys.end(),
+                               [&about](const std::string& key) { return contains(about, key); });
+        });
+    } else if (!waits) {
+        goes_on(own);
+    }
+    own.alone = own.alone || waits;
+    if (status.kind == StatusKind::gpu_retry_alone) {
+        own.before = own.reached = 0;  // what runs again counts from its start
+    }
+    for (const int id : about_these) {
+        PassState& now = pass(id);
+        if (waits) {
+            queue(now);
+        } else if (status.activity == Activity::black_bars && now.frames == 0) {
+            now.phase = PassPhase::black_bars;
+            now.check = status.progress;
+        } else if (now.phase == PassPhase::black_bars) {
+            now.phase = PassPhase::starting;
+            now.check.reset();
+        }
+    }
+    if (const std::optional<FallbackNote> note = note_of(status);
+        note && std::find(state_.fallbacks.begin(), state_.fallbacks.end(), *note) == state_.fallbacks.end()) {
+        state_.fallbacks.push_back(*note);
+    }
+    changed();
+}
+
+void StateWriter::places(std::size_t task, const std::vector<std::string>& keys,
+                         const std::vector<std::string>& on_gpu) {
+    for (const int id : tasks_[task].passes) {
+        for (MetricState& metric : pass(id).metrics) {
+            if (contains(keys, metric.key)) {
+                metric.place = contains(on_gpu, metric.key) ? Device::gpu : Device::cpu;
+            }
+        }
+    }
+    changed();
+}
+
+void StateWriter::decodes(std::size_t task, const std::optional<HardwareDecoding>& decoding) {
+    for (const int id : tasks_[task].now) {
+        pass(id).decoding = decoding;
+    }
+    changed();
+}
+
+void StateWriter::made(std::size_t task, const std::vector<std::string>& keys) {
+    Task& own = tasks_[task];
+    for (const int id : own.passes) {
+        PassState& of = pass(id);
+        for (MetricState& metric : of.metrics) {
+            metric.phase = contains(keys, metric.key) ? MetricPhase::done : metric.phase;
+        }
+        if (of.left().empty()) {
+            close(of);
+            std::erase(own.now, id);
+        }
+    }
+    changed();
+}
+
+void StateWriter::ends(std::size_t task, const std::function<MetricEnd(const std::string& key)>& came_out) {
+    Task& own = tasks_[task];
+    own.now.clear();
+    for (const int id : own.passes) {
+        PassState& over = pass(id);
+        close(over);
+        for (MetricState& metric : over.metrics) {
+            const MetricEnd end = came_out(metric.key);
+            metric.phase = end.phase;
+            metric.failure = end.failure;
+        }
+    }
+    changed();
+}
+
+void StateWriter::starts_afresh(std::size_t task, Restart why, bool in_queue) {
+    Task& own = tasks_[task];
+    std::vector<PassState> before;
+    for (const int id : std::vector<int>(own.passes)) {
+        before.push_back(pass(id));
+        remove_pass(own, id);
+    }
+    own = {.plan = own.plan, .passes = add_passes(own.plan)};
+    for (int& id : own.passes) {
+        PassState& fresh = pass(id);
+        // A pass with the metrics of one before is that pass once more
+        const auto same = std::find_if(before.begin(), before.end(), [&fresh](const PassState& old) {
+            return same_keys(keys_of(old), keys_of(fresh));
+        });
+        if (same != before.end()) {
+            id = fresh.id = same->id;
+            fresh.attempt = same->attempt + 1;
+            fresh.length = same->length;
+        }
+        give_reason(fresh, why, keys_of(fresh), {});
+    }
+    if (!in_queue && !own.passes.empty()) {
+        own.now = {own.passes.front()};
+        run(pass(own.passes.front()));
+    }
+    changed();
+}
+
+void StateWriter::does(VideoStep step) {
+    state_.step = step;
+    changed();
+}
+
+void StateWriter::ends_video(VideoEnd end) {
+    state_.step = VideoStep::none;
+    state_.end = end;
+    changed();
+}
+
+// What keeps the task's first queued pass.
+PassWait StateWriter::wait_of(std::size_t task) {
+    const Task& own = tasks_[task];
+    PassWait wait;
+    for (std::size_t other = 0; other < tasks_.size(); ++other) {
+        const bool named =
+            own.wait && std::find(own.wait->tasks.begin(), own.wait->tasks.end(), other) != own.wait->tasks.end();
+        for (const int id : tasks_[other].passes) {
+            const PassState& found = pass(id);
+            const bool beside = own.alone && other != task && found.queue == Device::gpu && under_way(found);
+            if (beside || (named && found.phase != PassPhase::ended)) {
+                wait.passes.push_back(id);
+            }
+        }
+    }
+    wait.others = own.wait && own.wait->by_others;
+    return wait;
+}
+
+void StateWriter::changed() {
+    for (std::size_t task = 0; task < tasks_.size(); ++task) {
+        std::optional<int> before;  // the task's pass whose turn comes first
+        for (const int id : tasks_[task].passes) {
+            PassState& own = pass(id);
+            own.wait.reset();
+            if (own.phase == PassPhase::queued) {
+                own.wait = before ? PassWait{{*before}} : wait_of(task);
+            }
+            if (own.phase != PassPhase::ended) {
+                before = id;
+            }
+        }
+    }
+    ++state_.version;
+}
+
+}  // namespace vml::job_parts

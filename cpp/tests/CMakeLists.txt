@@ -66,7 +66,9 @@ add_executable(vml_tests
     unit/run_again_test.cpp
     unit/run_json_test.cpp
     unit/run_line_test.cpp
+    unit/run_sequences_test.cpp
     unit/run_states_test.cpp
+    unit/video_state_test.cpp
     unit/scale_filter_test.cpp
     unit/schemas_test.cpp
     unit/settings_test.cpp

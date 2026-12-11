@@ -49,10 +49,13 @@ RunStatus low_memory_status(const std::string& reason) {
 
 RunStatus gpu_retry_alone_status(const std::vector<std::string>& metrics, bool waits) {
     const bool one = metrics.size() == 1;
-    return {metric_labels(metrics, " and ") + " failed beside other GPU metrics; calculating " +
-                (one ? "it again on its own" : "them again on their own") + (waits ? " once the others finish" : "") +
-                "\xE2\x80\xA6",
-            StatusKind::gpu_retry_alone, waits ? Activity::waiting : Activity::none, Restart::gpu_error};
+    return {.text = metric_labels(metrics, " and ") + " failed beside other GPU metrics; calculating " +
+                    (one ? "it again on its own" : "them again on their own") +
+                    (waits ? " once the others finish" : "") + "\xE2\x80\xA6",
+            .kind = StatusKind::gpu_retry_alone,
+            .activity = waits ? Activity::waiting : Activity::none,
+            .restart = Restart::gpu_error,
+            .restarting = metrics};
 }
 
 std::optional<FallbackNote> note_of(const RunStatus& status) {

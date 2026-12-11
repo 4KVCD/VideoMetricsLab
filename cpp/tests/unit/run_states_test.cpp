@@ -40,6 +40,7 @@ class Watched {
 public:
     RunEvents events() {
         RunEvents events;
+        test::hold_to_the_rules(events);
         events.task_progress = [this](std::size_t video, const std::vector<TaskSnapshot>& tasks) {
             const MetricLine line = metric_line(tasks, false);
             std::string text;
@@ -211,7 +212,8 @@ TEST(RunStates, AMetricWaitsForAnotherVideosByItsPlace) {
     }
 }
 
-// A receiver that fails as a video is told what it waits for ends the run with its error, as any other failing does.
+// A receiver that fails as a video is told what it waits for ends the run with its error, as any other failing does,
+// and the video it was at with it.
 TEST(RunStates, AReceiversErrorOverAWaitEndsTheRun) {
     RunEvents events;
     events.task_progress = [](std::size_t, const std::vector<TaskSnapshot>& tasks) {
@@ -219,6 +221,8 @@ TEST(RunStates, AReceiversErrorOverAWaitEndsTheRun) {
             throw std::runtime_error("the receiver failed");
         }
     };
+    VideoEnd end = VideoEnd::none;
+    events.video_state = [&end](std::size_t, const VideoState& state) { end = state.end; };
     const VmafJob job = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}, {TaskKind::ffmpeg, {"ms_ssim"}}});
     VmafJob one_lane = job;
     one_lane.tasks[1].engine_lane = true;
@@ -228,6 +232,7 @@ TEST(RunStates, AReceiversErrorOverAWaitEndsTheRun) {
                         const CancelToken&) { return result_with({{options.requested_metrics().front(), {0}}}); },
                      CancelToken()),
                  std::runtime_error);
+    EXPECT_EQ(end, VideoEnd::failed);
 }
 
 // A reason belongs to the metrics it is about. VMAF's check of the GPU failed: PSNR beside it only starts.

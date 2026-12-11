@@ -100,9 +100,10 @@ public:
     // Runs every job's tasks, as run_jobs does, once.
     void run();
 
-    // Stops job `index` alone, its tasks ended at once, from any thread at
-    // any time: the run goes on. Without a result it fails ("Stopped"); with
-    // one, its finished metrics are kept, those stopped failed.
+    // Stops job `index` alone, as it takes longer than it may, its tasks
+    // ended at once, from any thread at any time: the run goes on. Without a
+    // result it fails ("Stopped at the time limit"); with one, its finished
+    // metrics are kept, those stopped failed.
     void cancel_job(std::size_t index);
 
     // calculate_saved_scores_of_other_bars for its jobs, under its cancel: before run.

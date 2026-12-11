@@ -27,10 +27,8 @@ public:
             return nullptr;
         }
         return [this, index](long long done, long long whole, double fps) {
-            {
-                const std::lock_guard lock(mutex_);
-                parts_[index].latest = Progress{done, whole, fps};
-            }
+            const std::lock_guard lock(mutex_);
+            parts_[index].latest = Progress{done, whole, fps};
             report();
         };
     }
@@ -46,14 +44,12 @@ public:
                 on_status(status);
                 return;
             }
-            {
-                const std::lock_guard lock(mutex_);
-                parts_[index].latest.reset();
-            }
             RunStatus of_this_part = status;
             if (of_this_part.restarting.empty()) {
                 of_this_part.restarting = keys;
             }
+            const std::lock_guard lock(mutex_);
+            parts_[index].latest.reset();
             on_status(of_this_part);
         };
     }
@@ -91,30 +87,26 @@ public:
 
 private:
     void end(std::size_t index) {
-        {
-            const std::lock_guard lock(mutex_);
-            parts_[index].ended = true;
-        }
+        const std::lock_guard lock(mutex_);
+        parts_[index].ended = true;
         report();
     }
 
-    // Reports the one behind, once all that go on have counted.
+    // Reports the one behind, once all that go on have counted. With mutex_ held, as a start over is told: a count from
+    // before it never comes after it.
     void report() {
         std::optional<Progress> behind;
-        {
-            const std::lock_guard lock(mutex_);
-            // One whose last frame is in is over: another is behind, whatever their counts
-            const auto order = [](const Progress& run) { return std::pair(run.done == run.whole, run.done); };
-            for (const Part& part : parts_) {
-                if (part.ended) {
-                    continue;
-                }
-                if (!part.latest) {
-                    return;
-                }
-                if (!behind || order(*part.latest) < order(*behind)) {
-                    behind = part.latest;
-                }
+        // One whose last frame is in is over: another is behind, whatever their counts
+        const auto order = [](const Progress& run) { return std::pair(run.done == run.whole, run.done); };
+        for (const Part& part : parts_) {
+            if (part.ended) {
+                continue;
+            }
+            if (!part.latest) {
+                return;
+            }
+            if (!behind || order(*part.latest) < order(*behind)) {
+                behind = part.latest;
             }
         }
         if (behind && on_progress_) {

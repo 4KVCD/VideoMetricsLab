@@ -7,6 +7,7 @@
 // name.
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,6 +19,7 @@
 #include "vml/perceptual.h"
 #include "vml/video.h"
 #include "vml/vship.h"
+#include "vml/vship_run.h"
 
 namespace vml::vship_parts {
 
@@ -49,5 +51,15 @@ PerceptualFailures size_refusals(const PerceptualRequest& request, const std::ve
 PerceptualTaskOutput run_vship_pass(const PerceptualRequest& request, const PassPlan& plan,
                                     const ProgressCallback& on_progress, const StatusCallback& on_status,
                                     const CancelToken& cancel);
+
+// vship_run.cpp: the metrics `keys` of one task on Vship's `build`, in one pass or several, each made by `make_pass`: a
+// stand-in in the tests.
+using PassMaker = std::function<PerceptualTaskOutput(const PerceptualRequest& request, const PassPlan& plan,
+                                                     const ProgressCallback& on_progress,
+                                                     const StatusCallback& on_status, const CancelToken& cancel)>;
+PerceptualTaskOutput run_vship_task(const PerceptualRequest& request, const std::vector<std::string>& keys,
+                                    const VshipDevice& device, const CropPair& crops, bool together,
+                                    const PerceptualHooks& hooks, const CancelToken& cancel, VshipBuild build,
+                                    const PassMaker& make_pass = run_vship_pass);
 
 }  // namespace vml::vship_parts

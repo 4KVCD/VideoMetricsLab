@@ -61,32 +61,24 @@ namespace {
 // _VshipTask).
 class VshipTask {
 public:
-    // `build`: on stock Vship 5.1.2, the fallback, rather than the build found;
-    // always on a device only 5.1.2 found.
     VshipTask(const PerceptualRequest& request, const std::vector<std::string>& keys, const VshipDevice& device,
-              const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop,
-              bool together, const PerceptualHooks& hooks, const CancelToken& cancel,
-              std::optional<VshipBuild> build = std::nullopt)
-        : request_(with_resample_test_video(request, source_crop)),
+              const CropPair& crops, bool together, const PerceptualHooks& hooks, const CancelToken& cancel,
+              VshipBuild build, const PassMaker& make_pass)
+        : request_(with_resample_test_video(request, crops.first)),
           keys_(keys),
           device_(device),
-          source_crop_(source_crop),
-          distorted_crop_(distorted_crop),
+          source_crop_(crops.first),
+          distorted_crop_(crops.second),
           together_(together),
           hooks_(hooks),
           cancel_(cancel),
-          build_(build.value_or(device.build)) {}
+          build_(build),
+          make_pass_(make_pass) {}
 
     PerceptualTaskOutput run() {
         const PerceptualFailures refused = refused_for_size();
         if (!refused.empty()) {
             return run_without(refused);
-        }
-        if (keys_.size() <= 1) {
-            if (hooks_.on_pass) {
-                hooks_.on_pass(1, 1, keys_);
-            }
-            return run_pass(keys_, hooks_.on_progress);
         }
         return run_passes();
     }
@@ -113,9 +105,8 @@ private:
         }
         PerceptualTaskOutput output;
         try {
-            output = VshipTask(request_, keys, device_, source_crop_, distorted_crop_, together_, hooks_, cancel_,
-                               build_)
-                         .run();
+            output = run_vship_task(request_, keys, device_, {source_crop_, distorted_crop_}, together_, hooks_,
+                                    cancel_, build_, make_pass_);
         } catch (const VshipPassesFailedError& error) {
             // The others failed too. Each keeps its own reason.
             PerceptualFailures reasons = error.failures();
@@ -158,7 +149,7 @@ private:
             hooks_.on_status(
                 decoding_why_status(plan.decoding, request_.source, request_.distorted, MacGpuDecoding::on));
         }
-        return run_vship_pass(request_, plan, progress, hooks_.on_status, cancel_);
+        return make_pass_(request_, plan, progress, hooks_.on_status, cancel_);
     }
 
     // Scores the metrics in the passes vship_passes groups them into, then
@@ -288,6 +279,7 @@ private:
     const PerceptualHooks& hooks_;
     const CancelToken& cancel_;
     VshipBuild build_;
+    const PassMaker& make_pass_;
     MetricResultSet metrics_;
     PerceptualFailures failures_;
     std::vector<std::exception_ptr> errors_;
@@ -296,6 +288,13 @@ private:
 };
 
 }  // namespace
+
+PerceptualTaskOutput vship_parts::run_vship_task(const PerceptualRequest& request, const std::vector<std::string>& keys,
+                                                 const VshipDevice& device, const CropPair& crops, bool together,
+                                                 const PerceptualHooks& hooks, const CancelToken& cancel,
+                                                 VshipBuild build, const PassMaker& make_pass) {
+    return VshipTask(request, keys, device, crops, together, hooks, cancel, build, make_pass).run();
+}
 
 // ----------------------------------------------------------------- public
 
@@ -363,15 +362,13 @@ PerceptualRoutes app_perceptual_routes() {
     routes.run_gpu = [](const PerceptualRequest& request, const std::vector<std::string>& keys,
                         const VshipDevice& device, const CropPair& crops, bool together, const PerceptualHooks& hooks,
                         const CancelToken& cancel) {
-        return VshipTask(request, keys, device, crops.first, crops.second, together, hooks, cancel).run();
+        return run_vship_task(request, keys, device, crops, together, hooks, cancel, device.build);
     };
     if (vship_build_bundled(VshipBuild::stock)) {
         routes.run_vship51 = [](const PerceptualRequest& request, const std::vector<std::string>& keys,
                                 const VshipDevice& device, const CropPair& crops, bool together,
                                 const PerceptualHooks& hooks, const CancelToken& cancel) {
-            return VshipTask(request, keys, device, crops.first, crops.second, together, hooks, cancel,
-                             VshipBuild::stock)
-                .run();
+            return run_vship_task(request, keys, device, crops, together, hooks, cancel, VshipBuild::stock);
         };
     }
     routes.run_cpu = [](const PerceptualRequest& request, const std::vector<std::string>& keys,
