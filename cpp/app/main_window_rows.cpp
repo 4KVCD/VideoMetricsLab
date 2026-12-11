@@ -337,9 +337,10 @@ void MainWindow::set_resample_row_info(int row, const ResampleTarget& target) {
                                                      {{"down", size_text(target.width, down_h)},
                                                       {"back", size_text(picture.first, picture.second)}}) +
                                              " (" + QString::fromStdString(target.scaler) + ")",
-                                     .tooltip = length_string(info),
+                                     .tooltip = std::nullopt,
                                      .warns = std::nullopt,
                                      .foreground = {}});
+    mark_row_length(row);  // its tooltip
     videos_->show_bitrate(row, "N/A");
     set_row_black_bars(row);
     videos_->refit_content_columns();  // as set_row_info does
@@ -704,10 +705,13 @@ void MainWindow::mark_row_length(int row) {
     if (const QString grain = film_grain_note(*row_data.video_info); !grain.isEmpty()) {
         tip.append(grain);
     }
+    const QString length = length_string(*row_data.video_info);
+    if (row_data.options.resample_test && !length.isEmpty()) {
+        tip.append(length);  // its cell says the test's sizes instead
+    }
     // Lined up by content (main_window_alignment.cpp): said first, and marked on the cell's text.
     const QString aligned = alignment_line(row_data);
     const QString mark = alignment_mark(row_data);
-    const QString length = length_string(*row_data.video_info);
     const QString text = media_info_string(*row_data.video_info) +
                          (length.isEmpty() ? QString() : "  (" + length + ")") +
                          (mark.isEmpty() ? QString() : QString::fromUtf8("  \xC2\xB7  ") + mark);

@@ -26,6 +26,7 @@
 
 #include "cvvdp_display_dialog.h"
 #include "export_indicator.h"
+#include "formatting.h"
 #include "frame_compare_panel.h"
 #include "label_widgets.h"
 #include "main_window.h"
@@ -249,6 +250,8 @@ protected:
     static void score_on_another_display(int row) {
         window_->add_cvvdp_display_rows({row}, builtin_cvvdp_presets().back());
     }
+    static QString reference_length() { return length_string(*window_->rows_.reference()); }
+    static QString media_info_tip(int row) { return window_->videos_->table().item(row, col_info)->toolTip(); }
     static QColor colour_of(const std::filesystem::path& video) { return window_->video_colors_->for_path(video); }
     // Video Compare's list as it is, and as the table's rows make it.
     static std::vector<QString> compared() {
@@ -329,6 +332,18 @@ TEST_F(WindowAskingTest, VideoCompareFollowsTheListHoweverItChanges) {
     settle();
     ASSERT_EQ(compared().size(), 1U);
     EXPECT_EQ(compared(), to_compare());
+}
+
+// A resolution test's Media info says its sizes, and its tooltip how long the
+// reference is, also once the list has changed.
+TEST_F(WindowAskingTest, AResolutionTestsTooltipKeepsTheReferencesLength) {
+    add_resolution_test();
+    const QString length = reference_length();
+    ASSERT_FALSE(length.isEmpty());
+    EXPECT_EQ(media_info_tip(0), length);
+    add_row("C:/clips/a.mkv");
+    remove(1);
+    EXPECT_EQ(media_info_tip(0), length);
 }
 
 // A run imported in place of its video's row: the video keeps its colour, also
