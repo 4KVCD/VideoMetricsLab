@@ -67,6 +67,7 @@
 
 #include "amd/d3d11_hand_over.h"
 #include "amd/exports.h"
+#include "amd/hevc_start.h"
 #include "amd_device.h"
 #include "d3d11_scale.h"
 #include "frame_queue.h"
@@ -277,6 +278,7 @@ struct Decoder : FrameQueue {
     } pending;
     handover::DeferredPictures<amf::AMFSurface> deferred;  // (the collecting thread's)
     Session session;
+    hevc_start::StreamStart hevc_stream;  // (the feeding thread's)
 
     std::vector<amf::AMFSurface *> slots;  // slot -> picture in host memory, or null
     std::deque<int> free_slots;
@@ -812,6 +814,8 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
         return NVF_ERROR;
     }
     memcpy(buffer->GetNative(), data, static_cast<size_t>(size));
+    if (d->params.codec == CODEC_HEVC)
+        d->hevc_stream.mark(static_cast<uint8_t *>(buffer->GetNative()), static_cast<size_t>(size));
     buffer->SetPts(pts);
     StuckWatch watch(*d);
     while (true) {
