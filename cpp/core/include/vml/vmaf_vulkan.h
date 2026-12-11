@@ -171,8 +171,8 @@ inline constexpr int vulkan_shared_flag = 1 << 19;
 // allocation only once a process: NVIDIA's on Windows refused a second
 // import of a slot's buffer, by CUDA or by another Vulkan device alike.
 inline constexpr int vulkan_split_flag = 1 << 3;
-// With vulkan_shared_flag, for VMAF v1 whose pictures the engine converts
-// (HDR VMAF, vv_v1_convert): the decoder's pictures are copied out of the
+// For VMAF v1 whose pictures the engine converts (HDR VMAF, vv_v1_convert):
+// the pictures, a decoder's or from system memory, are copied out of the
 // slots for the conversion, not read where they are.
 inline constexpr int vulkan_convert_flag = 1 << 1;
 

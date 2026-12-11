@@ -209,6 +209,12 @@ std::unique_ptr<OwnedPicture> libvmaf_conversion(const Libvmaf& library, const V
 // A plan of vmaf_picture_convert_gpu_plan's, freed by libvmaf.
 using ConversionPlan = std::unique_ptr<std::uint32_t, decltype(&::vmaf_picture_convert_gpu_plan_free)>;
 
+// libvmaf's plans of each video's conversion (the source's, the test video's), for V1Scorer::convert_on_gpu.
+struct ConversionPlans {
+    std::vector<ConversionPlan> plans;
+    std::array<std::span<const std::uint32_t>, 2> words;
+};
+
 // Fills a picture of 16-bit samples with every luma code its bit depth has,
 // in order, row after row, and the chroma codes in two scrambled orders
 // (each also every code, the multipliers being odd), so that the codes meet
@@ -335,15 +341,19 @@ struct HdrScorer::State {
     void feed(Converter& converter);
 
     // The features' scorer on the GPU, or nullptr (the log says why). With
-    // `share`, one that takes the pairs from the decoders (V1Scorer's `shared`).
-    std::unique_ptr<V1Scorer> make_gpu_scorer(GpuFrameStream* share = nullptr) const;
+    // `share`, one that takes the pairs from the decoders (V1Scorer's `shared`);
+    // with `converts`, one that start_gpu_conversion then has convert the pictures.
+    std::unique_ptr<V1Scorer> make_gpu_scorer(GpuFrameStream* share = nullptr, bool converts = false) const;
     // libvmaf's own extractors for the features (`handles`).
     void start_cpu_features();
     // The conversion threads.
     void start_converters();
-    // Has `gpu` convert the pictures, if it and libvmaf can (the log says
-    // why not): gpu_converts. The first pair is checked (check_gpu_conversion).
-    void start_gpu_conversion();
+    // libvmaf's plans for the GPU to convert the pictures by, or nothing and `why`.
+    std::optional<ConversionPlans> conversion_plans(std::string& why) const;
+    // Has `gpu` convert the pictures by `plans`, if there are any and it can
+    // (the log says why not: for no plans, `why`): gpu_converts. The first
+    // pair is checked (check_gpu_conversion).
+    void start_gpu_conversion(const std::optional<ConversionPlans>& plans, std::string why);
     // The first sample, as text, where the GPU's conversion of `given`
     // (side `side`) differs from libvmaf's (`cpu`), or an empty text.
     std::string conversion_difference(std::size_t side, const VmafPicture& given, const VmafPicture& cpu) const;
@@ -457,15 +467,16 @@ HdrScorer::HdrScorer(int width, int height, int bit_depth, const HdrPart& how, i
     s.threads = std::max(1, how.threads);
     s.device = how.gpu;
     s.gpu_speed = !how.speed_on_cpu;
+    std::string why;
+    const std::optional<ConversionPlans> plans = s.device ? s.conversion_plans(why) : std::nullopt;
     // The decoders copy the pictures into the GPU's scorer only where it
-    // converts them (10- and 12-bit, with libvmaf's plan), into its buffers
+    // converts them (10- and 12-bit, with libvmaf's plans), into its buffers
     // for the converted pictures: so not where the model shrinks them.
-    const bool share = shared != nullptr && s.bit_depth > 8 && s.library.picture_convert_gpu_plan != nullptr &&
-                       static_cast<unsigned>(width) <= s.targets[0].w &&
+    const bool share = shared != nullptr && plans && static_cast<unsigned>(width) <= s.targets[0].w &&
                        static_cast<unsigned>(height) <= s.targets[0].h;
-    s.gpu = s.make_gpu_scorer(share ? shared : nullptr);
+    s.gpu = s.make_gpu_scorer(share ? shared : nullptr, plans.has_value());
     if (s.gpu) {
-        s.start_gpu_conversion();
+        s.start_gpu_conversion(plans, std::move(why));
         if (s.gpu && s.gpu->shares_decoders() && !s.gpu_converts) {
             // It would score the decoders' pictures unconverted: one that
             // takes them in system memory (its GPU memory given back first).
@@ -485,7 +496,7 @@ HdrScorer::HdrScorer(int width, int height, int bit_depth, const HdrPart& how, i
     }
 }
 
-std::unique_ptr<V1Scorer> HdrScorer::State::make_gpu_scorer(GpuFrameStream* share) const {
+std::unique_ptr<V1Scorer> HdrScorer::State::make_gpu_scorer(GpuFrameStream* share, bool converts) const {
     if (!device) {
         return nullptr;
     }
@@ -503,13 +514,13 @@ std::unique_ptr<V1Scorer> HdrScorer::State::make_gpu_scorer(GpuFrameStream* shar
                             .name = "vmaf_hdr",
                             .shared = share,
                             .gpu_speed = gpu_speed,
-                            .converts = share != nullptr});
+                            .converts = converts});
         logger.info("HDR VMAF's features on the GPU (Vulkan)");
         return scorer;
     } catch (const LibvmafError& error) {
         if (share != nullptr) {  // where the decoders and Vulkan cannot share memory: from system memory
             logger.info(std::string("HDR VMAF's pictures read in system memory: ") + error.what());
-            return make_gpu_scorer();
+            return make_gpu_scorer(nullptr, converts);
         }
         logger.info(std::string("HDR VMAF's features on the CPU: ") + error.what());
         return nullptr;
@@ -534,49 +545,52 @@ void HdrScorer::State::start_converters() {
     }
 }
 
-void HdrScorer::State::start_gpu_conversion() {
-    std::string why;
+std::optional<ConversionPlans> HdrScorer::State::conversion_plans(std::string& why) const {
     if (bit_depth <= 8) {
         why = "the GPU converts 10- and 12-bit pictures";
-    } else if (library.picture_convert_gpu_plan == nullptr || library.picture_convert_gpu_plan_free == nullptr) {
+        return std::nullopt;
+    }
+    if (library.picture_convert_gpu_plan == nullptr || library.picture_convert_gpu_plan_free == nullptr) {
         why = "the bundled libvmaf has no conversion plan";
-    } else if (gpu->can_convert_on_gpu(why)) {
-        // Each video's plan, from a picture as the videos give them (only its
-        // format, size and colours are read).
-        const std::array<VmafColor, 2> given_colours{colours.source, colours.distorted};
-        std::array<ConversionPlan, 2> plans{ConversionPlan(nullptr, library.picture_convert_gpu_plan_free),
-                                            ConversionPlan(nullptr, library.picture_convert_gpu_plan_free)};
-        std::array<std::span<const std::uint32_t>, 2> words;
-        for (std::size_t side = 0; side < 2 && why.empty(); ++side) {
-            OwnedPicture input(library);
-            check_libvmaf(library.picture_alloc(&input.picture, VMAF_PIX_FMT_YUV420P, bit_depth,
-                                                static_cast<unsigned>(width), static_cast<unsigned>(height)),
-                          "Making a picture for HDR VMAF");
-            input.picture.color = given_colours[side];
-            std::uint32_t* plan = nullptr;
-            std::size_t count = 0;
-            if (const int error = library.picture_convert_gpu_plan(&input.picture, &targets[side], &plan, &count);
-                error != 0) {
-                why = "libvmaf has no plan of this conversion for the GPU (" + std::to_string(error) + ")";
-            } else {
-                plans[side].reset(plan);
-                words[side] = {plan, count};
-            }
+        return std::nullopt;
+    }
+    // Each video's plan, from a picture as the videos give them (only its
+    // format, size and colours are read).
+    const std::array<VmafColor, 2> given_colours{colours.source, colours.distorted};
+    ConversionPlans made;
+    for (std::size_t side = 0; side < 2; ++side) {
+        OwnedPicture input(library);
+        check_libvmaf(library.picture_alloc(&input.picture, VMAF_PIX_FMT_YUV420P, bit_depth,
+                                            static_cast<unsigned>(width), static_cast<unsigned>(height)),
+                      "Making a picture for HDR VMAF");
+        input.picture.color = given_colours[side];
+        std::uint32_t* plan = nullptr;
+        std::size_t count = 0;
+        if (const int error = library.picture_convert_gpu_plan(&input.picture, &targets[side], &plan, &count);
+            error != 0) {
+            why = "libvmaf has no plan of this conversion for the GPU (" + std::to_string(error) + ")";
+            return std::nullopt;
         }
-        if (why.empty()) {
-            if (gpu->convert_on_gpu(words, why)) {
-                gpu_converts = true;
-                logger.info("HDR VMAF's pictures converted on the GPU (to be checked against libvmaf's on the "
-                            "first frame)");
-                return;
-            }
-            // The engine refused: a scorer that is not half set up (the old
-            // one's GPU memory given back first).
-            gpu.reset();
-            gpu = make_gpu_scorer();
-            if (!gpu) {
-                start_cpu_features();
-            }
+        made.plans.emplace_back(plan, library.picture_convert_gpu_plan_free);
+        made.words[side] = {plan, count};
+    }
+    return made;
+}
+
+void HdrScorer::State::start_gpu_conversion(const std::optional<ConversionPlans>& plans, std::string why) {
+    if (plans && gpu->can_convert_on_gpu(why)) {
+        if (gpu->convert_on_gpu(plans->words, why)) {
+            gpu_converts = true;
+            logger.info("HDR VMAF's pictures converted on the GPU (to be checked against libvmaf's on the "
+                        "first frame)");
+            return;
+        }
+        // The engine refused: a scorer that is not half set up (the old
+        // one's GPU memory given back first).
+        gpu.reset();
+        gpu = make_gpu_scorer();
+        if (!gpu) {
+            start_cpu_features();
         }
     }
     logger.info("HDR VMAF's pictures converted on the CPU: " + why);

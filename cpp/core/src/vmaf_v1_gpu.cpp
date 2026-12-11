@@ -419,7 +419,7 @@ V1Scorer::V1Scorer(int width, int height, int bit_depth, const std::filesystem::
     }
     const bool shared = how.shared != nullptr;
     int flags = vulkan_context_flags(shared, shared && how.shared_reference != nullptr);
-    if (how.converts && shared) {
+    if (how.converts) {
         flags |= vulkan_convert_flag;
     } else if (how.pictures && shared && engine.pictures != nullptr && engine.pictures_mode != nullptr) {
         flags |= pictures_flag;

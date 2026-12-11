@@ -60,8 +60,8 @@ struct V1ScorerOptions {
     // they are, without copying them, if it can, and pictures() says whether it does; each pair's slots are then given
     // back through release_later.
     bool pictures = false;
-    // With `shared`: the pictures are to be converted (convert_on_gpu, which must then be asked for before the first
-    // pair).
+    // The pictures are to be converted (convert_on_gpu, asked for before the first pair): the engine then copies them
+    // out of the memory they come in, which costs time where no conversion follows.
     bool converts = false;
 };
 
