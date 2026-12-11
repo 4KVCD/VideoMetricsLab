@@ -263,23 +263,20 @@ nlohmann::ordered_json worst_frames_json(const MetricResultSet& results, const s
 std::string worst_frames_csv(const MetricResultSet& results, const std::vector<WorstFrame>& worst);
 
 // Every metric `results` has scores of, its worst frames of `dips` dips
-// (worst_frames, over the whole video), as one document: document_head's
-// keys ("worst-frames-report-1"), "dips", then "metrics", one object a metric in the registry's order: "metric" and
-// "worst_frames" (worst_frames_json's). For the archive Settings' Exports
+// (worst_frames, over the whole video), for the archive Settings' Exports
 // include makes (Worst frames).
-nlohmann::ordered_json worst_frames_report_json(const MetricResultSet& results, std::size_t dips);
-
-// The same as CSV: worst_frames_csv's rows, each led by its metric
-// ("metric,rank,frame,time,<every scored metric>"), a metric after another.
-std::string worst_frames_report_csv(const MetricResultSet& results, std::size_t dips);
-
-// Both reports, each where wanted (else null, or empty), from one search
-// of each metric's worst frames: the search sorts all its frames, tens of
-// milliseconds for a 2-hour video's four metrics.
 struct WorstFramesReports {
+    // One document: document_head's keys ("worst-frames-report-1"), "dips",
+    // then "metrics", one object a metric in the registry's order: "metric"
+    // and "worst_frames" (worst_frames_json's).
     nlohmann::ordered_json json;
+    // worst_frames_csv's rows, each led by its metric
+    // ("metric,rank,frame,time,<every scored metric>"), a metric after another.
     std::string csv;
 };
+// Each where wanted (else null, or empty), from one search of each metric's
+// worst frames: the search sorts all its frames, tens of milliseconds for a
+// 2-hour video's four metrics.
 WorstFramesReports worst_frames_reports(const MetricResultSet& results, std::size_t dips, bool json, bool csv);
 
 // What an export of worst frames of `key` is named after, before ".json" or

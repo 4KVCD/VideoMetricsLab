@@ -109,17 +109,6 @@ std::string still_file_name(const std::string& video, long long frame, double se
     return file_name_of(name) + ".png";
 }
 
-std::filesystem::path unused_path(const std::filesystem::path& file) {
-    std::error_code error;
-    std::filesystem::path candidate = file;
-    for (int number = 2; std::filesystem::exists(candidate, error); ++number) {
-        candidate = file.parent_path() / platform::path_from_text(platform::path_text(file.stem()) + " (" +
-                                                                  std::to_string(number) + ")" +
-                                                                  platform::path_text(file.extension()));
-    }
-    return candidate;
-}
-
 std::vector<std::filesystem::path> unused_paths(const std::vector<std::filesystem::path>& files) {
     std::error_code error;
     const auto any_taken = [&error](const std::vector<std::filesystem::path>& names) {

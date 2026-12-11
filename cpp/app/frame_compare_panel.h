@@ -54,7 +54,6 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QSlider;
-class QSpacerItem;
 class QSpinBox;
 class QStackedWidget;
 class QTimer;

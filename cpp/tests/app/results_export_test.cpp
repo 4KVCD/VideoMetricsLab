@@ -212,7 +212,7 @@ TEST(ResultsExport, FilesAreWrittenInTheFormatsTicked) {
     }
     EXPECT_EQ(made_names, (Names{"x.json", "a - frames.json", "a - frames.csv", "b - frames.json", "b - frames.csv"}));
     EXPECT_EQ(made[1].second, per_frame_json(*result));
-    EXPECT_EQ(made[2].second, per_frame_csv(*result));
+    EXPECT_EQ(made[2].second, per_frame_texts(*result, true, false).csv);
     // Worst frames: a file for each video, every metric's. Listed where
     // they are among the files, but made only as they are written, as the
     // per-frame scores are: a 2-hour video's took a tenth of a second on
@@ -235,8 +235,8 @@ TEST(ResultsExport, FilesAreWrittenInTheFormatsTicked) {
     const std::vector<BundleFile> worst = made_files(listed, frames);
     ASSERT_EQ(worst.size(), listed.size());  // made in place, in the same order
     const auto dips = static_cast<std::size_t>(std::max(settings.graph_worst_frames, 1));
-    const std::string worst_json = python_json_dumps(worst_frames_report_json(result->metric_results, dips)) + "\n";
-    const std::string worst_csv = worst_frames_report_csv(result->metric_results, dips);
+    const auto [report, worst_csv] = worst_frames_reports(result->metric_results, dips, true, true);
+    const std::string worst_json = python_json_dumps(report) + "\n";
     for (std::size_t i = 0; i < worst.size(); ++i) {
         EXPECT_EQ(worst[i].first, listed_names[i]);
     }

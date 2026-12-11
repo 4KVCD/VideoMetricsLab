@@ -943,18 +943,18 @@ TEST_F(Appearance, ModernMocha) {
         GTEST_SKIP() << "This platform does not take the app's dark (Qt's offscreen one): run with VML_TEST_ON_SCREEN=1.";
     }
     check_modern(true, true);
-    EXPECT_TRUE(theme::is_mocha());
+    EXPECT_EQ(theme::look(), "mocha");
     EXPECT_EQ(theme::modern_colour("card", true), QColor("#251c16"));
     EXPECT_NE(theme::modern_colour("card", true), theme::modern_colour("card", false));
     EXPECT_EQ(QApplication::palette().color(QPalette::Accent), accent);  // the one chosen
     theme::apply_appearance(std::nullopt);
-    EXPECT_EQ(QApplication::palette().color(QPalette::Accent), theme::mocha_accent());
+    EXPECT_EQ(QApplication::palette().color(QPalette::Accent), *theme::look_accent("mocha"));
     // Back to Dark's own look: Modern's own dark colours, at once.
     theme::apply_theme("dark", "light", "dark");
-    EXPECT_FALSE(theme::is_mocha());
+    EXPECT_EQ(theme::look(), "dark");
     EXPECT_EQ(QApplication::palette().color(QPalette::Base), theme::modern_colour("card", true));
     EXPECT_NE(theme::modern_colour("card", true), QColor("#251c16"));
-    EXPECT_NE(QApplication::palette().color(QPalette::Accent), theme::mocha_accent());  // the system's again
+    EXPECT_NE(QApplication::palette().color(QPalette::Accent), *theme::look_accent("mocha"));  // the system's again
 }
 
 // The Videos table's metric headings are on two lines where that makes

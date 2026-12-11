@@ -54,12 +54,6 @@ bool is_dark();
 // light or dark asks for; "contrast" in a contrast theme (in_contrast_theme).
 QString look();
 
-// Whether the window is drawn in Mocha's colours now (look() "mocha").
-bool is_mocha();
-
-// Mocha's accent, used while no accent is chosen (Solar Dusk's amber).
-QColor mocha_accent();
-
 // A look's own accent, used while no accent is chosen (Mocha's amber,
 // Joker's green, Nitrate's and Phosphor's gold, Desert's burnt orange); none
 // for a look that takes the

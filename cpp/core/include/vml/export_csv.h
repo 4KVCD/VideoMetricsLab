@@ -18,8 +18,6 @@ namespace vml {
 // leaves its cell blank. Throws std::runtime_error when the file cannot be
 // written.
 void export_csv(const ComparisonResult& result, const std::filesystem::path& path);
-// export_csv's file as text.
-std::string per_frame_csv(const ComparisonResult& result);
 
 // The same table as JSON, for scripts that read JSON: document_head's keys
 // (frames-1), "reference" and "test" (the videos' paths), "fps", "columns"
@@ -30,8 +28,8 @@ std::string per_frame_csv(const ComparisonResult& result);
 // export_per_frame_json writes it to `path`, throwing as export_csv does.
 std::string per_frame_json(const ComparisonResult& result);
 void export_per_frame_json(const ComparisonResult& result, const std::filesystem::path& path);
-// per_frame_csv's and per_frame_json's text, each where wanted (else empty),
-// made from one table: a 2-hour video's takes a few hundred milliseconds.
+// export_csv's file and per_frame_json's, as text, each where wanted (else
+// empty), made from one table: a 2-hour video's takes a few hundred milliseconds.
 struct PerFrameTexts {
     std::string csv;
     std::string json;

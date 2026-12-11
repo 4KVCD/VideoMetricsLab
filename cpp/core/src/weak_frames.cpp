@@ -695,14 +695,6 @@ std::string report_csv(const MetricResultSet& results, const EveryMetricsWorst& 
 
 }  // namespace
 
-Json worst_frames_report_json(const MetricResultSet& results, std::size_t dips) {
-    return report_json(results, every_metrics_worst(results, dips), dips);
-}
-
-std::string worst_frames_report_csv(const MetricResultSet& results, std::size_t dips) {
-    return report_csv(results, every_metrics_worst(results, dips));
-}
-
 WorstFramesReports worst_frames_reports(const MetricResultSet& results, std::size_t dips, bool json, bool csv) {
     WorstFramesReports reports;
     if (!json && !csv) {

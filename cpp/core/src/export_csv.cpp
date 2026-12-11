@@ -224,10 +224,6 @@ std::string json_text(const CsvTable& table, const ComparisonResult& result) {
 
 }  // namespace
 
-std::string per_frame_csv(const ComparisonResult& result) {
-    return csv_text(csv_table(portable_metric_results(result)));
-}
-
 std::string per_frame_json(const ComparisonResult& result) {
     return json_text(csv_table(portable_metric_results(result)), result);
 }

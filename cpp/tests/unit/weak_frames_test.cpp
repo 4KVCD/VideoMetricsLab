@@ -362,12 +362,12 @@ TEST(WeakFrames, WorstFramesExportEveryMetricsScore) {
     EXPECT_EQ(worst_frames_file_suffix("vmaf"), "vmaf.worst");
 
     // Every metric's, for the archive: Butteraugli's worst is its highest.
-    EXPECT_EQ(worst_frames_report_csv(results, 1),
+    auto [report, report_csv] = worst_frames_reports(results, 1, true, true);
+    EXPECT_EQ(report_csv,
               "metric,rank,frame,time,vmaf,butteraugli\r\n"
               "vmaf,1,15,1.5,40.0,4.5\r\n"
               "butteraugli,1,15,1.5,40.0,4.5\r\n");
     // Led by the head too (worst-frames-report-1), the rest as follows.
-    nlohmann::ordered_json report = worst_frames_report_json(results, 1);
     EXPECT_EQ(report.begin().key(), "app");
     EXPECT_EQ(report["format"], "worst-frames-report-1");
     for (const char* head : {"app", "version", "commit", "format"}) {

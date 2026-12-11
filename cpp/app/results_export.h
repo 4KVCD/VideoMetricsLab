@@ -32,8 +32,6 @@ namespace vml::app {
 
 struct Dialogs;
 
-enum class ResultsFormat { csv, json };
-
 // CVVDP on a further display of a run: the display's preset, and the result
 // of the row that scored CVVDP on it (a display companion's), with how it
 // was made (its run's facts) and whether it came from saved scores (none

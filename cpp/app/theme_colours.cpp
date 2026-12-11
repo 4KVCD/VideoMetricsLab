@@ -96,7 +96,7 @@ struct Look {
 
 // Mocha, in place of Modern's dark colours: a dark chocolate
 // brown behind lighter brown cards, cream text, after the Solar Dusk
-// palette (shadcn), whose amber is Mocha's accent (mocha_accent). The window
+// palette (shadcn), whose amber is Mocha's accent (look_accent). The window
 // is a deep brown, not near-black, so that it reads as brown.
 const std::map<QString, QString> mocha_colours = {
     {"window", "#1b130e"},
@@ -441,10 +441,6 @@ QString look() {
     }
     return is_dark() ? looks_asked().dark : looks_asked().light;
 }
-
-bool is_mocha() { return look() == "mocha"; }
-
-QColor mocha_accent() { return *look_accent("mocha"); }
 
 std::optional<QColor> look_accent(const QString& name) {
     const Look* look = look_called(name);

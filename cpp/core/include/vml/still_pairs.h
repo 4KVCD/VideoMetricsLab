@@ -65,9 +65,6 @@ std::optional<StillPair> still_pair_at(const FrameComparison& comparison, double
 std::string still_file_name(const std::string& video, long long frame, double seconds, const std::string& metric_score,
                             std::string_view side);
 
-// `file`, else "name (2).png" and so on: a name not taken in its folder.
-std::filesystem::path unused_path(const std::filesystem::path& file);
-
 // `files` as they are, else each with the same " (2)", " (3)"... before its
 // extension: the first number no one of them has taken in its folder, so
 // that a pair's two files keep one number.
@@ -77,7 +74,7 @@ std::vector<std::filesystem::path> unused_paths(const std::vector<std::filesyste
 // video's: each its video's frame as Video Compare's still frames show it
 // (`colors`: HDR mapped to SDR as the tab maps it), at `size`, named by
 // still_file_name after the reference's and the test video's file names
-// (and `metric_score`), each a name not taken (unused_path). Both pictures
+// (and `metric_score`), each a name not taken (unused_paths). Both pictures
 // are made before either file is written, and a file that cannot be written
 // removes the other: both files or neither. Returns them. Throws
 // FrameExtractError (a picture that cannot be made), std::runtime_error (a

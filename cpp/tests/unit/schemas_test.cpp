@@ -263,7 +263,7 @@ TEST(Schemas, HoldEveryDocument) {
     const nlohmann::ordered_json worst = worst_frames_json(scores, "vmaf", dips, 10, {});
     EXPECT_EQ(worst["format"], "worst-frames-1");
     EXPECT_EQ(schema_errors("worst-frames", worst), std::vector<std::string>{});
-    const nlohmann::ordered_json every = worst_frames_report_json(scores, 10);
+    const nlohmann::ordered_json every = worst_frames_reports(scores, 10, true, false).json;
     EXPECT_EQ(every["format"], "worst-frames-report-1");
     EXPECT_EQ(schema_errors("worst-frames-report", every), std::vector<std::string>{});
 

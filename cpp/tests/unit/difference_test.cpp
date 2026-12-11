@@ -59,7 +59,7 @@ TEST(ExportCsv, JsonHoldsTheCsvsTable) {
     psnr.time = {0.0};
     psnr.values = {std::numeric_limits<float>::infinity()};
     result.metric_results.add(psnr);
-    const std::string csv = per_frame_csv(result);
+    const std::string csv = per_frame_texts(result, true, false).csv;
     EXPECT_TRUE(csv.starts_with("frame,time_s,vmaf,vmaf_neg,psnr,ssim,xpsnr,vmaf_v1,ssimulacra2,butteraugli\r\n"))
         << csv;
     EXPECT_EQ(per_frame_json(result),
@@ -86,7 +86,7 @@ TEST(ExportCsv, JsonHoldsTheCsvsTable) {
     FrameMetricResult hdr = vmaf;
     hdr.key = "vmaf_hdr";
     result.metric_results.add(hdr);
-    EXPECT_TRUE(per_frame_csv(result).starts_with(
+    EXPECT_TRUE(per_frame_texts(result, true, false).csv.starts_with(
         "frame,time_s,vmaf,vmaf_neg,psnr,ssim,xpsnr,vmaf_v1,vmaf_hdr,ssimulacra2,butteraugli\r\n"));
 }
 
