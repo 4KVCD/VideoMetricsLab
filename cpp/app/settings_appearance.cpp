@@ -34,6 +34,7 @@
 #include "i18n.h"
 #include "app_dialog.h"
 #include "label_widgets.h"
+#include "setting_controls.h"
 #include "settings_panel.h"
 #include "theme.h"
 
@@ -72,20 +73,6 @@ QLabel* muted_note(const QString& text) {
     return note;
 }
 
-// Calls `chosen` with the button newly ticked in `group`, however it was
-// ticked: a click, the keyboard, or a screen reader's toggle action
-// (VoiceOver's AXPress, Narrator's Toggle), which emits no buttonClicked.
-// The code's own ticks are made with the group's signals blocked.
-template <typename Chosen>
-void on_chosen(QButtonGroup* group, QObject* context, Chosen chosen) {
-    QObject::connect(group, &QButtonGroup::buttonToggled, context,
-                     [chosen = std::move(chosen)](QAbstractButton* button, bool checked) {
-                         if (checked) {
-                             chosen(button);
-                         }
-                     });
-}
-
 // One of a segmented row's choices: its button's text, the setting's value
 // it stands for, and its tooltip.
 struct Choice {
@@ -94,11 +81,10 @@ struct Choice {
     QString tip;
 };
 
-// A row of segments, one per choice, the one `current` names ticked (else
-// the first), in `group`, made here and owned by `owner`. With `swatches`,
-// each button shows its look's swatch.
+// A row of segments, one per choice, in `group`, made here and owned by
+// `owner`; none ticked yet. With `swatches`, each button shows its look's swatch.
 QHBoxLayout* segments(QObject* owner, const char* object_name, QButtonGroup*& group, const std::vector<Choice>& choices,
-                      const std::string& current, bool swatches, const QString& accessible_name = {}) {
+                      bool swatches, const QString& accessible_name = {}) {
     auto* row = new QWidget;
     row->setObjectName(object_name);
     row->setAccessibleName(accessible_name);  // a screen reader's name for the row: what its choice is of
@@ -111,7 +97,6 @@ QHBoxLayout* segments(QObject* owner, const char* object_name, QButtonGroup*& gr
         auto* button = new QPushButton(choice.name);
         button->setCheckable(true);
         button->setProperty("value", choice.value);
-        button->setChecked(QString::fromStdString(current) == choice.value);
         button->setToolTip(choice.tip);
         button->setAccessibleDescription(accessible_name);  // what the choice is of, read with the button
         if (swatches) {
@@ -121,9 +106,6 @@ QHBoxLayout* segments(QObject* owner, const char* object_name, QButtonGroup*& gr
         }
         group->addButton(button);
         layout->addWidget(button);
-    }
-    if (group->checkedButton() == nullptr) {
-        group->buttons().front()->setChecked(true);  // an unknown setting: the first
     }
     auto* line = new QHBoxLayout;
     line->addWidget(row);
@@ -159,7 +141,7 @@ QWidget* SettingsPanel::build_appearance_page() {
     page_layout->addWidget(build_graphs_box());
     page_layout->addStretch(1);
 
-    set_accent(QString::fromStdString(settings_.accent_colour).toLower());
+    set_accent(QString::fromStdString(settings_.accent_colour));
     return page;
 }
 
@@ -185,25 +167,23 @@ QGroupBox* SettingsPanel::build_look_box() {
                                  {app::tr("Light"), "light", QString()},
                                  {app::tr("Dark"), "dark", QString()},
                              },
-                             settings_.theme, false),
+                             false),
                     1, 1);
     look_controls = new QWidget;
     auto* looks_grid = new QGridLayout(look_controls);
     looks_grid->setContentsMargins(0, 0, 0, 0);
     lay_out_named_rows(looks_grid);
     looks_grid->addWidget(row_name(app::tr("Light look")), 0, 0);
-    looks_grid->addLayout(segments(this, "lightLooks", light_look_buttons, looks_of(false), settings_.light_look, true),
-                          0, 1);
+    looks_grid->addLayout(segments(this, "lightLooks", light_look_buttons, looks_of(false), true), 0, 1);
     looks_grid->addWidget(row_name(app::tr("Dark look")), 1, 0);
-    looks_grid->addLayout(segments(this, "darkLooks", dark_look_buttons, looks_of(true), settings_.dark_look, true), 1,
-                          1);
+    looks_grid->addLayout(segments(this, "darkLooks", dark_look_buttons, looks_of(true), true), 1, 1);
     grid->addWidget(look_controls, 2, 0, 1, 2);
+    bind(theme_buttons, &Settings::theme);
+    bind(light_look_buttons, &Settings::light_look);
+    bind(dark_look_buttons, &Settings::dark_look);
     name_system_accent();
     for (QButtonGroup* group : {theme_buttons, light_look_buttons, dark_look_buttons}) {
-        on_chosen(group, this, [this](QAbstractButton* /*button*/) {
-            name_system_accent();
-            on_edited();
-        });
+        on_chosen(group, this, [this](QAbstractButton* /*button*/) { name_system_accent(); });
     }
 
     grid->addWidget(muted_note(app::tr("Text on an accent button is dark or light, whichever reads on it. Exported "
@@ -269,8 +249,7 @@ QWidget* SettingsPanel::build_accent_row() {
             typed.prepend('#');
         }
         if (theme::accent_of(typed.toStdString())) {
-            set_accent(typed);
-            on_edited();
+            choose_accent(typed);
         } else {
             set_accent(accent_value);  // not a colour: what it was
         }
@@ -278,8 +257,7 @@ QWidget* SettingsPanel::build_accent_row() {
     accent_row->addWidget(accent_hex);
     accent_row->addStretch(1);
     on_chosen(accent_buttons, this, [this](QAbstractButton* button) {
-        set_accent(button->property("hex").toString());
-        on_edited();
+        choose_accent(button->property("hex").toString());
     });
     return accent_controls;
 }
@@ -301,7 +279,7 @@ QGroupBox* SettingsPanel::build_readout_box() {
                      {app::tr("Chosen metric"), "compact",
                       app::tr("The time, then each video's frame and its score in the metric shown, alone.")},
                  },
-                 settings_.graph_readout, false, app::tr("Metric Graphs' readout")),
+                 false, app::tr("Metric Graphs' readout")),
         0, 1);
     readout_grid->addWidget(row_name(app::tr("Corner")), 1, 0);
     readout_grid->addLayout(segments(this, "readoutCorners", readout_corner_buttons,
@@ -311,15 +289,14 @@ QGroupBox* SettingsPanel::build_readout_box() {
                                          {app::tr("Lower left"), "lower_left", QString()},
                                          {app::tr("Lower right"), "lower_right", QString()},
                                      },
-                                     settings_.graph_readout_corner, false, app::tr("The readout's corner")),
+                                     false, app::tr("The readout's corner")),
                             1, 1);
     readout_flip = new QCheckBox(app::tr("Move out of the way while the pointer is over it"));
     readout_flip->setObjectName("readoutFlip");
     readout_flip->setToolTip(app::tr("While the pointer is over the readout, it moves to the graph's other side, or "
                                      "above or below where the graph is too narrow, so that the lines under it can "
                                      "be read. It comes back when the pointer leaves."));
-    readout_flip->setChecked(settings_.graph_readout_flip);
-    connect(readout_flip, &QCheckBox::toggled, this, [this] { on_edited(); });
+    bind(readout_flip, &Settings::graph_readout_flip);
     readout_grid->addWidget(readout_flip, 2, 1);
     // The text's colour: the window's text colour, the accent in use, or one
     // picked on the button beside the choices (kept while another is chosen).
@@ -331,12 +308,7 @@ QGroupBox* SettingsPanel::build_readout_box() {
                      {app::tr("Accent"), "accent", app::tr("The accent in use, as Theme and accent sets it.")},
                      {app::tr("Custom"), "custom", app::tr("A color of your own, picked on the button beside.")},
                  },
-                 readout_text_of(settings_.readout_text, settings_.readout_text_custom).kind ==
-                         ReadoutText::Kind::standard
-                     ? std::string("default")
-                     : settings_.readout_text,
                  false, app::tr("The readouts' text color"));
-    readout_custom_value = QString::fromStdString(settings_.readout_text_custom).toLower();
     readout_custom_button = new QPushButton;
     readout_custom_button->setObjectName("readoutCustomColor");
     readout_custom_button->setAccessibleName(app::tr("The readouts' own text color"));
@@ -344,23 +316,23 @@ QGroupBox* SettingsPanel::build_readout_box() {
     connect(readout_custom_button, &QPushButton::clicked, this, [this] { choose_readout_colour(false); });
     text_line->insertSpacing(1, theme::scaled(8));  // apart from the choices: not a fourth one
     text_line->insertWidget(2, readout_custom_button);
-    show_readout_custom();
+    show_readout_text();
     readout_grid->addLayout(text_line, 3, 1);
     readout_grid->addWidget(muted_note(app::tr("The text color is every readout's: Metric Graphs' and the Bitrate "
                                                "Viewer's. Windows' contrast theme keeps its own colors.")),
                             4, 1);
     on_chosen(readout_text_buttons, this, [this](QAbstractButton* button) {
         // Custom with no colour picked yet (or none that reads): one picked now.
-        if (button->property("value").toString() == "custom" &&
-            readout_text_of("custom", readout_custom_value.toStdString()).kind != ReadoutText::Kind::custom) {
+        const std::string value = button->property("value").toString().toStdString();
+        if (value == "custom" &&
+            readout_text_of("custom", settings_.readout_text_custom).kind != ReadoutText::Kind::custom) {
             choose_readout_colour(true);
             return;
         }
-        on_edited();
+        on_edited([this, &value] { settings_.readout_text = value; });
     });
-    for (QButtonGroup* group : {readout_mode_buttons, readout_corner_buttons}) {
-        on_chosen(group, this, [this](QAbstractButton* /*button*/) { on_edited(); });
-    }
+    bind(readout_mode_buttons, &Settings::graph_readout);
+    bind(readout_corner_buttons, &Settings::graph_readout_corner);
     return readout_box;
 }
 
@@ -384,7 +356,7 @@ QGroupBox* SettingsPanel::build_graphs_box() {
                               "blindness. From the 8th video, the same colors dashed, then dotted, then "
                               "dash-dotted.")},
                  },
-                 settings_.graph_palette, false, app::tr("The videos' colors")),
+                 false, app::tr("The videos' colors")),
         0, 1);
     graphs_grid->addWidget(row_name(app::tr("Line width")), 1, 0);
     graphs_grid->addLayout(segments(this, "graphLineWidths", line_width_buttons,
@@ -393,49 +365,37 @@ QGroupBox* SettingsPanel::build_graphs_box() {
                                         {app::tr("Medium"), "medium", QString()},
                                         {app::tr("Thick"), "thick", QString()},
                                     },
-                                    settings_.graph_line_width, false, app::tr("The lines' width")),
+                                    false, app::tr("The lines' width")),
                            1, 1);
     graphs_grid->addWidget(muted_note(app::tr("Exported graphs draw their lines as set here; they have no readout. "
                                               "A video's own color or line: click its square in Metric Graphs or the "
                                               "Bitrate Viewer.")),
                            2, 1);
-    for (QButtonGroup* group : {palette_buttons, line_width_buttons}) {
-        on_chosen(group, this, [this](QAbstractButton* /*button*/) { on_edited(); });
-    }
+    bind(palette_buttons, &Settings::graph_palette);
+    bind(line_width_buttons, &Settings::graph_line_width);
     return graphs_box;
 }
 
 void SettingsPanel::show_readout_settings() {
-    // Settings changed elsewhere (a settings file read in): the controls
-    // ticked as they now are, the groups' signals blocked: nothing is saved
-    // again.
-    const auto tick = [](QButtonGroup* group, const std::string& value) {
-        QAbstractButton* match = group->buttons().front();  // an unknown value: the first, the default
-        for (QAbstractButton* button : group->buttons()) {
-            if (button->property("value").toString().toStdString() == value) {
-                match = button;
-            }
-        }
-        const QSignalBlocker quiet(group);
-        match->setChecked(true);
-    };
-    tick(readout_mode_buttons, settings_.graph_readout);
-    tick(readout_corner_buttons, settings_.graph_readout_corner);
-    tick(palette_buttons, settings_.graph_palette);
-    tick(line_width_buttons, settings_.graph_line_width);
+    show_value(readout_mode_buttons, settings_.graph_readout);
+    show_value(readout_corner_buttons, settings_.graph_readout_corner);
+    show_value(readout_flip, settings_.graph_readout_flip);
+    show_value(palette_buttons, settings_.graph_palette);
+    show_value(line_width_buttons, settings_.graph_line_width);
+    show_readout_text();
+}
+
+void SettingsPanel::show_readout_text() {
     // "custom" with no colour is the default, as the readouts take it.
-    const bool known = readout_text_of(settings_.readout_text, settings_.readout_text_custom).kind !=
-                       ReadoutText::Kind::standard;
-    tick(readout_text_buttons, known ? settings_.readout_text : std::string("default"));
-    readout_custom_value = QString::fromStdString(settings_.readout_text_custom).toLower();
+    const bool no_colour = settings_.readout_text == "custom" &&
+                           readout_text_of("custom", settings_.readout_text_custom).kind != ReadoutText::Kind::custom;
+    show_value(readout_text_buttons, no_colour ? std::string("default") : settings_.readout_text);
     show_readout_custom();
-    const QSignalBlocker quiet(readout_flip);
-    readout_flip->setChecked(settings_.graph_readout_flip);
 }
 
 void SettingsPanel::show_readout_custom() {
     // Its swatch and code, or, with none picked yet, what it does.
-    const ReadoutText custom = readout_text_of("custom", readout_custom_value.toStdString());
+    const ReadoutText custom = readout_text_of("custom", settings_.readout_text_custom);
     if (custom.kind != ReadoutText::Kind::custom) {
         readout_custom_button->setIcon(QIcon());
         readout_custom_button->setText(app::tr("Pick a color..."));
@@ -456,13 +416,13 @@ void SettingsPanel::show_readout_custom() {
 
 void SettingsPanel::choose_readout_colour(bool from_choice) {
     // Starts at the colour picked before, else the readouts' colour now.
-    const ReadoutText picked = readout_text_of("custom", readout_custom_value.toStdString());
+    const ReadoutText picked = readout_text_of("custom", settings_.readout_text_custom);
     const QColor start =
         picked.kind == ReadoutText::Kind::custom ? picked.custom : readout_text_colour(readout_custom_button->palette());
     const ColorChoice choice = choose_color(this, app::tr("Readout text color"), start);
     if (choice.outcome != ColorChoice::Outcome::chosen) {
         if (from_choice) {
-            show_readout_settings();  // Custom left unticked: the choice before it
+            show_readout_text();  // Custom left unticked: the choice before it
             // The focus with the tick: on the unticked Custom, the arrows
             // would only move it, not choose. Queued: the window takes its
             // focus back as the dialog's close is handled, after this.
@@ -474,17 +434,11 @@ void SettingsPanel::choose_readout_colour(bool from_choice) {
         }
         return;
     }
-    readout_custom_value = choice.color.name();
-    show_readout_custom();
-    {
-        const QSignalBlocker quiet(readout_text_buttons);  // saved once, below
-        for (QAbstractButton* button : readout_text_buttons->buttons()) {
-            if (button->property("value").toString() == "custom") {
-                button->setChecked(true);  // the colour picked is the one used
-            }
-        }
-    }
-    on_edited();
+    on_edited([this, &choice] {
+        settings_.readout_text = "custom";  // the colour picked is the one used
+        settings_.readout_text_custom = choice.color.name().toStdString();
+    });
+    show_readout_text();
 }
 
 void SettingsPanel::name_system_accent() {
@@ -493,7 +447,7 @@ void SettingsPanel::name_system_accent() {
     // The look is the one the theme picked shows; for the system's, the one
     // the window shows now.
     const QString mode = theme_buttons->checkedButton()->property("value").toString();
-    const bool dark = mode == "dark" || (mode.isEmpty() && theme::is_dark());
+    const bool dark = mode == "dark" || (mode != "light" && theme::is_dark());
     const QString look = (dark ? dark_look_buttons : light_look_buttons)->checkedButton()->property("value").toString();
     if (theme::look_accent(look)) {
         system_accent->setText(app::tr("Theme default"));
@@ -541,7 +495,7 @@ void SettingsPanel::choose_look(bool dark, const QString& value) {
 void SettingsPanel::set_accent(const QString& hex) {
     // The system's (""), a preset's colour, or one of one's own: the
     // matching choice ticked, none for one's own, and its code shown.
-    accent_value = theme::accent_of(hex.toStdString()) ? hex.toLower() : QString();
+    accent_value = hex.toLower();
     QAbstractButton* match = nullptr;
     for (QAbstractButton* button : accent_buttons->buttons()) {
         if (button->property("hex").toString() == accent_value) {
@@ -558,10 +512,10 @@ void SettingsPanel::set_accent(const QString& hex) {
         }
         accent_buttons->setExclusive(true);
     }
-    const std::optional<QColor> colour = theme::accent_of(accent_value.toStdString());
     // None chosen: the one the window shows, the look's or the system's,
     // even before the palette has followed a change between light and dark.
-    accent_hex->setText(colour ? accent_value.toUpper() : theme::accent_shown().name().toUpper());
+    // A saved text that is no colour is shown as it is.
+    accent_hex->setText(accent_value.isEmpty() ? theme::accent_shown().name().toUpper() : accent_value.toUpper());
     accent_hex->setPlaceholderText(QString());
 }
 
@@ -572,8 +526,12 @@ void SettingsPanel::choose_custom_accent() {
     if (choice.outcome != ColorChoice::Outcome::chosen) {
         return;
     }
-    set_accent(choice.color.name());
-    on_edited();
+    choose_accent(choice.color.name());
+}
+
+void SettingsPanel::choose_accent(const QString& hex) {
+    set_accent(hex);
+    on_edited([this] { settings_.accent_colour = accent_value.toStdString(); });
 }
 
 }  // namespace vml::app

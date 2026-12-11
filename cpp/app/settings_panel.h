@@ -216,8 +216,7 @@ public:
     QPushButton* delete_button = nullptr;
     QLineEdit* export_edit = nullptr;
     // Exported graphs' colours: the palette, and a chosen background and
-    // text colour, each button's in its "chosen" property ("#rrggbb", or
-    // empty for the palette's own).
+    // text colour.
     QComboBox* export_graph_theme = nullptr;
     // Exports include: a box for each kind of export (by its key in
     // export_item_keys), and whether as a .zip file (data true) or loose
@@ -276,13 +275,13 @@ public:
     QCheckBox* readout_flip = nullptr;               // Settings.graph_readout_flip
     QButtonGroup* readout_text_buttons = nullptr;    // Settings.readout_text's
     QPushButton* readout_custom_button = nullptr;    // Settings.readout_text_custom, picked on it
-    QString readout_custom_value;                    // "#rrggbb", or none picked yet
     // Settings > Appearance > Graphs: the videos' lines.
     QButtonGroup* palette_buttons = nullptr;     // Settings.graph_palette's
     QButtonGroup* line_width_buttons = nullptr;  // Settings.graph_line_width's
     // The readout's and the graphs' controls ticked as settings_ has them
     // (show_settings).
     void show_readout_settings();
+    void show_readout_text();
     // The custom readout colour's button: its swatch and code, or a prompt
     // to pick one.
     void show_readout_custom();
@@ -405,6 +404,7 @@ private:
     QGroupBox* build_graphs_box();
     // The accent chosen (accent_value): its choice ticked, its code shown.
     void set_accent(const QString& hex);
+    void choose_accent(const QString& hex);  // set_accent, as an edit
     // The accent's first choice named for the look shown: "Theme default"
     // where it has an accent of its own, else the system's.
     void name_system_accent();
@@ -413,7 +413,7 @@ private:
     QGroupBox* build_services_box();
     // A service's page: "Send to {service}" (`enabled`), its rows, where its
     // keys come from (`hint`), and Send test.
-    QWidget* service_page(const QString& service, QCheckBox*& enabled, bool on,
+    QWidget* service_page(const QString& service, QCheckBox*& enabled, bool Settings::*on,
                           const std::vector<std::pair<QString, QWidget*>>& rows, const QString& hint);
     // A field for a key: hidden as typed until Show keys, its stored value
     // shown (show_secret).
@@ -425,8 +425,8 @@ private:
     // A secret's field: its stored value as it reads back, or empty with a
     // note where it cannot be read back here.
     void show_secret(QLineEdit* edit, const std::string& stored);
-    // The notification controls into the settings (read_controls).
-    void read_notification_controls();
+    // The notifications' part of read_typed_text.
+    void read_notification_texts();
     // The preview of the message, from a sample run.
     void show_notification_preview();
     // The keys' note: what their storage means.
@@ -440,12 +440,28 @@ private:
     std::filesystem::path cache_folder() const;
     void show_cache_summary();
     void on_file_writes_idle();
-    // Saves the tab, applies what is global, and tells the window.
-    void on_edited();
+    // A control of one setting: shown as it is, and saved as it is changed,
+    // that setting alone, so that no other is saved as its control shows it.
+    // What else depends on the control is connected beside it. A drop-down's
+    // entries have their values as data, a group's buttons as "value". A list
+    // of keys has a box for each key of `order`, the order it is saved in;
+    // `boxes` and `order` must live as long as the panel.
+    void bind(QCheckBox* box, bool Settings::*setting);
+    void bind(QSpinBox* box, int Settings::*setting);
+    void bind(QButtonGroup* group, std::string Settings::*setting);
+    template <typename Value>  // bool, int or std::string
+    void bind(QComboBox* box, Value Settings::*setting);
+    void bind(const std::map<std::string, QCheckBox*>& boxes, const std::vector<std::string>& order,
+              std::vector<std::string> Settings::*setting);
+    // An edit: `change` made to the settings (none where they have it, or
+    // where it is typed text), what is typed taken, all saved, what is global
+    // applied, and the window told.
+    void on_edited(const std::function<void()>& change = {});
     // An edit has been saved: says so, and what shows only after a restart.
     void on_saved();
-    // Copies every control's value into the settings.
-    void read_controls();
+    // Copies what is typed (folders, the notifications' texts and keys) into
+    // the settings.
+    void read_typed_text();
     // Applies at once what changed since `before` and is not the window's
     // alone: the theme.
     void apply_global_changes(const Settings& before);
@@ -498,12 +514,9 @@ private:
     void say(const QString& text, ExportIndicator::Note kind = ExportIndicator::Note::done,
              const QString& from = {}) const;
     // show_settings' parts: the export folder and Exports include; every
-    // CVVDP preset, the default selected; the film grain default; "Ask before
-    // closing the window during a run".
+    // CVVDP preset, the default selected.
     void show_export_choices();
     void fill_cvvdp_default_combo();
-    void show_film_grain_default();
-    void show_confirm_close();
     std::string started_language_;  // the language the app started in: another shows after a restart
     QString restart_said_;           // the restart last asked for (restart_needed), or none
     // The range delete_scope names: the saved times from (none: no bound) up

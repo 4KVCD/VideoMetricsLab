@@ -42,6 +42,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -385,6 +386,29 @@ TEST(SettingsPanel, NotificationsStoreKeysAsChosenAndPreviewTheMessage) {
     EXPECT_TRUE(panel.notify_preview->text().contains("2:14:09"));
 }
 
+// A settings.json from another PC, its keys encrypted there: a key that can't be read back is asked for again and
+// kept through an edit of anything else. One typed here is stored as the setting says, which, on a system that
+// cannot encrypt (Linux, macOS), no longer says encrypted.
+TEST(SettingsPanel, AnotherPcsKeysAreKeptAndNoneIsCalledEncryptedThatIsNot) {
+    Settings settings;
+    settings.notify_secrets_encrypted = true;
+    const std::string elsewhere = "dpapi:bm90IGhlcmU=";
+    ASSERT_FALSE(secret_of(elsewhere).has_value());
+    settings.slack_webhook = elsewhere;
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
+    EXPECT_TRUE(panel.slack_webhook->text().isEmpty());
+    EXPECT_TRUE(panel.slack_webhook->placeholderText().contains("enter it again"));
+    panel.discord_silent->toggle();
+    EXPECT_EQ(settings.slack_webhook, elsewhere);
+    EXPECT_EQ(settings.notify_secrets_encrypted, secrets_can_be_encrypted());
+    panel.pushover_user->setText("user-key");
+    emit panel.pushover_user->editingFinished();
+    EXPECT_EQ(secret_of(settings.pushover_user), "user-key");
+    EXPECT_EQ(secret_is_encrypted(settings.pushover_user), settings.notify_secrets_encrypted);
+    EXPECT_EQ(settings.slack_webhook, elsewhere);
+}
+
 // The services: a list of all of them, its tick and the page's "Send to"
 // box one setting either way; a page's keys stored as the others; a page
 // for each, shown as its row is chosen.
@@ -443,6 +467,100 @@ TEST(SettingsPanel, SaysWhatAnEditDidAndWhenARestartIsNeeded) {
     panel.language->setCurrentIndex(started);
     ASSERT_EQ(restart.count(), 2);
     EXPECT_TRUE(restart.at(1).at(0).toString().isEmpty());
+}
+
+// Each control shows what is saved, also a value it has no choice for (a newer version's, or one typed into
+// settings.json), and, changed, saves its own setting alone, once: nothing else is saved as another control shows it.
+TEST(SettingsPanel, EachControlShowsItsSettingAndSavesItAlone) {
+    nlohmann::ordered_json file = nlohmann::ordered_json::parse(Settings::defaults().text());
+    std::set<std::string> apart{"ffmpeg_dir", "cache_dir", "export_dir", "remembered_reference", "remembered_tests"};
+    for (const auto& [key, member] : secret_settings()) {
+        apart.emplace(key);  // stored again as how keys are stored changes
+    }
+    for (auto& [key, value] : file.items()) {
+        if (apart.contains(key) || key.starts_with("weak_segment")) {
+            continue;
+        }
+        if (value.is_boolean()) {
+            value = !value.get<bool>();
+        } else if (value.is_number_integer()) {
+            value = 777;
+        } else if (value.is_string()) {
+            value = "x-" + key;
+        } else if (value.is_array() && key != "cvvdp_presets") {
+            value.push_back("x-" + key);
+        }
+    }
+    Settings settings = Settings::from_object_text(file.dump());
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
+
+    std::set<std::string> saved;
+    const auto changes_one = [&](const QString& control, const std::function<void()>& change) {
+        const Settings before = settings;
+        const int saves = bench.host.saves;
+        change();
+        const std::set<std::string> changed = changed_settings(before, settings);
+        EXPECT_EQ(changed.size(), 1U) << control.toStdString() << ": " << testing::PrintToString(changed);
+        EXPECT_EQ(bench.host.saves, saves + 1) << control.toStdString();
+        saved.insert(changed.begin(), changed.end());
+    };
+    // Not the delete row's, nor those that edit more than a setting: a condition, a key, a profile.
+    const auto binds_one = [&panel](const QObject* control) {
+        if (control == panel.delete_scope || control == panel.delete_days || control == panel.weak_profile ||
+            control == panel.show_keys || (control == panel.secret_storage && !secrets_can_be_encrypted())) {
+            return false;
+        }
+        for (const QObject* around = control; around != nullptr; around = around->parent()) {
+            if (around->inherits("vml::app::SegmentRulesEditor") || around->inherits("QDateEdit") ||
+                (around->inherits("vml::app::ShortcutsPage") && control != panel.keyboard_shortcuts)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    for (QCheckBox* box : panel.findChildren<QCheckBox*>()) {
+        if (binds_one(box)) {
+            changes_one(box->text(), [box] { box->toggle(); });
+        }
+    }
+    for (QComboBox* box : panel.findChildren<QComboBox*>()) {
+        if (binds_one(box)) {
+            const QString shown = box->currentText();
+            EXPECT_TRUE(box->currentData().typeId() == QMetaType::Bool || shown.contains("x-") || shown == "777")
+                << shown.toStdString();
+            changes_one(shown, [box] { box->setCurrentIndex(box->currentIndex() == 0 ? 1 : 0); });
+        }
+    }
+    for (QSpinBox* box : panel.findChildren<QSpinBox*>()) {
+        if (binds_one(box)) {
+            EXPECT_EQ(box->value(), 777);
+            changes_one(box->text(), [box] { box->setValue(5); });
+        }
+    }
+    for (QButtonGroup* group : panel.findChildren<QButtonGroup*>()) {
+        if (binds_one(group)) {
+            const QAbstractButton* shown = group->checkedButton();
+            EXPECT_TRUE(shown != nullptr ? shown->text().contains("x-") : group == panel.accent_buttons);
+            changes_one(group->buttons().front()->text(), [group] { group->buttons().front()->click(); });
+        }
+    }
+    EXPECT_GT(saved.size(), 60U);  // each its own
+    EXPECT_EQ(settings.export_items.back(), "x-export_items");  // what has no box here stays
+}
+
+// Text typed and not yet entered is saved as it is entered, whatever was changed elsewhere and shown meanwhile.
+TEST(SettingsPanel, TypedTextOutlastsASettingShownMeanwhile) {
+    Settings settings;
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
+    panel.gotify_url->setText("https://gotify.example");
+    settings.film_grain_default = "with";
+    panel.show_settings({"film_grain_default"});
+    EXPECT_EQ(panel.film_grain_default->currentData().toString(), "with");
+    emit panel.gotify_url->editingFinished();
+    EXPECT_EQ(settings.gotify_url, "https://gotify.example");
+    EXPECT_EQ(settings.film_grain_default, "with");
 }
 
 TEST(SettingsPanel, AppearanceSavesEachChoice) {

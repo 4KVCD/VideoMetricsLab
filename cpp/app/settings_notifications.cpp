@@ -32,6 +32,7 @@
 #include "label_widgets.h"
 #include "metric_order.h"
 #include "notifier.h"
+#include "setting_controls.h"
 #include "settings_panel.h"
 #include "theme.h"
 #include "vml/metrics.h"
@@ -119,12 +120,11 @@ QGroupBox* SettingsPanel::build_notify_when_box() {
     notify_finished = new QCheckBox(app::tr("Finished"));
     notify_with_failures = new QCheckBox(app::tr("Finished with failures"));
     notify_cancelled = new QCheckBox(app::tr("Canceled"));
-    notify_finished->setChecked(settings_.notify_finished);
-    notify_with_failures->setChecked(settings_.notify_with_failures);
-    notify_cancelled->setChecked(settings_.notify_cancelled);
+    bind(notify_finished, &Settings::notify_finished);
+    bind(notify_with_failures, &Settings::notify_with_failures);
+    bind(notify_cancelled, &Settings::notify_cancelled);
     auto* outcomes = new QHBoxLayout;
     for (QCheckBox* check : {notify_finished, notify_with_failures, notify_cancelled}) {
-        connect(check, &QCheckBox::toggled, this, [this] { on_edited(); });
         outcomes->addWidget(check);
     }
     outcomes->addStretch(1);
@@ -133,8 +133,7 @@ QGroupBox* SettingsPanel::build_notify_when_box() {
     notify_min_minutes->setRange(0, 24 * 60);
     notify_min_minutes->setSuffix(app::tr(" min"));
     notify_min_minutes->setSpecialValueText(app::tr("Every run"));
-    notify_min_minutes->setValue(settings_.notify_min_minutes);
-    connect(notify_min_minutes, &QSpinBox::valueChanged, this, [this] { on_edited(); });
+    bind(notify_min_minutes, &Settings::notify_min_minutes);
     auto* length = new QHBoxLayout;
     length->addWidget(new QLabel(app::tr("Only for runs of at least:")));
     length->addWidget(notify_min_minutes);
@@ -152,13 +151,13 @@ QLineEdit* SettingsPanel::secret_edit(std::string& stored) {
     return edit;
 }
 
-QWidget* SettingsPanel::service_page(const QString& service, QCheckBox*& enabled, bool on,
+QWidget* SettingsPanel::service_page(const QString& service, QCheckBox*& enabled, bool Settings::*on,
                                      const std::vector<std::pair<QString, QWidget*>>& rows, const QString& hint) {
     auto* page = new QWidget;
     auto* form = new QFormLayout(page);
     form->setContentsMargins(0, 0, 0, 0);
     enabled = new QCheckBox(app::tr("Send to {service}", {{"service", service}}));
-    enabled->setChecked(on);
+    bind(enabled, on);
     form->addRow(enabled);
     for (const auto& [label, widget] : rows) {
         if (label.isEmpty()) {
@@ -187,7 +186,6 @@ QWidget* SettingsPanel::service_page(const QString& service, QCheckBox*& enabled
                 item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
             }
         }
-        on_edited();
     });
     return page;
 }
@@ -217,10 +215,9 @@ QGroupBox* SettingsPanel::build_services_box() {
     pushover_priority->addItem(app::tr("Low"), -1);
     pushover_priority->addItem(app::tr("Normal"), 0);
     pushover_priority->addItem(app::tr("High"), 1);
-    pushover_priority->setCurrentIndex(std::max(0, pushover_priority->findData(settings_.pushover_priority)));
-    connect(pushover_priority, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
+    bind(pushover_priority, &Settings::pushover_priority);
     QWidget* pushover = service_page(
-        "Pushover", pushover_enabled, settings_.pushover_enabled,
+        "Pushover", pushover_enabled, &Settings::pushover_enabled,
         {{app::tr("User key:"), pushover_user},
          {app::tr("Application token:"), pushover_token},
          {app::tr("Priority:"), pushover_priority}},
@@ -237,14 +234,11 @@ QGroupBox* SettingsPanel::build_services_box() {
     discord_mention_when = new QComboBox;
     discord_mention_when->addItem(app::tr("When a run has failures or is canceled"), "problems");
     discord_mention_when->addItem(app::tr("Every run"), "always");
-    discord_mention_when->setCurrentIndex(
-        std::max(0, discord_mention_when->findData(text_of(settings_.discord_mention_when))));
-    connect(discord_mention_when, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
+    bind(discord_mention_when, &Settings::discord_mention_when);
     discord_silent = new QCheckBox(app::tr("Send without a push or a sound when no one is mentioned"));
-    discord_silent->setChecked(settings_.discord_silent);
-    connect(discord_silent, &QCheckBox::toggled, this, [this] { on_edited(); });
+    bind(discord_silent, &Settings::discord_silent);
     QWidget* discord = service_page(
-        "Discord", discord_enabled, settings_.discord_enabled,
+        "Discord", discord_enabled, &Settings::discord_enabled,
         {{app::tr("Webhook URL:"), discord_webhook},
          {app::tr("Mention:"), discord_mention},
          {app::tr("Mention them:"), discord_mention_when},
@@ -259,10 +253,9 @@ QGroupBox* SettingsPanel::build_services_box() {
     gotify_token = secret_edit(settings_.gotify_token);
     gotify_priority = new QSpinBox;
     gotify_priority->setRange(0, 10);
-    gotify_priority->setValue(settings_.gotify_priority);
-    connect(gotify_priority, &QSpinBox::valueChanged, this, [this] { on_edited(); });
+    bind(gotify_priority, &Settings::gotify_priority);
     QWidget* gotify = service_page(
-        "Gotify", gotify_enabled, settings_.gotify_enabled,
+        "Gotify", gotify_enabled, &Settings::gotify_enabled,
         {{app::tr("Server:"), gotify_url},
          {app::tr("Application token:"), gotify_token},
          {app::tr("Priority:"), gotify_priority}},
@@ -286,10 +279,9 @@ QGroupBox* SettingsPanel::build_services_box() {
     ntfy_priority->addItem(app::tr("Normal"), 3);
     ntfy_priority->addItem(app::tr("High"), 4);
     ntfy_priority->addItem(app::tr("Highest"), 5);
-    ntfy_priority->setCurrentIndex(std::max(0, ntfy_priority->findData(settings_.ntfy_priority)));
-    connect(ntfy_priority, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
+    bind(ntfy_priority, &Settings::ntfy_priority);
     QWidget* ntfy = service_page(
-        "ntfy", ntfy_enabled, settings_.ntfy_enabled,
+        "ntfy", ntfy_enabled, &Settings::ntfy_enabled,
         {{app::tr("Server:"), ntfy_url},
          {app::tr("Topic:"), ntfy_topic},
          {app::tr("Access token:"), ntfy_token},
@@ -303,14 +295,14 @@ QGroupBox* SettingsPanel::build_services_box() {
     pushbullet_device->setPlaceholderText(app::tr("Every device"));
     connect(pushbullet_device, &QLineEdit::editingFinished, this, [this] { on_edited(); });
     QWidget* pushbullet = service_page(
-        "Pushbullet", pushbullet_enabled, settings_.pushbullet_enabled,
+        "Pushbullet", pushbullet_enabled, &Settings::pushbullet_enabled,
         {{app::tr("Access token:"), pushbullet_token}, {app::tr("Device iden:"), pushbullet_device}},
         hint(app::tr("Make an access token in {link}, Settings > Account."), "https://www.pushbullet.com/#settings/account", "pushbullet.com"));
 
     // Slack
     slack_webhook = secret_edit(settings_.slack_webhook);
     QWidget* slack = service_page(
-        "Slack", slack_enabled, settings_.slack_enabled, {{app::tr("Webhook URL:"), slack_webhook}},
+        "Slack", slack_enabled, &Settings::slack_enabled, {{app::tr("Webhook URL:"), slack_webhook}},
         hint(app::tr("Add Incoming Webhooks to a Slack app, pick the channel, and copy the webhook's URL "
                 "(https://hooks.slack.com/...).")));
 
@@ -320,10 +312,9 @@ QGroupBox* SettingsPanel::build_services_box() {
     telegram_chat->setPlaceholderText(app::tr("A chat's ID, or @channelname"));
     connect(telegram_chat, &QLineEdit::editingFinished, this, [this] { on_edited(); });
     telegram_silent = new QCheckBox(app::tr("Send without a sound"));
-    telegram_silent->setChecked(settings_.telegram_silent);
-    connect(telegram_silent, &QCheckBox::toggled, this, [this] { on_edited(); });
+    bind(telegram_silent, &Settings::telegram_silent);
     QWidget* telegram = service_page(
-        "Telegram", telegram_enabled, settings_.telegram_enabled,
+        "Telegram", telegram_enabled, &Settings::telegram_enabled,
         {{app::tr("Bot token:"), telegram_token}, {app::tr("Chat:"), telegram_chat}, {QString(), telegram_silent}},
         hint(app::tr("Make a bot with {link} for its token, and send it a message: the chat's ID is in "
                 "api.telegram.org/bot<token>/getUpdates."), "https://t.me/BotFather", "@BotFather"));
@@ -335,7 +326,7 @@ QGroupBox* SettingsPanel::build_services_box() {
         webhook_header->setPlaceholderText(app::tr("Optional: Authorization: Bearer ..."));
     }
     QWidget* webhook = service_page(
-        "Webhook", webhook_enabled, settings_.webhook_enabled,
+        "Webhook", webhook_enabled, &Settings::webhook_enabled,
         {{app::tr("URL:"), webhook_url}, {app::tr("Header:"), webhook_header}},
         hint(app::tr("Any address that takes a POST (Home Assistant, n8n, a script): it gets the run as JSON, with the "
                 "message and each test video's statistics. An http:// address sends it unencrypted: use it only on "
@@ -386,11 +377,12 @@ QGroupBox* SettingsPanel::build_keys_box() {
         // Only Windows can encrypt them for its user, for now.
         secret_storage->setItemData(0, 0, Qt::UserRole - 1);  // disabled
     }
-    secret_storage->setCurrentIndex(settings_.notify_secrets_encrypted && can_encrypt ? 0 : 1);
-    connect(secret_storage, &QComboBox::currentIndexChanged, this, [this] {
-        on_edited();
-        show_secret_note();
-    });
+    if (can_encrypt) {
+        bind(secret_storage, &Settings::notify_secrets_encrypted);
+    } else {
+        show_value(secret_storage, false);
+    }
+    connect(secret_storage, &QComboBox::currentIndexChanged, this, [this] { show_secret_note(); });
     show_keys = new QCheckBox(app::tr("Show keys"));
     connect(show_keys, &QCheckBox::toggled, this, [this](bool shown) {
         for (const auto& [stored, edit] : secret_edits_) {
@@ -520,34 +512,18 @@ void SettingsPanel::show_secret(QLineEdit* edit, const std::string& stored) {
                                     : app::tr("Saved by another Windows user or on another PC: enter it again"));
 }
 
-void SettingsPanel::read_notification_controls() {
-    settings_.notify_finished = notify_finished->isChecked();
-    settings_.notify_with_failures = notify_with_failures->isChecked();
-    settings_.notify_cancelled = notify_cancelled->isChecked();
-    settings_.notify_min_minutes = notify_min_minutes->value();
+void SettingsPanel::read_notification_texts() {
     settings_.notify_title = notify_title->text().toStdString();
     settings_.notify_message = notify_message->toPlainText().toStdString();
     settings_.notify_video_line = notify_video_line->toPlainText().toStdString();
-    settings_.pushover_enabled = pushover_enabled->isChecked();
-    settings_.pushover_priority = pushover_priority->currentData().toInt();
-    settings_.discord_enabled = discord_enabled->isChecked();
     settings_.discord_mention = discord_mention->text().trimmed().toStdString();
-    settings_.discord_mention_when = discord_mention_when->currentData().toString().toStdString();
-    settings_.discord_silent = discord_silent->isChecked();
-    settings_.gotify_enabled = gotify_enabled->isChecked();
     settings_.gotify_url = gotify_url->text().trimmed().toStdString();
-    settings_.gotify_priority = gotify_priority->value();
-    settings_.ntfy_enabled = ntfy_enabled->isChecked();
     settings_.ntfy_url = ntfy_url->text().trimmed().toStdString();
-    settings_.ntfy_priority = ntfy_priority->currentData().toInt();
-    settings_.pushbullet_enabled = pushbullet_enabled->isChecked();
     settings_.pushbullet_device = pushbullet_device->text().trimmed().toStdString();
-    settings_.slack_enabled = slack_enabled->isChecked();
-    settings_.telegram_enabled = telegram_enabled->isChecked();
     settings_.telegram_chat = telegram_chat->text().trimmed().toStdString();
-    settings_.telegram_silent = telegram_silent->isChecked();
-    settings_.webhook_enabled = webhook_enabled->isChecked();
     const bool encrypted = secret_storage->currentData().toBool();
+    // As the list says it, also where that is not what is saved: a settings.json from Windows may say "encrypted" on
+    // a system that cannot encrypt. A key typed there is stored as plain text, and must not be called encrypted.
     settings_.notify_secrets_encrypted = encrypted;
     // Stored again only where it changed, or how it is to be stored did; one
     // that cannot be read back here is kept until something is typed.

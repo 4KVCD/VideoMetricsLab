@@ -51,6 +51,7 @@
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 #include "app_dialog.h"
@@ -67,6 +68,7 @@
 #include "saved_deletion.h"
 #include "saved_score_details.h"
 #include "segment_rules_editor.h"
+#include "setting_controls.h"
 #include "shortcuts.h"
 #include "shortcuts_page.h"
 #include "tab_widgets.h"
@@ -303,20 +305,16 @@ QGroupBox* SettingsPanel::build_storage_box() {
     export_graph_theme->addItem(app::tr("Same as the window"), "window");
     export_graph_theme->addItem(app::tr("Light"), "light");
     export_graph_theme->addItem(app::tr("Dark"), "dark");
-    const int chosen_theme = export_graph_theme->findData(text_of(settings_.export_graph_theme));
-    export_graph_theme->setCurrentIndex(chosen_theme >= 0 ? chosen_theme : export_graph_theme->findData("light"));
     export_graph_theme->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     export_graph_theme->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     export_graph_theme->setToolTip(colors_tip);
-    connect(export_graph_theme, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
+    bind(export_graph_theme, &Settings::export_graph_theme);
     export_background_button = new QPushButton;
-    export_background_button->setProperty("chosen", text_of(settings_.export_graph_background));
     export_background_button->setToolTip(colors_tip);
     connect(export_background_button, &QPushButton::clicked, this, [this] {
         choose_export_color(export_background_button, app::tr("Exported graphs' background"));
     });
     export_text_button = new QPushButton;
-    export_text_button->setProperty("chosen", text_of(settings_.export_graph_text));
     export_text_button->setToolTip(colors_tip);
     connect(export_text_button, &QPushButton::clicked, this,
             [this] { choose_export_color(export_text_button, app::tr("Exported graphs' text")); });
@@ -378,12 +376,11 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
     // A box and its line, the line under the box's text; `indent` puts the pair under the box above it.
     const int text_indent = style()->pixelMetric(QStyle::PM_IndicatorWidth, nullptr, this) +
                             style()->pixelMetric(QStyle::PM_CheckBoxLabelSpacing, nullptr, this);
-    const auto add_choice = [this, layout, text_indent](QCheckBox* check, bool on, const QString& tip,
+    const auto add_choice = [this, layout, text_indent](QCheckBox* check, bool Settings::*setting, const QString& tip,
                                                          const QString& line, bool indent) {
         // As rich text, which Qt wraps (a plain tooltip is one line however long)
         check->setToolTip(Qt::convertFromPlainText(tip, Qt::WhiteSpaceNormal));
-        check->setChecked(on);
-        connect(check, &QCheckBox::toggled, this, [this] { on_edited(); });
+        bind(check, setting);
         auto* muted = new QLabel(line);
         muted->setWordWrap(true);
         // At the top of the height a wrapping label is given, not in its middle
@@ -402,7 +399,7 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
     };
 
     check_frame_counts = new QCheckBox(app::tr("Confirm \"may be out of sync\" warnings by counting frames"));
-    add_choice(check_frame_counts, settings_.check_frame_counts,
+    add_choice(check_frame_counts, &Settings::check_frame_counts,
                app::tr("Sometimes a test video ends up with a few more or fewer frames than the reference, for "
                        "example when an encoder duplicates frames to keep a constant frame rate. Frames are then "
                        "compared with the wrong reference frames, and every score from that point on is wrong.\n\n"
@@ -423,7 +420,7 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
                false);
 
     align_by_content = new QCheckBox(app::tr("Align test videos to the reference by content"));
-    add_choice(align_by_content, settings_.align_by_content,
+    add_choice(align_by_content, &Settings::align_by_content,
                app::tr("When a test video is longer or shorter than the reference, VideoMetricsLab looks for its "
                        "start and end in the reference. If the two show the same pictures from the start, or from "
                        "an offset (one starts later), the length they have in common is scored, the offset passed "
@@ -441,7 +438,7 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
 
     align_whole_video = new QCheckBox(app::tr("Align by reading whole videos where needed"));
     QLabel* whole_line = add_choice(
-        align_whole_video, settings_.align_whole_video,
+        align_whole_video, &Settings::align_whole_video,
         app::tr("H.264, HEVC and VVC video is decoded from its start too where its film grain is added when it's "
                 "scored, or where its timestamps don't say each picture's place.\n\nA video on a network share is "
                 "read at the share's speed before any decoding: at 1 Gb/s, about 110 MB a second (a 50 GB UHD "
@@ -464,7 +461,7 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
     follow_align();
 
     recognise_remuxes = new QCheckBox(app::tr("Recognize scored test videos even after they're remuxed"));
-    add_choice(recognise_remuxes, settings_.recognise_test_remuxes,
+    add_choice(recognise_remuxes, &Settings::recognise_test_remuxes,
                app::tr("A test video muxed or remuxed after it was scored (its raw stream into an MKV, an MKV into "
                        "an MP4) keeps its saved scores: it is known by its coded pictures.\n\nThat takes reading "
                        "each test video once more after its scores are saved, as long as reading the file takes (a "
@@ -496,17 +493,16 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
     layout->addWidget(versions);
     // Use: which of them (Settings::saved_score_pick), and for the newest,
     // which device and engine first (pick_saved_score).
-    const auto combo = [this](const std::string& current,
+    const auto combo = [this](std::string Settings::*setting,
                               const std::vector<std::pair<QString, QString>>& choices) {
         auto* box = new QComboBox;
         for (const auto& [text, value] : choices) {
             box->addItem(text, value);
         }
-        box->setCurrentIndex(std::max(0, box->findData(QString::fromStdString(current))));
-        connect(box, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
+        bind(box, setting);
         return box;
     };
-    saved_pick = combo(settings_.saved_score_pick,
+    saved_pick = combo(&Settings::saved_score_pick,
                        {{app::tr("the one the Videos tab would use"), QStringLiteral("videos")},
                         {app::tr("the newest"), QStringLiteral("newest")},
                         {app::tr("the one the newest version made"), QStringLiteral("newest_app")}});
@@ -515,12 +511,13 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
         "The score the card shows and Open in Metric Graphs and the exports take, unless you pick another in the "
         "details panel. The Videos tab's: the one a run would use again with the settings as they are (where it "
         "would use none, the newest)."));
-    saved_device = combo(settings_.saved_score_device, {{app::tr("on any device"), QStringLiteral("any")},
-                                                         {app::tr("on the GPU first"), QStringLiteral("gpu")},
-                                                         {app::tr("on the CPU first"), QStringLiteral("cpu")}});
-    saved_engine = combo(settings_.saved_score_engine, {{app::tr("by any engine"), QStringLiteral("any")},
-                                                         {app::tr("by VideoMetricsLab first"), QStringLiteral("app")},
-                                                         {app::tr("by FFmpeg first"), QStringLiteral("ffmpeg")}});
+    saved_device = combo(&Settings::saved_score_device, {{app::tr("on any device"), QStringLiteral("any")},
+                                                          {app::tr("on the GPU first"), QStringLiteral("gpu")},
+                                                          {app::tr("on the CPU first"), QStringLiteral("cpu")}});
+    saved_engine = combo(&Settings::saved_score_engine,
+                         {{app::tr("by any engine"), QStringLiteral("any")},
+                          {app::tr("by VideoMetricsLab first"), QStringLiteral("app")},
+                          {app::tr("by FFmpeg first"), QStringLiteral("ffmpeg")}});
     for (QComboBox* first : {saved_device, saved_engine}) {
         first->setToolTip(app::tr("Of the newest, or of those the newest version of VideoMetricsLab made, these come "
                                   "first. The Videos tab's choice goes by the settings instead."));
@@ -547,17 +544,20 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
     saved_versions_each = new QRadioButton(app::tr("A card for each saved score, to pick the one used"));
     saved_versions_each->setToolTip(
         app::tr("Each card shows when its score was saved; the round button on it picks the one used."));
+    saved_versions_used->setProperty("value", "used");
+    saved_versions_each->setProperty("value", "each");
     auto* group = new QButtonGroup(box);
     group->addButton(saved_versions_used);
     group->addButton(saved_versions_each);
-    (settings_.saved_score_versions == "each" ? saved_versions_each : saved_versions_used)->setChecked(true);
-    auto* show_row = new QHBoxLayout;
+    auto* versions_shown = new QWidget;
+    auto* show_row = new QHBoxLayout(versions_shown);
+    show_row->setContentsMargins(0, 0, 0, 0);
     show_row->addWidget(new QLabel(app::tr("Show:")));
     show_row->addWidget(saved_versions_used);
     show_row->addWidget(saved_versions_each);
     show_row->addStretch(1);
-    layout->addLayout(show_row);
-    connect(saved_versions_each, &QRadioButton::toggled, this, [this] { on_edited(); });
+    layout->addWidget(versions_shown);
+    bind(group, &Settings::saved_score_versions);
 
     auto* columns = new QLabel(app::tr("The details panel, opened by the button over the scores, shows each score's "
                                        "metric and score, and:"));
@@ -573,12 +573,10 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
         auto* tick = new QCheckBox(saved_details_heading(key));
         tick->setObjectName(QStringLiteral("savedDetails_") + QString::fromStdString(key));
         tick->setToolTip(saved_details_tip(key));
-        tick->setChecked(std::find(settings_.saved_details_columns.begin(), settings_.saved_details_columns.end(),
-                                   key) != settings_.saved_details_columns.end());
-        connect(tick, &QCheckBox::toggled, this, [this] { on_edited(); });
         saved_details_boxes[key] = tick;
         grid->addWidget(tick, index % 4, index / 4);
     }
+    bind(saved_details_boxes, keys, &Settings::saved_details_columns);
     grid->setColumnStretch(4, 1);
     layout->addLayout(grid);
     return box;
@@ -723,8 +721,7 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     run_locked_.insert(run_locked_.end(), {delete_scope, delete_days, delete_from, delete_to, delete_button});
 
     use_cache = new QCheckBox(app::tr("Reuse a saved result when a video is added again"));
-    use_cache->setChecked(settings_.use_cache);
-    connect(use_cache, &QCheckBox::toggled, this, [this] { on_edited(); });
+    bind(use_cache, &Settings::use_cache);
     saved_form->addRow("", use_cache);
     // Where the box that was here went: with the other settings that read video files.
     auto* remux_pointer = new QLabel(app::tr("Recognizing remuxed test videos: Settings > Storage > Reading videos."));
@@ -773,12 +770,10 @@ QWidget* SettingsPanel::build_export_choices() {
         const QString& tip = described.at(key);
         auto* box = new QCheckBox(name);
         box->setToolTip(Qt::convertFromPlainText(tip, Qt::WhiteSpaceNormal));
-        box->setChecked(std::find(settings_.export_items.begin(), settings_.export_items.end(), key) !=
-                        settings_.export_items.end());
-        connect(box, &QCheckBox::toggled, this, [this] { on_edited(); });
         export_item_boxes[key] = box;
         row->addWidget(box);
     }
+    bind(export_item_boxes, export_item_keys(), &Settings::export_items);
     row->addSpacing(12);
     row->addWidget(new QLabel(app::tr("In:")));
     const std::map<std::string, std::pair<QString, QString>> formats{
@@ -795,17 +790,14 @@ QWidget* SettingsPanel::build_export_choices() {
         const auto& [name, tip] = formats.at(key);
         auto* box = new QCheckBox(name);
         box->setToolTip(Qt::convertFromPlainText(tip, Qt::WhiteSpaceNormal));
-        box->setChecked(std::find(settings_.export_formats.begin(), settings_.export_formats.end(), key) !=
-                        settings_.export_formats.end());
-        connect(box, &QCheckBox::toggled, this, [this] { on_edited(); });
         export_format_boxes[key] = box;
         row->addWidget(box);
     }
+    bind(export_format_boxes, export_format_keys(), &Settings::export_formats);
     row->addSpacing(12);
     export_form = new QComboBox;
     export_form->addItem(app::tr("A .zip file"), true);
     export_form->addItem(app::tr("Loose files"), false);
-    export_form->setCurrentIndex(settings_.export_zip ? 0 : 1);
     export_form->setToolTip(Qt::convertFromPlainText(
         app::tr("A .zip file: a video's in <video> - VideoMetricsLab.zip, all the videos' in one .zip named after "
                 "the reference. Loose files: each file on its own, in the folder chosen. With several videos, each "
@@ -813,7 +805,7 @@ QWidget* SettingsPanel::build_export_choices() {
         Qt::WhiteSpaceNormal));
     export_form->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     export_form->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    connect(export_form, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
+    bind(export_form, &Settings::export_zip);
     row->addWidget(new QLabel(app::tr("As:")));
     row->addWidget(export_form);
     row->addStretch(1);
@@ -821,22 +813,12 @@ QWidget* SettingsPanel::build_export_choices() {
 }
 
 void SettingsPanel::show_export_choices() {
-    // Set without being taken as the user's edits here (on_edited would read
-    // every control back, which these already match).
+    // Set without being taken as the user's edits here.
     const QSignalBlocker edit_held(export_edit);
     export_edit->setText(export_folder_in_use(settings_.export_dir));  // as used
-    for (const auto& [key, box] : export_item_boxes) {
-        const QSignalBlocker held(box);
-        box->setChecked(std::find(settings_.export_items.begin(), settings_.export_items.end(), key) !=
-                        settings_.export_items.end());
-    }
-    for (const auto& [key, box] : export_format_boxes) {
-        const QSignalBlocker held(box);
-        box->setChecked(std::find(settings_.export_formats.begin(), settings_.export_formats.end(), key) !=
-                        settings_.export_formats.end());
-    }
-    const QSignalBlocker form_held(export_form);
-    export_form->setCurrentIndex(settings_.export_zip ? 0 : 1);
+    show_value(export_item_boxes, settings_.export_items);
+    show_value(export_format_boxes, settings_.export_formats);
+    show_value(export_form, settings_.export_zip);
 }
 
 QWidget* SettingsPanel::build_quick_save_choices() {
@@ -851,12 +833,10 @@ QWidget* SettingsPanel::build_quick_save_choices() {
             app::tr("The formats in which a table's or list's save button writes what it shows. With neither ticked, "
                     "only graphs are saved at one click."),
             Qt::WhiteSpaceNormal));
-        box->setChecked(std::find(settings_.quick_save_formats.begin(), settings_.quick_save_formats.end(), key) !=
-                        settings_.quick_save_formats.end());
-        connect(box, &QCheckBox::toggled, this, [this] { on_edited(); });
         quick_format_boxes[key] = box;
         row->addWidget(box);
     }
+    bind(quick_format_boxes, export_format_keys(), &Settings::quick_save_formats);
     row->addSpacing(12);
     auto* note = new QLabel(app::tr("Graphs: always PNG. Each table's, list's and graph's save button saves what it "
                                     "shows, at one click, in the export folder."));
@@ -873,13 +853,11 @@ QWidget* SettingsPanel::build_after_run_export() {
     auto* row = new QHBoxLayout(after_run);
     row->setContentsMargins(0, 0, 0, 0);
     after_run_box = new QCheckBox(app::tr("Export for each video"));
-    after_run_box->setChecked(settings_.after_run_export);
     after_run_box->setToolTip(Qt::convertFromPlainText(
         app::tr("Once each video's run ends, exports what Exports include, as they say."), Qt::WhiteSpaceNormal));
     after_run_place = new QComboBox;
     after_run_place->addItem(app::tr("Next to each test video"), QStringLiteral("beside"));
     after_run_place->addItem(app::tr("In the export folder"), QStringLiteral("folder"));
-    after_run_place->setCurrentIndex(settings_.after_run_place == "folder" ? 1 : 0);
     after_run_place->setEnabled(settings_.after_run_export);
     after_run_place->setToolTip(Qt::convertFromPlainText(
         app::tr("In the export folder: next to the video while no export folder is set. No file is replaced: "
@@ -887,11 +865,9 @@ QWidget* SettingsPanel::build_after_run_export() {
         Qt::WhiteSpaceNormal));
     after_run_place->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     after_run_place->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    connect(after_run_box, &QCheckBox::toggled, this, [this](bool on) {
-        after_run_place->setEnabled(on);
-        on_edited();
-    });
-    connect(after_run_place, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
+    bind(after_run_box, &Settings::after_run_export);
+    connect(after_run_box, &QCheckBox::toggled, after_run_place, &QWidget::setEnabled);
+    bind(after_run_place, &Settings::after_run_place);
     row->addWidget(after_run_box);
     row->addSpacing(12);
     row->addWidget(new QLabel(app::tr("Save to:")));
@@ -980,7 +956,11 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
         fill_weak_profiles();
         on_edited();
     });
-    connect(weak_segments, &SegmentRulesEditor::changed, this, [this] { on_edited(); });
+    connect(weak_segments, &SegmentRulesEditor::changed, this, [this] {
+        on_edited([this] {
+            store_segment_profile(settings_, segment_profile_in_use(settings_).name, weak_segments->rules());
+        });
+    });
     layout->addWidget(weak_segments);
 
     // Exported with the rest: Settings > Storage > Exports include.
@@ -1001,10 +981,10 @@ void SettingsPanel::show_settings(const std::set<std::string>& changed) {
         fill_cvvdp_default_combo();
     }
     if (changed.contains("film_grain_default")) {
-        show_film_grain_default();
+        show_value(film_grain_default, settings_.film_grain_default);
     }
     if (changed.contains("confirm_close_during_run")) {
-        show_confirm_close();
+        show_value(confirm_close, settings_.confirm_close_during_run);
     }
     if (changed_any(changed, graph_readout_keys) || changed_any(changed, graph_line_keys) ||
         changed_any(changed, readout_text_keys)) {
@@ -1139,8 +1119,7 @@ QGroupBox* SettingsPanel::build_defaults_box() {
     theme::style(hint, "color: {muted};");
     defaults_layout->addWidget(hint);
     default_gpu = new QCheckBox(app::tr("Use GPU decoding"));
-    default_gpu->setChecked(settings_.default_gpu_decode);
-    connect(default_gpu, &QCheckBox::toggled, this, [this] { on_edited(); });
+    bind(default_gpu, &Settings::default_gpu_decode);
     defaults_layout->addWidget(default_gpu);
 
     // Default metrics: all of them, in the two sections Add/remove metrics
@@ -1158,7 +1137,15 @@ QGroupBox* SettingsPanel::build_defaults_box() {
         }
     }
     default_metrics->set_ticked(ticked);
-    connect(default_metrics, &MetricList::ticks_changed, this, [this] { on_edited(); });
+    connect(default_metrics, &MetricList::ticks_changed, this, [this] {
+        on_edited([this, ticked = default_metrics->ticked()] {
+            for (const MetricSection section : {MetricSection::general_purpose, MetricSection::specialized}) {
+                for (const std::string_view key : metrics_in(section)) {
+                    *settings_.default_compute(key) = ticked.contains(std::string(key));
+                }
+            }
+        });
+    });
     metrics_row->addWidget(default_metrics, 1);
     defaults_layout->addLayout(metrics_row);
 
@@ -1170,7 +1157,7 @@ QGroupBox* SettingsPanel::build_defaults_box() {
                                       "HDR display, as the reference video is. Saving a preset of your own in the "
                                       "Options panel makes it the default; choose here to change that."));
     fill_cvvdp_default_combo();
-    connect(cvvdp_default, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
+    bind(cvvdp_default, &Settings::cvvdp_default_preset);
     cvvdp_row->addWidget(cvvdp_default);
     cvvdp_row->addStretch(1);
     defaults_layout->addLayout(cvvdp_row);
@@ -1188,8 +1175,7 @@ QGroupBox* SettingsPanel::build_defaults_box() {
         "How a video whose stream asks the player to add film grain is scored: asked when its metrics are "
         "calculated, or with or without the grain. Each video keeps the choice it was given, by you or by this "
         "setting when it was added; change a video's own in the Options panel."));
-    show_film_grain_default();
-    connect(film_grain_default, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
+    bind(film_grain_default, &Settings::film_grain_default);
     grain_row->addWidget(film_grain_default);
     grain_row->addStretch(1);
     defaults_layout->addLayout(grain_row);
@@ -1216,20 +1202,20 @@ QGroupBox* SettingsPanel::build_gpu_box() {
         for (const std::string& text : gpu_choice_texts(names)) {
             gpu_choice->addItem(QString::fromStdString(text), QString::fromStdString(text));
         }
-        const QString saved = QString::fromStdString(settings_.gpu);
-        const std::optional<std::size_t> found = saved.isEmpty() ? std::nullopt : chosen_among(names, settings_.gpu);
-        int shown = saved.isEmpty() ? 0 : found ? static_cast<int>(*found) + 1 : -1;
-        if (shown < 0) {
-            gpu_choice->addItem(app::tr("{name} (not found)", {{"name", saved}}), saved);
-            shown = gpu_choice->count() - 1;
+        // The entry of the GPU the saved text names, which may say it in other words
+        if (const auto found = settings_.gpu.empty() ? std::nullopt : chosen_among(names, settings_.gpu)) {
+            gpu_choice->setCurrentIndex(static_cast<int>(*found) + 1);
+        } else {
+            show_value(gpu_choice, settings_.gpu);
         }
-        gpu_choice->setCurrentIndex(shown);
         gpu_choice->setToolTip(app::tr(
             "The GPU that calculates VMAF, VMAF v1, SSIMULACRA2, Butteraugli and CVVDP on a PC with more than one, "
             "and whose maker's decoder is tried first when GPU decoding is automatic. A metric its GPU cannot "
             "calculate is calculated on the CPU rather than on another GPU. Automatic uses a discrete GPU first.\n\n"
             "Takes effect when VideoMetricsLab is next started; the command line's --gpu chooses for one run."));
-        connect(gpu_choice, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
+        connect(gpu_choice, &QComboBox::currentIndexChanged, this, [this] {
+            on_edited([this] { settings_.gpu = gpu_choice->currentData().toString().toStdString(); });
+        });
         choice_row->addWidget(gpu_choice);
         choice_row->addStretch(1);
         gpu_layout->addLayout(choice_row);
@@ -1240,13 +1226,12 @@ QGroupBox* SettingsPanel::build_gpu_box() {
         build_row->addWidget(new QLabel(app::tr("New videos use:")));
         vship_build_default = new QComboBox;
         add_vship_choices(*vship_build_default, bundled_vship_builds());
-        show_vship_choice(*vship_build_default, default_vship_build(settings_.default_vship_build));
         // Settings has the room the Options panel lacks: the whole text, not add_vship_choices' short box.
         vship_build_default->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         vship_build_default->setToolTip(app::tr(
             "The Vship that calculates SSIMULACRA2, Butteraugli and CVVDP for newly added videos, and on the command "
             "line without --vship. Each video's own is set in the Options panel (Vship compute)."));
-        connect(vship_build_default, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
+        bind(vship_build_default, &Settings::default_vship_build);
         build_row->addWidget(vship_build_default);
         build_row->addStretch(1);
         gpu_layout->addLayout(build_row);
@@ -1257,8 +1242,7 @@ QGroupBox* SettingsPanel::build_gpu_box() {
         "the metrics slow each other down, and they need more GPU memory. A metric that fails beside the others, out "
         "of GPU memory for example, is calculated again on its own. An integrated GPU always calculates one metric at "
         "a time.\n\nThe scores are the same either way. Applies from the next run."));
-    more_gpu_at_once->setChecked(settings_.more_gpu_metrics_at_once);
-    connect(more_gpu_at_once, &QCheckBox::toggled, this, [this] { on_edited(); });
+    bind(more_gpu_at_once, &Settings::more_gpu_metrics_at_once);
     gpu_layout->addWidget(more_gpu_at_once);
     auto* gpu_note = new QLabel(
         app::tr("Unticked, GPU metrics share the GPU only as far as a typical GPU has room for."));
@@ -1279,14 +1263,13 @@ QHBoxLayout* SettingsPanel::build_vvc_decoder_row() {
     vvc_decoder->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     vvc_decoder->addItem(app::tr("GPU (experimental)"), true);
     vvc_decoder->addItem(QStringLiteral("CPU"), false);
-    vvc_decoder->setCurrentIndex(settings_.vvc_decode_on_gpu ? 0 : 1);
     vvc_decoder->setToolTip(app::tr(
         "How a VVC video is decoded for every metric: GPU (experimental) decodes it on the GPU, which frees the CPU "
         "but can be slower than a fast CPU; CPU decodes it with VVdeC. The CPU decodes it anyway for a video that is "
         "scaled or has AFGS1 film grain added, with CUDA VMAF, with GPU decoding off, for black-bar detection, in "
         "Video Compare, and where the GPU's decoder cannot start.\n\nThe scores are the same either way. Applies from "
         "the next run."));
-    connect(vvc_decoder, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
+    bind(vvc_decoder, &Settings::vvc_decode_on_gpu);
     row->addWidget(vvc_decoder);
     row->addStretch(1);
     return row;
@@ -1300,7 +1283,6 @@ QGroupBox* SettingsPanel::build_compare_box() {
     for (int count = 1; count <= 9; ++count) {
         decoded_videos->addItem(QString::number(count), count);
     }
-    decoded_videos->setCurrentIndex(std::max(0, decoded_videos->findData(settings_.compare_decoded_videos)));
     // As wide as its widest entry and no wider: a form row would otherwise
     // stretch a one-digit dropdown across the window.
     decoded_videos->setSizeAdjustPolicy(QComboBox::AdjustToContents);
@@ -1311,7 +1293,7 @@ QGroupBox* SettingsPanel::build_compare_box() {
                                        "right, the next left, and so on. Each is a running GPU decoder "
                                        "(about 250 MB of RAM for 4K), plus the source. Takes effect "
                                        "immediately, even during playback."));
-    connect(decoded_videos, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
+    bind(decoded_videos, &Settings::compare_decoded_videos);
     // The dropdown first, at the left edge, with its label beside it, as the
     // check boxes above sit. A form row would put the field wherever the
     // label column ends.
@@ -1354,7 +1336,7 @@ QGroupBox* SettingsPanel::build_window_box() {
     for (const Language& item : languages()) {
         language->addItem(item.name, item.code);
     }
-    language->setCurrentIndex(std::max(0, language->findData(text_of(settings_.language))));
+    bind(language, &Settings::language);
     // As wide as its widest name, measuring only the names the window's own
     // font has the letters for, the one shown, and "Same as Windows", which
     // is in the window's language. Measuring every name, as AdjustToContents
@@ -1384,7 +1366,6 @@ QGroupBox* SettingsPanel::build_window_box() {
     language->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     language->setToolTip(app::tr("The language of the window. Takes effect when VideoMetricsLab is next started. The "
                                  "log, saved results and exported files stay in English."));
-    connect(language, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
     auto* language_row = new QHBoxLayout;
     language_row->addWidget(new QLabel(app::tr("Language:")));
     language_row->addWidget(language);
@@ -1396,7 +1377,6 @@ QGroupBox* SettingsPanel::build_window_box() {
     video_names->addItem(app::tr("What tells them apart"), "differs");
     video_names->addItem(app::tr("First and last characters"), "ends");
     video_names->addItem(app::tr("Whole names"), "full");
-    video_names->setCurrentIndex(std::max(0, video_names->findData(text_of(settings_.video_names))));
     video_names->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     video_names->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     video_names->setToolTip(
@@ -1404,18 +1384,13 @@ QGroupBox* SettingsPanel::build_window_box() {
                 "apart leaves "
                 "out the start and end the videos shown share: \"…CRF 20\", \"…CRF 22\". Tooltips, exports and "
                 "file names keep the whole name."));
-    connect(video_names, &QComboBox::currentIndexChanged, this, [this] {
-        video_name_ends->setVisible(video_names->currentData().toString() == "ends");
-        on_edited();
-    });
+    bind(video_names, &Settings::video_names);
     video_name_start = new QSpinBox;
     video_name_start->setRange(0, 200);
-    video_name_start->setValue(std::clamp(settings_.video_name_start, 0, 200));
-    connect(video_name_start, &QSpinBox::valueChanged, this, [this] { on_edited(); });
+    bind(video_name_start, &Settings::video_name_start);
     video_name_end = new QSpinBox;
     video_name_end->setRange(0, 200);
-    video_name_end->setValue(std::clamp(settings_.video_name_end, 0, 200));
-    connect(video_name_end, &QSpinBox::valueChanged, this, [this] { on_edited(); });
+    bind(video_name_end, &Settings::video_name_end);
     video_name_ends = new QWidget;
     auto* ends_row = new QHBoxLayout(video_name_ends);
     ends_row->setContentsMargins(0, 0, 0, 0);
@@ -1423,7 +1398,11 @@ QGroupBox* SettingsPanel::build_window_box() {
     ends_row->addWidget(video_name_start);
     ends_row->addWidget(new QLabel(app::tr("from the end:")));
     ends_row->addWidget(video_name_end);
-    video_name_ends->setVisible(video_names->currentData().toString() == "ends");
+    const auto follow_names = [this] {
+        video_name_ends->setVisible(video_names->currentData().toString() == "ends");
+    };
+    connect(video_names, &QComboBox::currentIndexChanged, this, follow_names);
+    follow_names();
     auto* names_row = new QHBoxLayout;
     names_row->addWidget(new QLabel(app::tr("Video names:")));
     names_row->addWidget(video_names);
@@ -1432,31 +1411,33 @@ QGroupBox* SettingsPanel::build_window_box() {
     window_layout->addLayout(names_row);
     remember_position = new QCheckBox(app::tr("Remember last window position"));
     remember_position->setToolTip(app::tr("The window opens on the screen and in the place where it was last closed."));
-    remember_position->setChecked(settings_.remember_window_position);
-    connect(remember_position, &QCheckBox::toggled, this, [this] { on_edited(); });
+    bind(remember_position, &Settings::remember_window_position);
     window_layout->addWidget(remember_position);
     remember_size = new QCheckBox(app::tr("Remember last window size"));
     remember_size->setToolTip(app::tr("The window opens at the size it was when last closed, including maximized."));
-    remember_size->setChecked(settings_.remember_window_size);
-    connect(remember_size, &QCheckBox::toggled, this, [this] { on_edited(); });
+    bind(remember_size, &Settings::remember_window_size);
     window_layout->addWidget(remember_size);
     remember_videos = new QCheckBox(app::tr("Remember last open reference and test videos"));
     remember_videos->setToolTip(
         app::tr("The reference and the test videos, those still there. Resolution tests are not reopened."));
-    remember_videos->setChecked(settings_.remember_videos);
-    connect(remember_videos, &QCheckBox::toggled, this, [this] { on_edited(); });
+    connect(remember_videos, &QCheckBox::toggled, this, [this](bool on) {
+        if (!on) {
+            // The paths are kept only while asked for (saved with the tick).
+            settings_.remembered_reference.clear();
+            settings_.remembered_tests.clear();
+        }
+    });
+    bind(remember_videos, &Settings::remember_videos);
     window_layout->addWidget(remember_videos);
     check_updates = new QCheckBox(app::tr("Check GitHub for a newer version at startup"));
     check_updates->setToolTip(app::tr("Once, at startup, asks GitHub's public list of releases whether there is a "
                                       "newer one, and says so only if there is. Nothing is sent but the request; "
                                       "GitHub sees your address, as it would for any page."));
-    check_updates->setChecked(settings_.check_for_updates);
-    connect(check_updates, &QCheckBox::toggled, this, [this] { on_edited(); });
+    bind(check_updates, &Settings::check_for_updates);
     window_layout->addWidget(check_updates);
     confirm_close = new QCheckBox(app::tr("Ask before closing the window during a run"));
     confirm_close->setToolTip(app::tr("Closing the window stops a run in progress. Ticked, the window asks first."));
-    confirm_close->setChecked(settings_.confirm_close_during_run);
-    connect(confirm_close, &QCheckBox::toggled, this, [this] { on_edited(); });
+    bind(confirm_close, &Settings::confirm_close_during_run);
     window_layout->addWidget(confirm_close);
     sync_metric = new QCheckBox(app::tr("Synchronize metric focus across tabs"));
     sync_metric->setObjectName("syncMetricAcrossTabs");
@@ -1465,8 +1446,7 @@ QGroupBox* SettingsPanel::build_window_box() {
                                     "the others too, where they have scores for it. Independent (unticked): each tab "
                                     "keeps the metric chosen on it, and choosing one on a tab leaves the others as "
                                     "they were."));
-    sync_metric->setChecked(settings_.sync_metric_across_tabs);
-    connect(sync_metric, &QCheckBox::toggled, this, [this] { on_edited(); });
+    bind(sync_metric, &Settings::sync_metric_across_tabs);
     window_layout->addWidget(sync_metric);
     // The window's shortcut keys on or off (shortcuts.h), and their list,
     // also F1.
@@ -1475,8 +1455,7 @@ QGroupBox* SettingsPanel::build_window_box() {
     keyboard_shortcuts->setToolTip(keyboard_shortcuts_tip());
     connect(key_bindings_signal(), &KeyBindingsSignal::changed, keyboard_shortcuts,
             [box = keyboard_shortcuts] { box->setToolTip(keyboard_shortcuts_tip()); });  // the keys changed
-    keyboard_shortcuts->setChecked(settings_.keyboard_shortcuts);
-    connect(keyboard_shortcuts, &QCheckBox::toggled, this, [this] { on_edited(); });
+    bind(keyboard_shortcuts, &Settings::keyboard_shortcuts);
     // Both shown at the top of the Shortcuts section (shortcuts_page.h).
     shortcuts_list_button = new QPushButton(app::tr("Keyboard shortcuts"));
     shortcuts_list_button->setObjectName("keyboardShortcuts");
@@ -1524,22 +1503,10 @@ void SettingsPanel::fill_cvvdp_default_combo() {
     for (const CvvdpPreset& preset : cvvdp_presets(settings_.cvvdp_presets_json)) {
         cvvdp_default->addItem(preset_label(preset), text_of(preset.name));
     }
-    // A preset that is gone is Automatic, as the window takes it.
-    cvvdp_default->setCurrentIndex(std::max(0, cvvdp_default->findData(text_of(settings_.cvvdp_default_preset))));
+    show_value(cvvdp_default, settings_.cvvdp_default_preset);
 }
 
 void SettingsPanel::show_ffmpeg_folder(const QString& directory) { ffmpeg_edit->setText(directory); }
-
-void SettingsPanel::show_film_grain_default() {
-    const QSignalBlocker blocker(film_grain_default);
-    const int index = film_grain_default->findData(QString::fromStdString(settings_.film_grain_default));
-    film_grain_default->setCurrentIndex(index < 0 ? 0 : index);  // an unknown value asks
-}
-
-void SettingsPanel::show_confirm_close() {
-    const QSignalBlocker blocker(confirm_close);
-    confirm_close->setChecked(settings_.confirm_close_during_run);
-}
 
 bool SettingsPanel::deleting_everything() const { return delete_scope->currentData().toString() == "all"; }
 
@@ -1816,9 +1783,70 @@ void SettingsPanel::on_file_writes_idle() {
     emit saved_results_cleared();
 }
 
-void SettingsPanel::on_edited() {
+void SettingsPanel::bind(QCheckBox* box, bool Settings::*setting) {
+    show_value(box, settings_.*setting);
+    connect(box, &QCheckBox::toggled, this,
+            [this, setting](bool on) { on_edited([this, setting, on] { settings_.*setting = on; }); });
+}
+
+void SettingsPanel::bind(QSpinBox* box, int Settings::*setting) {
+    show_value(box, settings_.*setting);
+    connect(box, &QSpinBox::valueChanged, this,
+            [this, setting](int value) { on_edited([this, setting, value] { settings_.*setting = value; }); });
+}
+
+void SettingsPanel::bind(QButtonGroup* group, std::string Settings::*setting) {
+    show_value(group, settings_.*setting);
+    on_chosen(group, this, [this, setting](QAbstractButton* button) {
+        on_edited([this, setting, button] { settings_.*setting = button->property("value").toString().toStdString(); });
+    });
+}
+
+template <typename Value>
+void SettingsPanel::bind(QComboBox* box, Value Settings::*setting) {
+    show_value(box, settings_.*setting);
+    connect(box, &QComboBox::currentIndexChanged, this, [this, box, setting] {
+        on_edited([this, box, setting] {
+            if constexpr (std::is_same_v<Value, std::string>) {
+                settings_.*setting = box->currentData().toString().toStdString();
+            } else {
+                settings_.*setting = box->currentData().template value<Value>();
+            }
+        });
+    });
+}
+template void SettingsPanel::bind(QComboBox*, bool Settings::*);
+template void SettingsPanel::bind(QComboBox*, int Settings::*);
+template void SettingsPanel::bind(QComboBox*, std::string Settings::*);
+
+void SettingsPanel::bind(const std::map<std::string, QCheckBox*>& boxes, const std::vector<std::string>& order,
+                         std::vector<std::string> Settings::*setting) {
+    show_value(boxes, settings_.*setting);
+    const auto take = [this, &boxes, &order, setting] {
+        std::vector<std::string> ticked;
+        for (const std::string& key : order) {
+            if (boxes.at(key)->isChecked()) {
+                ticked.push_back(key);
+            }
+        }
+        for (const std::string& key : settings_.*setting) {
+            if (!boxes.contains(key)) {
+                ticked.push_back(key);  // one a newer version has a box for
+            }
+        }
+        settings_.*setting = std::move(ticked);
+    };
+    for (const auto& [key, box] : boxes) {
+        connect(box, &QCheckBox::toggled, this, [this, take] { on_edited(take); });
+    }
+}
+
+void SettingsPanel::on_edited(const std::function<void()>& change) {
     const Settings before = settings_;  // to see what this edit changed
-    read_controls();
+    if (change) {
+        change();
+    }
+    read_typed_text();
     show_export_colors();
     emit decoded_videos_changed(settings_.compare_decoded_videos);
     apply_global_changes(before);
@@ -1857,7 +1885,7 @@ void SettingsPanel::on_saved() {
     say(app::tr("Settings saved."), ExportIndicator::Note::done, note_from::settings_save);
 }
 
-void SettingsPanel::read_controls() {
+void SettingsPanel::read_typed_text() {
     // The folders as they will be used, and shown so (typed_folder): the
     // quotes of "Copy as path" failed every use, and Browse and Locate gave
     // the same folder in different forms. A relative Export folder is taken
@@ -1867,96 +1895,7 @@ void SettingsPanel::read_controls() {
         settings_.cache_dir = shown_as_kept(cache_edit, typed_folder(cache_edit->text()));
     }
     settings_.export_dir = shown_as_kept(export_edit, typed_folder(export_edit->text(), default_export_folder()));
-    settings_.saved_score_versions = saved_versions_each->isChecked() ? "each" : "used";
-    settings_.saved_score_pick = saved_pick->currentData().toString().toStdString();
-    settings_.saved_score_device = saved_device->currentData().toString().toStdString();
-    settings_.saved_score_engine = saved_engine->currentData().toString().toStdString();
-    settings_.saved_details_columns.clear();
-    for (const std::string& key : saved_details_column_keys()) {
-        if (saved_details_boxes.at(key)->isChecked()) {
-            settings_.saved_details_columns.push_back(key);
-        }
-    }
-    settings_.export_items.clear();
-    for (const std::string& key : export_item_keys()) {
-        if (export_item_boxes.at(key)->isChecked()) {
-            settings_.export_items.push_back(key);
-        }
-    }
-    settings_.export_formats.clear();
-    for (const std::string& key : export_format_keys()) {
-        if (export_format_boxes.at(key)->isChecked()) {
-            settings_.export_formats.push_back(key);
-        }
-    }
-    settings_.export_zip = export_form->currentData().toBool();
-    settings_.quick_save_formats.clear();
-    for (const std::string& key : export_format_keys()) {
-        if (quick_format_boxes.at(key)->isChecked()) {
-            settings_.quick_save_formats.push_back(key);
-        }
-    }
-    settings_.after_run_export = after_run_box->isChecked();
-    settings_.after_run_place = after_run_place->currentData().toString().toStdString();
-    // The editor shows the profile in use.
-    store_segment_profile(settings_, segment_profile_in_use(settings_).name, weak_segments->rules());
-    settings_.export_graph_theme = export_graph_theme->currentData().toString().toStdString();
-    settings_.export_graph_background = export_background_button->property("chosen").toString().toStdString();
-    settings_.export_graph_text = export_text_button->property("chosen").toString().toStdString();
-    settings_.use_cache = use_cache->isChecked();
-    settings_.recognise_test_remuxes = recognise_remuxes->isChecked();
-    settings_.check_frame_counts = check_frame_counts->isChecked();
-    settings_.align_by_content = align_by_content->isChecked();
-    settings_.align_whole_video = align_whole_video->isChecked();
-    settings_.default_gpu_decode = default_gpu->isChecked();
-    const std::set<std::string> ticked = default_metrics->ticked();
-    for (const MetricSection section : {MetricSection::general_purpose, MetricSection::specialized}) {
-        for (const std::string_view key : metrics_in(section)) {
-            *settings_.default_compute(key) = ticked.contains(std::string(key));
-        }
-    }
-    settings_.cvvdp_default_preset = cvvdp_default->currentData().toString().toStdString();
-    settings_.compare_decoded_videos = decoded_videos->currentData().toInt();
-    settings_.remember_window_position = remember_position->isChecked();
-    settings_.remember_window_size = remember_size->isChecked();
-    settings_.remember_videos = remember_videos->isChecked();
-    if (!settings_.remember_videos) {
-        // The paths are kept only while asked for.
-        settings_.remembered_reference.clear();
-        settings_.remembered_tests.clear();
-    }
-    settings_.check_for_updates = check_updates->isChecked();
-    settings_.confirm_close_during_run = confirm_close->isChecked();
-    settings_.sync_metric_across_tabs = sync_metric->isChecked();
-    settings_.keyboard_shortcuts = keyboard_shortcuts->isChecked();
-    settings_.language = language->currentData().toString().toStdString();
-    settings_.theme = theme_buttons->checkedButton()->property("value").toString().toStdString();
-    settings_.light_look = light_look_buttons->checkedButton()->property("value").toString().toStdString();
-    settings_.dark_look = dark_look_buttons->checkedButton()->property("value").toString().toStdString();
-    settings_.accent_colour = accent_value.toStdString();
-    settings_.graph_readout = readout_mode_buttons->checkedButton()->property("value").toString().toStdString();
-    settings_.graph_readout_corner =
-        readout_corner_buttons->checkedButton()->property("value").toString().toStdString();
-    settings_.graph_readout_flip = readout_flip->isChecked();
-    settings_.readout_text = readout_text_buttons->checkedButton()->property("value").toString().toStdString();
-    settings_.readout_text_custom = readout_custom_value.toStdString();
-    settings_.graph_palette = palette_buttons->checkedButton()->property("value").toString().toStdString();
-    settings_.graph_line_width = line_width_buttons->checkedButton()->property("value").toString().toStdString();
-    settings_.video_names = video_names->currentData().toString().toStdString();
-    settings_.video_name_start = video_name_start->value();
-    settings_.video_name_end = video_name_end->value();
-    settings_.more_gpu_metrics_at_once = more_gpu_at_once->isChecked();
-    if (gpu_choice != nullptr) {
-        settings_.gpu = gpu_choice->currentData().toString().toStdString();
-    }
-    if (vvc_decoder != nullptr) {
-        settings_.vvc_decode_on_gpu = vvc_decoder->currentData().toBool();
-    }
-    if (vship_build_default != nullptr) {
-        settings_.default_vship_build = vship_build_default->currentData().toString().toStdString();
-    }
-    settings_.film_grain_default = film_grain_default->currentData().toString().toStdString();
-    read_notification_controls();
+    read_notification_texts();
 }
 
 void SettingsPanel::set_run_active(bool active) {
@@ -2024,13 +1963,9 @@ void SettingsPanel::apply_global_changes(const Settings& before) {
 }
 
 void SettingsPanel::show_export_colors() {
-    // The colours an export uses now, from the controls (not yet saved
-    // while the panel is built).
-    const std::string palette = export_graph_theme->currentData().toString().toStdString();
-    const QString background = export_background_button->property("chosen").toString();
-    const QString text = export_text_button->property("chosen").toString();
-    const theme::ChartColours colours =
-        theme::export_chart_colours(palette, background.toStdString(), text.toStdString());
+    // The colours an export uses now.
+    const theme::ChartColours colours = theme::export_chart_colours(
+        settings_.export_graph_theme, settings_.export_graph_background, settings_.export_graph_text);
     const auto show = [](QPushButton* button, const QString& label, const QString& chosen, const QColor& colour) {
         QPixmap swatch(14, 14);
         swatch.fill(colour);
@@ -2041,8 +1976,9 @@ void SettingsPanel::show_export_colors() {
         button->setIcon(QIcon(swatch));
         button->setText(chosen.isEmpty() ? label : label + QStringLiteral("  ") + chosen.toUpper());
     };
-    show(export_background_button, app::tr("Background"), background, colours.background);
-    show(export_text_button, app::tr("Text"), text, colours.text);
+    show(export_background_button, app::tr("Background"), text_of(settings_.export_graph_background),
+         colours.background);
+    show(export_text_button, app::tr("Text"), text_of(settings_.export_graph_text), colours.text);
 }
 
 void SettingsPanel::choose_export_color(QPushButton* button, const QString& title) {
@@ -2056,9 +1992,10 @@ void SettingsPanel::choose_export_color(QPushButton* button, const QString& titl
     if (choice.outcome == ColorChoice::Outcome::cancelled) {
         return;
     }
-    button->setProperty("chosen",
-                        choice.outcome == ColorChoice::Outcome::reset ? QString() : choice.color.name());
-    on_edited();
+    on_edited([this, background, &choice] {
+        (background ? settings_.export_graph_background : settings_.export_graph_text) =
+            choice.outcome == ColorChoice::Outcome::reset ? std::string() : choice.color.name().toStdString();
+    });
 }
 
 void SettingsPanel::pick_directory(const QString& title, QLineEdit* edit, bool programs) {

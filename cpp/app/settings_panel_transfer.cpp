@@ -115,14 +115,14 @@ void SettingsPanel::export_settings_file(SettingsExport kind) {
     if (file.isEmpty()) {
         return;
     }
-    read_controls();  // what the page shows, as it would be saved
+    read_typed_text();  // what the page shows, as it would be saved
     if (write_transfer_file(file, export_settings(settings_, kind))) {
         say(app::tr("Settings exported to {file}.", {{"file", QDir::toNativeSeparators(file)}}));
     }
 }
 
 void SettingsPanel::export_profiles_file(bool all) {
-    read_controls();
+    read_typed_text();
     const SegmentProfile in_use = segment_profile_in_use(settings_);
     const QString name = in_use.name.empty() ? app::tr("Default") : text_of(in_use.name);
     const QString file = dialogs_.save_file(
@@ -175,7 +175,7 @@ void SettingsPanel::import_file(bool profiles_only) {
         incoming.settings = nlohmann::ordered_json::object();  // the profiles alone
         incoming.kind.reset();
     }
-    read_controls();
+    read_typed_text();
     if (whole) {
         Message confirm;
         confirm.kind = MessageKind::question;
