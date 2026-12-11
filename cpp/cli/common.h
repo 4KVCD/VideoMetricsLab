@@ -105,7 +105,8 @@ using InputFile = std::pair<std::filesystem::path, std::string>;
 
 // Why one of `outputs` is one of `inputs`, so that writing it would replace what the command reads ("--json names
 // one of the videos: a.mkv"), or is another output too, so that the later would replace the earlier; or nothing. The
-// same file is as resolved() tells it (links followed, case ignored on Windows). Every command that writes a file
+// same file is as resolved() tells it (links followed, case ignored on Windows), or, for an output already there, as
+// the file system does (a hard link to an input, std::filesystem::equivalent). Every command that writes a file
 // checks it before it reads or writes anything: a wrong command (exit_usage).
 std::optional<std::string> output_files_refusal(const std::vector<OutputFile>& outputs,
                                                  const std::vector<InputFile>& inputs);

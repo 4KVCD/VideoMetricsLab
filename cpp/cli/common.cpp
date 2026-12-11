@@ -157,8 +157,15 @@ std::optional<std::string> output_files_refusal(const std::vector<OutputFile>& o
         }
         const bool standard_output = *value == "-";
         const std::string file = standard_output ? *value : resolved(python_path(*value));
+        // A file already there may be an input by another name too: a hard link to it, or another way to the same
+        // folder (a share and its drive), which no spelling tells.
+        std::error_code missing;
+        const bool there = !standard_output && std::filesystem::exists(python_path(*value), missing);
         for (const auto& [path, what] : inputs) {
-            if (!standard_output && !path.empty() && resolved(path) == file) {
+            std::error_code unknown;
+            if (!standard_output && !path.empty() &&
+                (resolved(path) == file ||
+                 (there && std::filesystem::equivalent(python_path(*value), path, unknown)))) {
                 return option + " names " + what + ": " + *value;
             }
         }
