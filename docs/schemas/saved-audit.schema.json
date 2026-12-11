@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v2.7/docs/schemas/saved-audit.schema.json",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/schemas/saved-audit.schema.json",
   "title": "VideoMetricsLab saved results reports (saved-audit-1)",
   "description": "saved audit --json, and Saved Results > Reports... saved as JSON: the Health Report and/or the Report Card, a row per saved comparison, in the saved results' order (newest first).",
   "type": "object",

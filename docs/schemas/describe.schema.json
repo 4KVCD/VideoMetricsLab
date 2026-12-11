@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v3.1/docs/schemas/describe.schema.json",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/schemas/describe.schema.json",
   "title": "VideoMetricsLab command line described (describe-1)",
   "description": "describe: what the command line takes and gives, for a program that builds its commands or reads its results without parsing help text. The rules a command checks once its arguments are read are its rules; a check of a value (compare's --name fields, an empty --out) and what is found once the videos are read are in its help.",
   "type": "object",

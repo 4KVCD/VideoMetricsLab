@@ -5,10 +5,11 @@ large changes, new playback backends, or changes to metric definitions.
 
 ## Development setup
 
-The app is C++ (`cpp`), built on Windows for now; macOS and Linux come
-later. You need Visual Studio 2022 or its Build Tools with the C++ tools,
-CMake 3.25 or newer, Qt 6.12's MSVC 2022 build with Qt's translations, and
-MinGW-w64's `g++` for the native libraries. From the repository root:
+The app is C++ (`cpp`), for Windows and macOS (Apple silicon); on Linux it
+builds for its tests, without a package. On Windows you need Visual Studio
+2022 or its Build Tools with the C++ tools, CMake 3.25 or newer, Qt 6.12's
+MSVC 2022 build with Qt's translations, and MinGW-w64's `g++` for the native
+libraries. From the repository root:
 
 ```powershell
 cd cpp

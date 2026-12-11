@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v2.7/docs/schemas/segments-report.schema.json",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/schemas/segments-report.schema.json",
   "title": "VideoMetricsLab weak segments report (segments-report-1)",
   "description": "Every video's weak segments in one file: compare --segments-report and the window's exports.",
   "type": "object",

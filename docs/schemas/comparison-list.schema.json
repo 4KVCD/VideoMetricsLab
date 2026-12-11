@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v2.7/docs/schemas/comparison-list.schema.json",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/schemas/comparison-list.schema.json",
   "title": "VideoMetricsLab comparison list (comparison-list-1)",
   "description": "compare --save-list, read by compare --list: what is compared and how each comparison is measured (docs/COMPARISON_LIST.md).",
   "type": "object",

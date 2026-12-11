@@ -1,18 +1,4 @@
-# Publication and release checklist
-
-## Before first publication
-
-- Include the project's MIT `LICENSE` and copyright notice (4KVCD).
-- Review third-party notices and media/screenshot provenance. Do not assume
-  the application's license covers bundled libraries or test media.
-- Inspect tracked files **and history** for secrets and private information.
-  `.gitignore` does not remove already committed content. Rotate exposed secrets.
-- Confirm ownership/permission for all contributions and screenshots.
-- Set the GitHub description, topics and repository URL; verify relative links
-  from the hosted README.
-- Enable Issues, private vulnerability reporting, and branch protection as
-  appropriate. Choose a monitored security contact. Enable CI after upload.
-- Do not publish a passing-status badge until the hosted checks actually pass.
+# Release checklist
 
 ## Release validation
 
@@ -35,8 +21,10 @@
    `-AllowLocalLibvmaf`. Its self-test must report no failure, and only the
    warnings the PC explains (another GPU maker's decoder, say).
 5. Run the tests, Release and Debug (`ctest --preset windows-release`,
-   `windows-debug`, from `cpp`), and the CI workflow on GitHub (Actions > CI
-   > Run workflow); and, on a PC of each GPU maker, the package's self-test
+   `windows-debug`, from `cpp`); the window in each look, on the screen, as
+   Qt's test platform has no dark (`vml_appearance_tests` with
+   `VML_TEST_ON_SCREEN=1`); the CI workflow on GitHub (Actions > CI > Run
+   workflow); and, on a PC of each GPU maker, the package's self-test
    (step 4). Record FFmpeg's version and each GPU's driver.
 6. Run the golden suite (`cpp/README.md`) with the new build against a run
    of the last release's package, and once more with `--seed-app` set to

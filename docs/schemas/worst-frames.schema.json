@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v2.7/docs/schemas/worst-frames.schema.json",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/schemas/worst-frames.schema.json",
   "title": "VideoMetricsLab worst frames of a metric (worst-frames-1)",
   "description": "A metric's worst dips, <video>.<metric>.worst.json: the Worst Frames tab's Worst frames as JSON.",
   "type": "object",

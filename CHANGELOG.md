@@ -1020,7 +1020,8 @@ libjxl and pycvvdp.
 
 v2.1 is VideoMetricsLab rewritten in C++: a smaller download, faster runs,
 and a window that opens faster and uses far less memory. [The C++
-port](docs/CPP_PORT.md) has the details and measurements.
+port](https://github.com/4KVCD/VideoMetricsLab/blob/v2.1/docs/CPP_PORT.md)
+has the details and measurements.
 
 ### Metric performance
 

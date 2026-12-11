@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v2.7/docs/schemas/diff.schema.json",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/schemas/diff.schema.json",
   "title": "VideoMetricsLab run differences (diff-1)",
   "description": "diff --json: how a run's scores, and with --segments its weak segments, differ from an earlier run's.",
   "type": "object",

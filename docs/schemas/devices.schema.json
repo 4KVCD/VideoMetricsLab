@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v2.7/docs/schemas/devices.schema.json",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/schemas/devices.schema.json",
   "title": "VideoMetricsLab devices (devices-1)",
   "description": "devices --json: FFmpeg, and where each metric would be calculated on this PC.",
   "type": "object",

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v3.1/docs/schemas/align.schema.json",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/schemas/align.schema.json",
   "title": "VideoMetricsLab alignment (align-1)",
   "description": "align --json: whether a test video lines up with its reference by content (the alignment compare --align on makes of a pair whose lengths differ).",
   "type": "object",

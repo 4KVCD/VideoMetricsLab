@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v3.1/docs/schemas/inspect.schema.json",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/schemas/inspect.schema.json",
   "title": "VideoMetricsLab video facts (inspect-1)",
   "description": "inspect --json: the facts of each video that decide how the app reads it, as its own checks find them.",
   "type": "object",

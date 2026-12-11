@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v2.7/docs/schemas/target.schema.json",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/schemas/target.schema.json",
   "title": "VideoMetricsLab targets (target-1)",
   "description": "target --json: where each sequence's encodes reach a score, or why they do not.",
   "type": "object",

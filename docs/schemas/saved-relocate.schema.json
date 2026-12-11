@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v3.1/docs/schemas/saved-relocate.schema.json",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/schemas/saved-relocate.schema.json",
   "title": "VideoMetricsLab saved paths rewritten (saved-relocate-1)",
   "description": "saved relocate --json: each saved comparison with a file under from, its new paths under to, what was found there, and whether it was rewritten.",
   "type": "object",

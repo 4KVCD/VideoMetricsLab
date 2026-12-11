@@ -4,9 +4,9 @@ name: CI
 # tests too, with Qt (they are built where CMake finds Qt), its tests on
 # Qt's offscreen platform; those that need a GPU or FFmpeg skip themselves.
 # The Linux sanitizer job finds memory errors and undefined behaviour in the
-# engine, which Windows runs too, that the Windows build can pass over. The
-# Linux (GCC 11, GCC 13) and macOS (Apple Clang) builds come back when the
-# port reaches those systems.
+# engine, which Windows runs too, that the Windows build can pass over; it has
+# no Qt, so the window is not in it. macOS is built and tested on a Mac of
+# ours, or by macos-package.yml.
 #
 # It runs only when asked (Actions > CI > Run workflow): before a release.
 # In between, the unit tests run on the development PC before each commit,

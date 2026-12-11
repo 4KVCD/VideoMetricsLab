@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v2.7/docs/schemas/results.schema.json",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/schemas/results.schema.json",
   "title": "VideoMetricsLab results (format 2)",
   "description": "compare --json and the window's results export (docs/RESULTS_JSON.md), or with --batch {\"batch\": [...]}, one document a reference. A later format only adds keys.",
   "anyOf": [

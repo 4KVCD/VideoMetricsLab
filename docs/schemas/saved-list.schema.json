@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v2.7/docs/schemas/saved-list.schema.json",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/schemas/saved-list.schema.json",
   "title": "VideoMetricsLab saved comparisons (saved-list-1)",
   "description": "saved list --json: every comparison the app has saved, newest first.",
   "type": "object",

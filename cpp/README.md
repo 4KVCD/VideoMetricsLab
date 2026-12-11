@@ -269,6 +269,22 @@ that need a GPU or FFmpeg skip themselves), and with Linux's sanitizer
 preset, both suites. It does not build the Linux and macOS release presets.
 The unit tests run on the development PC before each commit.
 
+### What the other systems lack
+
+On macOS, VVC is decoded on the CPU, by VVdeC: vvdec-vulkan, the GPU's VVC
+decoder, is not ported, on purpose. Through MoltenVK 1.4.2 on an M1 Pro, 14 of
+its 39 shaders do not translate to Metal, and its shaders wait on each other
+within a dispatch, for which Metal promises nothing.
+
+There is no Linux package. What one would need, from the port to macOS: look
+for FFmpeg in the distribution's folders as well as on the PATH; build
+libvmaf-fast from its pinned source, linked statically, and decide whether it
+fuses multiply-adds as the distribution's FFmpeg is built (GCC does by default,
+on ARM and on x86 with FMA); never pick a `.exe` file; ignore SIGPIPE in the
+command line; set the tests' profile folder with HOME. The resources are beside
+the programs, as on Windows, and `libvulkan.so.1` is the Vulkan loader, so
+Vship's and VMAF's Vulkan code may run there.
+
 ## Rules for the code
 
 - Readable first: plain names, and comments in plain sentences that say
