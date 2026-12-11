@@ -20,6 +20,18 @@ struct Ready {
     long long pts;
 };
 
+// What is wrong with a video or a picture of it: for the app (its kind) and for people.
+struct Failure {
+    FailureKind kind;
+    std::string text;
+};
+
+// A picture of `width` x `height` in the video of `p`, opened as one of another size.
+inline Failure wrong_size(int width, int height, const Params &p) {
+    return {FAILURE_SIZE_CHANGES, "a picture is " + std::to_string(width) + "x" + std::to_string(height) + ", not " +
+                                      std::to_string(p.width) + "x" + std::to_string(p.height)};
+}
+
 struct FrameQueue {
     std::mutex mutex;
     std::condition_variable changed;
@@ -28,15 +40,20 @@ struct FrameQueue {
     long long taken = 0;      // the pictures nvf_pop has given
     bool ended = false, aborted = false, failed = false;
     std::string error;  // the first failure's, for nvf_error
+    FailureKind failure_kind = FAILURE_OTHER;  // the same failure's, for nvf_failure_kind
 
-    // Decoding failed: `text` kept unless an earlier failure's is, and every
+    // Decoding failed: `failure` kept unless an earlier one is, and every
     // waiter woken.
-    void fail(const std::string &text) {
+    void fail(const Failure &failure) {
         std::lock_guard<std::mutex> guard(mutex);
-        if (!failed) error = text;
+        if (!failed) {
+            error = failure.text;
+            failure_kind = failure.kind;
+        }
         failed = true;
         changed.notify_all();
     }
+    void fail(const std::string &text) { fail(Failure{FAILURE_OTHER, text}); }
 
     bool stopped() {
         std::lock_guard<std::mutex> guard(mutex);
@@ -79,6 +96,12 @@ struct FrameQueue {
         copy_text(out, size, error);
         return static_cast<int>(error.size());
     }
+
+    // nvf_failure_kind
+    int kind() {
+        std::lock_guard<std::mutex> guard(mutex);
+        return failure_kind;
+    }
 };
 
 // Ends a wait for a decoder that takes nothing more and gives nothing: asked
@@ -116,39 +139,4 @@ private:
     long long taken_ = -1;
     Clock::duration waited_{};
     Clock::time_point last_ = Clock::now();
-};
-
-// What is wrong with a video or a picture of it: for the app (its kind) and for people.
-struct Failure {
-    FailureKind kind;
-    std::string text;
-};
-
-// A picture of `width` x `height` in the video of `p`, opened as one of another size.
-inline Failure wrong_size(int width, int height, const Params &p) {
-    return {FAILURE_SIZE_CHANGES, "a picture is " + std::to_string(width) + "x" + std::to_string(height) + ", not " +
-                                      std::to_string(p.width) + "x" + std::to_string(p.height)};
-}
-
-// A FrameQueue whose failures say their kind (nvf_failure_kind); one failed with a text alone is
-// FAILURE_OTHER. Apart from FrameQueue while AMD's libraries, built on that, do not say theirs.
-struct KindedFrameQueue : FrameQueue {
-    FailureKind failure_kind = FAILURE_OTHER;  // the first failure's, as `error`
-
-    using FrameQueue::fail;
-    void fail(const Failure &failure) {
-        std::lock_guard<std::mutex> guard(mutex);
-        if (!failed) {
-            error = failure.text;
-            failure_kind = failure.kind;
-        }
-        failed = true;
-        changed.notify_all();
-    }
-
-    // nvf_failure_kind
-    int kind() {
-        std::lock_guard<std::mutex> guard(mutex);
-        return failure_kind;
-    }
 };

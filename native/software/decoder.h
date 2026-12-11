@@ -47,7 +47,7 @@ struct Slot {
 // Mac, with VideoToolbox (videotoolbox_frames.h); dav1d; splot.
 enum class Engine { libavcodec, dav1d, splot, videotoolbox };
 
-struct Decoder : KindedFrameQueue {
+struct Decoder : FrameQueue {
     Params params{};
     long long displayed = 0;  // the pictures given to nvf_pop's queue (error_reported)
     Engine engine = Engine::libavcodec;

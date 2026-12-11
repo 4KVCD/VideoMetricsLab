@@ -218,7 +218,7 @@ bool open_session(mfxU32 codec, mfxSession *session, std::string &error) {
 // ones: moved well above zero, negative ones are safe too.
 constexpr long long kPtsOffset = 1LL << 48;
 
-struct Decoder : KindedFrameQueue {
+struct Decoder : FrameQueue {
     Params params{};
     std::vector<unsigned char> extradata;
     PlaneScaler scaler;  // when the pictures are scaled (on the CPU)

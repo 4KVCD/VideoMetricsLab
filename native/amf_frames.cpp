@@ -253,6 +253,10 @@ bool open_session(int adapter, int codec, int bit_depth, int width, int height,
 
 // ----------------------------------------------------------------- decoder
 
+// The decoder's own word that the size changes (AMF_RESOLUTION_CHANGED): the video is then decoded in software and
+// each frame scaled (size_changes.h), not by FFmpeg's GPU decoding, which follows no new size of AV1's.
+const Failure kSizeChanges{FAILURE_SIZE_CHANGES, "the video's picture size changes partway through"};
+
 struct Decoder : FrameQueue {
     Params params{};
     std::vector<unsigned char> extradata;
@@ -581,20 +585,22 @@ bool deliver(Decoder *d, amf::AMFData *data) {
         d->fail("AMD's GPU decoder gave something other than a picture");
         return false;
     }
-    char text[200];
     amf::AMFPlane *luma = surface->GetPlaneAt(0);
     amf::AMF_SURFACE_FORMAT expected = d->params.bit_depth > 8 ? amf::AMF_SURFACE_P010 : amf::AMF_SURFACE_NV12;
-    if (surface->GetFormat() != expected || !luma || luma->GetWidth() != d->params.width
-        || luma->GetHeight() != d->params.height) {
-        snprintf(text, sizeof text, "a picture is %dx%d, not the %dx%d video", luma ? luma->GetWidth() : 0,
-                 luma ? luma->GetHeight() : 0, d->params.width, d->params.height);
+    if (surface->GetFormat() != expected || !luma) {  // the decoder's failure, not a video of another size
         surface->Release();
-        d->fail(text);
+        d->fail("a picture is not 4:2:0 at the video's depth");
+        return false;
+    }
+    if (luma->GetWidth() != d->params.width || luma->GetHeight() != d->params.height) {
+        const Failure other_size = wrong_size(luma->GetWidth(), luma->GetHeight(), d->params);
+        surface->Release();
+        d->fail(other_size);
         return false;
     }
     if (surface->GetFrameType() != amf::AMF_FRAME_PROGRESSIVE) {
         surface->Release();
-        d->fail("the video is interlaced");
+        d->fail({FAILURE_FILE_UNSUITED, "the video is interlaced"});
         return false;
     }
     if (d->scaled.started()) return deliver_scaled(d, surface, pts);
@@ -635,10 +641,7 @@ bool collect(Decoder *d, bool draining) {
             continue;
         }
         if (result == AMF_RESOLUTION_CHANGED || result == AMF_RESOLUTION_UPDATED) {
-            // Said as a size change, as it is (here and below): the video is then decoded in software and
-            // each frame scaled (size_changes.h), not by FFmpeg's GPU decoding, which follows no new size of
-            // AV1's.
-            d->fail("the video's picture size changes partway through");
+            d->fail(kSizeChanges);
             return false;
         }
         d->fail("AMD's GPU decoder failed (" + result_text(result) + ")");
@@ -697,7 +700,7 @@ void collect_thread(Decoder *d) {
             continue;
         }
         if (result == AMF_RESOLUTION_CHANGED || result == AMF_RESOLUTION_UPDATED)
-            d->fail("the video's picture size changes partway through");
+            d->fail(kSizeChanges);
         else
             d->fail("AMD's GPU decoder failed (" + result_text(result) + ")");
         break;
@@ -822,7 +825,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
             continue;
         }
         if (result == AMF_RESOLUTION_CHANGED) {
-            d->fail("the video's picture size changes partway through");
+            d->fail(kSizeChanges);
         } else if (result != AMF_OK && result != AMF_NEED_MORE_INPUT) {
             d->fail("AMD's GPU decoder failed (" + result_text(result) + ")");
         }
@@ -896,6 +899,8 @@ NVF_API void nvf_close(void *handle) {
 NVF_API int nvf_error(void *handle, char *out, int size) {
     return static_cast<Decoder *>(handle)->error_text(out, size);
 }
+
+NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
 
 // Why the pictures are scaled on the CPU, when the GPU was to scale them.
 NVF_API int nvf_scale_note(void *handle, char *out, int size) {

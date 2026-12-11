@@ -59,7 +59,9 @@ struct DecoderLibrary {
           error(library.function<decltype(error)>("nvf_error")),
           supports(library.function<decltype(supports)>(backend == apple_decoder ? "nvf_supports_videotoolbox"
                                                                                  : "nvf_supports")) {
-        failure_kind = optional_function<decltype(failure_kind)>(library, "nvf_failure_kind");
+        if (backend != vvdec_decoder) {
+            failure_kind = library.function<decltype(failure_kind)>("nvf_failure_kind");
+        }
         const bool amd = backend == amd_decoder || backend == media_foundation_decoder;
         if (backend == nvidia_decoder || amd) {  // pictures handed over with no CPU copy
             unimport = library.function<decltype(unimport)>("nvf_unimport");
@@ -118,7 +120,7 @@ struct DecoderLibrary {
     decltype(&::nvf_close) close;
     decltype(&::nvf_error) error;
     decltype(&::nvf_supports) supports;
-    // Not AMD's nor vvdec-vulkan's, and not in older builds (GpuFrameStream::State::failure_kind).
+    // Not vvdec-vulkan's: each failure of it is for VVdeC on the CPU to decode, a picture of another size too.
     decltype(&::nvf_failure_kind) failure_kind = nullptr;
     // NVIDIA's and AMD's, whose pictures can stay on the GPU: GPU memory
     // another API allocated, as memory copy_luma writes into (NVIDIA's
@@ -176,10 +178,6 @@ std::filesystem::path library_path(std::string_view backend);
 const DecoderLibrary& load_decoder(std::string_view backend);
 void keep_decoder_loaded(const DecoderLibrary& library);
 bool close_decoder(const DecoderLibrary& library, void* handle);
-
-// gpu_frames.cpp: the kind of a decoder's failure by its text, `said`, for a library without
-// nvf_failure_kind: AMD's two (the fail() texts of amf_frames and mf_frames) and older builds.
-FailureKind failure_kind_of_text(std::string_view said);
 
 // The software decoder's libraries: FFmpeg's libavutil and libavcodec with
 // only the decoders it needs (LGPL, built by

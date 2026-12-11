@@ -114,9 +114,8 @@ void nvf_abort(void *decoder);
 void nvf_close(void *decoder);
 int nvf_error(void *decoder, char *out, int size);
 
-// NVIDIA's, Intel's and the software decoder's: the FailureKind of the failure whose text nvf_error gives.
-// Not in AMD's yet, nor in older builds: the app then goes by the text (failure_kind_of_text). Nor in
-// vvdec-vulkan's, whose failures are all FAILURE_OTHER.
+// Every library's but vvdec-vulkan's, whose failures are all FAILURE_OTHER: the FailureKind of the failure whose
+// text nvf_error gives.
 int nvf_failure_kind(void *decoder);
 
 // NVIDIA's: nvf_supports, with a no of the GPU's decoder (0) told from a failure to ask it (-1)

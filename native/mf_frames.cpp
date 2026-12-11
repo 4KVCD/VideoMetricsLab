@@ -363,7 +363,7 @@ bool set_output_type(Decoder *d) {
                          d->shown.width, d->shown.height, d->shown.x, d->shown.y, area.width, area.height, area.x,
                          area.y);
                 type->Release();
-                d->fail(text);
+                d->fail({FAILURE_SIZE_CHANGES, text});
                 return false;
             }
             d->shown = area;
@@ -414,11 +414,8 @@ bool pull(Decoder *d) {
             // the pictures would be read cut, and below the video's, padded.
             const auto other_size = [](int shown, int video) { return shown < video || shown > ((video + 15) & ~15); };
             if (other_size(d->shown.width, d->params.width) || other_size(d->shown.height, d->params.height)) {
-                char text[160];
-                snprintf(text, sizeof text, "a picture is %dx%d, not the %dx%d video", d->shown.width, d->shown.height,
-                         d->params.width, d->params.height);
                 out.pSample->Release();
-                d->fail(text);
+                d->fail(wrong_size(d->shown.width, d->shown.height, d->params));
                 return false;
             }
             d->delivered = true;
@@ -743,6 +740,8 @@ NVF_API void nvf_close(void *handle) {
 NVF_API int nvf_error(void *handle, char *out, int size) {
     return static_cast<Decoder *>(handle)->error_text(out, size);
 }
+
+NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
 
 NVF_API int nvf_scale_note(void *, char *out, int size) {
     copy_text(out, size, "");

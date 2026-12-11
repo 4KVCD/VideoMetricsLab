@@ -219,7 +219,7 @@ constexpr unsigned kOutputEventFlags = CU_EVENT_BLOCKING_SYNC | CU_EVENT_DISABLE
 
 // ----------------------------------------------------------------- decoder
 
-struct Decoder : KindedFrameQueue {
+struct Decoder : FrameQueue {
     Params params{};
     Info info{};
     std::vector<unsigned char> extradata;
