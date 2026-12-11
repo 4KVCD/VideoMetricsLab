@@ -1482,9 +1482,12 @@ void MainWindow::build_test_table() {
     connect(videos, &VideosTable::rows_dragged, this,
             [this](const QList<int>& rows, int target) { on_rows_dragged(rows, target); });
     connect(videos, &VideosTable::heading_clicked, this, [this](int column) { on_header_clicked(column); });
-    connect(videos, &VideosTable::rows_reordered, this, [this] {
-        on_table_selection_changed();
-        result_tabs_->sync_frame_compare();  // Video Compare and Metric Graphs list the videos in the table's order
+    connect(videos, &VideosTable::list_changed, this, &MainWindow::on_list_changed);
+    rows_removed_timer_.setSingleShot(true);
+    rows_removed_timer_.setInterval(0);
+    connect(&rows_removed_timer_, &QTimer::timeout, this, [this] {
+        result_tabs_->sync_frame_compare();
+        bitrate_viewer_follows_videos();
     });
     // The headings' ticks seeded from the same defaults a new row gets, so
     // the headers agree with the Settings tab.

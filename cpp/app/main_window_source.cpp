@@ -358,6 +358,7 @@ std::vector<QString> MainWindow::remove_rows_owned_by_the_previous_source() {
     // moved rows could become the same test, and quietly changing what a row
     // means is worse than saying it is gone.
     std::vector<QString> removed;
+    std::set<int, std::greater<>> rows;
     std::vector<std::string> lines;
     for (int row = static_cast<int>(rows_.size()) - 1; row >= 0; --row) {
         if (!rows_[static_cast<std::size_t>(row)]->options.resample_test) {
@@ -367,13 +368,10 @@ std::vector<QString> MainWindow::remove_rows_owned_by_the_previous_source() {
             lines.push_back(run->graph_identity);
         }
         removed.push_back(name_of(rows_[static_cast<std::size_t>(row)]->path));
-        videos_->remove(row);
+        rows.insert(row);
     }
     graph_panel_->remove_by_identities(lines);
-    if (!removed.empty()) {
-        on_table_selection_changed();
-        result_tabs_->sync_frame_compare();
-    }
+    videos_->remove_rows(rows);
     return removed;
 }
 

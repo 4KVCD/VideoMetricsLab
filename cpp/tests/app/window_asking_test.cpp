@@ -26,9 +26,12 @@
 
 #include "cvvdp_display_dialog.h"
 #include "export_indicator.h"
+#include "frame_compare_panel.h"
 #include "label_widgets.h"
 #include "main_window.h"
 #include "options_panel.h"
+#include "result_tabs.h"
+#include "series_colors.h"
 #include "table_widgets.h"
 #include "test_data.h"
 #include "test_scopes.h"
@@ -240,6 +243,29 @@ protected:
         window_->add_resample_test({320, "320p", "bicubic"});
         settle();
     }
+    static void remove(int row) { window_->remove_distorted_rows({row}); }
+    static void score_on_another_display(int row) {
+        window_->add_cvvdp_display_rows({row}, builtin_cvvdp_presets().back());
+    }
+    static QColor colour_of(const std::filesystem::path& video) { return window_->video_colors_->for_path(video); }
+    // Video Compare's list as it is, and as the table's rows make it.
+    static std::vector<QString> compared() {
+        std::vector<QString> labels;
+        const QComboBox* list = window_->frame_compare_panel_->video_combo;
+        for (int index = 0; index < list->count(); ++index) {
+            labels.push_back(list->itemData(index, Qt::ToolTipRole).toString());
+        }
+        return labels;
+    }
+    static std::vector<QString> to_compare() {
+        std::vector<QString> labels;
+        for (const std::shared_ptr<RowData>& row : window_->rows_) {
+            if (const auto entry = frame_comparison_entry(*row, window_->rows_.reference())) {
+                labels.push_back(entry->label);
+            }
+        }
+        return labels;
+    }
     static void edit_display() { window_->on_cvvdp_edit_display(); }
     static void choose_custom_model() {
         const std::vector<ModelChoice>& choices = vmaf_model_choices();
@@ -286,6 +312,42 @@ protected:
     std::string default_preset_;
 };
 
+
+// Video Compare lists the table's videos, in its order, whoever adds, moves or
+// removes them: a comparison file's variants, added once its videos are read,
+// stayed missing while the tab was open.
+TEST_F(WindowAskingTest, VideoCompareFollowsTheListHoweverItChanges) {
+    add_row("C:/clips/a.mkv");
+    score_on_another_display(0);
+    settle();
+    ASSERT_EQ(compared().size(), 2U);
+    EXPECT_EQ(compared(), to_compare());
+    reorder({1, 0});
+    remove(0);
+    settle();
+    ASSERT_EQ(compared().size(), 1U);
+    EXPECT_EQ(compared(), to_compare());
+}
+
+// A run imported in place of its video's row: the video keeps its colour, also
+// where one listed before it was removed and its colour is free.
+TEST_F(WindowAskingTest, AVideoKeepsItsColourAsARunIsImportedInItsPlace) {
+    add_row("C:/clips/a.mkv");
+    add_row("C:/clips/b.mkv");
+    settle();
+    const QColor colour = colour_of("C:/clips/b.mkv");
+    ASSERT_NE(colour, colour_of("C:/clips/a.mkv"));
+    remove(0);
+    settle();
+    const test::Folder folder;
+    dialogs().ask = [](const QString&, const QString&) { return true; };
+    save_run(result_of("C:/clips/reference.mkv", "C:/clips/b.mkv"), folder / "run.metrics.json", "");
+    import_run(folder / "run.metrics.json");
+    end_other_reads();
+    settle();
+    EXPECT_TRUE(listed_with_scores("b"));
+    EXPECT_EQ(colour_of("C:/clips/b.mkv"), colour);
+}
 
 // Recalculate forgets the scores of the videos the menu was opened on,
 // wherever their rows are by then.

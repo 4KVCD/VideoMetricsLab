@@ -154,7 +154,7 @@ void MainWindow::remove_replaced_row(const std::filesystem::path& path) {
         if (replaced.completed_run) {
             graph_panel_->remove_by_identities({replaced.completed_run->graph_identity}, {replaced.path});
         }
-        videos_->remove(*existing);
+        videos_->remove_rows({*existing});
     }
 }
 
@@ -251,8 +251,7 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     set_row_metrics(row);
     row_data.status_detail = app::tr("Loaded from saved run");
     refresh_row_state(row);
-    result_tabs_->sync_frame_compare();
-    on_table_selection_changed();  // the row removed moved the rows after it
+    on_table_selection_changed();  // Test both: by the rows listed and the reference
     read_details_of_loaded_run(result);
 }
 

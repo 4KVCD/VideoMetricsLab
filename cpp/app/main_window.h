@@ -21,6 +21,7 @@
 #include <QPointer>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 
 #include <chrono>
 #include <filesystem>
@@ -565,6 +566,10 @@ private:
     bool ask_frame_rates(bool reference, const std::vector<std::filesystem::path>& videos);
     void enter_frame_rate(const std::filesystem::path& path, double fps);
     void enter_reference_frame_rate(const std::filesystem::path& path, double fps);
+    // What shows the Videos list elsewhere brought in step with it, whoever
+    // changed it (VideosTable::list_changed). A row's contents, the reference
+    // and the scores are told by what changes them.
+    void on_list_changed(VideosTable::ListChange change);
     // Rows dragged within the table, and a heading clicked: the rows
     // moved or sorted, but not during a run.
     void on_rows_dragged(const QList<int>& rows, int target);
@@ -967,6 +972,7 @@ private:
     // build_ui). Before the members that call into it (the run, its status
     // and waits, the tasks), so that it outlives them.
     std::unique_ptr<VideosTable> videos_;
+    QTimer rows_removed_timer_;  // rows were removed: the other tabs follow once the window is idle
 
     // The Options panel, the rows it edits (the selected ones, top to
     // bottom), and the GPUs found here, which it offers.

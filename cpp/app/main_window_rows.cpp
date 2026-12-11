@@ -60,9 +60,25 @@ int MainWindow::add_table_row(const std::filesystem::path& path) {
     row_data->cvvdp_automatic = cvvdp_default_automatic();
     const int row = videos_->append(std::move(row_data));
     set_row_metrics(row);
-    remembered_->changed();
-    result_tabs_->sync_video_looks();  // its slot now, before anything asks for its look
     return row;
+}
+
+void MainWindow::on_list_changed(VideosTable::ListChange change) {
+    if (change != VideosTable::ListChange::added) {
+        on_table_selection_changed();  // at once: the Options panel holds row numbers
+    }
+    if (change == VideosTable::ListChange::removed) {
+        refresh_length_note();
+        // The rest once the window is idle: an import takes its video's old
+        // row out and puts the new one in, and the video must not lose its
+        // colour, nor leave the Bitrate Viewer, in between.
+        rows_removed_timer_.start();
+        return;
+    }
+    // Video Compare and Metric Graphs list the videos in the table's order,
+    // and the videos remembered for the next start follow them
+    // (ResultTabs::Window::rows_shown); a new video's look is there at once.
+    result_tabs_->sync_frame_compare_soon();
 }
 
 void MainWindow::refresh_metric_cells() {
@@ -457,10 +473,10 @@ void MainWindow::on_probed(const Probed& probed) {
     set_row_info(*row, info, info ? QString() : probed.error);
     // Video Compare lists a test video only once it has been read, and is
     // brought up to date as it is opened: opened while videos were still
-    // being read, it missed the rest. Only while it is open, as each update
-    // rebuilds its whole list.
+    // being read, it missed the rest. Only while it is open, and once for all
+    // the videos read by then, as each update rebuilds its whole list.
     if (tabs_->currentIndex() == tab_frame_compare) {
-        result_tabs_->sync_frame_compare();
+        result_tabs_->sync_frame_compare_soon();
     }
     if (asked && token() != *asked) {
         invalidate_completed_results({*row});
@@ -886,10 +902,6 @@ void MainWindow::remove_distorted_rows(std::set<int, std::greater<>> rows) {
     }
     graph_panel_->remove_by_identities(lines);
     videos_->remove_rows(rows);
-    on_table_selection_changed();
-    result_tabs_->sync_frame_compare();
-    refresh_length_note();
-    bitrate_viewer_follows_videos();
 }
 
 void MainWindow::bitrate_viewer_follows_videos(bool everything) {
@@ -944,12 +956,8 @@ void MainWindow::remove_all_rows() {
         }
     }
     graph_panel_->remove_by_identities(lines);
-    videos_->clear();
     opening_list_.reset();  // a comparison being opened goes with its rows
-    on_table_selection_changed();
-    result_tabs_->sync_frame_compare();
-    refresh_length_note();
-    bitrate_viewer_follows_videos();
+    videos_->clear();
 }
 
 void MainWindow::on_highlight_toggled(bool on) {

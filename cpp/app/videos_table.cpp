@@ -481,23 +481,27 @@ int VideosTable::append(std::shared_ptr<RowData> row_data) {
         table_->setItem(row, item.column, cell);
     }
     window_.rows.append(std::move(row_data));
+    emit list_changed(ListChange::added);
     return row;
-}
-
-void VideosTable::remove(int row) {
-    table_->removeRow(row);
-    window_.rows.remove(static_cast<std::size_t>(row));
 }
 
 void VideosTable::remove_rows(const std::set<int, std::greater<>>& rows) {
     for (const int row : rows) {
-        remove(row);
+        table_->removeRow(row);
+        window_.rows.remove(static_cast<std::size_t>(row));
+    }
+    if (!rows.empty()) {
+        emit list_changed(ListChange::removed);
     }
 }
 
 void VideosTable::clear() {
+    if (window_.rows.empty()) {
+        return;
+    }
     table_->setRowCount(0);
     window_.rows.clear();
+    emit list_changed(ListChange::removed);
 }
 
 bool VideosTable::reorder(const std::vector<int>& order) {
@@ -551,7 +555,7 @@ bool VideosTable::reorder(const std::vector<int>& order) {
     table_->selectionModel()->blockSignals(false);
     table_->blockSignals(false);
     table_->viewport()->update();
-    emit rows_reordered();
+    emit list_changed(ListChange::reordered);
     return true;
 }
 

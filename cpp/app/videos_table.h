@@ -76,16 +76,17 @@ public:
     void fit_to_headings();
 
     // ------------------------------------------------------------- the list
+    // (Each change is told once, whole: list_changed.)
+    enum class ListChange { added, removed, reordered };
     // A row for `row_data` at the end: its cells made (the tick box ticked,
     // "Probing..."), then the row added to the list. Returns its index.
     int append(std::shared_ptr<RowData> row_data);
-    void remove(int row);
     // `rows`, highest first, so each index is still the row it named.
     void remove_rows(const std::set<int, std::greater<>>& rows);
     void clear();
     // Row i takes the place of row order[i], the same videos staying
-    // selected and current; then rows_reordered. False, and nothing moves,
-    // unless `order` names every row once and moves at least one.
+    // selected and current. False, and nothing moves, unless `order` names
+    // every row once and moves at least one.
     bool reorder(const std::vector<int>& order);
     // `rows`, in their order, before row `target` (rowsMoved's), the sort
     // arrow gone if any row moved.
@@ -175,8 +176,10 @@ signals:
     // A metric's heading dragged to another place: the metrics (not planes)
     // in their new order.
     void metric_moved(const std::vector<std::string>& order);
-    // The rows were put in another order (reorder).
-    void rows_reordered();
+    // The list changed, the only way it does: a row added (not read yet, nor
+    // given what its adder knows of it), rows removed, or all put in another
+    // order. Rows after one removed, and those moved, have other numbers now.
+    void list_changed(VideosTable::ListChange change);
 
 private:
     // build's parts.
