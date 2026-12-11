@@ -36,8 +36,10 @@
 
 #include <condition_variable>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -46,6 +48,7 @@
 #include "gpu_frames.h"
 #include "onevpl/vpl/mfxdispatcher.h"
 #include "onevpl/vpl/mfxvideo.h"
+#include "video_device.h"
 
 namespace {
 
@@ -61,6 +64,7 @@ struct Vpl {
     decltype(&MFXEnumImplementations) EnumImplementations;
     decltype(&MFXDispReleaseImplDescription) ReleaseImplDescription;
     decltype(&MFXClose) Close;
+    decltype(&MFXVideoCORE_SetHandle) SetHandle;
     decltype(&MFXVideoDECODE_DecodeHeader) DecodeHeader;
     decltype(&MFXVideoDECODE_Init) Init;
     decltype(&MFXVideoDECODE_DecodeFrameAsync) DecodeFrameAsync;
@@ -94,6 +98,7 @@ bool load_vpl() {
               && load_symbol(v.dll, v.CreateConfig, "MFXCreateConfig")
               && load_symbol(v.dll, v.SetConfigFilterProperty, "MFXSetConfigFilterProperty")
               && load_symbol(v.dll, v.CreateSession, "MFXCreateSession") && load_symbol(v.dll, v.Close, "MFXClose")
+              && load_symbol(v.dll, v.SetHandle, "MFXVideoCORE_SetHandle")
               && load_symbol(v.dll, v.EnumImplementations, "MFXEnumImplementations")
               && load_symbol(v.dll, v.ReleaseImplDescription, "MFXDispReleaseImplDescription")
               && load_symbol(v.dll, v.DecodeHeader, "MFXVideoDECODE_DecodeHeader")
@@ -136,16 +141,36 @@ bool set_filter(mfxLoader loader, const char *name, mfxVariantType type, mfxU32 
 // comparison then does it four times before its first picture (for each
 // video, once to ask whether it is decoded and once to open its decoder).
 // The loader is kept, as sessions for any number of decoders are made from
-// one, and so is what each implementation decodes.
+// one, and so is what each implementation decodes, and on which GPU.
 struct Decodes {
     mfxU32 codec, format, max_width, max_height;
 };
 
+struct Implementation {
+    std::vector<Decodes> decodes;
+    std::optional<LUID> adapter;  // its GPU, as Windows names it, where oneVPL says
+};
+
 struct Implementations {
     mfxLoader loader{};
-    std::vector<std::vector<Decodes>> decoders;  // by implementation index
+    std::vector<Implementation> decoders;  // by implementation index
     std::string error;
 };
+
+std::optional<LUID> adapter_of(mfxLoader loader, mfxU32 index) {
+    mfxExtendedDeviceId *gpu = nullptr;
+    if (g_vpl.EnumImplementations(loader, index, MFX_IMPLCAPS_DEVICE_ID_EXTENDED, reinterpret_cast<mfxHDL *>(&gpu))
+            != MFX_ERR_NONE
+        || !gpu)
+        return std::nullopt;
+    std::optional<LUID> adapter;
+    if (gpu->LUIDValid) {
+        static_assert(sizeof(LUID) == sizeof gpu->DeviceLUID, "both are Windows' 8 bytes");
+        memcpy(&adapter.emplace(), gpu->DeviceLUID, sizeof(LUID));
+    }
+    g_vpl.ReleaseImplDescription(loader, gpu);
+    return adapter;
+}
 
 const Implementations &implementations() {
     static Implementations found;
@@ -179,16 +204,29 @@ const Implementations &implementations() {
                 }
             }
             g_vpl.ReleaseImplDescription(found.loader, description);
-            found.decoders.push_back(std::move(list));
+            found.decoders.push_back({std::move(list), adapter_of(found.loader, index)});
         }
         if (found.decoders.empty()) found.error = "no Intel GPU decoder";
     });
     return found;
 }
 
+// Has the session decode on a Direct3D device of ours, made without the
+// driver's low-priority threads (video_device.h). Null where that cannot be:
+// oneVPL then makes its own, and scaled pictures are scaled on the CPU
+// (start_decoder).
+ID3D11Device *give_device(mfxSession session, const std::optional<LUID> &adapter) {
+    ID3D11Device *device = adapter ? video_device_on(*adapter) : nullptr;
+    if (device && g_vpl.SetHandle(session, MFX_HANDLE_D3D11_DEVICE, device) != MFX_ERR_NONE) {
+        device->Release();
+        device = nullptr;
+    }
+    return device;
+}
+
 // A session on Intel's GPU decoder for `codec` (the first implementation
-// that decodes it), or the reason there is none.
-bool open_session(mfxU32 codec, mfxSession *session, std::string &error) {
+// that decodes it) with the device given to it, or the reason there is none.
+bool open_session(mfxU32 codec, mfxSession *session, ID3D11Device **device, std::string &error) {
     *session = nullptr;
     const Implementations &found = implementations();
     if (!found.error.empty()) {
@@ -198,14 +236,17 @@ bool open_session(mfxU32 codec, mfxSession *session, std::string &error) {
     mfxStatus status = MFX_ERR_UNSUPPORTED;
     for (size_t index = 0; index < found.decoders.size(); index++) {
         bool decodes = false;
-        for (const Decodes &entry : found.decoders[index]) decodes = decodes || entry.codec == codec;
+        for (const Decodes &entry : found.decoders[index].decodes) decodes = decodes || entry.codec == codec;
         if (!decodes) continue;
         // Sessions are made one at a time: the two videos' decoders are
         // opened from different threads.
         static std::mutex making;
         std::lock_guard<std::mutex> lock(making);
         status = g_vpl.CreateSession(found.loader, static_cast<mfxU32>(index), session);
-        if (status == MFX_ERR_NONE) return true;
+        if (status == MFX_ERR_NONE) {
+            *device = give_device(*session, found.decoders[index].adapter);
+            return true;
+        }
     }
     error = "no Intel GPU decoder for this codec (" + status_text(status) + ")";
     *session = nullptr;
@@ -224,6 +265,7 @@ struct Decoder : FrameQueue {
     PlaneScaler scaler;  // when the pictures are scaled (on the CPU)
     gpu_scale::CheckedScaler scaled;  // the pictures decoded to video memory and scaled (started: there are some)
     mfxSession session = nullptr;
+    ID3D11Device *device = nullptr;  // ours, the session decodes on it until it closes; null: oneVPL's own
     mfxVideoParam video{};
     bool header = false, initialized = false;
     std::vector<mfxU8> stream;  // the bitstream buffer oneVPL reads from
@@ -414,8 +456,14 @@ bool start_decoder(Decoder *d) {
     // DecodeHeader asks for AV1's film grain to be added when the stream has
     // it; zero leaves it out (the pictures are then the reconstructed ones).
     if (d->params.film_grain == 0) v.mfx.FilmGrain = 0;
-    // Scaled pictures stay on the GPU, to be scaled there.
+    // Scaled pictures stay on the GPU, to be scaled there: on our device only,
+    // as the scaler's shaders make the driver start its low-priority threads
+    // on oneVPL's own (video_device.h).
     bool on_gpu = is_scaled(d->params) && d->params.cpu_scaling != 1;
+    if (on_gpu && !d->device) {
+        on_gpu = false;
+        d->scaled.set_note("Intel's decoder does not work on the app's Direct3D device");
+    }
     v.IOPattern = on_gpu ? MFX_IOPATTERN_OUT_VIDEO_MEMORY : MFX_IOPATTERN_OUT_SYSTEM_MEMORY;
     v.AsyncDepth = 4;
     status = g_vpl.Init(d->session, &v);
@@ -504,7 +552,9 @@ void destroy(Decoder *d) {
         if (d->initialized) g_vpl.DecodeClose(d->session);
         g_vpl.Close(d->session);
     }
+    ID3D11Device *device = d->device;
     delete d;
+    if (device) device->Release();  // the last: the scaler works on it too
 }
 
 }  // namespace
@@ -533,7 +583,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
         return nullptr;
     }
     std::string text;
-    if (!open_session(vpl_codec(params->codec), &d->session, text)) {
+    if (!open_session(vpl_codec(params->codec), &d->session, &d->device, text)) {
         copy_text(error, error_size, text);
         destroy(d);
         return nullptr;
@@ -658,8 +708,8 @@ NVF_API int nvf_supports(int, int codec, int bit_depth, int width, int height, c
     bool found = implementations_found.error.empty();
     mfxU32 format = bit_depth > 8 ? MFX_FOURCC_P010 : MFX_FOURCC_NV12;
     bool supported = false;
-    for (const auto &list : implementations_found.decoders) {
-        for (const Decodes &entry : list) {
+    for (const Implementation &implementation : implementations_found.decoders) {
+        for (const Decodes &entry : implementation.decodes) {
             supported = supported || (entry.codec == id && entry.format == format
                                       && static_cast<mfxU32>(width) <= entry.max_width
                                       && static_cast<mfxU32>(height) <= entry.max_height);

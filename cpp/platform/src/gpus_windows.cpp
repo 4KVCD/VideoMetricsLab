@@ -307,7 +307,8 @@ std::optional<std::set<std::string>> d3d11va_codecs(std::optional<unsigned> adap
         {&D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0, "av1"},
     }};
     // A device with video support on the adapter FFmpeg decodes on, as FFmpeg
-    // makes its own.
+    // makes its own, but without the driver's own threads, which its release
+    // would wait for (native/video_device.h).
     IDXGIAdapter1* adapter = nullptr;
     if (adapter_index) {
         IDXGIFactory1* factory = nullptr;
@@ -321,7 +322,8 @@ std::optional<std::set<std::string>> d3d11va_codecs(std::optional<unsigned> adap
     ID3D11Device* device = nullptr;
     const HRESULT made =
         D3D11CreateDevice(adapter, adapter != nullptr ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
-                          D3D11_CREATE_DEVICE_VIDEO_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr);
+                          D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
+                          nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr);
     if (adapter != nullptr) {
         adapter->Release();
     }

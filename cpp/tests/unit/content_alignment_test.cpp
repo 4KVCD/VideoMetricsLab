@@ -391,8 +391,8 @@ TEST(ContentAlignment, AlignmentReadsDecodeOnTheGpuByTheirSize) {
     EXPECT_EQ(alignment_decoders(pc, GpuVendor::nvidia, hd, hd).reference, std::nullopt);  // 720p: faster in software
 
     const AlignmentDecoders intel = alignment_decoders(pc, GpuVendor::intel, large, large);
-    EXPECT_EQ(intel.reference, std::nullopt);  // in software, whatever the size
-    EXPECT_EQ(intel.test, std::nullopt);
+    EXPECT_EQ(intel.reference, "qsv");
+    EXPECT_EQ(intel.test, "qsv");
 
     DecodingCapabilities mac;
     mac.hwaccels = {"videotoolbox"};

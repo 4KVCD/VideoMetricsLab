@@ -72,11 +72,15 @@ NativeDevice::NativeDevice(unsigned adapter_index) {
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || FAILED(factory->EnumAdapters1(adapter_index, &adapter))) {
         throw std::runtime_error("D3D11 device unavailable");
     }
-    // Video support for the decoders, BGRA for the presenter's swapchain.
+    // Video support for the decoders, BGRA for the presenter's swapchain. The
+    // driver starts no threads of its own for speed (native/video_device.h
+    // says what they do on a full CPU).
+    constexpr UINT flags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT |
+                           D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
     constexpr std::array levels{D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
-    const HRESULT made = D3D11CreateDevice(
-        adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-        levels.data(), static_cast<UINT>(levels.size()), D3D11_SDK_VERSION, &device_, nullptr, &context_);
+    const HRESULT made =
+        D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags, levels.data(),
+                          static_cast<UINT>(levels.size()), D3D11_SDK_VERSION, &device_, nullptr, &context_);
     if (FAILED(made)) {
         throw std::runtime_error("D3D11 device unavailable");
     }

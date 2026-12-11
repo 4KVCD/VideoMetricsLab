@@ -9,10 +9,9 @@
 
 #pragma once
 
-#include <d3d11.h>
-#include <dxgi.h>
-
 #include <string>
+
+#include "video_device.h"
 
 // A Direct3D 11 device with video support on that GPU, or nullptr with
 // `error` set.
@@ -31,12 +30,7 @@ inline ID3D11Device *amd_video_device(int adapter_index, std::string &error) {
         const bool wanted = adapter_index < 0 ? amd : static_cast<int>(index) == adapter_index;
         if (wanted && amd) {
             named_is_amd = true;
-            D3D_FEATURE_LEVEL level;
-            ID3D11DeviceContext *context = nullptr;
-            HRESULT hr = D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-                                           nullptr, 0, D3D11_SDK_VERSION, &device, &level, &context);
-            if (context) context->Release();
-            if (FAILED(hr)) device = nullptr;
+            device = video_device(adapter);
         }
         adapter->Release();
         if (device || (wanted && adapter_index >= 0)) break;

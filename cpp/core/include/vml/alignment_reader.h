@@ -90,8 +90,7 @@ inline constexpr long long videotoolbox_read_pixels = 1920LL * 1080LL;
 // The decoders of a pair's alignment reads: pick_decode's for each video
 // (every rule of exact decoding applies; on a Mac, a video deeper than 8 bits
 // only: MacGpuDecoding::deep), where the video is large enough
-// (gpu_read_pixels, videotoolbox_read_pixels); Intel's videos in software, as
-// long as its decoder is slow to close (RB81). Where both get one and either
+// (gpu_read_pixels, videotoolbox_read_pixels). Where both get one and either
 // is no larger than shared_decoder_pixels, only the video costlier to decode
 // in software keeps it: the one with more pixels, then the higher bitrate,
 // then the reference. A video whose size changes is decoded in software

@@ -102,11 +102,6 @@ AlignmentDecoders alignment_decoders(const DecodingCapabilities& capabilities, G
             return std::nullopt;
         }
         const std::optional<std::string> picked = pick_decode(capabilities, vendor, video);
-        // Intel's in software: on a busy CPU its decoder takes many seconds to close (RB81), and each window's
-        // read closes one
-        if (picked == "qsv") {
-            return std::nullopt;
-        }
         const long long smallest = picked == "videotoolbox" ? videotoolbox_read_pixels : gpu_read_pixels;
         return picked && pixels(video) > smallest ? picked : std::nullopt;
     };
