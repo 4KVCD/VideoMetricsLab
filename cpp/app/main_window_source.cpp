@@ -195,6 +195,10 @@ void MainWindow::on_source_probed(const std::shared_ptr<ReferenceRead>& read, co
     if (!probed.info) {
         source_edit_->setText(shown_source_path());  // a path typed in that would not read
         show_source_label();
+        // A run asked for since (F5 with the path typed) was asked of this
+        // reference: it does not start with the one before. Said by the
+        // failure above, not by drop's "the videos changed".
+        waits_->stop_all();
         notify_failed(app::tr("Could not read {file}", {{"file", name_of(path_of(probed.path))}}),
                       tr_message(probed.error));
         return;
