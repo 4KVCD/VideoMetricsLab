@@ -206,8 +206,10 @@ public:
     QRadioButton* saved_versions_used = nullptr;
     QRadioButton* saved_versions_each = nullptr;
     std::map<std::string, QCheckBox*> saved_details_boxes;
-    // Delete...'s row: its scope ("all", "older", "between"), the days or
-    // the dates it takes, what it would delete, and the button.
+    // Delete...'s row: its scope (DeleteScope: every one, those saved more
+    // than some days ago, or from a date to another), the days or the dates
+    // it takes, what it would delete, and the button.
+    enum class DeleteScope { all, older, between };
     QComboBox* delete_scope = nullptr;
     QSpinBox* delete_days = nullptr;
     QDateEdit* delete_from = nullptr;
@@ -506,6 +508,7 @@ private:
     std::shared_ptr<std::optional<ClearedResults>> cleared_;
     // The saved comparisons read for Delete...'s question, and the folder.
     QFutureWatcher<std::vector<SavedComparison>>* deletion_listing_ = nullptr;
+    CancelToken deletion_cancel_;  // as the panel goes
     std::filesystem::path deletion_folder_;
     bool dates_chosen_ = false;  // the dates edited: the count no longer sets them
     QString deleted_note_;  // what the last deletion deleted, said once under Delete...
@@ -520,11 +523,13 @@ private:
     std::string started_language_;  // the language the app started in: another shows after a restart
     QString restart_said_;           // the restart last asked for (restart_needed), or none
     // The range delete_scope names: the saved times from (none: no bound) up
-    // to, not including, the second; everything with "all".
+    // to, not including, the second; everything with DeleteScope::all.
     std::pair<std::optional<std::chrono::system_clock::time_point>,
               std::optional<std::chrono::system_clock::time_point>>
     deletion_range() const;
-    bool deleting_everything() const;
+    DeleteScope deletion_scope() const;
+    QLabel* delete_days_label_ = nullptr;
+    QLabel* delete_to_label_ = nullptr;
     // What Delete... would delete, from the count (cache_summary), under its row.
     void show_delete_preview();
     // The scope's own controls shown (the days, or the dates).

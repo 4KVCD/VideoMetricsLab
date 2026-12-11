@@ -247,11 +247,7 @@ void SettingsPanel::import_file(bool profiles_only) {
     }
     if (!whole) {
         // The profiles alone: the page shows them, and they are saved as an edit.
-        settings_.weak_segment_profiles_json = imported.settings.weak_segment_profiles_json;
-        settings_.weak_segment_conditions = imported.settings.weak_segment_conditions;
-        settings_.weak_segments_all = imported.settings.weak_segments_all;
-        settings_.weak_segment_min_frames = imported.settings.weak_segment_min_frames;
-        settings_.weak_segment_merge_frames = imported.settings.weak_segment_merge_frames;
+        store_segment_profiles(settings_, segment_profiles(imported.settings));
         fill_weak_profiles();
         on_edited();
         Message done;

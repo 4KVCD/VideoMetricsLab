@@ -12,6 +12,7 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QLabel>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSignalBlocker>
@@ -25,8 +26,17 @@
 #include <vector>
 
 #include "i18n.h"
+#include "theme.h"
 
 namespace vml::app {
+
+// A note under controls, in the muted text colour.
+inline QLabel* muted_note(const QString& text) {
+    auto* note = new QLabel(text);
+    note->setWordWrap(true);
+    theme::style(note, "color: {muted};");
+    return note;
+}
 
 // What a choice of `value` is called where the control has none.
 inline QString unlisted_name(const std::string& value) {

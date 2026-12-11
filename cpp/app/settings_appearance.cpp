@@ -65,14 +65,6 @@ QLabel* row_name(const QString& name) {
     return title;
 }
 
-// A note under a group's rows, in the muted text colour.
-QLabel* muted_note(const QString& text) {
-    auto* note = new QLabel(text);
-    note->setWordWrap(true);
-    theme::style(note, "color: {muted};");
-    return note;
-}
-
 // One of a segmented row's choices: its button's text, the setting's value
 // it stands for, and its tooltip.
 struct Choice {

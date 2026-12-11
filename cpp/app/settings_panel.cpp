@@ -255,6 +255,7 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
 SettingsPanel::~SettingsPanel() {
     counting_cancel_.cancel();
     rebuilding_cancel_.cancel();
+    deletion_cancel_.cancel();
 }
 
 QGroupBox* SettingsPanel::build_ffmpeg_box() {
@@ -368,11 +369,8 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
     // it: why to tick or untick it, then what it reads and what that costs in time and in the saved results.
     auto* box = new QGroupBox(app::tr("Reading videos"));
     auto* layout = new QVBoxLayout(box);
-    auto* note = new QLabel(app::tr("Each of these reads video files beyond what scoring them reads. For a long film, "
-                                    "or one on a network share, that can take minutes."));
-    note->setWordWrap(true);
-    theme::style(note, "color: {muted};");
-    layout->addWidget(note);
+    layout->addWidget(muted_note(app::tr("Each of these reads video files beyond what scoring them reads. For a long "
+                                         "film, or one on a network share, that can take minutes.")));
     // A box and its line, the line under the box's text; `indent` puts the pair under the box above it.
     const int text_indent = style()->pixelMetric(QStyle::PM_IndicatorWidth, nullptr, this) +
                             style()->pixelMetric(QStyle::PM_CheckBoxLabelSpacing, nullptr, this);
@@ -660,24 +658,22 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     // and the question before it the Saved Results tab's Delete... asks.
     delete_scope = new QComboBox;
     delete_scope->setObjectName("deleteSavedScope");
-    delete_scope->addItem(app::tr("Every saved result"), QStringLiteral("all"));
-    delete_scope->addItem(app::tr("Those saved more than"), QStringLiteral("older"));
-    delete_scope->addItem(app::tr("Those saved from"), QStringLiteral("between"));
+    delete_scope->addItem(app::tr("Every saved result"), QVariant::fromValue(DeleteScope::all));
+    delete_scope->addItem(app::tr("Those saved more than"), QVariant::fromValue(DeleteScope::older));
+    delete_scope->addItem(app::tr("Those saved from"), QVariant::fromValue(DeleteScope::between));
     delete_scope->setCurrentIndex(1);
     delete_days = new QSpinBox;
     delete_days->setObjectName("deleteSavedDays");
     delete_days->setRange(1, 3650);
     delete_days->setValue(90);
-    auto* days_label = new QLabel;
-    days_label->setObjectName("deleteSavedDaysLabel");
-    const auto say_days = [this, days_label] {
-        days_label->setText(ntr("day ago", "days ago", delete_days->value()));
-    };
+    delete_days_label_ = new QLabel;
+    delete_days_label_->setObjectName("deleteSavedDaysLabel");
+    const auto say_days = [this] { delete_days_label_->setText(ntr("day ago", "days ago", delete_days->value())); };
     say_days();
     delete_from = new QDateEdit(QDate::currentDate().addDays(-90));
     delete_to = new QDateEdit(QDate::currentDate());
-    auto* to_label = new QLabel(app::tr("to"));
-    to_label->setObjectName("deleteSavedToLabel");
+    delete_to_label_ = new QLabel(app::tr("to"));
+    delete_to_label_->setObjectName("deleteSavedToLabel");
     for (QDateEdit* date : {delete_from, delete_to}) {
         date->setCalendarPopup(true);
         date->setDisplayFormat(QLocale().dateFormat(QLocale::ShortFormat));
@@ -703,9 +699,9 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     auto* delete_row = new QHBoxLayout;
     delete_row->addWidget(delete_scope);
     delete_row->addWidget(delete_days);
-    delete_row->addWidget(days_label);
+    delete_row->addWidget(delete_days_label_);
     delete_row->addWidget(delete_from);
-    delete_row->addWidget(to_label);
+    delete_row->addWidget(delete_to_label_);
     delete_row->addWidget(delete_to);
     delete_row->addStretch(1);
     delete_row->addWidget(delete_button);
@@ -715,8 +711,6 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     delete_preview->setWordWrap(true);  // what was deleted and what could not be, in a longer language
     theme::style(delete_preview, "color: {muted};");
     saved_form->addRow("", delete_preview);
-    delete_scope->setProperty("daysLabel", QVariant::fromValue<QObject*>(days_label));
-    delete_scope->setProperty("toLabel", QVariant::fromValue<QObject*>(to_label));
     show_delete_scope();
     run_locked_.insert(run_locked_.end(), {delete_scope, delete_days, delete_from, delete_to, delete_button});
 
@@ -724,10 +718,8 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     bind(use_cache, &Settings::use_cache);
     saved_form->addRow("", use_cache);
     // Where the box that was here went: with the other settings that read video files.
-    auto* remux_pointer = new QLabel(app::tr("Recognizing remuxed test videos: Settings > Storage > Reading videos."));
-    remux_pointer->setWordWrap(true);
-    theme::style(remux_pointer, "color: {muted};");
-    saved_form->addRow("", remux_pointer);
+    saved_form->addRow(
+        "", muted_note(app::tr("Recognizing remuxed test videos: Settings > Storage > Reading videos.")));
     return saved_box;
 }
 
@@ -838,11 +830,9 @@ QWidget* SettingsPanel::build_quick_save_choices() {
     }
     bind(quick_format_boxes, export_format_keys(), &Settings::quick_save_formats);
     row->addSpacing(12);
-    auto* note = new QLabel(app::tr("Graphs: always PNG. Each table's, list's and graph's save button saves what it "
-                                    "shows, at one click, in the export folder."));
-    note->setWordWrap(true);
-    theme::style(note, "color: {muted};");
-    row->addWidget(note, 1);
+    row->addWidget(muted_note(app::tr("Graphs: always PNG. Each table's, list's and graph's save button saves what it "
+                                      "shows, at one click, in the export folder.")),
+                   1);
     return quick;
 }
 
@@ -879,13 +869,11 @@ QWidget* SettingsPanel::build_after_run_export() {
 QGroupBox* SettingsPanel::build_weak_segments_box() {
     auto* box = new QGroupBox(app::tr("Weak segments"));
     auto* layout = new QVBoxLayout(box);
-    auto* note = new QLabel(app::tr("Where a video's scores count as weak, in named profiles for different kinds "
-                                    "of video. The profile picked here is the one in use: Metric Graphs > Worst "
-                                    "frames > Weak segments starts from it, and the weak segments report, the "
-                                    "exports after each run and the command line's --segments saved follow it."));
-    note->setWordWrap(true);
-    theme::style(note, "color: {muted};");
-    layout->addWidget(note);
+    layout->addWidget(
+        muted_note(app::tr("Where a video's scores count as weak, in named profiles for different kinds of video. The "
+                           "profile picked here is the one in use: Metric Graphs > Worst frames > Weak segments "
+                           "starts from it, and the weak segments report, the exports after each run and the command "
+                           "line's --segments saved follow it.")));
     auto* profile_row = new QHBoxLayout;
     profile_row->addWidget(new QLabel(app::tr("Profile:")));
     weak_profile = new QComboBox;
@@ -1244,11 +1232,8 @@ QGroupBox* SettingsPanel::build_gpu_box() {
         "a time.\n\nThe scores are the same either way. Applies from the next run."));
     bind(more_gpu_at_once, &Settings::more_gpu_metrics_at_once);
     gpu_layout->addWidget(more_gpu_at_once);
-    auto* gpu_note = new QLabel(
-        app::tr("Unticked, GPU metrics share the GPU only as far as a typical GPU has room for."));
-    gpu_note->setWordWrap(true);
-    theme::style(gpu_note, "color: {muted};");
-    gpu_layout->addWidget(gpu_note);
+    gpu_layout->addWidget(
+        muted_note(app::tr("Unticked, GPU metrics share the GPU only as far as a typical GPU has room for.")));
     if (vvdec_vulkan_bundled()) {
         gpu_layout->addLayout(build_vvc_decoder_row());
     }
@@ -1508,19 +1493,20 @@ void SettingsPanel::fill_cvvdp_default_combo() {
 
 void SettingsPanel::show_ffmpeg_folder(const QString& directory) { ffmpeg_edit->setText(directory); }
 
-bool SettingsPanel::deleting_everything() const { return delete_scope->currentData().toString() == "all"; }
+SettingsPanel::DeleteScope SettingsPanel::deletion_scope() const {
+    return delete_scope->currentData().value<DeleteScope>();
+}
 
 std::pair<std::optional<std::chrono::system_clock::time_point>, std::optional<std::chrono::system_clock::time_point>>
 SettingsPanel::deletion_range() const {
-    const QString scope = delete_scope->currentData().toString();
     const auto at = [](const QDate& date) {  // the day's start, here
         return std::chrono::system_clock::time_point(
             std::chrono::milliseconds(date.startOfDay().toMSecsSinceEpoch()));
     };
-    if (scope == "older") {
+    if (deletion_scope() == DeleteScope::older) {
         return {std::nullopt, std::chrono::system_clock::now() - std::chrono::days(delete_days->value())};
     }
-    if (scope == "between") {
+    if (deletion_scope() == DeleteScope::between) {
         const QDate from = std::min(delete_from->date(), delete_to->date());
         const QDate to = std::max(delete_from->date(), delete_to->date());
         return {at(from), at(to.addDays(1))};  // the last day whole
@@ -1529,15 +1515,13 @@ SettingsPanel::deletion_range() const {
 }
 
 void SettingsPanel::show_delete_scope() {
-    const QString scope = delete_scope->currentData().toString();
-    delete_days->setVisible(scope == "older");
-    if (auto* label = qobject_cast<QWidget*>(delete_scope->property("daysLabel").value<QObject*>())) {
-        label->setVisible(scope == "older");
+    const DeleteScope scope = deletion_scope();
+    for (QWidget* widget : {static_cast<QWidget*>(delete_days), static_cast<QWidget*>(delete_days_label_)}) {
+        widget->setVisible(scope == DeleteScope::older);
     }
-    delete_from->setVisible(scope == "between");
-    delete_to->setVisible(scope == "between");
-    if (auto* label = qobject_cast<QWidget*>(delete_scope->property("toLabel").value<QObject*>())) {
-        label->setVisible(scope == "between");
+    for (QWidget* widget : {static_cast<QWidget*>(delete_from), static_cast<QWidget*>(delete_to_label_),
+                            static_cast<QWidget*>(delete_to)}) {
+        widget->setVisible(scope == DeleteScope::between);
     }
 }
 
@@ -1599,7 +1583,7 @@ void SettingsPanel::show_delete_preview() {
             bytes += saved.bytes;
         }
     }
-    if (deleting_everything()) {
+    if (deletion_scope() == DeleteScope::all) {
         bytes = summary.bytes;  // the bitrate readings too
     }
     delete_preview->setText(count == 0 ? app::tr("No saved results in that range.")
@@ -1620,8 +1604,9 @@ void SettingsPanel::delete_saved_results() {
     delete_button->setEnabled(false);
     delete_preview->setText(app::tr("Counting the saved results..."));
     // Those this app can't read too: the range deletes them with the rest.
-    deletion_listing_->setFuture(QtConcurrent::run([folder = deletion_folder_] {
-        return list_saved_comparisons(folder, {}, ReferenceCheck::now, UnreadableSaves::listed);
+    deletion_listing_->setFuture(QtConcurrent::run([folder = deletion_folder_, cancel = deletion_cancel_] {
+        return list_saved_comparisons(
+            folder, [&cancel] { return cancel.cancelled(); }, ReferenceCheck::now, UnreadableSaves::listed);
     }));
 }
 
@@ -1636,10 +1621,10 @@ void SettingsPanel::wait_for_count() {
 }
 
 void SettingsPanel::ask_and_delete(const std::vector<SavedComparison>& listed) {
-    delete_button->setEnabled(!run_lock_note->isVisibleTo(this));
+    delete_button->setEnabled(!run_active_);
     show_delete_preview();
     const std::filesystem::path directory = deletion_folder_;
-    const bool everything = deleting_everything();
+    const bool everything = deletion_scope() == DeleteScope::all;
     const auto [from, to] = deletion_range();
     std::vector<SavedComparison> chosen;
     for (const SavedComparison& saved : listed) {
@@ -1660,8 +1645,7 @@ void SettingsPanel::ask_and_delete(const std::vector<SavedComparison>& listed) {
         deletion.bytes = counting_->result().bytes;  // the bitrate readings too
     }
     // A run may have started while it was asked: then nothing is deleted.
-    if (dialogs_.message(saved_deletion_message(deletion)).button != 0 || run_lock_note->isVisibleTo(this) ||
-        cleared_) {
+    if (dialogs_.message(saved_deletion_message(deletion)).button != 0 || run_active_ || cleared_) {
         return;
     }
     // Saved scores are written and deleted through the same queue, one after

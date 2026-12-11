@@ -212,10 +212,10 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
     EXPECT_TRUE(summary->text().startsWith("2 saved results, ")) << summary->text().toStdString();
     EXPECT_TRUE(summary->text().contains(" to ")) << summary->text().toStdString();  // two dates
 
-    panel.delete_scope->setCurrentIndex(panel.delete_scope->findData("all"));
+    panel.delete_scope->setCurrentIndex(panel.delete_scope->findData(QVariant::fromValue(SettingsPanel::DeleteScope::all)));
     EXPECT_TRUE(panel.delete_preview->text().startsWith("Would delete 2 saved results,"))
         << panel.delete_preview->text().toStdString();
-    panel.delete_scope->setCurrentIndex(panel.delete_scope->findData("older"));
+    panel.delete_scope->setCurrentIndex(panel.delete_scope->findData(QVariant::fromValue(SettingsPanel::DeleteScope::older)));
     panel.delete_days->setValue(30);
     EXPECT_TRUE(panel.delete_preview->text().startsWith("Would delete 1 saved result,"))
         << panel.delete_preview->text().toStdString();
@@ -243,7 +243,7 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
     const std::filesystem::path context = saved["new"] / "context.json";
     std::FILE* held = _wfsopen(context.c_str(), L"rb", _SH_DENYNO);
     ASSERT_NE(held, nullptr);
-    panel.delete_scope->setCurrentIndex(panel.delete_scope->findData("all"));
+    panel.delete_scope->setCurrentIndex(panel.delete_scope->findData(QVariant::fromValue(SettingsPanel::DeleteScope::all)));
     idle.clear();
     panel.delete_button->click();
     panel.wait_for_deletion_count();
