@@ -166,12 +166,14 @@ private:
     // CPU time and memory (2,345 and 2,478 MB at 4K on the Core Ultra 9 285K), and PCs without a GPU tend to have
     // little memory (plan_tasks keeps such metrics apart for the same reason). The task's progress runs over the
     // passes, the window is told of each where no GPU pass came before, and each pass's scores before the last
-    // are shown as soon as they are done.
+    // are shown as soon as they are done. One that fails leaves the others theirs, and is in the output's failures.
+    // Throws the first error where no pass gives a score.
     PerceptualTaskOutput run_on_cpu(const std::vector<std::string>& keys, const std::optional<CropPair>& crops) {
         if (keys.size() <= 1) {
             return routes_.run_cpu(request_, keys, crops, hooks_.on_progress, hooks_.on_status, cancel_);
         }
         PerceptualTaskOutput all;
+        std::exception_ptr first_error;
         const int count = static_cast<int>(keys.size());
         long long done = 0;  // the passes before's progress units
         for (int number = 0; number < count; ++number) {
@@ -189,9 +191,28 @@ private:
                     hooks_.on_progress(done + current, total > 0 ? done + left * total : 0, fps);
                 };
             }
-            PerceptualTaskOutput output = routes_.run_cpu(request_, pass, crops, progress, hooks_.on_status, cancel_);
+            PerceptualTaskOutput output;
+            try {
+                output = routes_.run_cpu(request_, pass, crops, progress, hooks_.on_status, cancel_);
+            } catch (const VideoSizeChanged&) {
+                throw;  // the whole task is made again, the video scaled first
+            } catch (const std::exception& error) {
+                if (cancel_.cancelled()) {
+                    throw Cancelled();
+                }
+                logger.error(label_of(pass.front()) + " on the CPU failed: " + error.what());
+                first_error = first_error ? first_error : std::current_exception();
+                // What no other route mends is the same in every pass after it
+                const int failed = ends_the_run(error) ? count : number + 1;
+                for (int key = number; key < failed; ++key) {
+                    set_failure(all.failures, keys[static_cast<std::size_t>(key)], error.what());
+                }
+                number = failed - 1;
+                done += reached;
+                continue;
+            }
             done += reached;
-            if (number == 0) {
+            if (all.metrics.empty()) {
                 all.source_crop = output.source_crop;
                 all.distorted_crop = output.distorted_crop;
                 all.compared_frame_count = output.compared_frame_count;
@@ -203,6 +224,9 @@ private:
             if (hooks_.on_pass_done && number + 1 < count && !output.metrics.empty()) {
                 hooks_.on_pass_done(output);
             }
+        }
+        if (all.metrics.empty() && first_error) {
+            std::rethrow_exception(first_error);
         }
         return all;
     }
@@ -507,6 +531,9 @@ private:
             }
             gpu_output.failures = failures;
             return gpu_output;
+        }
+        for (const auto& [key, reason] : cpu_output.failures) {
+            set_failure(failures, key, failed_on_cpu(key, reason));
         }
         return combined(gpu_output, cpu_output, failures);
     }

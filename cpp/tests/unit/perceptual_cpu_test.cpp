@@ -461,6 +461,35 @@ TEST(PerceptualRouting, OnTheCpuEachMetricIsScoredInAPassOfItsOwn) {
     EXPECT_EQ(routed.events, (std::vector<std::string>{"cpu: ssimulacra2, butteraugli", "10/20 at 5", "20/20 at 5"}));
 }
 
+// The GPU failed two metrics, and then the CPU one of them, the first or the second: the other's scores stay, and the
+// GPU's.
+TEST(PerceptualRouting, AMetricThatFailsOnTheCpuLeavesTheOthersTheirScores) {
+    for (const std::string fails : {"ssimulacra2", "butteraugli"}) {
+        const std::string other = fails == "ssimulacra2" ? "butteraugli" : "ssimulacra2";
+        Routed routed;
+        const PerceptualRoutes routes = stand_in_routes(
+            routed, test_gpu,
+            [](const auto&, const auto&) {
+                PerceptualTaskOutput output = scored("cvvdp", 9.4f, "gpu");
+                output.failures = {{"ssimulacra2", "out of memory"}, {"butteraugli", "out of memory"}};
+                return output;
+            },
+            [&fails](const std::vector<std::string>& keys, const ProgressCallback&) {
+                if (keys.front() == fails) {
+                    throw PerceptualRunError("its scorer ended");
+                }
+                return scored(keys.front(), 80.0f, "cpu");
+            });
+        const PerceptualTaskOutput output =
+            run_perceptual_task(routed_request(), {"ssimulacra2", "butteraugli", "cvvdp"}, false,
+                                recording_hooks(routed), CancelToken(), routes);
+        EXPECT_TRUE(output.metrics.has("cvvdp") && output.metrics.has(other)) << fails;
+        EXPECT_EQ(output.failures, (PerceptualFailures{{fails,
+                                                        "GPU scoring failed (out of memory); the CPU retry "
+                                                        "failed too: its scorer ended"}}));
+    }
+}
+
 // The GPU is asked for under the run's own token, so that the run's Cancel
 // ends a check of the GPU asked for again inside the run (a copy of a token
 // shares its Cancel).

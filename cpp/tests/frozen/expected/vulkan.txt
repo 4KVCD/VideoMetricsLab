@@ -664,7 +664,7 @@ Vship's metrics
         ffprobe = "<this program>"
         gpu_feed.distorted = null
         gpu_feed.source = null
-        keys = ["ssimulacra2"]
+        keys = ["butteraugli"]
         options.cambi_on_gpu = true
         options.ciede2000_on_gpu = true
         options.compute_cambi = false
@@ -732,6 +732,8 @@ Vship's metrics
         source.timed_raw = false
         source.width = 1920
         source_crop = null
+    cpu-perceptual, but for:
+        keys = ["ssimulacra2"]
     vship-pass, the first, whole:
         app_decoding_refused = false
         backends = {}
@@ -866,6 +868,8 @@ Vship's metrics
     = threw: failed on purpose
 Vship's metrics, in one pass
     cpu-perceptual, but for:
+    cpu-perceptual, but for:
+        keys = ["ssimulacra2"]
     vship-pass, but for:
     vship-pass, but for:
         vship_build = "vship-fast"
@@ -889,6 +893,10 @@ Vship's metrics, SSIMULACRA2 on the CPU
     cpu-perceptual, but for:
         backends = not there
         backends.ssimulacra2 = "cpu"
+    cpu-perceptual, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+        keys = ["ssimulacra2"]
     vship-pass, but for:
         backends = not there
         backends.ssimulacra2 = "cpu"
@@ -910,6 +918,10 @@ Vship's metrics, SSIMULACRA2 on the CPU, in one pass
     cpu-perceptual, but for:
         backends = not there
         backends.ssimulacra2 = "cpu"
+    cpu-perceptual, but for:
+        backends = not there
+        backends.ssimulacra2 = "cpu"
+        keys = ["ssimulacra2"]
     vship-pass, but for:
         backends = not there
         backends.ssimulacra2 = "cpu"
@@ -943,6 +955,27 @@ Vship's metrics of a 4K reference against 1080p, cut by hand, of every 2nd frame
         distorted_crop.w = 1920
         distorted_crop.x = 0
         distorted_crop.y = 138
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+    cpu-perceptual, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        keys = ["ssimulacra2"]
         options.crop_mode = 3
         options.manual_source_crop = [276, 280, 0, 0]
         options.manual_test_crop = [138, 140, 0, 0]
@@ -1092,6 +1125,27 @@ Vship's metrics of a 4K reference against 1080p, cut by hand, of every 2nd frame
         distorted_crop.w = 1920
         distorted_crop.x = 0
         distorted_crop.y = 138
+        options.crop_mode = 3
+        options.manual_source_crop = [276, 280, 0, 0]
+        options.manual_test_crop = [138, 140, 0, 0]
+        options.n_subsample = 2
+        options.range_end = 144
+        options.range_in_frames = true
+        options.range_start = 48
+        source.height = 2160
+        source.width = 3840
+        source_crop = not there
+        source_crop.h = 1604
+        source_crop.w = 3840
+        source_crop.x = 0
+        source_crop.y = 276
+    cpu-perceptual, but for:
+        distorted_crop = not there
+        distorted_crop.h = 802
+        distorted_crop.w = 1920
+        distorted_crop.x = 0
+        distorted_crop.y = 138
+        keys = ["ssimulacra2"]
         options.crop_mode = 3
         options.manual_source_crop = [276, 280, 0, 0]
         options.manual_test_crop = [138, 140, 0, 0]
