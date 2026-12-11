@@ -315,6 +315,28 @@ private:
     std::map<std::size_t, JobFiles> files_;  // the write queue's, until wait() has returned
 };
 
+// What this PC has timed of whole passes, for the time left of a run. The file is read on the write queue: asking never
+// waits for it, so a run's first moments may go without.
+class PassSpeeds {
+public:
+    void read() {
+        SpeedHistory history = load_speed_history(speed_history_file());
+        MachineFacts machine = this_machine({}, {});
+        const std::lock_guard lock(mutex_);
+        history_ = std::move(history);
+        machine_ = std::move(machine);
+    }
+    std::optional<double> of(const PassState& pass, long long pixels) const {
+        const std::lock_guard lock(mutex_);
+        return history_.pass_seconds_per_frame(pass, pixels, machine_);
+    }
+
+private:
+    mutable std::mutex mutex_;
+    SpeedHistory history_;
+    MachineFacts machine_;
+};
+
 // One run of run_comparisons: the jobs' scheduler, their events turned into
 // RunEvents, the saves, and the --video-timeout watch. `rates`: the bit rates
 // sampled as it goes, or none.
@@ -704,9 +726,7 @@ private:
             prove_range_seeks_ahead_for(job);
             on_event_(JobStarted{job});
         };
-        events.task_progress = [this](std::size_t job, const std::vector<TaskSnapshot>& tasks) {
-            on_event_(JobProgress{job, tasks});
-        };
+        events.video_state = [this](std::size_t job, const VideoState& state) { on_event_(VideoChanged{job, state}); };
         events.result_updated = [this](std::size_t job, const ComparisonResult& result) {
             tell_scores(job, JobScores::Kind::so_far, result);
         };
@@ -734,15 +754,24 @@ private:
         events.job_facts = [this](std::size_t job, const RunFacts& facts) {
             auto shared = std::make_shared<const RunFacts>(facts);
             if (fake_ == FakeRun::none) {
-                // This PC's speed of each metric, for Saved Results' estimates (speed_history.h): written off the
-                // run's threads, after the saves queued before it.
+                // This PC's speed of each metric, for Saved Results' estimates and the time left of the videos that
+                // follow (speed_history.h): written off the run's threads, after the saves queued before it.
                 // Made on this PC's CPU and GPU as they are now (its last GPU probe's).
-                writes_.submit([shared] { record_run_speeds(*shared, this_machine({}, {}), speed_history_file()); });
+                writes_.submit([shared, speeds = speeds_] {
+                    record_run_speeds(*shared, this_machine({}, {}), speed_history_file());
+                    speeds->read();
+                });
             }
             on_event_(JobFacts{job, std::move(shared)});
         };
         events.cancelled = [this] { tell_cancelled(); };
         events.count_frames = count_frames_;
+        if (fake_ == FakeRun::none) {
+            writes_.submit([speeds = speeds_] { speeds->read(); });
+            events.recorded_speed = [speeds = speeds_](const PassState& pass, long long pixels) {
+                return speeds->of(pass, pixels);
+            };
+        }
         if (fake_ == FakeRun::none) {
             events.part_bit_rate = [this](const VideoInfo& test, long long first, long long end,
                                           const CancelToken& cancel) { return part_rate(test, first, end, cancel); };
@@ -822,6 +851,7 @@ private:
     const std::vector<SavedRun> saved_;                   // the request's
     const std::vector<std::optional<SaveTarget>> saves_;  // each job's
     WriteQueue& writes_;  // the process's (Session::writes)
+    const std::shared_ptr<PassSpeeds> speeds_ = std::make_shared<PassSpeeds>();  // before the scheduler
     RunSaves saving_;  // before the scheduler: its saves are waited for after the scheduler has gone
     // Guards what follows.
     std::mutex mutex_;

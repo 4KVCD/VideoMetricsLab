@@ -15,8 +15,9 @@
 #include "vml/ffmpeg_run.h"
 #include "vml/platform/console.h"
 #include "vml/run_errors.h"
-#include "vml/run_line.h"
-#include "vml/task_kinds.h"
+#include "vml/video_state.h"
+#include "vml/video_view.h"
+#include "vml/video_words.h"
 
 namespace vml::cli {
 
@@ -56,6 +57,31 @@ void say_timed_out_videos(const std::vector<TestVideo*>& targets, const std::vec
 
 namespace {
 
+// A pass as --progress jsonl has it ("state"). One that gave no score of some metrics waits with them: they may be tried
+// again.
+std::string_view pass_state_text(const PassState& pass) {
+    const auto any = [&pass](MetricPhase phase) {
+        return std::any_of(pass.metrics.begin(), pass.metrics.end(),
+                           [phase](const MetricState& metric) { return metric.phase == phase; });
+    };
+    switch (pass.phase) {
+    case PassPhase::queued:
+        return "waiting";
+    case PassPhase::starting:
+    case PassPhase::black_bars:
+        return "starting";
+    case PassPhase::playing:
+    case PassPhase::finishing:
+        return "running";
+    case PassPhase::ended:
+        break;
+    }
+    return any(MetricPhase::to_do)      ? "waiting"
+           : any(MetricPhase::failed)   ? "failed"
+           : any(MetricPhase::canceled) ? "cancelled"
+                                        : "done";
+}
+
 // What the command line does with each event of the run (run_comparisons):
 // each video's result, or why it or some of its metrics failed, kept in its
 // TestVideo (`targets` holds each job's, `saved` each saved run's), and the
@@ -71,7 +97,8 @@ public:
           progress_(progress),
           cancel_(cancel),
           video_timeout_(video_timeout),
-          timed_out_(targets.size(), false) {}
+          timed_out_(targets.size(), false),
+          shown_(targets.size()) {}
 
     // Each job: whether --video-timeout stopped it.
     std::vector<bool> timed_out() const {
@@ -94,32 +121,24 @@ public:
         }
         progress_.message(target.label() + ": started");
     }
-    void operator()(const run_events::JobProgress& event) {
-        for (const TaskSnapshot& task : event.tasks) {
-            if (task.note) {
-                note_fallback(event.job, *task.note);
-            }
+    void operator()(const run_events::VideoChanged& event) {
+        for (const FallbackNote& note : event.state.fallbacks) {
+            note_fallback(event.job, note);
         }
-        if (progress_.jsonl()) {
-            nlohmann::ordered_json listed = nlohmann::ordered_json::array();
-            for (const TaskSnapshot& task : event.tasks) {
-                listed.push_back({{"metrics", task.metric_keys},
-                                  {"state", task_status_text(task.state)},
-                                  {"done", task.current},
-                                  // Programs read the frames done where the number of frames is not known
-                                  {"total", std::max(task.expected, task.current)},
-                                  {"fps", task.fps}});
-            }
-            progress_.job_event(event.job, {{"event", "progress"}, {"tasks", std::move(listed)}});
+        if (!progress_.jsonl()) {
+            show(event);
             return;
         }
-        std::string line;
-        for (const std::string& part : metric_line(event.tasks, false).parts) {
-            line += (line.empty() ? "" : "; ") + part;
+        nlohmann::ordered_json listed = nlohmann::ordered_json::array();
+        for (const PassState& pass : event.state.passes) {
+            listed.push_back({{"metrics", asked_keys(event.state, pass)},
+                              {"state", pass_state_text(pass)},
+                              {"done", pass.frames},
+                              // Programs read the frames done where the number of frames is not known
+                              {"total", std::max(pass.length.value_or(0), pass.frames)},
+                              {"fps", pass.fps}});
         }
-        if (!line.empty()) {
-            progress_.job(event.job, video(event.job).label() + ": " + line, line_shape(event.tasks));
-        }
+        progress_.job_event(event.job, {{"event", "progress"}, {"tasks", std::move(listed)}});
     }
     void operator()(const run_events::JobScores& event) {
         TestVideo& target = video(event.job);
@@ -132,7 +151,7 @@ public:
         }
         if (event.kind == Kind::partly_failed) {
             append(target.failures, event.failures.empty() ? MetricFailures{{"", event.message}} : event.failures);
-            progress_.finished(event.job, target.label() + ": some metrics FAILED: " + event.message, "partial");
+            progress_.finished(event.job, target.label() + ": some metrics failed: " + event.message, "partial");
             return;
         }
         // A cancelled run also sends what a video had finished, which the
@@ -162,7 +181,7 @@ public:
                             : event.cause == FailureCause::decode_failed ? codes::decode_failed
                                                                          : codes::run_failed;
         if (!event.timed_out) {
-            progress_.finished(event.job, target.label() + ": FAILED: " + event.message, "failed");
+            progress_.finished(event.job, target.label() + ": failed: " + event.message, "failed");
         }
     }
     void operator()(const run_events::JobFacts& event) {
@@ -176,8 +195,8 @@ public:
             timed_out_[event.job] = true;
         }
         progress_.finished(event.job,
-                           video(event.job).label() + ": timed out after --video-timeout's " +
-                               std::to_string(video_timeout_.value_or(0)) + " s, stopped",
+                           video(event.job).label() + ": stopped: took longer than " +
+                               std::to_string(video_timeout_.value_or(0)) + " s (--video-timeout)",
                            "timed_out");
     }
     void operator()(const run_events::ScoresSaved&) {}
@@ -209,27 +228,51 @@ public:
 private:
     TestVideo& video(std::size_t index) const { return *targets_[index]; }
 
+    // The video's line, drawn at once where it says something else than before.
+    void show(const run_events::VideoChanged& event) {
+        VideoView view = view_of(event.state);
+        bool other_words = false;
+        {
+            const std::lock_guard lock(mutex_);
+            std::optional<VideoView>& shown = shown_[event.job];
+            other_words = !shown || !same_but_figures(view, *shown);
+            shown = std::move(view);
+        }
+        progress_.job(
+            event.job,
+            [name = video(event.job).label(), state = event.state,
+             source_only = video(event.job).resample_test.has_value()](double since, std::size_t width) {
+                return video_line(name, view_of(state, Hold::none, since), width, source_only);
+            },
+            other_words);
+    }
     // A metric that fell back from the GPU, to the CPU or to stock Vship
     // 5.1.2, as its task's status says, or a video the app's own decoder
     // failed or refused and the pass decoded another way: a note, so that the
     // results (and the JSON) say where it was calculated or how it was
     // decoded, and why, not the CPU column alone.
     void note_fallback(std::size_t index, const FallbackNote& fallback) {
-        // As the engine says it: it names the metrics or the pass, and why,
-        // where it knows.
+        // For programs as the engine says it, which names the metrics or the
+        // pass, and why, where it knows; for people in the line's words.
+        constexpr std::string_view why_is_logged = "the log, -v, says why";
         std::string note = fallback.text;
         if (note.find(" (") == std::string::npos) {
-            note += " (the log, -v, says why)";
+            note += " (" + std::string(why_is_logged) + ")";
         }
+        BackupUsed backup = fallback.backup;
+        if (backup.reason.empty()) {
+            backup.reason = why_is_logged;
+        }
+        const std::string said = backup_words(backup);
         const std::lock_guard lock(mutex_);
-        if (video(index).note(fallback.code.c_str(), note)) {
+        if (video(index).note(fallback.code.c_str(), note, said)) {
             if (progress_.jsonl()) {
                 progress_.event({{"event", "note"},
                                  {"code", fallback.code},
                                  {"text", note},
                                  {"videos", {platform::path_text(video(index).path)}}});
             } else {
-                progress_.message(video(index).label() + ": " + note);
+                progress_.message(video(index).label() + ": " + said);
             }
         }
     }
@@ -239,8 +282,9 @@ private:
     Progress& progress_;
     const CancelToken& cancel_;
     const std::optional<long long> video_timeout_;
-    mutable std::mutex mutex_;  // guards the notes and timed_out_
+    mutable std::mutex mutex_;  // guards the notes, timed_out_ and shown_
     std::vector<bool> timed_out_;
+    std::vector<std::optional<VideoView>> shown_;  // what each job's line says
 };
 
 }  // namespace

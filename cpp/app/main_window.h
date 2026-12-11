@@ -43,7 +43,6 @@
 #include "dialogs.h"
 #include "export_indicator.h"
 #include "graph_bundle.h"
-#include "job_lines.h"
 #include "quick_save.h"
 #include "results_export.h"
 #include "saved_results_panel.h"
@@ -124,6 +123,7 @@ class UpdateOffer;
 class TitleBar;
 class TitleButtons;
 class VideoColors;
+class VideoLines;
 class WindowShortcuts;
 
 // Lining up by content's rules for one row (main_window_alignment.cpp),
@@ -309,7 +309,7 @@ private:
     void show_status(const QString& text);
     // What an action did, in the tab bar's indicator (docs/ARCHITECTURE.md,
     // "Asking and telling the user"): fading, or kept in the failure colour
-    // until clicked. The run line keeps what is going on.
+    // until clicked. The videos' lines keep what is going on.
     void notify_done(const QString& text);
     // notify_done once the settings are saved; not where they could not be, which settings_changed has said.
     void notify_when_saved(const QString& text);
@@ -780,7 +780,7 @@ private:
     void on_run_clicked(bool asked);
     // on_run_clicked's parts.
     bool ready_to_run(const RowsModel::Held& ticked);
-    void show_already_scored(const std::vector<int>& checked, long long count);
+    void show_already_scored(const std::vector<int>& checked);
     // What stops a click, said over the control clicked (`anchor`), with
     // its fix (Callout): from the Videos tab, which a shortcut from another
     // tab switches to.
@@ -805,9 +805,8 @@ private:
                    long long already_scored);
     void start_run(std::vector<VmafJob> jobs);
     // A run that only counts its saved rows' frames, every checked row having
-    // its scores; and its end (on_run_ended).
+    // its scores.
     void start_count_run(const std::vector<int>& checked);
-    void end_count_run();
     // Where the run's job `row_data` saves its scores, as the run starts: none
     // for a raw stream's reference or a raw YUV file, which the saved scores
     // cannot know again.
@@ -856,7 +855,7 @@ private:
     void reset_pause_button();
     void on_job_started(int index);
     void mark_job_over(int index, bool cut = false);  // `cut` short by the run's cancel
-    void on_task_progress(int index, std::vector<TaskSnapshot> tasks);
+    void on_video_changed(int index, VideoState state);
     std::optional<int> row_index_of(const RowData* row_data) const;
     void on_result_updated(int index, const ComparisonResult& result);
     // `failures`: the metrics that failed beside the result's (a video
@@ -873,7 +872,6 @@ private:
     void on_job_partially_failed(int index, const ComparisonResult& result, const QString& message,
                                  const QString& stderr_tail, const MetricFailures& failures);
     void on_job_failed(int index, const QString& message, const QString& stderr_tail);
-    void on_all_finished();
     // Once its video's run has ended: what `row_data`'s result holds is all there is, also where the scores that
     // came during the run were withdrawn and none came in their place.
     static void settle_result(const RowData& row_data);
@@ -885,13 +883,18 @@ private:
     // end exports as they are (a display that failed or was cancelled).
     void export_when_whole(const RowData& row_data);
     // Sends the run's notification, where Settings > Notifications asks for
-    // one (on_all_finished), and says how it went in the status bar and log.
+    // one, and says how it went in the status bar and log.
     // `not_started`: the rows a cancelled run never reached.
     void notify_run_end(const std::set<const RowData*>& not_started);
-    // The run has ended, its saves written: on_all_finished (end_count_run
-    // for a count run), then the run is let go, and with it its jobs and the
-    // results they carry.
+    // The run has ended, its saves written. In one order for every run: its rows are settled, the run is let go, and
+    // with it its jobs and the results they carry, then the window is unlocked and told how it went. So whatever that
+    // shows or starts finds no run.
     void on_run_ended();
+    // on_run_ended's parts: the rows of its jobs that did not finish, with those a cancelled run never reached given
+    // back; and what it says at the end, of a run of jobs and of one that only counted (start_count_run).
+    std::set<const RowData*> settle_rows();
+    void tell_run_ended(const std::set<const RowData*>& not_started);
+    void tell_count_ended();
 
     Settings settings_;
     Settings given_settings_;  // as settings_writer_ was last given them, and the views show them (settings_changed)
@@ -1110,10 +1113,10 @@ private:
     // Graph exports waiting for their bitrate (export_queue.h).
     ExportQueue* export_queue_ = nullptr;
     ElidedLabel* status_label_ = nullptr;  // the status line's left part (show_status)
-    JobLines job_lines_;  // one line per running video, under the Run button
+    VideoLines* video_lines_ = nullptr;  // the running videos, under the Run button
     // What the window shows of a run (made before the window is built), and
     // its end told to the notification services. After run_book_ and
-    // job_lines_, which they read: they go first.
+    // video_lines_, which they read: they go first.
     std::unique_ptr<RunStatus> status_;
     std::unique_ptr<RunNotifications> notifications_;
     // What a run asked for waits for before it starts (the videos read, the

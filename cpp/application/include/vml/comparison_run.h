@@ -99,10 +99,10 @@ namespace run_events {
 struct JobStarted {
     std::size_t job = 0;
 };
-// The state of each of the video's tasks, whenever one changes.
-struct JobProgress {
+// What the video does, whole, after each change of it.
+struct VideoChanged {
     std::size_t job = 0;
-    std::vector<TaskSnapshot> tasks;
+    VideoState state;
 };
 struct JobScores {
     enum class Kind {
@@ -178,7 +178,7 @@ struct SavedCounted {
 }  // namespace run_events
 
 using RunEvent =
-    std::variant<run_events::JobStarted, run_events::JobProgress, run_events::JobScores, run_events::ScoresWithdrawn,
+    std::variant<run_events::JobStarted, run_events::VideoChanged, run_events::JobScores, run_events::ScoresWithdrawn,
                  run_events::JobFailed, run_events::JobFacts, run_events::JobTimedOut, run_events::ScoresSaved,
                  run_events::SaveFailed, run_events::RunCancelled, run_events::CountingSaved, run_events::SavedCounted>;
 
@@ -191,7 +191,7 @@ using RunEventSink = std::function<void(RunEvent)>;
 
 // Runs `request`'s jobs and returns once they have ended (or the run was
 // cancelled) and the results they saved are written. What each job tells,
-// in order: JobStarted, then JobProgress, JobScores(so_far) and
+// in order: JobStarted, then VideoChanged, JobScores(so_far) and
 // ScoresWithdrawn as its tasks go, then JobFacts, then one end:
 // - JobScores(finished or partly_failed), followed by its ScoresSaved or
 //   SaveFailed where it is saved (as is every JobScores);

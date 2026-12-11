@@ -15,7 +15,8 @@
 namespace vml::run_parts {
 
 // Reports the progress of runs side by side, a run's parts, as one: that of
-// whichever is behind (the Python app's _Progress), of those still going.
+// whichever is behind (the Python app's _Progress), of those still going. And
+// each part's own, as a status (StatusKind::part_counts), where it has one.
 class SlowerProgress {
 public:
     SlowerProgress(ProgressCallback on_progress, std::size_t parts)
@@ -28,7 +29,9 @@ public:
         }
         return [this, index](long long done, long long whole, double fps) {
             const std::lock_guard lock(mutex_);
-            parts_[index].latest = Progress{done, whole, fps};
+            Part& part = parts_[index];
+            part.latest = Progress{done, whole, fps};
+            tell_own_count(part);
             report();
         };
     }
@@ -39,6 +42,8 @@ public:
         if (!on_status) {
             return nullptr;
         }
+        parts_[index].keys = keys;
+        parts_[index].on_status = on_status;
         return [this, index, keys = std::move(keys), on_status](const RunStatus& status) {
             if (status.restart == Restart::none) {
                 on_status(status);
@@ -51,6 +56,10 @@ public:
             const std::lock_guard lock(mutex_);
             parts_[index].latest.reset();
             on_status(of_this_part);
+            // Until now the others were as far as the one behind; one that has counted its last says nothing more
+            for (const Part& part : parts_) {
+                tell_own_count(part);
+            }
         };
     }
 
@@ -86,10 +95,31 @@ public:
     }
 
 private:
+    struct Progress {
+        long long done = 0;
+        long long whole = 0;
+        double fps = 0;
+    };
+    struct Part {
+        std::vector<std::string> keys{};  // its metrics, and whom their count is told
+        StatusCallback on_status{};
+        std::optional<Progress> latest{};  // none until it counts, or counts again
+        bool ended = false;
+    };
+
     void end(std::size_t index) {
         const std::lock_guard lock(mutex_);
         parts_[index].ended = true;
         report();
+    }
+
+    static void tell_own_count(const Part& part) {
+        if (part.on_status && part.latest) {
+            part.on_status({.text = {},
+                            .kind = StatusKind::part_counts,
+                            .progress = StepProgress{part.latest->done, part.latest->whole},
+                            .counting = part.keys});
+        }
     }
 
     // Reports the one behind, once all that go on have counted. With mutex_ held, as a start over is told: a count from
@@ -114,15 +144,6 @@ private:
         }
     }
 
-    struct Progress {
-        long long done = 0;
-        long long whole = 0;
-        double fps = 0;
-    };
-    struct Part {
-        std::optional<Progress> latest;  // none until it counts, or counts again
-        bool ended = false;
-    };
     ProgressCallback on_progress_;
     std::mutex mutex_;
     std::vector<Part> parts_;

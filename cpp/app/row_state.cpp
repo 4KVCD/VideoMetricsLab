@@ -9,7 +9,7 @@ const char* row_state_text(RowState state) {
         case RowState::reading:
             return N_("Reading...");
         case RowState::queued:
-            return N_("Queued");
+            return N_("Waiting for its turn");
         case RowState::calculating:
             return N_("Calculating");
         case RowState::failed:

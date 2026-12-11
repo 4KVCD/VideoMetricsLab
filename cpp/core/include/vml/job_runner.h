@@ -28,7 +28,6 @@
 #include "vml/results.h"
 #include "vml/run_events.h"
 #include "vml/task_plan.h"
-#include "vml/task_snapshot.h"
 #include "vml/vmaf_job.h"
 
 namespace vml {

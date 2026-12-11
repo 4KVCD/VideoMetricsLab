@@ -53,6 +53,7 @@
 #include "settings_panel.h"
 #include "stream_records.h"
 #include "theme.h"
+#include "video_lines.h"
 #include "video_names.h"
 #include "window_exports.h"
 #include "window_shortcuts.h"
@@ -131,9 +132,10 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
     // A run's clock, and what the window shows of a run: made before the
     // window is built, which shows the progress button.
     clock_ = seconds_now;
+    video_lines_ = new VideoLines(static_cast<int>(max_videos_in_flight), this);  // build_ui lays them out
     status_ = std::make_unique<RunStatus>(RunStatus::Window{
         .book = run_book_,
-        .lines = job_lines_,
+        .lines = *video_lines_,
         .clock = clock_,
         .show_status = [this](const QString& text) { show_status(text); },
         .badge = [this] { return title_buttons_; },
@@ -518,8 +520,7 @@ bool MainWindow::hold_close(QCloseEvent* event) {
     // Nor, for a few seconds, while a run-end notification is being sent:
     // the run a close cancels ends with one, and quitting would cut it off.
     // Only with notifications set up is one ever sent. The run is busy until
-    // it is let go (on_run_ended), just after on_all_finished has queued the
-    // notification. The seconds count from the end of the busy
+    // it is let go, and the notification queued with that (on_run_ended). The seconds count from the end of the busy
     // time, when the notification is sent: a cancel that took longer than
     // them left none (#221's review).
     const bool busy = working() || run_ != nullptr || !written || drawing;
@@ -929,7 +930,10 @@ void MainWindow::build_status_row(QVBoxLayout* root) {
     // action did at the right (the indicator). A line too long for it is cut
     // short, all of it in its tooltip, rather than widen the window.
     auto* status_row = new QHBoxLayout;
-    status_row->setContentsMargins(6, 0, 0, 0);  // the text in line with the indicator's
+    // The text in line with the running videos' above it (build_run_panel)
+    const int edge = style()->pixelMetric(QStyle::PM_LayoutLeftMargin);
+    const bool from_right = layoutDirection() == Qt::RightToLeft;  // margins are not mirrored
+    status_row->setContentsMargins(from_right ? 0 : edge, 0, from_right ? edge : 0, 0);
     status_label_ = new ElidedLabel;
     status_label_->setObjectName("statusLine");
     status_row->addWidget(status_label_, 1);
@@ -1657,16 +1661,7 @@ QWidget* MainWindow::build_run_panel() {
     run_row->addWidget(run_notice_, 1);
     layout->addLayout(run_row);
 
-    // One line of text per running video (job_runner.h's
-    // max_videos_in_flight), built once and hidden: lines appearing and
-    // disappearing mid-run would shift everything below them.
-    for (std::size_t i = 0; i < max_videos_in_flight; ++i) {
-        auto* line = new WrappingLabel;
-        theme::style(line, "color: {run_line};");
-        line->setVisible(false);
-        layout->addWidget(line);
-        job_lines_.add_label(line);
-    }
+    layout->addWidget(video_lines_);
     layout->addStretch(1);
     return panel;
 }

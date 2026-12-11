@@ -4,15 +4,19 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "video_word_rules.h"
 #include "vml/perceptual.h"
 #include "vml/results.h"
 #include "vml/run_events.h"
 #include "vml/task_plan.h"
 #include "vml/video_state.h"
+#include "vml/video_view.h"
+#include "vml/video_words.h"
 #include "vml/vmaf_job.h"
 
 namespace vml::test {
@@ -59,9 +63,30 @@ inline PerceptualTaskOutput output_with(const std::vector<std::pair<std::string,
     return output;
 }
 
-// Each state a run sends holds to its rules (broken_rule): so every test of a run is one of its videos' states.
-inline void hold_to_the_rules(RunEvents& events) {
-    events.video_state = [](std::size_t, const VideoState& state) { EXPECT_EQ(broken_rule(state), ""); };
+using StateWatcher = std::function<void(std::size_t video, const VideoState& state)>;
+
+// Each state a run sends holds to its rules (broken_rule), and the words made of it to theirs (broken_rule_of): so every
+// test of a run is one of what is said of its videos. `then` is told the states besides.
+inline void hold_to_the_rules(RunEvents& events, StateWatcher then = nullptr) {
+    events.video_state = [then = std::move(then)](std::size_t video, const VideoState& state) {
+        EXPECT_EQ(broken_rule(state), "");
+        EXPECT_EQ(broken_rule_of(video_words(view_of(state))), "");
+        if (then) {
+            then(video, state);
+        }
+    };
+}
+
+// What a video's lines say but for its percent and its time left, which the clock has a part in, and its decoders:
+// "Starting | CPU metrics: PSNR".
+inline std::string said_of(const VideoState& state) {
+    const VideoView view = view_of(state);
+    const VideoWords words = video_words(view);
+    std::string said = view.happens == Happens::time_left ? "runs" : words.beside;
+    for (const std::string& place : words.places) {
+        said += " | " + place;
+    }
+    return said;
 }
 
 }  // namespace vml::test

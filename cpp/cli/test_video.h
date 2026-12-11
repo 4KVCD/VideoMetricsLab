@@ -49,6 +49,7 @@ struct TestVideo {
     // code (codes.h) is in note_codes, in step: add them with note().
     std::vector<std::string> notes;
     std::vector<std::string> note_codes;
+    std::vector<std::string> notes_said;  // as people read them, in step: `notes` is for programs
     std::string error;  // why it was not compared at all
     std::string error_code{};  // error's (codes.h)
     std::optional<ComparisonResult> result;
@@ -104,14 +105,15 @@ struct TestVideo {
     // it all: none for a video that was not compared.
     std::optional<RunFacts> facts;
 
-    // Adds a note and its code, unless the same note is there already.
-    // Whether it was added.
-    bool note(const char* code, const std::string& text) {
+    // Adds a note and its code, unless the same note is there already;
+    // `said`, where people read it in other words. Whether it was added.
+    bool note(const char* code, const std::string& text, const std::string& said = {}) {
         if (std::find(notes.begin(), notes.end(), text) != notes.end()) {
             return false;
         }
         notes.push_back(text);
         note_codes.emplace_back(code);
+        notes_said.push_back(said.empty() ? text : said);
         return true;
     }
     // The code of `metric`'s failure: the command line's, else the run's.

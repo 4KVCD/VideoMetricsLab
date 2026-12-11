@@ -14,6 +14,7 @@
 #include "vml/metrics.h"
 #include "vml/options.h"
 #include "vml/results.h"
+#include "vml/run_status.h"
 #include "vml/task_kinds.h"
 #include "vml/video.h"
 
@@ -22,20 +23,13 @@ namespace vml {
 // Whether Vship on the GPU calculates metric `key`, or the app's own engine on the CPU.
 inline bool is_vship_or_cpu(const std::string& key) { return scorer_of(key) == MetricScorer::vship_or_cpu; }
 
-// What a failed check of the GPU leaves to the CPU: the note of it, and its metrics.
-struct LeftToCpu {
-    std::string note;
-    std::vector<std::string> metrics;
-    bool operator==(const LeftToCpu&) const = default;
-};
-
 // The part of a video's metrics that one program calculates in one place.
 struct MetricTask {
     TaskKind kind = TaskKind::ffmpeg;
     std::vector<std::string> metric_keys;  // in the registry's order
     // Why metrics of the GPU's are here, on the CPU: a check of the GPU
     // failed (scores_on_gpu). Said as the task starts, as a GPU failure is.
-    std::vector<LeftToCpu> fallbacks{};
+    std::vector<FallbackNote> fallbacks{};
     // Of the GPU's task's metric_keys: PSNR, SSIM, XPSNR and HDR VMAF, scored
     // in the app beside the GPU's metrics from the same decode of each video
     // (plan_tasks's share_decode), and shown as the CPU's metrics; HDR VMAF,
@@ -55,8 +49,8 @@ struct MetricTask {
     // compared at. The GPU's queue starts a video's tasks side by side while they fit (Scheduler::take_next).
     GpuCost gpu_cost{};
     // Of its CPU-route metrics (metric_keys and cpu_beside), those the plan sends to the GPU: the engine lane's,
-    // and VMAF YUV's U and V where VMAF's place is the Vulkan engine. The run line counts them as GPU metrics until
-    // the task's scorer says where they run (TaskSnapshot::gpu_keys).
+    // and VMAF YUV's U and V where VMAF's place is the Vulkan engine. The video's state has them on the GPU until
+    // the task's scorer says where they run (MetricState::place).
     std::vector<std::string> gpu_planned{};
 
     // Whether it waits in the GPU's queue rather than the CPU's (engine_lane's too).
@@ -145,7 +139,7 @@ void keep_exact_lumas(MetricResultSet& kept, const MetricResultSet& saved, const
 // (`failures`, each metric's key and why): a note for each reason, with its
 // metrics, of those calculated (`calculated`) only: a saved score moved
 // nowhere.
-std::vector<LeftToCpu> fallback_notes(const std::vector<std::pair<std::string, std::string>>& failures,
-                                      const std::vector<std::string>& calculated);
+std::vector<FallbackNote> fallback_notes(const std::vector<std::pair<std::string, std::string>>& failures,
+                                         const std::vector<std::string>& calculated);
 
 }  // namespace vml

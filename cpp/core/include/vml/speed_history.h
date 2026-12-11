@@ -9,6 +9,10 @@
 // `samples_kept` of each metric, device and machine are kept, in speeds.json
 // in the app's data folder (app_data_folder). An estimate takes only the
 // samples of the machine as it is now: another CPU or GPU is not timed yet.
+//
+// A pass of several metrics takes less than each alone, and one shares its
+// decoders: so each whole pass is kept too, its metrics with their places,
+// for the percent and the time left of a run (video_progress.h).
 #pragma once
 
 #include <cstddef>
@@ -24,6 +28,7 @@
 
 #include "vml/device.h"
 #include "vml/run_record.h"
+#include "vml/video_state.h"
 
 namespace vml {
 
@@ -63,16 +68,30 @@ public:
     // counts. None where `key` has no sample on this machine.
     std::optional<double> seconds_per_frame(const std::string& key, Device on, long long pixels,
                                             const MachineFacts& machine) const;
-    bool empty() const { return samples_.empty(); }
+    // The seconds a frame a whole pass takes: of the same metrics in the same places, as seconds_per_frame has it,
+    // without its start.
+    std::optional<double> pass_seconds_per_frame(const PassState& pass, long long pixels,
+                                                 const MachineFacts& machine) const;
+    bool empty() const { return samples_.empty() && passes_.empty(); }
 
-    // {"format": 2, "samples": {"<key>": {"gpu": [[pixels, seconds a frame, machine], ...], "cpu": ...}}}
+    // {"format": 2, "samples": {"<key>": {"gpu": [[pixels, seconds a frame, machine], ...], "cpu": ...}},
+    //  "passes": {"<key>:gpu <key>:cpu": {"gpu": as above}}}
     nlohmann::json to_json() const;
     // What to_json wrote; anything unreadable in it is left out.
     static SpeedHistory from_json(const nlohmann::json& data);
 
 private:
-    // By metric, device and machine, oldest first.
-    std::map<std::tuple<std::string, Device, std::string>, std::vector<SpeedSample>> samples_;
+    // By metric (or a pass's metrics with their places), device and machine, oldest first.
+    using Samples = std::map<std::tuple<std::string, Device, std::string>, std::vector<SpeedSample>>;
+
+    // A sample of the whole pass, where it ended done.
+    void add_whole(const PassTiming& pass, long long pixels, const MachineFacts& machine);
+    static void add_to(Samples& samples, const std::string& key, SpeedSample sample);
+    static nlohmann::json json_of(const Samples& samples);
+    static void read_into(Samples& samples, const nlohmann::json& data);
+
+    Samples samples_;  // of each metric
+    Samples passes_;   // of each whole pass; its device: the GPU where that calculates any of it
 };
 
 // Where the history is kept: speeds.json in app_data_folder().

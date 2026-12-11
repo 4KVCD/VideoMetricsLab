@@ -65,9 +65,10 @@ add_executable(vml_tests
     unit/run_file_test.cpp
     unit/run_again_test.cpp
     unit/run_json_test.cpp
-    unit/run_line_test.cpp
+    unit/video_words_test.cpp
     unit/run_sequences_test.cpp
     unit/run_states_test.cpp
+    unit/video_progress_test.cpp
     unit/video_state_test.cpp
     unit/scale_filter_test.cpp
     unit/schemas_test.cpp
@@ -207,6 +208,7 @@ if(TARGET vml_app)
         app/progress_panel_test.cpp
         app/run_badge_test.cpp
         app/run_status_test.cpp
+        app/video_lines_test.cpp
         app/saved_lookups_test.cpp
         app/window_asking_test.cpp
         app/window_close_test.cpp

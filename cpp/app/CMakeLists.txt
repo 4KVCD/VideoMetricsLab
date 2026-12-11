@@ -47,7 +47,6 @@ add_library(vml_app STATIC
     key_bindings.cpp
     key_guide.cpp
     keyboard.cpp
-    job_lines.cpp
     main_window.cpp
     main_window_alignment.cpp
     main_window_graph.cpp
@@ -93,6 +92,7 @@ add_library(vml_app STATIC
     run_notifications.cpp
     run_status.cpp
     run_waits.cpp
+    run_words.cpp
     remembered_videos.cpp
     results_export.cpp
     row_additions.cpp
@@ -124,6 +124,7 @@ add_library(vml_app STATIC
     title_buttons.cpp
     update_offer.cpp
     video_compare_view.cpp
+    video_lines.cpp
     video_names.cpp
     videos_table.cpp
     widgets.cpp

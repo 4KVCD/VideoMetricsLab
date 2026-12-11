@@ -50,7 +50,7 @@ TEST(ComparisonRun, AVideoThatFailsTellsItStartedThenItsFactsThenWhy) {
     run_comparisons(
         session, std::move(request),
         [&](const RunEvent& event) {
-            if (!std::holds_alternative<run_events::JobProgress>(event)) {
+            if (!std::holds_alternative<run_events::VideoChanged>(event)) {
                 const std::lock_guard lock(mutex);
                 told.push_back(event.index());
             }
@@ -223,7 +223,7 @@ TEST(ComparisonRun, AFakedRunOverAScoredVideoRuns) {
     scored.job.tasks.clear();
     {
         FakedRun run(session, scored, FakeRun::endless);
-        ASSERT_TRUE(run.wait_for<run_events::JobProgress>());
+        ASSERT_TRUE(run.wait_for<run_events::VideoChanged>());
         EXPECT_EQ(run.count<run_events::JobStarted>(), 1);
         run.cancel();
         ASSERT_TRUE(run.end());

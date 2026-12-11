@@ -67,7 +67,7 @@ private:
 // A QTabWidget that lays itself out again, and repaints, only when that can
 // change something. Qt's QTabWidget lays itself out again at every
 // LayoutRequest, and repaints the whole of itself with it, so a label's text
-// changing on one of its pages (a run line, a playback time) would repaint
+// changing on one of its pages (a running video's lines, a playback time) would repaint
 // every control on the tab.
 //
 // On the Mac, Control+Tab and Control+Shift+Tab switch its tabs, as Ctrl+Tab

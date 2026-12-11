@@ -1,7 +1,6 @@
-// What a video's line says as its run goes: the real scheduler and video
-// runs (job_runner.h), with stand-in scorers that send the events the real
-// ones send, in their order. The catalog (run_line_test.cpp) holds the words;
-// these hold each to what really runs.
+// What a video's lines say as its run goes: the real scheduler and video runs (job_runner.h), with stand-in scorers that
+// send the events the real ones send, in their order. The catalog (video_words_test.cpp) holds the words; these hold each
+// to what really runs.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -21,7 +20,6 @@
 #include "slower_progress.h"
 #include "vml/job_runner.h"
 #include "vml/run_errors.h"
-#include "vml/run_line.h"
 #include "vml/run_record.h"
 
 namespace vml {
@@ -34,28 +32,20 @@ namespace {
 
 using Lines = std::vector<std::string>;
 
-// A run watched from its events, as the programs watch theirs: each video's line after each event, once for as long
-// as it stays the same.
+// A run watched from its events, as the programs watch theirs: what each video's lines say after each event (said_of),
+// once for as long as it stays the same.
 class Watched {
 public:
     RunEvents events() {
         RunEvents events;
-        test::hold_to_the_rules(events);
-        events.task_progress = [this](std::size_t video, const std::vector<TaskSnapshot>& tasks) {
-            const MetricLine line = metric_line(tasks, false);
-            std::string text;
-            for (const std::string& part : line.parts) {
-                text += (text.empty() ? "" : " | ") + part;
-            }
+        test::hold_to_the_rules(events, [this](std::size_t video, const VideoState& state) {
+            const std::string text = test::said_of(state);
             const std::lock_guard lock(mutex_);
-            hold_waits_to_their_tasks(tasks);
-            latest_[video] = tasks;
-            tooltips_[video] = line.tooltip;
             if (said_[video].empty() || said_[video].back() != text) {
                 said_[video].push_back(text);
             }
             changed_.notify_all();
-        };
+        });
         events.job_facts = [this](std::size_t, const RunFacts& facts) {
             const std::lock_guard lock(mutex_);
             facts_ = facts;
@@ -68,48 +58,23 @@ public:
         return said_.at(video);
     }
     std::string now(std::size_t video = 0) const { return said(video).back(); }
-    std::string tooltip() const {
-        const std::lock_guard lock(mutex_);
-        return tooltips_.at(0);
-    }
-    TaskSnapshot task() const {
-        const std::lock_guard lock(mutex_);
-        return latest_.at(0).front();
-    }
     RunFacts facts() const {
         const std::lock_guard lock(mutex_);
         return facts_;
     }
 
-    // Waits until the line of `video`, or its tooltip (which names the metrics the line leaves out), says `text`, at
-    // most a minute. False when it never did.
+    // Waits until the lines of `video` say `text`, at most a minute. False when they never did.
     bool comes_to_say(const std::string& text, std::size_t video = 0) {
         std::unique_lock lock(mutex_);
         return changed_.wait_for(lock, std::chrono::minutes(1), [&] {
-            return said_.contains(video) && (said_.at(video).back().find(text) != std::string::npos ||
-                                             tooltips_.at(video).find(text) != std::string::npos);
+            return said_.contains(video) && said_.at(video).back().find(text) != std::string::npos;
         });
     }
 
 private:
-    // A metric another one waits for is under way: in a task that neither waits nor has ended.
-    static void hold_waits_to_their_tasks(const std::vector<TaskSnapshot>& tasks) {
-        for (const TaskSnapshot& waiting : tasks) {
-            for (const std::string& key : waiting.waiting_on) {
-                EXPECT_TRUE(std::any_of(tasks.begin(), tasks.end(), [&key](const TaskSnapshot& task) {
-                    return std::count(task.metric_keys.begin(), task.metric_keys.end(), key) > 0 &&
-                           task.state != TaskStatus::waiting &&
-                           !task_ended(task.state);
-                })) << key;
-            }
-        }
-    }
-
     mutable std::mutex mutex_;
     std::condition_variable changed_;
     std::map<std::size_t, Lines> said_;
-    std::map<std::size_t, std::string> tooltips_;
-    std::map<std::size_t, std::vector<TaskSnapshot>> latest_;
     RunFacts facts_;
 };
 
@@ -135,61 +100,34 @@ void run_vship(const VmafJob& job, Watched& watched, const VshipScorer& scorer) 
         true, gpu_pass_capacity, CancelToken());
 }
 
-// Cancel: a video with one task says so too, before that task has ended.
-TEST(RunStates, ACancelledOneTaskVideoIsCanceling) {
-    Watched watched;
-    CancelToken cancel;
-    run_jobs(
-        {job_of({{TaskKind::ffmpeg, {"psnr"}}})}, watched.events(),
-        [&](const VmafJob&, const VmafOptions&, const ProgressCallback& progress, const StatusCallback&,
-            const CancelToken& token) {
-            progress(42, 100, 9.8);
-            cancel.cancel();
-            token.throw_if_cancelled();
-            return ComparisonResult();
-        },
-        cancel);
-    EXPECT_EQ(watched.said(), (Lines{"CPU metric: PSNR (starting)", "CPU metric: PSNR 42.0% (9.8 fps, 0:00:05 "
-                                                                   "remaining)", "Canceling..."}));
-}
-
 // Without a usable GPU, SSIMULACRA2 runs on the CPU in the GPU's queue, one at a time with the video's other heavy
-// metric: whichever starts second waits for the other by name, never for a GPU that is not there.
-TEST(RunStates, AHeavyMetricWaitsForTheOtherByName) {
+// metric: the CPU's line names the one that runs, and nothing is said of a GPU that is not there.
+TEST(RunStates, HeavyMetricsWithoutAGpuAreTheCpus) {
     VmafJob job = job_of({{TaskKind::ffmpeg, {"vmaf"}}});
     job.metric_keys.emplace_back("ssimulacra2");
     job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2"}});
     job.tasks[0].heavy_cpu = true;
     job.tasks[1].heavy_cpu = true;
     Watched watched;
-    std::atomic<bool> second = false;
-    std::atomic<bool> named = false;
-    const auto waits_for = [&](const std::string& other, const std::string& own) {
-        if (!second.exchange(true)) {
-            named = watched.comes_to_say("CPU metric: " + other + " (waiting for " + own + " to finish)");
-        }
-    };
     run_jobs(
         {job}, watched.events(),
         [&](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
-            waits_for("SSIMULACRA2", "VMAF v0.6.1");
+            EXPECT_TRUE(watched.now().ends_with(": VMAF v0.6.1")) << watched.now();
             return result_with({{"vmaf", {0, 1}}});
         },
         [&](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks& hooks,
             const CancelToken&) {
             hooks.on_cpu(keys);
-            waits_for("VMAF v0.6.1", "SSIMULACRA2");
+            EXPECT_TRUE(watched.now().ends_with(": SSIMULACRA2")) << watched.now();
             return output_with({{"ssimulacra2", {0, 1}}}, 2);
         },
         true, gpu_pass_capacity, CancelToken());
-    EXPECT_TRUE(named) << testing::PrintToString(watched.said());
     for (const std::string& line : watched.said()) {
-        EXPECT_EQ(line.find("waiting for the"), std::string::npos) << line;
         EXPECT_EQ(line.find("GPU"), std::string::npos) << line;
     }
 }
 
-// A video whose PSNR another video's keeps waiting says so; that video's own never did.
+// A video whose PSNR another video's keeps waiting says so.
 TEST(RunStates, AMetricWaitsForAnotherVideosByItsPlace) {
     const VmafJob job = job_of({{TaskKind::ffmpeg, {"psnr"}}, {TaskKind::gpu_vmaf, {"vmaf"}}});
     Watched watched;
@@ -201,28 +139,27 @@ TEST(RunStates, AMetricWaitsForAnotherVideosByItsPlace) {
             const CancelToken&) {
             const std::string key = options.requested_metrics().front();
             if (key == "psnr" && psnrs++ == 0) {
-                said = watched.comes_to_say("CPU metric: PSNR (waiting for the CPU)", 1);
+                said = watched.comes_to_say("CPU metrics: PSNR queued (waiting for a free CPU slot)", 1);
             }
             return result_with({{key, {0}}});
         },
         CancelToken());
     EXPECT_TRUE(said) << testing::PrintToString(watched.said(1));
-    for (const std::string& line : watched.said(0)) {
-        EXPECT_EQ(line.find("PSNR (waiting"), std::string::npos) << line;
-    }
 }
 
 // A receiver that fails as a video is told what it waits for ends the run with its error, as any other failing does,
 // and the video it was at with it.
 TEST(RunStates, AReceiversErrorOverAWaitEndsTheRun) {
     RunEvents events;
-    events.task_progress = [](std::size_t, const std::vector<TaskSnapshot>& tasks) {
-        if (tasks.front().state == TaskStatus::done && tasks.back().state == TaskStatus::starting) {  // told its turn
+    VideoEnd end = VideoEnd::none;
+    bool first_ended = false;
+    events.video_state = [&](std::size_t, const VideoState& state) {
+        end = state.end;
+        if (first_ended && state.passes.back().phase == PassPhase::queued) {  // told its turn
             throw std::runtime_error("the receiver failed");
         }
+        first_ended = state.passes.front().phase == PassPhase::ended;
     };
-    VideoEnd end = VideoEnd::none;
-    events.video_state = [&end](std::size_t, const VideoState& state) { end = state.end; };
     const VmafJob job = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}, {TaskKind::ffmpeg, {"ms_ssim"}}});
     VmafJob one_lane = job;
     one_lane.tasks[1].engine_lane = true;
@@ -238,7 +175,7 @@ TEST(RunStates, AReceiversErrorOverAWaitEndsTheRun) {
 // A reason belongs to the metrics it is about. VMAF's check of the GPU failed: PSNR beside it only starts.
 TEST(RunStates, AFailedCheckIsSaidOfItsMetricsAlone) {
     VmafJob job = job_of({{TaskKind::ffmpeg, {"vmaf", "psnr"}}});
-    job.tasks[0].fallbacks = {{"NOTE", {"vmaf"}}};
+    job.tasks[0].fallbacks = {{.text = "NOTE", .backup = {Backup::cpu_without_gpu, {"vmaf"}, "why"}}};
     Watched watched;
     run_jobs(
         {job}, watched.events(),
@@ -250,18 +187,18 @@ TEST(RunStates, AFailedCheckIsSaidOfItsMetricsAlone) {
         },
         CancelToken());
     EXPECT_EQ(watched.said(),
-              (Lines{"CPU metrics: VMAF v0.6.1, PSNR (starting)",
-                     "CPU metric: PSNR (starting) | CPU metric: VMAF v0.6.1 (starting on the CPU instead of the GPU)",
-                     "CPU metrics: VMAF v0.6.1, PSNR 10.0% (5.0 fps, 0:00:18 remaining)",
-                     "CPU metrics: VMAF v0.6.1, PSNR (finishing)"}));
+              (Lines{"Starting | CPU metrics: VMAF v0.6.1, PSNR",
+                     "Starting on the CPU instead of the GPU | CPU metrics: VMAF v0.6.1 (starting on the CPU instead of "
+                     "the GPU)   ·   CPU metrics: PSNR starting",
+                     "runs | CPU metrics: VMAF v0.6.1, PSNR   10.0% (5.0 fps, 0:00:18 remaining)",
+                     "Finishing | CPU metrics done"}));
 }
 
 // CAMBI fails on the GPU beside PSNR: it alone moves to the CPU, at once, and PSNR, never on the GPU, starts over with
-// it. The counts a program reads stay what they were until frames are counted again.
+// it.
 TEST(RunStates, AMetricLeavesTheGpuAlone) {
     VmafJob job = job_of({{TaskKind::ffmpeg, {"psnr", "cambi"}}});
     Watched watched;
-    TaskSnapshot failed;
     run_jobs(
         {job}, watched.events(),
         [&](const VmafJob&, const VmafOptions&, const ProgressCallback& progress, const StatusCallback& status,
@@ -269,7 +206,6 @@ TEST(RunStates, AMetricLeavesTheGpuAlone) {
             status({metrics_on_gpu_text({"psnr", "cambi"}, {"cambi"}), StatusKind::metrics_on_gpu});
             progress(50, 100, 5.0);
             status({.text = "TEXT", .restart = Restart::gpu_error, .to_cpu = {"cambi"}});
-            failed = watched.task();
             status({metrics_on_gpu_text({"psnr", "cambi"}, {}), StatusKind::metrics_on_gpu});
             progress(0, 100, 0.0);
             progress(10, 100, 5.0);
@@ -278,15 +214,12 @@ TEST(RunStates, AMetricLeavesTheGpuAlone) {
         CancelToken());
     EXPECT_EQ(
         watched.said(),
-        (Lines{"CPU metrics: PSNR, CAMBI (starting)", "CPU metric: PSNR (starting) | GPU metric: CAMBI (starting)",
-               "CPU metric: PSNR 50.0% (5.0 fps, 0:00:10 remaining) | "
-               "GPU metric: CAMBI 50.0% (5.0 fps, 0:00:10 remaining)",
-               "CPU metric: PSNR (starting over after a GPU error) | "
-               "CPU metric: CAMBI (starting over on the CPU after a GPU error)",
-               "CPU metrics: PSNR, CAMBI 10.0% (5.0 fps, 0:00:18 remaining)", "CPU metrics: PSNR, CAMBI (finishing)"}));
-    EXPECT_EQ(failed.current, 50);
-    EXPECT_EQ(failed.expected, 100);
-    EXPECT_EQ(failed.state, TaskStatus::running);
+        (Lines{"Starting | CPU metrics: PSNR, CAMBI", "Starting | CPU metrics: PSNR | GPU metrics: CAMBI",
+               "runs | CPU metrics: PSNR   50.0% (5.0 fps, 0:00:10 remaining) | "
+               "GPU metrics: CAMBI   50.0% (5.0 fps, 0:00:10 remaining)",
+               "Starting over on the CPU after a GPU error | CPU metrics: PSNR (starting over after a GPU error)   ·   "
+               "CPU metrics: CAMBI (starting over on the CPU after a GPU error)",
+               "runs | CPU metrics: PSNR, CAMBI   10.0% (5.0 fps, 0:00:18 remaining)", "Finishing | CPU metrics done"}));
 }
 
 // Frames counted from the start again with no word of why: it starts over, and its percent does not just fall.
@@ -303,9 +236,9 @@ TEST(RunStates, ACountThatFallsIsAStartOver) {
         },
         CancelToken());
     EXPECT_EQ(watched.said(),
-              (Lines{"CPU metric: PSNR (starting)", "CPU metric: PSNR 60.0% (10.0 fps, 0:00:04 remaining)",
-                     "CPU metric: PSNR (starting over after an error)",
-                     "CPU metric: PSNR 10.0% (5.0 fps, 0:00:18 remaining)", "CPU metric: PSNR (finishing)"}));
+              (Lines{"Starting | CPU metrics: PSNR", "runs | CPU metrics: PSNR   60.0% (10.0 fps, 0:00:04 remaining)",
+                     "Starting over after an error | CPU metrics: PSNR",
+                     "runs | CPU metrics: PSNR   10.0% (5.0 fps, 0:00:18 remaining)", "Finishing | CPU metrics done"}));
 }
 
 // A part of a task scored beside the rest starts over: its metrics say so, and the others go on with their figures.
@@ -323,20 +256,28 @@ TEST(RunStates, APartThatStartsOverIsSaidOfItsMetricsAlone) {
         CancelToken());
     EXPECT_EQ(
         watched.said(),
-        (Lines{"CPU metrics: PSNR, XPSNR (starting)", "CPU metrics: PSNR, XPSNR 60.0% (10.0 fps, 0:00:04 remaining)",
-               "CPU metric: PSNR 60.0% (10.0 fps, 0:00:04 remaining) | "
-               "CPU metric: XPSNR (starting over after a problem reading a video)",
-               "CPU metrics: PSNR, XPSNR 1.0% (10.0 fps, 0:00:09 remaining)", "CPU metrics: PSNR, XPSNR (finishing)"}));
+        (Lines{"Starting | CPU metrics: PSNR, XPSNR",
+               "runs | CPU metrics: PSNR, XPSNR   60.0% (10.0 fps, 0:00:04 remaining)",
+               "runs | CPU metrics: PSNR   60.0% (10.0 fps, 0:00:04 remaining)   ·   "
+               "CPU metrics: XPSNR (starting over after a problem reading a video)",
+               "runs | CPU metrics: PSNR, XPSNR   1.0% (10.0 fps, 0:00:09 remaining)", "Finishing | CPU metrics done"}));
 }
 
 // Parts scored side by side count as the one behind, of those still going: one that failed or ended holds nothing up.
+// Each one's own count is told besides.
 TEST(RunStates, APartThatHasEndedHoldsNothingUp) {
     std::vector<long long> reported;
-    std::vector<RunStatus> said;
-    const StatusCallback on_status = [&said](const RunStatus& status) { said.push_back(status); };
+    std::vector<std::string> said;
+    const StatusCallback on_status = [&said](const RunStatus& status) {
+        said.push_back(status.kind == StatusKind::part_counts
+                           ? status.counting.front() + " " + std::to_string(status.progress->done)
+                           : status.restarting.front() + " again");
+    };
     run_parts::SlowerProgress progress([&reported](long long done, long long, double) { reported.push_back(done); }, 2);
     const ProgressCallback first = progress.part(0);
     const ProgressCallback second = progress.part(1);
+    progress.statuses(0, {"psnr"}, on_status);
+    const StatusCallback restarts = progress.restarts(1, {"xpsnr"}, on_status);
     bool fails = true;
     const auto failing = progress.ending(1, [&fails](const CancelToken&) {
         if (fails) {
@@ -348,7 +289,7 @@ TEST(RunStates, APartThatHasEndedHoldsNothingUp) {
     first(40, 100, 1.0);
     EXPECT_TRUE(reported.empty());  // not before both count
     second(10, 100, 1.0);
-    progress.restarts(1, {"xpsnr"}, on_status)({.text = "again", .restart = Restart::decoding});
+    restarts({.text = "again", .restart = Restart::decoding});
     first(50, 100, 1.0);
     second(5, 100, 1.0);
     EXPECT_EQ(reported, (std::vector<long long>{10, 5}));
@@ -356,11 +297,12 @@ TEST(RunStates, APartThatHasEndedHoldsNothingUp) {
     first(60, 100, 1.0);
     first(100, 100, 1.0);
     EXPECT_EQ(reported, (std::vector<long long>{10, 5, 50, 60, 100}));
-    ASSERT_EQ(said.size(), 1u);
-    EXPECT_EQ(said[0].restarting, std::vector<std::string>{"xpsnr"});
+    // With the start over the other's own count, which it might not say again
+    EXPECT_EQ(said, (std::vector<std::string>{"psnr 40", "xpsnr 10", "xpsnr again", "psnr 40", "psnr 50", "xpsnr 5",
+                                              "psnr 60", "psnr 100"}));
 }
 
-// A video with every score saved, whose frames are counted: its line says so from its start.
+// A video with every score saved has no metrics to say, from its start.
 TEST(RunStates, AVideoWithNothingToCalculateIsFinishing) {
     Watched watched;
     run_jobs(
@@ -369,38 +311,28 @@ TEST(RunStates, AVideoWithNothingToCalculateIsFinishing) {
             return ComparisonResult();
         },
         CancelToken());
-    EXPECT_EQ(watched.said(), Lines{"finishing"});
+    EXPECT_EQ(watched.said(), Lines{"Finishing"});
 }
 
-// A metric that failed is not waited for: the pass of its task under way is.
-TEST(RunStates, AFailedMetricIsNotWaitedFor) {
-    VmafJob job = job_of({{TaskKind::ffmpeg, {"vmaf"}}});
-    job.tasks[0].heavy_cpu = true;
-    job.metric_keys = {"vmaf", "cvvdp", "ssimulacra2"};
-    job.tasks.insert(job.tasks.begin(), {TaskKind::perceptual, {"cvvdp", "ssimulacra2"}});
-    job.tasks[0].heavy_cpu = true;
+// A pass that gave no scores of its metric: its task may try it again once the others of it are done, for which it waits.
+TEST(RunStates, AMetricWithoutScoresWaitsForItsTasksOthers) {
     Watched watched;
-    std::atomic<bool> vship_first = false;
-    run_jobs(
-        {job}, watched.events(),
-        [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
-            return result_with({{"vmaf", {0, 1}}});
-        },
-        [&](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks& hooks, const CancelToken&) {
-            vship_first = watched.now().find("(done)") == std::string::npos;
-            hooks.on_pass(1, 2, {"cvvdp"});
-            hooks.on_progress(10, 200, 10.0);
-            hooks.on_pass(2, 2, {"ssimulacra2"});  // the first failed
-            hooks.on_progress(20, 200, 10.0);
-            if (vship_first) {
-                EXPECT_TRUE(watched.comes_to_say("VMAF v0.6.1 (waiting for SSIMULACRA2 to finish)")) << watched.now();
-            }
-            return output_with({{"ssimulacra2", {0, 1}}}, 2);
-        },
-        true, gpu_pass_capacity, CancelToken());  // both in one task
+    run_vship(vship_job({"cvvdp", "ssimulacra2"}), watched, [&](const PerceptualHooks& hooks) {
+        hooks.on_cpu({"ssimulacra2"});
+        hooks.on_pass(1, 2, {"cvvdp"});
+        hooks.on_progress(10, 200, 10.0);
+        hooks.on_pass(2, 2, {"ssimulacra2"});  // the first gave none
+        hooks.on_progress(120, 200, 10.0);
+        EXPECT_TRUE(watched.now().ends_with(
+            "GPU metrics: CVVDP queued (waiting for this video's SSIMULACRA2 to finish)"))
+            << watched.now();
+        return output_with({{"ssimulacra2", {0, 1}}}, 2);
+    });
+    EXPECT_TRUE(watched.now().ends_with("GPU metrics: CVVDP failed")) << watched.now();
 }
 
-// The same with a task for each of Vship's metrics: after CVVDP's has failed, VMAF waits for SSIMULACRA2's alone.
+// Each of Vship's metrics in a task of its own: after CVVDP's has failed, nothing is said to wait for it (the states'
+// rules, hold_to_the_rules), and its line says so.
 TEST(RunStates, AFailedTaskIsNotWaitedFor) {
     VmafJob job = job_of({{TaskKind::ffmpeg, {"vmaf"}}});
     job.tasks[0].heavy_cpu = true;
@@ -413,18 +345,15 @@ TEST(RunStates, AFailedTaskIsNotWaitedFor) {
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
             return result_with({{"vmaf", {0, 1}}});
         },
-        [&](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks&,
+        [](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks&,
             const CancelToken&) -> PerceptualTaskOutput {
             if (keys == std::vector<std::string>{"cvvdp"}) {
                 throw std::runtime_error("no memory left");
             }
-            if (watched.now().find("VMAF v0.6.1 (done)") == std::string::npos) {  // VMAF's may have been first
-                EXPECT_TRUE(watched.comes_to_say("VMAF v0.6.1 (waiting for SSIMULACRA2 to finish)")) << watched.now();
-            }
             return output_with({{"ssimulacra2", {0, 1}}}, 2);
         },
         false, gpu_pass_capacity, CancelToken());
-    EXPECT_NE(watched.now().find("CVVDP (failed)"), std::string::npos) << watched.now();
+    EXPECT_NE(watched.now().find("CVVDP failed"), std::string::npos) << watched.now();
 }
 
 // Vship's check fails for SSIMULACRA2 alone: CVVDP, which its task calculates too, is not said to move.
@@ -442,9 +371,10 @@ TEST(RunStates, VshipsFailedCheckIsSaidOfTheMetricsItMoves) {
         return output_with({{"ssimulacra2", {0, 1}}}, 2);
     });
     const Lines said = watched.said();
-    ASSERT_GE(said.size(), 3u);
-    EXPECT_NE(said[1].find("SSIMULACRA2 (starting on the CPU instead of the GPU)"), std::string::npos) << said[1];
-    EXPECT_EQ(said[1].find("CVVDP (starting on"), std::string::npos) << said[1];
+    ASSERT_GE(said.size(), 2u);
+    EXPECT_EQ(said[1],
+              "Starting on the CPU instead of the GPU | CPU metrics: SSIMULACRA2 (starting on the CPU instead of the GPU) | "
+              "GPU metrics: CVVDP starting");
 }
 
 // SSIMULACRA2, then Butteraugli on the CPU, each in a pass of its own: the line says which is under way, the one before
@@ -455,7 +385,6 @@ TEST(RunStates, VshipsMetricsOnTheCpuAreSaidOneAfterTheOther) {
         job.tasks[0].kind = kind;
         job.tasks[0].heavy_cpu = true;
         Watched watched;
-        std::string tooltip;
         run_vship(job, watched, [&](const PerceptualHooks& hooks) {
             const std::vector<std::string> keys{"ssimulacra2", "butteraugli"};
             if (kind == TaskKind::perceptual) {
@@ -467,18 +396,14 @@ TEST(RunStates, VshipsMetricsOnTheCpuAreSaidOneAfterTheOther) {
             hooks.on_progress(100, 200, 5.0);
             hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
             hooks.on_pass(2, 2, {"butteraugli"});
-            tooltip = watched.tooltip();
+            EXPECT_TRUE(watched.now().ends_with(" | CPU metrics 2 of 2: Butteraugli")) << watched.now();
             hooks.on_progress(110, 200, 5.0);
+            EXPECT_EQ(watched.now(), "runs | CPU metrics 2 of 2: Butteraugli   10.0% (5.0 fps, 0:00:18 remaining)");
             return output_with({{"ssimulacra2", {0, 1}}, {"butteraugli", {0, 1}}}, 2);
         });
-        const Lines said = watched.said();
-        for (const std::string& line : said) {
-            EXPECT_EQ(line.find("GPU metric"), std::string::npos) << line;
+        for (const std::string& line : watched.said()) {
+            EXPECT_EQ(line.find("GPU metrics"), std::string::npos) << line;
         }
-        EXPECT_NE(tooltip.find("SSIMULACRA2 (done)"), std::string::npos) << tooltip;
-        const auto starts = std::find(said.begin(), said.end(), "CPU metric 2 of 2: Butteraugli (starting)");
-        ASSERT_NE(starts, said.end()) << testing::PrintToString(said);
-        EXPECT_EQ(*std::next(starts), "CPU metric 2 of 2: Butteraugli 10.0% (5.0 fps, 0:00:18 remaining)");
     }
 }
 
@@ -486,20 +411,15 @@ TEST(RunStates, VshipsMetricsOnTheCpuAreSaidOneAfterTheOther) {
 // and is not counted as ended, until the task has.
 TEST(RunStates, AMetricHasFailedOnceItsTaskHasEnded) {
     Watched watched;
-    std::string tooltip;
-    std::string line;
     run_vship(vship_job({"ssimulacra2", "butteraugli"}), watched, [&](const PerceptualHooks& hooks) {
         hooks.on_pass(1, 2, {"ssimulacra2"});
         hooks.on_progress(50, 200, 5.0);
         hooks.on_pass(2, 2, {"butteraugli"});  // SSIMULACRA2 gave no scores
         hooks.on_progress(150, 200, 5.0);
-        tooltip = watched.tooltip();
-        line = watched.now();
+        EXPECT_EQ(watched.now().find("failed"), std::string::npos) << watched.now();
         return output_with({{"butteraugli", {0, 1}}}, 2);
     });
-    EXPECT_EQ(tooltip.find("failed"), std::string::npos) << tooltip;
-    EXPECT_EQ(line.find("GPU metric 2 of 2"), std::string::npos) << line;
-    EXPECT_NE(watched.tooltip().find("SSIMULACRA2 (failed)"), std::string::npos) << watched.tooltip();
+    EXPECT_EQ(watched.now(), "Finishing | GPU metrics 1 of 2: SSIMULACRA2 failed");
 }
 
 // A task's later pass starts, as its first did, until it counts a frame: not "0.0%" while its decoders start.
@@ -511,14 +431,79 @@ TEST(RunStates, ALaterPassStartsUntilItsFirstFrame) {
         hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
         hooks.on_pass(2, 2, {"butteraugli"});
         hooks.on_progress(100, 200, 0.0);
+        EXPECT_EQ(watched.now(), "Starting | GPU metrics 2 of 2: Butteraugli");
         hooks.on_progress(110, 200, 5.0);
+        EXPECT_EQ(watched.now(), "runs | GPU metrics 2 of 2: Butteraugli   10.0% (5.0 fps, 0:00:18 remaining)");
         return output_with({{"ssimulacra2", {0, 1}}, {"butteraugli", {0, 1}}}, 2);
     });
-    const Lines said = watched.said();
-    const auto starts =
-        std::find(said.begin(), said.end(), "GPU metric 2 of 2: Butteraugli (starting)");
-    ASSERT_NE(starts, said.end()) << testing::PrintToString(said);
-    EXPECT_EQ(*std::next(starts), "GPU metric 2 of 2: Butteraugli 10.0% (5.0 fps, 0:00:18 remaining)");
+}
+
+// A Vship metric that failed beside other GPU metrics runs again on its own (gpu_retry_alone): until it can, it is not
+// said to run, the pass done before it stays done, and its retry counts from 0.
+TEST(RunStates, ARetryAloneIsSaidFromItsStart) {
+    Watched watched;
+    run_vship(vship_job({"ssimulacra2", "butteraugli"}), watched, [&](const PerceptualHooks& hooks) {
+        hooks.on_pass(1, 2, {"ssimulacra2"});
+        hooks.on_progress(100, 200, 50.0);
+        hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
+        hooks.on_pass(2, 2, {"butteraugli"});
+        hooks.on_progress(150, 200, 50.0);
+        hooks.on_status(gpu_retry_alone_status({"butteraugli"}, true));
+        EXPECT_EQ(watched.now(), "Starting | GPU metrics 2 of 2: Butteraugli");
+        hooks.on_pass(3, 3, {"butteraugli"});
+        hooks.on_progress(10, 100, 0.0);
+        EXPECT_EQ(watched.now(), "runs | GPU metrics 2 of 2: Butteraugli   10.0%");
+        return output_with({{"ssimulacra2", {0, 1}}, {"butteraugli", {0, 1}}}, 2);
+    });
+}
+
+// Vship's metrics that failed in a shared pass are retried in passes of their own, whose progress goes on counting after
+// what the shared pass had reached: the lines say why they start over, then each retry's own share, from 0.
+TEST(RunStates, RetriesOfASharedPassCountFromTheirOwnStart) {
+    Watched watched;
+    run_vship(vship_job({"ssimulacra2", "butteraugli"}), watched, [&](const PerceptualHooks& hooks) {
+        hooks.on_pass(1, 1, {"ssimulacra2", "butteraugli"});
+        hooks.on_progress(100, 250, 50.0);
+        hooks.on_status({.text = "TEXT", .restart = Restart::gpu_error});
+        EXPECT_EQ(watched.now(), "Starting over after a GPU error | GPU metrics: SSIMULACRA2, Butteraugli");
+        hooks.on_pass(2, 3, {"ssimulacra2"});
+        hooks.on_progress(110, 600, 0.0);  // 10 of its 250
+        EXPECT_EQ(watched.now(), "runs | GPU metrics 1 of 2: SSIMULACRA2   4.0%");
+        return output_with({{"ssimulacra2", {0, 1}}, {"butteraugli", {0, 1}}}, 2);
+    });
+}
+
+// Why a pass starts over is said through what its next start says, until frames are counted again. The scorers' texts
+// never are. Frames past the total say that the total was wrong. It is finishing once its scorer says that the last frame
+// is in.
+TEST(RunStates, TheReasonAPassStartsOverIsSaidUntilItCountsAgain) {
+    Watched watched;
+    run_jobs(
+        {job_of({{TaskKind::ffmpeg, {"psnr"}}})}, watched.events(),
+        [](const VmafJob&, const VmafOptions&, const ProgressCallback& progress, const StatusCallback& status,
+           const CancelToken&) {
+            RunStatus bars{"TEXT", StatusKind::step, Activity::black_bars};
+            bars.progress = StepProgress{8, 20, 4.4};
+            status(bars);
+            status({"TEXT"});
+            progress(55, 100, 10.0);
+            status({"TEXT", StatusKind::decoder_fallback, Activity::none, Restart::other_decoder});
+            status({"TEXT"});
+            status(bars);
+            status({"TEXT"});
+            progress(0, 100, 0.0);
+            progress(1, 100, 0.0);
+            progress(120, whole_so_far(120, 100), 10.0);
+            progress(121, 121, 10.0);
+            return result_with({{"psnr", {0, 1}}});
+        },
+        CancelToken());
+    EXPECT_EQ(watched.said(),
+              (Lines{"Starting | CPU metrics: PSNR", "Checking for black bars 40.0% (0:00:04 remaining) | CPU metrics: PSNR",
+                     "Starting | CPU metrics: PSNR", "runs | CPU metrics: PSNR   55.0% (10.0 fps, 0:00:04 remaining)",
+                     "Starting over with another decoder | CPU metrics: PSNR", "runs | CPU metrics: PSNR   1.0%",
+                     "More frames than expected | CPU metrics: PSNR   10.0 fps",
+                     "Finishing | CPU metrics: PSNR   100.0%", "Finishing | CPU metrics done"}));
 }
 
 // The results' passes have their own frames and speeds: of a retry alone after its first try's 50, and of stock Vship's
@@ -543,7 +528,7 @@ TEST(RunStates, ARetrysPassCountsItsOwnFrames) {
             }
             hooks.on_progress(0, 100, 0.0);
             hooks.on_progress(40, 100, 5.0);
-            EXPECT_NE(watched.now().find("Butteraugli 40.0% (5.0 fps"), std::string::npos) << watched.now();
+            EXPECT_EQ(watched.now(), "runs | GPU metrics 2 of 2: Butteraugli   40.0% (5.0 fps, 0:00:12 remaining)");
             hooks.on_progress(100, 100, 5.0);
             return output_with({{"ssimulacra2", {0, 1}}, {"butteraugli", {0, 1}}}, 2);
         });
@@ -587,13 +572,12 @@ TEST(RunStates, TheScorerSaysItsLastFrameIsIn) {
                 return result_with({{"psnr", {0, 1}}});
             },
             CancelToken());
-        Lines said = watched.said();
-        EXPECT_EQ(std::count(said.begin(), said.end(), "CPU metric: PSNR (finishing)"), 1) << promised;
-        said.resize(said.size() - 2);  // finishing, then done
-        for (const std::string& line : said) {
-            EXPECT_EQ(line.find("finishing"), std::string::npos) << line;
-            EXPECT_TRUE(promised < 100 || line.find("frames done") == std::string::npos) << line;
-        }
+        const Lines said = watched.said();
+        ASSERT_GE(said.size(), 4u);
+        EXPECT_EQ(said.back(), "Finishing | CPU metrics done");
+        EXPECT_EQ(said[said.size() - 2], "Finishing | CPU metrics: PSNR   100.0%");
+        const bool past_it = said[said.size() - 3] == "More frames than expected | CPU metrics: PSNR   10.0 fps";
+        EXPECT_EQ(past_it, promised == 99) << said[said.size() - 3];
     }
 }
 

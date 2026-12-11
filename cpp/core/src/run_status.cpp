@@ -60,7 +60,7 @@ RunStatus gpu_retry_alone_status(const std::vector<std::string>& metrics, bool w
 
 std::optional<FallbackNote> note_of(const RunStatus& status) {
     if (const std::optional<std::string> code = fallback_note_code(status.kind)) {
-        return FallbackNote{*code, fallback_note(status.text)};
+        return FallbackNote{*code, fallback_note(status.text), status.backup.value_or(BackupUsed{})};
     }
     return std::nullopt;
 }
@@ -145,10 +145,19 @@ RunStatus decoding_again_status(const std::string& reason) {
     return {"Decoding the videos again: " + reason, StatusKind::step, Activity::none, Restart::decoding};
 }
 
+RunStatus other_decoder_status(const GpuDecodeFailedError& error, std::string_view instead) {
+    return {.text = decoding_failed_status(error, instead),
+            .kind = StatusKind::decoder_fallback,
+            .restart = Restart::other_decoder,
+            .backup = BackupUsed{Backup::other_decoder, {}, std::string(without_full_stop(error.what()))}};
+}
+
 RunStatus gpu_decoding_off_status(const std::string& reason, Restart restart) {
-    return {"The GPU's video decoding failed (" + std::string(without_full_stop(reason)) +
+    return {.text = "The GPU's video decoding failed (" + std::string(without_full_stop(reason)) +
                 "); the videos were decoded on the CPU\xE2\x80\xA6",
-            StatusKind::gpu_decoding_off, Activity::none, restart};
+            .kind = StatusKind::gpu_decoding_off,
+            .restart = restart,
+            .backup = BackupUsed{Backup::cpu_decoding, {}, std::string(without_full_stop(reason))}};
 }
 
 void send_child_progress(long long done, long long whole, double fps) {
@@ -198,6 +207,11 @@ nlohmann::json status_json(const RunStatus& status) {
                             {"seconds_left", progress->seconds_left ? nlohmann::json(*progress->seconds_left)
                                                                       : nlohmann::json(nullptr)}};
     }
+    if (const std::optional<BackupUsed>& backup = status.backup) {
+        json["backup"] = {{"what", static_cast<int>(backup->what)},
+                          {"metrics", backup->metrics},
+                          {"reason", backup->reason}};
+    }
     return json;
 }
 
@@ -214,6 +228,11 @@ RunStatus status_from_json(const nlohmann::json& json) {
         const nlohmann::json& left = progress->at("seconds_left");
         status.progress = StepProgress{progress->at("done").get<long long>(), progress->at("total").get<long long>(),
                                        left.is_null() ? std::nullopt : std::optional(left.get<double>())};
+    }
+    if (const auto backup = json.find("backup"); backup != json.end()) {
+        status.backup = BackupUsed{static_cast<Backup>(backup->at("what").get<int>()),
+                                   backup->at("metrics").get<std::vector<std::string>>(),
+                                   backup->at("reason").get<std::string>()};
     }
     return status;
 }

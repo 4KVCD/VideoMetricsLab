@@ -17,7 +17,6 @@
 #include "vml/results.h"
 #include "vml/run_errors.h"
 #include "vml/run_record.h"
-#include "vml/task_snapshot.h"
 #include "vml/video_state.h"
 #include "vml/video.h"
 #include "vml/vmaf_job.h"
@@ -43,11 +42,7 @@ using MetricFailures = std::vector<std::pair<std::string, std::string>>;
 // guard of that order.
 struct RunEvents {
     std::function<void(std::size_t index)> job_started;
-    // The state of each of the video's tasks (TaskSnapshot), in its tasks'
-    // order, whenever one changes.
-    std::function<void(std::size_t index, const std::vector<TaskSnapshot>& tasks)> task_progress;
-    // What the video does, whole, after each change of it (video_state.h). Nothing shown is made of it yet: it takes
-    // task_progress's place.
+    // What the video does, whole, after each change of it (video_state.h).
     std::function<void(std::size_t index, const VideoState& state)> video_state;
     // The video's result. Also sent, with the metrics that had finished, for
     // a video a cancel stopped after some of them finished.
@@ -75,6 +70,9 @@ struct RunEvents {
     // video, just before its result or failure, and for a video a cancel
     // stopped before it had any result, which gets no other event.
     std::function<void(std::size_t index, const RunFacts& facts)> job_facts;
+    // Not an event: this PC's seconds a frame for a pass of those metrics in those places, of a video of so many
+    // pixels, as it has timed one (speed_history.h), or none. Asked with the run's lock held: it must not wait.
+    std::function<std::optional<double>(const PassState& pass, long long pixels)> recorded_speed;
     // Not an event: counts a video's frames (frame_pairing.h), asked as a
     // video ends only when its run of the whole videos scored fewer frame
     // pairs than their lengths hold, to tell whether their frames were paired

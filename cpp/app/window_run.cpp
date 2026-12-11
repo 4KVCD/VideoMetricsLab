@@ -11,16 +11,6 @@
 
 namespace vml::app {
 
-namespace {
-
-// A task's rate is its frames over the last ten seconds of the run's own
-// clock, once two have passed (the Python app's _RATE_WINDOW_SECONDS and
-// _RATE_MIN_SECONDS).
-constexpr double rate_window_seconds = 10.0;
-constexpr double rate_min_seconds = 2.0;
-
-}  // namespace
-
 void WindowRun::start(std::vector<std::shared_ptr<RowData>> job_rows, std::vector<std::shared_ptr<RowData>> checked,
                       int skipped, double now, std::string started_utc) {
     jobs_.clear();
@@ -46,6 +36,7 @@ void WindowRun::start(std::vector<std::shared_ptr<RowData>> job_rows, std::vecto
 void WindowRun::start_count(std::vector<std::shared_ptr<RowData>> checked) {
     counting_only_ = true;
     jobs_.clear();
+    progress_ = Progress();  // by the index of a job: nothing of the run before
     checked_ = std::move(checked);
     cancelled_ = false;
     cancel_requested_ = false;
@@ -77,6 +68,7 @@ void WindowRun::resume(double now) {
     if (paused_since_) {
         paused_total_ += now - *paused_since_;
         paused_since_.reset();
+        progress_.paused.clear();
     }
 }
 
@@ -107,7 +99,8 @@ void WindowRun::job_started(int index) {
 
 void WindowRun::mark_over(int index, bool cut) {
     (cut ? progress_.cut : progress_.finished).insert(index);
-    progress_.tasks.erase(index);
+    progress_.states.erase(index);
+    progress_.paused.erase(index);
 }
 
 int WindowRun::videos_in_progress() const {
@@ -116,9 +109,8 @@ int WindowRun::videos_in_progress() const {
 }
 
 RunCounts WindowRun::counts() const {
-    // How far the queue has got: each video counts alike, a video in
-    // progress by its tasks' frames counted (a task done counts whole). Only
-    // a rough measure, shown as a thin bar, as the status line explains.
+    // How far the queue has got: the mean of the run's videos, each alike. One that has not begun, or whose number of
+    // frames is not known, counts as 0 until it ends.
     // Once Cancel is clicked, where it was then (request_cancel). A video
     // cut short by the cancel is not finished.
     RunCounts counts;
@@ -134,89 +126,58 @@ RunCounts WindowRun::counts() const {
         return counts;
     }
     double counted = static_cast<double>(progress_.finished.size());
-    for (const auto& [index, tasks] : progress_.tasks) {
-        if (progress_.finished.contains(index) || tasks.empty()) {
-            continue;
-        }
-        double sum = 0.0;
-        for (const TaskSnapshot& task : tasks) {
-            sum += task.state == TaskStatus::done ? 1.0
-                   : task.expected > 0
-                       ? std::clamp(static_cast<double>(task.current) / static_cast<double>(task.expected), 0.0, 1.0)
-                       : 0.0;
-        }
-        counted += sum / static_cast<double>(tasks.size());
+    for (const auto& [index, told] : progress_.states) {
+        counted += shown_state(index)->state.percent.value_or(0.0) / 100.0;
     }
     counts.fraction = std::clamp(counted / counts.total, 0.0, 1.0);
     return counts;
 }
 
-void WindowRun::note_fallbacks(int index, const std::vector<TaskSnapshot>& tasks) {
-    // A task's status saying that a GPU route failed and its metrics went
-    // elsewhere, or that the app's own decoder failed or refused a video and
-    // the pass decodes it another way (fallback_note_code), kept for the
-    // video's row: its line says only that it started over. Kept as the
-    // engine says it, and translated once, for the row: a task's note comes
-    // with every progress report after it.
-    for (const TaskSnapshot& task : tasks) {
-        if (!task.note) {
-            continue;
-        }
-        std::vector<std::string>& notes = progress_.fallbacks[index];
-        if (std::find(notes.begin(), notes.end(), task.note->text) == notes.end()) {
-            notes.push_back(task.note->text);
+void WindowRun::set_state(int index, VideoState state, double now) {
+    // Kept as the engine says them, and translated once, for the row: its lines say only that it starts over.
+    for (const FallbackNote& note : state.fallbacks) {
+        std::vector<BackupUsed>& backups = progress_.backups[index];
+        if (std::find(backups.begin(), backups.end(), note.backup) == backups.end()) {
+            backups.push_back(note.backup);
         }
     }
+    progress_.states[index] = {std::move(state), elapsed(now).value_or(0.0)};
 }
 
-void WindowRun::pause_free_rates(int index, std::vector<TaskSnapshot>& tasks, double now) {
-    // Each running task's recent rate: its frames over the run's own clock,
-    // which leaves pauses out (elapsed), over the last ten seconds once there
-    // are two. Don't use the rate the tasks report: it is an average from
-    // their start (FFmpeg's own fps, and Vship's passes') that counts pauses:
-    // after a 4-second pause it reads about half the speed, and takes most of
-    // the task to recover. A pass of a GPU task, or a retry that counts again
-    // from the start, is measured afresh.
-    const std::optional<double> run_now = elapsed(now);
-    if (!run_now) {
-        return;
+std::optional<VideoView> WindowRun::view(int index, double now) const {
+    const Progress::Told* const told = shown_state(index);
+    if (told == nullptr) {
+        return std::nullopt;
     }
-    // Keyed by the snapshot's place: a video's snapshots are listed in its plan's order (JobRun::snapshots).
-    for (std::size_t place = 0; place < tasks.size(); ++place) {
-        TaskSnapshot& task = tasks[place];
-        if (task.state != TaskStatus::running) {
-            continue;
-        }
-        auto& samples = progress_.rate_samples[{index, place, task.phase ? (*task.phase)[0] : 0}];
-        if (!samples.empty() && task.current < samples.back().second) {
-            samples.clear();  // counting again from the start: a retry
-        }
-        samples.emplace_back(*run_now, task.current);
-        while (samples.size() > 2 && *run_now - samples[1].first >= rate_window_seconds) {
-            samples.pop_front();
-        }
-        const auto [since, then] = samples.front();
-        if (*run_now - since >= rate_min_seconds && task.current > then) {
-            task.fps = static_cast<double>(task.current - then) / (*run_now - since);
-        }
-    }
+    const Hold hold = cancel_requested_ ? Hold::canceling : paused_since_ ? Hold::paused : Hold::none;
+    return view_of(told->state, hold, elapsed(now).value_or(0.0) - told->at);
 }
 
-QString WindowRun::summary(int running) const {
-    // The queue in counts, such as "3 videos: 1 done, 2 in progress". "In
-    // progress", not "running": a video whose CPU metrics are done while it
-    // waits for the GPU is in progress. Videos skipped because they were
+const WindowRun::Progress::Told* WindowRun::shown_state(int index) const {
+    for (const std::map<int, Progress::Told>* states : {&progress_.paused, &progress_.states}) {
+        if (const auto told = states->find(index); told != states->end()) {
+            return &told->second;
+        }
+    }
+    return nullptr;
+}
+
+QString WindowRun::summary(int running, std::optional<double> now) const {
+    // The queue in counts, such as "3 videos: 1 done, 2 in progress, 0:00:05
+    // elapsed", or "1 video in progress, 0:00:05 elapsed" while they all are.
+    // "In progress", not "running": a video whose CPU metrics are done while
+    // it waits for the GPU is in progress. Videos skipped because they were
     // already scored are counted too, because the message saying so at the
     // start is replaced within a second.
     // A cancelled run's videos it had started and not finished were
     // cancelled, and those it had not reached were never started, rather
-    // than still queued. A video the cancel cut short, what had finished
+    // than still waiting. A video the cancel cut short, what had finished
     // kept, is cancelled as soon as it is over (it is not in progress).
     const int total = static_cast<int>(jobs_.size());
     const int done = static_cast<int>(progress_.finished.size());
     const int cancelled =
         static_cast<int>(progress_.cut.size()) + (cancelled_ ? std::max(0, videos_in_progress() - running) : 0);
-    const int queued = std::max(0, total - done - running - cancelled);
+    const int waiting = std::max(0, total - done - running - cancelled);
     // Failures as they happen: otherwise a video that failed would leave the
     // lines below and count as done until the run's end message said so.
     QStringList failures;
@@ -237,49 +198,82 @@ QString WindowRun::summary(int running) const {
     if (cancelled > 0) {
         counts.append(app::tr("{count} canceled", {{"count", cancelled}}));
     }
-    if (queued > 0) {
-        counts.append(cancelled_ ? app::tr("{count} not started", {{"count", queued}})
-                                 : app::tr("{count} queued", {{"count", queued}}));
+    if (waiting > 0) {
+        counts.append(cancelled_ ? app::tr("{count} not started", {{"count", waiting}})
+                                 : app::tr("{count} waiting", {{"count", waiting}}));
     }
-    QString summary =
-        ntr("{count} video: {counts}", "{count} videos: {counts}", total, {{"counts", counts.join(app::tr(", "))}});
-    if (skipped_ > 0) {
-        summary += app::tr(" ({count} already scored, not recalculated)", {{"count", skipped_}});
+    QString summary = running == total
+                          ? ntr("{count} video in progress", "{count} videos in progress", total)
+                          : ntr("{count} video: {counts}", "{count} videos: {counts}", total,
+                                {{"counts", counts.join(app::tr(", "))}});
+    if (const std::optional<double> taken = now ? elapsed(*now) : std::nullopt) {
+        summary += app::tr(", ") + app::tr("{time} elapsed", {{"time", format_hms(*taken)}});
     }
-    return summary;
+    return summary + skipped_text();
 }
 
-QString WindowRun::end_message(int fallbacks, double now) const {
-    // How the run ended and how long it took, such as "Finished in 2:29:51:
-    // 1 video failed, 1 with some metrics failed (hover over their names for
-    // why)." A video with some metrics failed and the rest scored is counted
-    // apart from a failed video, and one scored whole with a fallback
-    // apart from both.
-    const std::optional<double> took_seconds = elapsed(now);
-    const QString took = took_seconds ? QString::fromStdString(format_hms(*took_seconds)) : QString();
+QString WindowRun::skipped_text() const {
+    return skipped_ > 0 ? app::tr(" ({count} already scored, not recalculated)", {{"count", skipped_}}) : QString();
+}
+
+bool WindowRun::has_scores() const {
+    return static_cast<int>(progress_.finished.size()) > failed_ ||
+           std::any_of(progress_.cut.begin(), progress_.cut.end(), [this](int index) {
+               const std::shared_ptr<const RunFacts>& facts = jobs_[static_cast<std::size_t>(index)].facts;
+               return facts && std::any_of(facts->metrics.begin(), facts->metrics.end(), [](const auto& metric) {
+                          return metric.second.status == metric_calculated;
+                      });
+           });
+}
+
+QString WindowRun::end_message(int backups, double now) const {
+    // How the run ended and how long it took, such as "Finished in 2:29:51.
+    // 1 video failed, some metrics failed for 1 video (hover over their names
+    // for details)." A video with some metrics failed and the rest scored is
+    // told apart from a failed video, and one scored whole with a backup
+    // method apart from both.
+    const QString took = QString::fromStdString(format_hms(elapsed(now).value_or(0.0)));
     if (cancelled_) {
-        return took_seconds ? app::tr("Canceled after {time}.", {{"time", took}}) : app::tr("Canceled.");
+        return app::tr("Canceled after {time}.", {{"time", took}}) + " " +
+               (has_scores() ? app::tr("The finished scores were kept.") : app::tr("No scores were finished."));
+    }
+    const int named = failed_ + partly_failed_ + backups;
+    if (named == 0) {
+        return app::tr("Finished in {time}.", {{"time", took}});
+    }
+    if (failed_ == static_cast<int>(jobs_.size())) {
+        return ntr("No scores: all metrics failed (hover over the name for why).",
+                   "No scores: all metrics failed (hover over the names for why).", failed_);
     }
     QStringList issues;
     if (failed_ > 0) {
         issues.append(ntr("{count} video failed", "{count} videos failed", failed_));
     }
     if (partly_failed_ > 0) {
-        issues.append(app::tr("{count} with some metrics failed", {{"count", partly_failed_}}));
+        issues.append(ntr("some metrics failed for {count} video", "some metrics failed for {count} videos",
+                          partly_failed_));
     }
-    if (fallbacks > 0) {
-        issues.append(app::tr("{count} with a fallback", {{"count", fallbacks}}));
+    if (backups > 0) {
+        issues.append(
+            ntr("{count} video needed a backup method", "{count} videos needed a backup method", backups));
     }
-    if (issues.isEmpty()) {
-        return took_seconds ? app::tr("Done in {time}.", {{"time", took}}) : app::tr("Done.");
+    QString listed = issues.join(app::tr(", "));
+    listed[0] = listed[0].toUpper();  // it begins a sentence
+    return app::tr("Finished in {time}. {issues} ({why}).",
+                   {{"time", took},
+                    {"issues", listed},
+                    {"why", named == 1 ? app::tr("hover over its name for details")
+                                       : app::tr("hover over their names for details")}});
+}
+
+QString WindowRun::end_details(int backups, double now) const {
+    const auto total = static_cast<long long>(jobs_.size());
+    const QString message = end_message(backups, now);
+    if (cancelled_) {
+        return total == 1 && skipped_ == 0 ? message : message + " " + app::tr("{counts}.", {{"counts", summary(0)}});
     }
-    const QString why = failed_ + partly_failed_ + fallbacks == 1 ? app::tr("hover over its name for why")
-                                                                  : app::tr("hover over their names for why");
-    const QString listed = issues.join(app::tr(", "));
-    if (!took_seconds) {
-        return app::tr("Finished: {issues} ({why}).", {{"issues", listed}, {"why", why}});
-    }
-    return app::tr("Finished in {time}: {issues} ({why}).", {{"time", took}, {"issues", listed}, {"why", why}});
+    const QString videos = ntr("{count} video", "{count} videos", total) + skipped_text();
+    return message + " " + app::tr("{counts}.", {{"counts", videos}});
 }
 
 QString WindowRun::job_label(int index) const {

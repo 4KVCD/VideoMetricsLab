@@ -7,6 +7,8 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstddef>
+#include <functional>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -19,20 +21,20 @@
 
 #include "vml/platform/console.h"
 #include "vml/python_text.h"
-#include "vml/run_line.h"
 
 namespace vml::cli {
 
-// The run's progress on stderr, nothing with --quiet: lines that stay, and
-// a line for each video. On a terminal the videos share one line, redrawn
-// in place as the window draws its lines: at once when what it says apart
-// from its figures changes (line_shape), and with new figures once a
-// second, the videos with new figures taking the line in turn. Elsewhere
-// each video's line is written out, at most every ten seconds.
+// The run's progress on stderr, nothing with --quiet: lines that stay, and how far the videos are. On a terminal that is
+// one line, of the first of the running videos until it ends, then of the next: redrawn in place, as the window draws its
+// lines, at once when its words change, and once a second as its figures go on. Elsewhere each video's line is written
+// out, at most every ten seconds.
 class Progress {
     using Clock = std::chrono::steady_clock;
 
 public:
+    // Makes a video's line, of at most `width` characters, as it is `since` seconds after it was told.
+    using LineText = std::function<std::string(double since, std::size_t width)>;
+
     // With `jsonl` (--progress jsonl), everything is written as events, a
     // JSON object a line (event()), -q or not: for a program to read.
     explicit Progress(bool quiet, bool jsonl = false)
@@ -104,10 +106,9 @@ public:
         }
     }
 
-    // Shows `text`, the line of the video of job `index`; `shape` is what it
-    // says apart from its figures (line_shape). Not once the video has ended
-    // (finished): a stopped video's tasks may still tell their state.
-    void job(std::size_t index, const std::string& text, const LineShape& shape) {
+    // What the line of the video of job `index` says from now on; `other_words`: not only other figures. Not once it has
+    // ended (finished): a stopped video's tasks may still tell their state.
+    void job(std::size_t index, LineText text, bool other_words) {
         if (quiet_ || jsonl_) {  // (jsonl: job_event)
             return;
         }
@@ -115,30 +116,22 @@ public:
         if (canceling_ || ended_.contains(index)) {
             return;
         }
-        if (!redraw_) {
-            const Clock::time_point now = Clock::now();
-            const auto last = last_written_.find(index);
-            if (last == last_written_.end() || now - last->second.when >= write_every_) {
-                last_written_[index] = {now, text};
-                write(text);
-            }
-            return;
-        }
         const auto [found, added] = lines_.try_emplace(index);
         Line& line = found->second;
-        line.text = text;
-        if (added || line.shape != shape) {
-            line.shape = shape;
-            draw(index);
-        } else {
-            line.due = true;
+        line.text = std::move(text);
+        line.told = Clock::now();
+        if (!redraw_) {
+            if (!line.written || line.told - *line.written >= write_every_) {
+                line.written = line.told;
+                write(line.text(0.0, std::numeric_limits<std::size_t>::max()));
+            }
+        } else if (lines_.begin()->first == index && (added || other_words)) {
+            draw();
         }
     }
 
     // Writes `text`, a line that stays, for the video of job `index`, which
-    // has ended: its line is not drawn again. Elsewhere than on a terminal,
-    // not when it is the video's last line written (a short video's only
-    // progress line can be its final count).
+    // has ended: its line is not drawn again.
     // With --progress jsonl, a "video_done" event with `status` ("done",
     // "partial", "failed", "cancelled", "timed_out") where given, and `text`.
     void finished(std::size_t index, const std::string& text, const char* status = nullptr) {
@@ -154,19 +147,15 @@ public:
             write_event(with_job(index, std::move(event)));
             return;
         }
+        const bool was_shown = !lines_.empty() && lines_.begin()->first == index;
         lines_.erase(index);
-        if (shown_index_ == index) {
+        if (was_shown && redraw_ && !quiet_) {
             platform::write_text(platform::Stream::error, wipe());
             shown_.clear();
-            shown_index_.reset();
         }
-        const auto last = last_written_.find(index);
-        const bool written_already = last != last_written_.end() && last->second.text == text;
-        if (last != last_written_.end()) {
-            last_written_.erase(last);
-        }
-        if (!written_already) {
-            write(text);
+        write(text);
+        if (was_shown && redraw_ && !quiet_ && !lines_.empty()) {
+            draw();
         }
     }
 
@@ -179,7 +168,6 @@ public:
         }
         canceling_ = true;
         shown_.clear();
-        shown_index_.reset();
         lines_.clear();
     }
 
@@ -191,40 +179,25 @@ public:
             platform::write_text(platform::Stream::error, wipe());
         }
         shown_.clear();
-        shown_index_.reset();
         lines_.clear();
     }
 
 private:
+    // A running video's line, when it was told, and when it was written last (elsewhere than on a terminal).
     struct Line {
-        std::string text;
-        LineShape shape;
-        bool due = false;  // it has new figures, not drawn yet
+        LineText text;
+        Clock::time_point told;
+        std::optional<Clock::time_point> written;
     };
 
-    // Once a second until the run ends: the line of the next video with new
-    // figures, after the one shown, so that videos running at once take the
-    // line in turn.
+    // Once a second until the run ends: the line with its new figures.
     void tick() {
         std::unique_lock lock(mutex_);
         while (!woken_.wait_for(lock, redraw_every_, [this] { return stopping_; })) {
-            if (const std::optional<std::size_t> next = next_due()) {
-                draw(*next);
+            if (!lines_.empty()) {
+                draw();
             }
         }
-    }
-
-    std::optional<std::size_t> next_due() const {
-        const auto is_due = [](const auto& line) { return line.second.due; };
-        const auto after = shown_index_ ? lines_.upper_bound(*shown_index_) : lines_.begin();
-        auto found = std::find_if(after, lines_.end(), is_due);
-        if (found == lines_.end()) {
-            found = std::find_if(lines_.begin(), after, is_due);
-            if (found == after) {
-                return std::nullopt;
-            }
-        }
-        return found->first;
     }
 
     // Stops the ticks; the thread ends before this returns.
@@ -241,13 +214,11 @@ private:
         }
     }
 
-    // Draws the line of the video of job `index` in place of the one shown.
-    void draw(std::size_t index) {
-        Line& line = lines_.at(index);
-        line.due = false;
+    // Draws the first running video's line in place of the one shown.
+    void draw() {
+        const Line& line = lines_.begin()->second;
         const std::string wiped = wipe();
-        shown_ = first_characters(line.text, 118);
-        shown_index_ = index;
+        shown_ = line.text(std::chrono::duration<double>(Clock::now() - line.told).count(), widest_line_);
         platform::write_text(platform::Stream::error, wiped + shown_);
     }
 
@@ -300,6 +271,7 @@ private:
 
     static constexpr std::chrono::seconds redraw_every_{1};
     static constexpr std::chrono::seconds write_every_{10};
+    static constexpr std::size_t widest_line_ = 118;  // characters
     const bool quiet_;
     const bool redraw_;
     const bool jsonl_;
@@ -310,21 +282,13 @@ private:
     std::map<std::size_t, Clock::time_point> last_event_;
     std::set<std::size_t> ended_;
     std::mutex mutex_;
-    // On a terminal: each running video's line, the one being redrawn, and
-    // the thread that draws new figures once a second.
+    // The running videos; on a terminal the line being redrawn, and the thread that draws new figures once a second.
     std::map<std::size_t, Line> lines_;
     std::string shown_;
-    std::optional<std::size_t> shown_index_;
     std::thread ticker_;
     std::condition_variable woken_;
     bool stopping_ = false;
     bool canceling_ = false;  // canceling() was called
-    // Elsewhere: when each running video's line was last written, and what it said.
-    struct Written {
-        Clock::time_point when;
-        std::string text;
-    };
-    std::map<std::size_t, Written> last_written_;
 };
 
 }  // namespace vml::cli

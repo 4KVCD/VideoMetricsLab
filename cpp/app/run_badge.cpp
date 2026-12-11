@@ -31,7 +31,6 @@ bool RunBadge::ticks_now(const RunTicks& ticks) {
 }
 
 BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts, bool cancelling) {
-    const QString of = app::tr("{done} of {total}", {{"done", counts.finished}, {"total", counts.total}});
     QStringList parts;
     BadgeLook look;
     switch (phase) {
@@ -58,7 +57,7 @@ BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts
                           : app::tr("Videos {first}\xE2\x80\x93{last} of {total}",
                                     {{"first", first}, {"last", last}, {"total", counts.total}});
         look.fraction = std::clamp(counts.fraction, 0.0, 1.0);
-        parts = {working, app::tr("{percent} %", {{"percent", static_cast<int>(look.fraction * 100)}})};
+        parts = {working, app::tr("{percent}%", {{"percent", static_cast<int>(look.fraction * 100)}})};
         if (paused) {
             parts.prepend(app::tr("Paused"));
         }
@@ -66,18 +65,19 @@ BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts
     }
     case RunBadge::Phase::done:
         look.fraction = 1.0;  // every video is over, failed or not
+        // "Finished", as the run's end message and its notification say it
         if (counts.failed > 0) {
-            // "Finished", as the run's end message has it with failures
-            // (WindowRun::end_message), and the notification of such a run.
             parts = {app::tr("Finished"), app::tr("{count} failed", {{"count", counts.failed}})};
             look.tone = BadgeLook::Tone::error;
         } else {
-            parts = {app::tr("Done"), of};
+            parts = {app::tr("Finished"),
+                     app::tr("{done} of {total}", {{"done", counts.finished}, {"total", counts.total}})};
         }
         break;
     case RunBadge::Phase::cancelled:
         look.fraction = std::clamp(counts.fraction, 0.0, 1.0);  // where it stopped
-        parts = {app::tr("Canceled"), of};
+        parts = {app::tr("Canceled"),
+                 app::tr("{done} of {total} finished", {{"done", counts.finished}, {"total", counts.total}})};
         look.tone = BadgeLook::Tone::muted;
         break;
     }

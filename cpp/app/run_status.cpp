@@ -6,19 +6,18 @@
 #include <algorithm>
 #include <string>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "i18n.h"
-#include "job_lines.h"
 #include "label_widgets.h"
 #include "metric_order.h"
+#include "run_words.h"
 #include "theme.h"
 #include "title_bar.h"
+#include "video_lines.h"
 #include "window_helpers.h"
 #include "window_run.h"
 #include "vml/metrics.h"
-#include "vml/time_format.h"
 
 namespace vml::app {
 
@@ -59,18 +58,41 @@ RunTicks listed_ticks(RunTicks ticks) {
     return ticks;
 }
 
-// The run line's words in the window's language (run_line.h's Wording).
-const Wording& window_wording() {
-    static const Wording wording{
-        [](std::string_view english, const WordingValues& values) {
-            std::vector<NamedValue> named;
-            for (const auto& [name, value] : values) {
-                named.push_back({name.c_str(), std::visit([](const auto& held) { return FormatValue(held); }, value)});
-            }
-            return app::tr(qt_text(english), named).toStdString();
-        },
-    };
-    return wording;
+// Each metric of a video that failed: those that failed for the same reason
+// together, by their names on the videos' lines.
+QStringList failed_metrics(const RowData& row_data) {
+    std::vector<std::pair<QString, std::vector<std::string>>> reasons;  // why, and the metrics' keys
+    for (const MetricDefinition* metric : shown_metrics()) {
+        const auto found = row_data.metric_failures.find(std::string(metric->key));
+        if (metric->is_plane() || found == row_data.metric_failures.end()) {
+            continue;  // a plane fails with its metric, which says so
+        }
+        const QString& why = found->second;
+        auto same = std::find_if(reasons.begin(), reasons.end(), [&why](const auto& known) { return known.first == why; });
+        if (same == reasons.end()) {
+            same = reasons.insert(reasons.end(), {why, {}});
+        }
+        same->second.emplace_back(metric->key);
+    }
+    QStringList lines;
+    for (const auto& [why, keys] : reasons) {
+        QStringList names;
+        for (const std::string& name : shown_names(keys)) {
+            names.append(qt_text(name));
+        }
+        lines.append(app::tr("{metrics} failed: {error}",
+                             {{"metrics", names.join(app::tr(", "))}, {"error", tr_message(why)}}));
+    }
+    return lines;
+}
+
+// What a video's lines say below its first one: its places', then its decoders', empty while nothing is known of them.
+QStringList below_of(const VideoWords& words) {
+    QStringList lines;
+    for (const std::string& place : words.places) {
+        lines.append(qt_text(place));
+    }
+    return lines << qt_text(words.decoder);
 }
 
 }  // namespace
@@ -79,11 +101,14 @@ RunStatus::RunStatus(Window window) : window_(std::move(window)) {
     // A run's tick: once a second, its lines' new figures and the time it
     // has taken.
     tick_timer_.setInterval(1000);
-    connect(&tick_timer_, &QTimer::timeout, this, [this] { tick(); });
+    connect(&tick_timer_, &QTimer::timeout, this, [this] {
+        draw_videos();
+        update();
+    });
 }
 
 void RunStatus::begin() {
-    lines_ = RunLines();
+    drawn_.clear();
     window_.lines.clear();
     hold_ = Hold::none;
     counting_saved_ = false;
@@ -97,17 +122,18 @@ void RunStatus::begin_count(const QString& status_before) {
     status_before_count_ = status_before;
 }
 
-void RunStatus::end_count() { hold_ = Hold::none; }
+void RunStatus::end_count() {
+    hold_ = Hold::none;
+    counting_saved_ = false;
+}
 
 void RunStatus::job_started(int index) {
-    window_.lines.open(index, window_.book.job_label(index));  // its tasks say what they do at once (JobRun::begin)
+    draw_video(index);
     update();
 }
 
 void RunStatus::job_over(int index) {
-    lines_.lines_due.erase(index);
-    lines_.line_shape.erase(index);
-    lines_.line_parts.erase(index);
+    drawn_.erase(index);
     window_.lines.close(index);
     update();
 }
@@ -118,7 +144,7 @@ void RunStatus::paused(bool on) {
     } else if (hold_ == Hold::paused) {
         hold_ = counting_saved_ ? Hold::message : Hold::none;  // counting_saved's message
     }
-    redraw_job_lines();
+    draw_videos();
     update();
 }
 
@@ -128,13 +154,15 @@ void RunStatus::hold(const QString& message) {
 }
 
 void RunStatus::canceling() {
-    redraw_job_lines();
+    draw_videos();
     update();
 }
 
 void RunStatus::end() {
     tick_timer_.stop();
     hold_ = Hold::none;
+    counting_saved_ = false;
+    window_.lines.clear();
     badge_.end(window_.book.cancelled(), window_.book.counts(), ended_tooltip(), window_.ticks());
 }
 
@@ -155,11 +183,10 @@ void RunStatus::counting_saved(std::size_t count) {
     }
 }
 
-void RunStatus::redraw_job_lines() {
-    // Every video's line, now: on Pause, Resume and Cancel.
-    for (const int index : window_.lines.indices()) {
-        if (window_.book.progress().tasks.contains(index)) {
-            render_job_progress(index);
+void RunStatus::draw_videos() {
+    for (const int index : window_.book.progress().running) {
+        if (!window_.book.over(index)) {
+            draw_video(index);
         }
     }
 }
@@ -185,11 +212,7 @@ void RunStatus::update() {
 }
 
 QString RunStatus::queue_line() const {
-    const int running = window_.book.videos_in_progress();
-    const std::optional<double> elapsed = window_.book.elapsed(window_.clock());
-    const QString elapsed_text =
-        elapsed ? "   ·   " + app::tr("Elapsed: {time}", {{"time", format_hms(*elapsed)}}) : QString();
-    const QString summary = window_.book.summary(running) + elapsed_text;
+    const QString summary = window_.book.summary(window_.book.videos_in_progress(), window_.clock());
     return hold_ == Hold::paused ? app::tr("Paused   ·   ") + summary : summary;
 }
 
@@ -202,16 +225,20 @@ QString RunStatus::running_tooltip() const {
         if (window_.book.over(index)) {
             continue;
         }
-        const auto parts = lines_.line_parts.find(index);
-        html += tooltip_video(window_.book.job_label(index),
-                              parts != lines_.line_parts.end() ? parts->second : QStringList());
+        QStringList lines;
+        if (const auto drawn = drawn_.find(index); drawn != drawn_.end()) {
+            const VideoWords words = words_of(index, drawn->second);
+            lines = QStringList{(qt_text(words.percent) + "   " + qt_text(words.beside)).trimmed()} + below_of(words);
+            lines.removeAll(QString());
+        }
+        html += tooltip_video(window_.book.job_label(index), lines);
     }
     return html;
 }
 
 QString RunStatus::ended_tooltip() const {
     // Made once, as the run ends: its elapsed time would grow after it.
-    QString html = tooltip_lines({end_message() + "  " + window_.book.summary(0)});
+    QString html = tooltip_lines({window_.book.end_details(backup_count(), window_.clock())});
     for (const WindowRun::Job& job : window_.book.jobs()) {
         const std::shared_ptr<RowData>& row_data = job.row;
         if (!window_.row_index_of(row_data.get())) {
@@ -221,17 +248,7 @@ QString RunStatus::ended_tooltip() const {
         if (row_data->analysis_status == RowState::failed) {
             lines.append(tr_message(row_data->status_detail.section("\n\n", 0, 0)));  // the video's reason
         } else if (row_data->analysis_status == RowState::partly_failed) {
-            for (const MetricDefinition* shown : shown_metrics()) {
-                const MetricDefinition& metric = *shown;
-                if (metric.is_plane()) {
-                    continue;  // a plane fails with its metric, which says so
-                }
-                const auto why = row_data->metric_failures.find(std::string(metric.key));
-                if (why != row_data->metric_failures.end()) {
-                    lines.append(app::tr("{metrics} failed: {error}",
-                                         {{"metrics", qt_text(metric.label)}, {"error", tr_message(why->second)}}));
-                }
-            }
+            lines = failed_metrics(*row_data);
         }
         if (!lines.isEmpty()) {
             html += tooltip_video(text_of(row_data->path.stem()), lines, true);
@@ -288,86 +305,57 @@ void RunStatus::show_badge() {
     buttons->set_progress({look.text, look.fraction, tooltip, look.state, tone});
 }
 
-QString RunStatus::end_message() const {
-    // WindowRun::end_message, with the videos whose rows show a fallback.
-    return window_.book.end_message(fallback_count(), window_.clock());
-}
+QString RunStatus::end_message() const { return window_.book.end_message(backup_count(), window_.clock()); }
 
-QString RunStatus::with_fallbacks(int index, const QString& detail) const {
-    // A finished video's row detail, with its fallbacks after it.
-    const auto notes = window_.book.progress().fallbacks.find(index);
-    if (notes == window_.book.progress().fallbacks.end()) {
+QString RunStatus::with_backups(int index, const QString& detail) const {
+    const auto backups = window_.book.progress().backups.find(index);
+    if (backups == window_.book.progress().backups.end()) {
         return detail;
     }
-    QStringList lines{app::tr("Fallbacks:")};
-    for (const std::string& note : notes->second) {
-        lines.append("• " + tr_message(QString::fromStdString(note)));
-    }
-    return (detail.isEmpty() ? QString() : detail + "\n\n") + lines.join("\n");
+    return (detail.isEmpty() ? QString() : detail + "\n\n") + backup_lines(backups->second);
 }
 
-int RunStatus::fallback_count() const {
-    // The videos with a fallback and every score, whose rows show it, for
-    // the run's end message: one that failed, wholly or partly, is counted as
-    // that, and its row names the fallback too.
-    return static_cast<int>(std::count_if(
-        window_.book.progress().fallbacks.begin(), window_.book.progress().fallbacks.end(), [this](const auto& notes) {
-            const RowData* row_data = window_.book.job_row(notes.first).get();
-            const std::optional<RowState> state = row_data->analysis_status;
-            return window_.row_index_of(row_data) && state != RowState::failed && state != RowState::partly_failed &&
-                   !(state && finished_not_shown(*state));
-        }));
+int RunStatus::backup_count() const {
+    // The videos with every score whose rows show a backup method, for the
+    // run's end message: one that failed, wholly or partly, is counted as
+    // that, and its row names the backup method too.
+    const auto& backups = window_.book.progress().backups;
+    return static_cast<int>(std::count_if(backups.begin(), backups.end(), [this](const auto& used) {
+        const RowData* row_data = window_.book.job_row(used.first).get();
+        const std::optional<RowState> state = row_data->analysis_status;
+        return window_.row_index_of(row_data) && state != RowState::failed && state != RowState::partly_failed &&
+               !(state && finished_not_shown(*state));
+    }));
 }
 
-void RunStatus::tick() {
-    // Once a second during a run: the lines with new figures, then the
-    // status line (the time it has taken).
-    for (const int index : std::exchange(lines_.lines_due, {})) {
-        render_job_progress(index);
-    }
-    update();
+VideoWords RunStatus::words_of(int index, const VideoView& view) const {
+    const WindowRun::Job& job = window_.book.jobs()[static_cast<std::size_t>(index)];
+    return video_words(view, job.options.resample_test.has_value(), window_wording());
 }
 
-void RunStatus::render_job_progress(int index) {
-    // Draws a video's line from its tasks' latest state.
-    const auto tasks = window_.book.progress().tasks.find(index);
-    if (!window_.lines.has(index) || tasks == window_.book.progress().tasks.end()) {
+void RunStatus::draw_video(int index) {
+    const std::optional<VideoView> view = window_.book.view(index, window_.clock());
+    if (!view) {  // it says what it does at once (JobRun::begin)
+        window_.lines.set(index, {.name = window_.book.job_label(index)});
         return;
     }
-    const MetricLine line = window_.book.cancel_requested()
-                                ? canceling_line(tasks->second, window_wording())
-                                : metric_line(tasks->second, hold_ == Hold::paused, window_wording());
-    QStringList parts;
-    for (const std::string& part : line.parts) {
-        parts.append(qt_text(part));
+    const VideoWords words = words_of(index, *view);
+    VideoLine line{.name = window_.book.job_label(index),
+                   .percent = qt_text(words.percent),
+                   .beside = qt_text(words.beside),
+                   .below = below_of(words)};
+    if (!view->frames_done) {
+        line.done = view->percent.value_or(0.0) / 100.0;
     }
-    lines_.line_parts[index] = parts;  // the progress button's panel: its metric groups, one a line
-    // A resolution test decodes only its source.
-    const bool source_only =
-        window_.book.jobs()[static_cast<std::size_t>(index)].options.resample_test.has_value();  // as it started
-    if (!line.decoding.empty()) {
-        parts.append(qt_text(decoder_text(line.decoding, source_only, window_wording())));
-    }
-    QStringList tooltip{qt_text(line.tooltip)};
-    if (const std::string where = decoder_tooltip(line.decoding, source_only, window_wording()); !where.empty()) {
-        tooltip.append(qt_text(where));
-    }
-    // Metric names are not broken at their hyphens (MS-SSIM); the video's
-    // name may be, a long one needing it.
-    window_.lines.set(index, window_.book.job_label(index) + " — " + WrappingLabel::unhyphenated(parts.join("   ·   ")),
-                      tooltip.join("\n\n"));
+    window_.lines.set(index, line);
+    drawn_[index] = *view;
 }
 
-void RunStatus::task_progress(int index, LineShape shape) {
-    // Kept; the line is drawn again at once only when what it says apart
-    // from its figures changes, and its figures on the next tick.
-    const auto known = lines_.line_shape.find(index);
-    if (known == lines_.line_shape.end() || known->second != shape) {
-        lines_.line_shape[index] = std::move(shape);
-        render_job_progress(index);
-        lines_.lines_due.erase(index);
-    } else {
-        lines_.lines_due.insert(index);
+void RunStatus::video_changed(int index) {
+    const std::optional<VideoView> view = window_.book.view(index, window_.clock());
+    const auto drawn = drawn_.find(index);
+    if (view && (drawn == drawn_.end() || !same_but_figures(*view, drawn->second))) {
+        draw_video(index);
     }
 }
 

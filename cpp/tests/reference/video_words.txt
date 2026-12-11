@@ -1,0 +1,171 @@
+What is said of a running video, moment by moment (video_words_test.cpp makes this file; after a change of the
+words, the failing test prints it whole): what stands after its name and bar, then the lines below. The last
+ones are the command line's. The end of a run and the progress button are said elsewhere.
+
+It waits for other videos
+    Waiting for its turn
+    CPU metrics: PSNR queued (waiting for a free CPU slot)
+    GPU metrics: VMAF NEG queued (another video is using the GPU)
+
+It starts
+    Starting
+    CPU metrics: PSNR, SSIM, XPSNR
+    GPU metrics 1–2 of 4: VMAF NEG, VMAF v1
+
+Black bars are looked for
+    Checking for black bars 40.0% (0:00:04 remaining)
+    CPU metrics: PSNR, SSIM, XPSNR
+    GPU metrics 1–2 of 4: VMAF NEG, VMAF v1
+
+The same, nothing known of how far
+    Checking for black bars
+    CPU metrics: PSNR, SSIM, XPSNR
+    GPU metrics: VMAF NEG, VMAF v1
+
+It runs, two passes at once
+    38.2%   0:02:10 remaining
+    CPU metrics: PSNR, SSIM, XPSNR   25.0% (42.0 fps, 0:00:17 remaining)
+    GPU metrics 1–2 of 4: VMAF NEG, VMAF v1   50.0% (80.0 fps, 0:00:06 remaining)
+    Decoder: Source: GPU, test video: CPU
+
+The same, a second later
+    38.2%   0:02:09 remaining
+    CPU metrics: PSNR, SSIM, XPSNR   25.0% (42.0 fps, 0:00:16 remaining)
+    GPU metrics 1–2 of 4: VMAF NEG, VMAF v1   50.0% (80.0 fps, 0:00:05 remaining)
+    Decoder: Source: GPU, test video: CPU
+
+It runs, and some of the rest was never timed here
+    38.2%
+    CPU metrics: PSNR, SSIM, XPSNR   25.0% (42.0 fps, 0:00:17 remaining)
+    GPU metrics 1–2 of 4: VMAF NEG, VMAF v1   50.0% (80.0 fps, 0:00:06 remaining)
+    Decoder: Source: GPU, test video: CPU
+
+Between two passes
+    60.0%   0:01:10 remaining
+    CPU metrics done
+    GPU metrics 3 of 4: SSIMULACRA2 starting
+
+One metric is left
+    87.4%   0:00:31 remaining
+    CPU metrics done
+    GPU metrics 3 of 3: CVVDP   50.0% (47.3 fps, 0:00:10 remaining)
+    Decoder: Source: GPU, test video: CPU
+
+One slow metric is left
+    2.0%   7:54:26 remaining
+    CPU metrics done
+    GPU metrics: CVVDP   1.0% (0.03 fps, 8:05:17 remaining)
+    Decoder: Source: GPU, test video: CPU
+
+The number of frames is not known
+    1,200 frames done
+    CPU metrics: PSNR, SSIM, XPSNR   42.0 fps
+    GPU metrics: VMAF NEG, VMAF v1   80.0 fps
+    Decoder: Source: GPU, test video: CPU
+
+The video goes on past its length
+    99.9%   More frames than expected
+    CPU metrics: PSNR, SSIM, XPSNR   42.0 fps
+    Decoder: Source: GPU, test video: CPU
+
+It waits in the middle, for the GPU
+    15.0%   Waiting for the GPU
+    CPU metrics done
+    GPU metrics: VMAF NEG queued (another video is using the GPU)
+
+It waits in the middle, for the CPU
+    15.0%   Waiting for the CPU
+    CPU metrics: PSNR queued (waiting for a free CPU slot)
+    GPU metrics done
+
+One metric starts over beside the others
+    38.2%   0:02:10 remaining
+    CPU metrics: PSNR, SSIM, XPSNR   25.0% (42.0 fps, 0:00:17 remaining)
+    GPU metrics: VMAF NEG (starting over after a GPU error)
+    Decoder: Source: GPU, test video: CPU
+
+One goes on on the CPU
+    38.2%   0:02:10 remaining
+    CPU metrics: PSNR, SSIM, XPSNR   25.0% (42.0 fps, 0:00:17 remaining)   ·   CPU metrics: VMAF NEG (starting over on the CPU after a GPU error)
+    Decoder: Source: GPU, test video: CPU
+
+A metric has failed, the others go on
+    38.2%   0:02:10 remaining
+    CPU metrics: PSNR, SSIM, XPSNR   25.0% (42.0 fps, 0:00:17 remaining)
+    GPU metrics: CVVDP   50.0% (47.3 fps, 0:00:10 remaining)   ·   failed: Butteraugli
+    Decoder: Source: GPU, test video: CPU
+
+The last metric's last frames are in
+    99.9%   Finishing
+    CPU metrics done
+    GPU metrics 3 of 3: CVVDP   100.0%
+    Decoder: Source: GPU, test video: CPU
+
+Its scores are put together
+    99.9%   Finishing
+    CPU metrics done
+    GPU metrics done
+
+Its frames are counted
+    99.9%   Counting the video's frames (0:00:12 so far)
+    CPU metrics done
+    GPU metrics done
+
+Paused
+    38.2%   Paused
+    CPU metrics: PSNR, SSIM, XPSNR   25.0%
+    GPU metrics 1–2 of 4: VMAF NEG, VMAF v1   50.0%
+    Decoder: Source: GPU, test video: CPU
+
+Paused, one metric left
+    87.4%   Paused
+    CPU metrics done
+    GPU metrics 3 of 3: CVVDP   50.0%
+    Decoder: Source: GPU, test video: CPU
+
+Canceled
+    38.2%   Canceling...
+
+VMAF YUV and the colour difference, by their short names
+    25.0%   0:00:17 remaining
+    CPU metrics: CIEDE2000   25.0% (42.0 fps, 0:00:17 remaining)
+    GPU metrics: VMAF YUV   50.0% (80.0 fps, 0:00:06 remaining)
+    Decoder: Source: GPU, test video: CPU
+
+All of it starts over
+    38.2%   Starting over with another decoder
+    GPU metrics: VMAF NEG, PSNR
+
+All of it starts over
+    38.2%   Starting over after a decoding problem
+    GPU metrics: VMAF NEG, PSNR
+
+All of it starts over
+    38.2%   Starting over after a problem reading a video
+    GPU metrics: VMAF NEG, PSNR
+
+All of it starts over
+    38.2%   Low on memory, starting over in two parts
+    GPU metrics: VMAF NEG, PSNR
+
+All of it starts over
+    38.2%   Starting over after a GPU error
+    GPU metrics: VMAF NEG, PSNR
+
+All of it starts over
+    38.2%   Starting on the CPU instead of the GPU
+    GPU metrics: VMAF NEG, PSNR
+
+All of it starts over
+    38.2%   Starting over after an error
+    GPU metrics: VMAF NEG, PSNR
+
+All of it starts over on the CPU
+    38.2%   Starting over on the CPU after a GPU error
+    CPU metrics: VMAF NEG, PSNR
+
+The command line, wide and ever narrower
+    a film with a long name.mkv  38.2%  0:02:10 remaining  CPU metrics: PSNR, SSIM, XPSNR   25.0% (42.0 fps, 0:00:17 remaining)  GPU metrics 1–2 of 4: VMAF NEG, VMAF v1   50.0% (80.0 fps, 0:00:06 remaining)  Decoder: Source: GPU, test video: CPU
+    a film with a long name.mkv  38.2%  0:02:10 remaining  CPU 25.0% (42.0 fps)  GPU 50.0% (80.0 fps)
+    a film with a long name.mkv  38.2%  0:02:10 remaining
+    a film with...g name.mkv  38.2%  0:02:10 remaining

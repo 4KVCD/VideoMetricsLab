@@ -286,8 +286,8 @@ protected:
     }
     static void fail_the_first_video() { window_->on_job_failed(0, "the redo failed", {}); }
     static void end_the_run_cancelled() {
-        window_->run_book_.note_cancelled();
-        window_->on_all_finished();
+        window_->on_cancel_clicked();
+        EXPECT_TRUE(QTest::qWaitFor([] { return window_->run_ == nullptr; }));
     }
     static std::size_t run_videos() { return window_->run_book_.jobs().size(); }
     static int shown_tab() { return window_->tabs_->currentIndex(); }

@@ -38,7 +38,7 @@ void add_other_display_rows(const TestVideo& video, std::vector<std::vector<std:
                             std::vector<std::string>& lines) {
     const MetricDefinition& definition = metric_definition("cvvdp");
     for (const TestVideo& other : video.other_displays) {
-        for (const std::string& note : other.notes) {
+        for (const std::string& note : other.notes_said) {
             lines.push_back("  note: CVVDP on " + python_string_repr(other.display) + ": " + note);
         }
         const std::optional<Json> summary = other.result ? metric_summary(*other.result, "cvvdp") : std::nullopt;
@@ -325,7 +325,7 @@ std::string results_table(const VideoInfo& source, const std::vector<TestVideo>&
         if (!video.error.empty()) {
             lines.push_back("  " + video.error);
         }
-        for (const std::string& note : video.notes) {
+        for (const std::string& note : video.notes_said) {
             lines.push_back("  note: " + note);
         }
         for (const auto& [key, reason] : video.failures) {

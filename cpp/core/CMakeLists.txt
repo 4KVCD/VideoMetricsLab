@@ -37,8 +37,9 @@ add_library(vml_core
     src/job_run.cpp
     src/planned_gpu_checks.cpp
     src/task_plan.cpp
-    src/task_snapshot.cpp
     src/state_writer.cpp
+    src/typical_speeds.cpp
+    src/video_progress.cpp
     src/video_state.cpp
     src/yuv_scores.cpp
     src/saved_context.cpp
@@ -148,7 +149,9 @@ add_library(vml_core
     src/run_errors.cpp
     src/run_file.cpp
     src/run_json.cpp
-    src/run_line.cpp
+    src/video_view.cpp
+    src/video_words.cpp
+    src/wording.cpp
     src/run_record.cpp
     src/run_status.cpp
     src/saved_index.cpp

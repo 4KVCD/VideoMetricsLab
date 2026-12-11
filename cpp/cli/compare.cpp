@@ -768,7 +768,7 @@ void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks) {
             say_timed_out_videos(targets_, timed_out, *arguments_.video_timeout);
         }
         const double seconds = std::chrono::duration<double>(Clock::now() - started).count();
-        progress_->message(std::string(outcome_.cancelled ? "Cancelled" : "Finished") + " after " + format_hms(seconds));
+        progress_->message(std::string(outcome_.cancelled ? "Cancelled after " : "Finished in ") + format_hms(seconds));
     }
 }
 

@@ -153,7 +153,7 @@ std::map<std::string, std::string> cpu_metrics_unfit(const std::vector<std::stri
 std::string cpu_library_build();
 
 // Told, as a CPU scorer starts, which of its `metrics` the GPU calculates
-// (`on_gpu`: GpuMetricsScorer's; empty where none), for the run line (StatusKind::metrics_on_gpu).
+// (`on_gpu`: GpuMetricsScorer's; empty where none), for the video's state (StatusKind::metrics_on_gpu).
 using GpuMetricsReport =
     std::function<void(const std::vector<std::string>& metrics, const std::vector<std::string>& on_gpu)>;
 

@@ -17,8 +17,6 @@ namespace vml::job_parts {
 
 namespace {
 
-bool under_way(const PassState& pass) { return pass.phase != PassPhase::queued && pass.phase != PassPhase::ended; }
-
 bool same_keys(const std::vector<std::string>& some, const std::vector<std::string>& others) {
     return some.size() == others.size() &&
            std::all_of(some.begin(), some.end(), [&others](const std::string& key) { return contains(others, key); });
@@ -100,6 +98,11 @@ void give_reason(PassState& pass, Restart why, const std::vector<std::string>& a
     }
 }
 
+// How many frames a report promises in all; none: it does not know.
+std::optional<long long> promised(const TaskCount& counted) {
+    return counted.total >= counted.done && counted.total > 0 ? std::optional(counted.total) : std::nullopt;
+}
+
 // The pass has gone through `frames` frames of `length` (none: not known any more). Its scorer says that the last is in
 // with as many in all as it has done, and one more than it has done where the files promised no more (whole_so_far).
 void count(PassState& pass, long long frames, std::optional<long long> length, double fps) {
@@ -117,6 +120,15 @@ void count(PassState& pass, long long frames, std::optional<long long> length, d
     }
 }
 
+// The pass's scorer began again without a word of why: still a start over, not a count that falls. The attempt's number
+// stays, so that nothing that follows is taken for another's.
+void count_falls(PassState& pass) {
+    pass.frames = 0;
+    pass.fps = 0.0;
+    pass.phase = PassPhase::starting;
+    give_reason(pass, Restart::error, pass.left(), {});
+}
+
 }  // namespace
 
 StateWriter::StateWriter(const std::vector<std::vector<PlannedPass>>& tasks) {
@@ -124,6 +136,18 @@ StateWriter::StateWriter(const std::vector<std::vector<PlannedPass>>& tasks) {
         tasks_.push_back({.plan = plan, .passes = add_passes(plan)});
     }
     changed();
+}
+
+std::vector<std::string> StateWriter::on_gpu(std::size_t task, const std::vector<std::string>& keys) const {
+    std::vector<std::string> found;
+    for (const PassState& pass : state_.passes) {
+        for (const MetricState& metric : pass.metrics) {
+            if (metric.place == Device::gpu && among(tasks_[task].passes, pass.id) && contains(keys, metric.key)) {
+                found.push_back(metric.key);
+            }
+        }
+    }
+    return found;
 }
 
 PassState& StateWriter::pass(int id) {
@@ -225,11 +249,16 @@ void StateWriter::leave(Task& task, const std::vector<int>& but) {
     }
 }
 
-void StateWriter::waits(const std::vector<std::optional<TaskWait>>& tasks) {
+bool StateWriter::waits(const std::vector<std::optional<TaskWait>>& tasks) {
+    bool others = false;
     for (std::size_t task = 0; task < tasks_.size(); ++task) {
+        others = others || tasks_[task].wait != tasks[task];
         tasks_[task].wait = tasks[task];
     }
-    changed();
+    if (others) {
+        changed();
+    }
+    return others;
 }
 
 void StateWriter::takes(std::size_t task) {
@@ -284,7 +313,7 @@ void StateWriter::goes_on_on_cpu(std::size_t task, const std::vector<std::string
     changed();
 }
 
-void StateWriter::counts(std::size_t task, const TaskCount& counted) {
+bool StateWriter::counts(std::size_t task, const TaskCount& counted) {
     Task& own = tasks_[task];
     goes_on(own);
     if (counted.done < own.before) {
@@ -292,26 +321,46 @@ void StateWriter::counts(std::size_t task, const TaskCount& counted) {
     }
     own.reached = counted.done;
     const long long frames = counted.done - own.before;
-    std::optional<long long> length;
-    if (counted.total >= counted.done && counted.total > 0) {
-        length = (counted.total - own.before) / own.passes_left;
+    std::optional<long long> length = promised(counted);
+    if (length) {
+        length = (*length - own.before) / own.passes_left;
     }
     const bool fell = !own.now.empty() &&
                       std::all_of(own.now.begin(), own.now.end(), [&](int id) { return frames < pass(id).frames; });
     for (const int id : own.now) {
         PassState& now = pass(id);
         if (fell) {
-            // Its scorer began again without a word of why: still a start over, not a count that falls. The attempt's
-            // number stays, so that nothing that follows is taken for another's
-            now.frames = 0;
-            now.fps = 0.0;
-            now.phase = PassPhase::starting;
-            give_reason(now, Restart::error, now.left(), {});
-        } else if (frames >= now.frames) {  // else the report is of the part behind, which started over
-            count(now, frames, length, counted.fps);
+            count_falls(now);
+        } else if (frames >= now.frames && (now.phase != PassPhase::finishing || own.now.size() == 1)) {
+            count(now, frames, length, counted.fps);  // else the report is of the part behind (counts_part)
         }
     }
     changed();
+    return fell;
+}
+
+bool StateWriter::counts_part(std::size_t task, const std::vector<std::string>& keys, const TaskCount& counted) {
+    bool of_a_pass = false;
+    for (const int id : tasks_[task].now) {
+        PassState& now = pass(id);
+        const std::vector<std::string> own = keys_of(now);
+        if (!std::all_of(own.begin(), own.end(), [&keys](const std::string& key) { return contains(keys, key); })) {
+            continue;  // the others are in it too: it is as far as the part behind
+        }
+        of_a_pass = true;
+        if (now.phase == PassPhase::queued) {
+            run(now);
+        }
+        if (counted.done < now.frames) {
+            count_falls(now);
+        } else {
+            count(now, counted.done, promised(counted), counted.fps);
+        }
+    }
+    if (of_a_pass) {
+        changed();
+    }
+    return of_a_pass;
 }
 
 void StateWriter::starts_over(Task& task, Restart why, const std::vector<std::string>& about,
@@ -510,7 +559,7 @@ PassWait StateWriter::wait_of(std::size_t task) {
             own.wait && std::find(own.wait->tasks.begin(), own.wait->tasks.end(), other) != own.wait->tasks.end();
         for (const int id : tasks_[other].passes) {
             const PassState& found = pass(id);
-            const bool beside = own.alone && other != task && found.queue == Device::gpu && under_way(found);
+            const bool beside = own.alone && other != task && found.queue == Device::gpu && found.under_way();
             if (beside || (named && found.phase != PassPhase::ended)) {
                 wait.passes.push_back(id);
             }
@@ -525,9 +574,19 @@ void StateWriter::changed() {
         std::optional<int> before;  // the task's pass whose turn comes first
         for (const int id : tasks_[task].passes) {
             PassState& own = pass(id);
+            if (own.phase == PassPhase::queued) {
+                own.began = 0;  // also one whose other metrics went before it in a pass of their own
+            } else if (own.began == 0) {
+                own.began = ++begun_;
+            }
             own.wait.reset();
             if (own.phase == PassPhase::queued) {
                 own.wait = before ? PassWait{{*before}} : wait_of(task);
+                for (const int waited_for : own.wait->passes) {
+                    if (std::find(own.after.begin(), own.after.end(), waited_for) == own.after.end()) {
+                        own.after.push_back(waited_for);
+                    }
+                }
             }
             if (own.phase != PassPhase::ended) {
                 before = id;

@@ -832,7 +832,9 @@ std::optional<ParsedScores> run_on_gpu(const RunFrames& run, const VmafOptions& 
             on_status({.text = std::string(vmaf_gpu_failed) + " (" + error.what() + "); calculating it on the CPU…",
                        .kind = StatusKind::gpu_vmaf_failed,
                        .restart = Restart::gpu_error,
-                       .to_cpu = plan_keys(plan)});
+                       .to_cpu = plan_keys(plan),
+                       .backup = BackupUsed{Backup::cpu_after_gpu_error, plan_keys(plan),
+                                            std::string(without_full_stop(error.what()))}});
         }
         return std::nullopt;
     }

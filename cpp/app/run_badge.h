@@ -54,8 +54,8 @@ private:
     RunTicks ticks_;
 };
 
-// The button's look: its text ("1 of 2 · 50 %"), its state for the
-// accessible name ("1 of 2, 50 %"), its bar (0 to 1), and its tone.
+// The button's look: its text ("Video 1 of 2 · 50%"), its state for the
+// accessible name ("Video 1 of 2, 50%"), its bar (0 to 1), and its tone.
 struct BadgeLook {
     enum class Tone { normal, error, muted };
     QString text;
@@ -66,8 +66,8 @@ struct BadgeLook {
 
 // The look for `phase`: Ready; the run's progress, `paused` or not, or
 // Canceling... once Cancel is clicked (`cancelling`: muted, the bar where it
-// was then); Done · 2 of 2 (the bar full), or Done · 1 failed in the error
-// colour; Cancelled · 1 of 2 (muted, the bar where it stopped). `counts` are
+// was then); Finished · 2 of 2 (the bar full), or Finished · 1 failed in the
+// error colour; Canceled · 1 of 2 finished (muted, the bar where it stopped). `counts` are
 // the run's, live while it runs.
 BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts, bool cancelling = false);
 

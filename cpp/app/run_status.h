@@ -14,16 +14,16 @@
 #include <functional>
 #include <map>
 #include <optional>
-#include <set>
 
 #include "run_badge.h"
-#include "vml/run_line.h"
+#include "vml/video_view.h"
+#include "vml/video_words.h"
 
 namespace vml::app {
 
-class JobLines;
 struct RowData;
 class TitleButtons;
+class VideoLines;
 class WindowRun;
 
 class RunStatus : public QObject {
@@ -36,7 +36,7 @@ public:
     // What the run's display needs of its window.
     struct Window {
         const WindowRun& book;  // the run's jobs, counts, clock and progress
-        JobLines& lines;        // one line per running video, laid out under the Run button
+        VideoLines& lines;      // the running videos', laid out under the Run button
         const std::function<double()>& clock;  // a reference: the tests set their own after construction
         std::function<void(const QString&)> show_status;
         std::function<TitleButtons*()> badge;  // the progress button's, nullptr until made
@@ -62,9 +62,9 @@ public:
     const QString& status_before_count() const { return status_before_count_; }
     // A video's run started: its line, with its name alone until its tasks say what they do.
     void job_started(int index);
-    // A video's tasks' new state (`shape`: what its line says apart from its
-    // figures): drawn at once when that changes, else at the next tick.
-    void task_progress(int index, LineShape shape);
+    // A video does something else, or is further (WindowRun::set_state): drawn at once where its words change, else
+    // its figures with the next tick.
+    void video_changed(int index);
     // A video taken out of the live figures: its line freed.
     void job_over(int index);
     // Pause (`on`) or Resume: the lines and the status line again.
@@ -78,15 +78,14 @@ public:
     void canceling();
     // The status line's counts and the badge, now.
     void update();
-    // A finished video's row detail, with its fallbacks after it.
-    QString with_fallbacks(int index, const QString& detail) const;
+    // A finished video's row detail, with what was done instead where a GPU
+    // or a decoder failed after it.
+    QString with_backups(int index, const QString& detail) const;
     // The run ends: the tick stopped, nothing held, the badge's end kept.
     void end();
     // How it ended (WindowRun::end_message, with the videos whose rows show
-    // a fallback).
+    // a backup method).
     QString end_message() const;
-    // The run let go: no counting any more.
-    void run_ended() { counting_saved_ = false; }
     // The progress button as the badge has it: Ready, the run's progress, or
     // how it ended, with its panel's details.
     void show_badge();
@@ -95,36 +94,25 @@ public:
     void check_ticks_soon();
 
 private:
-    // Once a second during a run: the lines with new figures, then the
-    // status line (the time it has taken).
-    void tick();
-    // Every video's line, now: on Pause, Resume and Cancel.
-    void redraw_job_lines();
-    // Draws a video's line from its tasks' latest state.
-    void render_job_progress(int index);
+    // Every video's lines, now: on Pause, Resume and Cancel, and once a second, as the time left goes on.
+    void draw_videos();
+    void draw_video(int index);
+    // The words of a running video, in the window's language.
+    VideoWords words_of(int index, const VideoView& view) const;
     // The queue's line on the status line during a run: its counts and the
     // time it has taken, "Paused" before them while paused.
     QString queue_line() const;
     // The panel's details during a run: the queue's line (queue_line), after
     // the status line's message while it has one (the counting at the end),
-    // then each video in progress with its metric groups' lines, as on its
-    // own line.
+    // then each video in progress, as its own lines say it.
     QString running_tooltip() const;
-    // The panel's details of a run that ended: its end message and counts, and each
-    // failed video's failed metrics.
+    // The panel's details of a run that ended: its end message with how many
+    // videos there were, and each failed video's failed metrics.
     QString ended_tooltip() const;
-    int fallback_count() const;
+    int backup_count() const;
 
     Window window_;
-    // Each video's line, by job index: what it shows apart from its figures,
-    // its metric groups' parts (for the progress button's panel), and
-    // whether its figures are due on the next tick. Emptied as a run starts.
-    struct RunLines {
-        std::map<int, QStringList> line_parts;
-        std::map<int, LineShape> line_shape;
-        std::set<int> lines_due;
-    };
-    RunLines lines_;
+    std::map<int, VideoView> drawn_;  // what each running video's lines show, by job index
     Hold hold_ = Hold::none;
     QString hold_message_;
     // Whether the run counts its saved rows' frames now (run_events::CountingSaved).

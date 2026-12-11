@@ -474,7 +474,7 @@ std::pair<std::optional<CropBox>, std::optional<CropBox>> run_crops(const RunEnv
     if (options.crop_mode == CropMode::none) {
         return {};
     }
-    // Said, with its progress, or the run line would keep the step before:
+    // Said, with its progress, or the video's lines would keep the step before:
     // a long video's detection takes a while.
     std::optional<DetectionStatus> detecting;
     if (detects_black_bars(options.crop_mode)) {

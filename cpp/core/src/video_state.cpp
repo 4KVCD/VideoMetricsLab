@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "job_parts.h"
+
 namespace vml {
 
 std::vector<std::string> PassState::left() const {
@@ -16,6 +18,14 @@ std::vector<std::string> PassState::left() const {
         }
     }
     return keys;
+}
+
+std::vector<std::string> asked_keys(const VideoState& state, const PassState& pass) {
+    std::vector<std::string> keys;
+    for (const MetricState& metric : pass.metrics) {
+        keys.push_back(metric.key);
+    }
+    return job_parts::as_asked(keys, state.asked);
 }
 
 namespace {

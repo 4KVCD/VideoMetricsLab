@@ -46,7 +46,6 @@
 #include "vml/metrics.h"
 #include "vml/pair_job.h"
 #include "vml/perceptual.h"
-#include "vml/run_line.h"
 #include "vml/time_format.h"
 
 // The window's text is app::tr's, as in main_window.cpp.
@@ -149,7 +148,7 @@ void MainWindow::on_run_clicked(bool asked) {
         }
     }
     if (to_run.empty() && to_count.empty()) {
-        show_already_scored(checked, already_scored);
+        show_already_scored(checked);
         return;
     }
     std::vector<std::shared_ptr<RowData>> job_rows;
@@ -397,12 +396,9 @@ void MainWindow::call_for_metrics(int row) {
              {{videos_->table().viewport(), row_area}});
 }
 
-// Nothing to run: each of the `checked` rows (`count` of them) has every
-// metric asked for. Their scores are what was asked for: on the graph.
-void MainWindow::show_already_scored(const std::vector<int>& checked, long long count) {
-    notify_info(ntr("The {count} checked video already has all requested metrics -- nothing to run.",
-                    "All {count} checked videos already have all requested metrics -- nothing to run.", count),
-                note_from::run);
+// Nothing to run: each of the `checked` rows has every metric asked for. Their scores are what was asked for: on the graph.
+void MainWindow::show_already_scored(const std::vector<int>& checked) {
+    notify_info(app::tr("All scores were already calculated."), note_from::run);
     std::vector<std::shared_ptr<CompletedRun>> done;
     for (const int row : checked) {
         if (const std::shared_ptr<CompletedRun>& run = rows_[static_cast<std::size_t>(row)]->completed_run) {
@@ -572,35 +568,14 @@ void MainWindow::start_count_run(const std::vector<int>& checked) {
     start_run({});
 }
 
-// The count run's end: the window as before it, and, unless it was
-// cancelled, the rows' scores on the graph as when nothing is to run.
-void MainWindow::end_count_run() {
-    run_book_.end_count();
-    status_->end_count();
-    set_run_ui_active(false);
-    show_status(status_->status_before_count());
-    if (run_book_.cancelled()) {
-        return;
-    }
-    std::vector<int> rows;  // those removed during the run left out
-    for (const std::shared_ptr<RowData>& row_data : run_book_.checked()) {
-        if (const std::optional<int> row = row_index_of(row_data.get())) {
-            rows.push_back(*row);
-        }
-    }
-    if (!rows.empty()) {
-        show_already_scored(rows, static_cast<long long>(rows.size()));
-    }
-}
-
 void MainWindow::on_run_event(const RunEvent& event) {
     using namespace run_events;
     std::visit(
         [this]<typename Event>(const Event& told) {
             if constexpr (std::is_same_v<Event, JobStarted>) {
                 on_job_started(static_cast<int>(told.job));
-            } else if constexpr (std::is_same_v<Event, JobProgress>) {
-                on_task_progress(static_cast<int>(told.job), told.tasks);
+            } else if constexpr (std::is_same_v<Event, VideoChanged>) {
+                on_video_changed(static_cast<int>(told.job), told.state);
             } else if constexpr (std::is_same_v<Event, JobScores>) {
                 on_job_scores(told);
             } else if constexpr (std::is_same_v<Event, ScoresWithdrawn>) {
@@ -810,7 +785,7 @@ void MainWindow::set_run_ui_active(bool active) {
         }
         start_alignment_checks();  // the other rows' checks wait for the run's end
     } else {
-        status_->show_badge();  // how the run ended (on_all_finished)
+        status_->show_badge();  // how the run ended (RunStatus::end)
         refresh_length_note();  // the videos scored are compared already
     }
     // Saved Results' Delete, locked for the run's pairs' comparisons: the
@@ -976,16 +951,12 @@ RunTicks MainWindow::run_ticks() const {
     return ticks;
 }
 
-void MainWindow::on_task_progress(int index, std::vector<TaskSnapshot> tasks) {
-    // Kept in the run's book; its line drawn (RunStatus::task_progress).
+void MainWindow::on_video_changed(int index, VideoState state) {
     if (run_book_.over(index)) {
-        return;  // the video is over; its line is gone
+        return;  // its lines are gone
     }
-    run_book_.note_fallbacks(index, tasks);
-    run_book_.pause_free_rates(index, tasks, clock_());
-    LineShape shape = line_shape(tasks);
-    run_book_.set_tasks(index, std::move(tasks));
-    status_->task_progress(index, std::move(shape));
+    run_book_.set_state(index, std::move(state), clock_());
+    status_->video_changed(index);
 }
 
 std::optional<int> MainWindow::row_index_of(const RowData* row_data) const {
@@ -1084,7 +1055,7 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
         set_row_info(*row, run->result.distorted_info);  // its Scaling cell, with the crops the run used
     }
     if (final) {
-        row_data.status_detail = status_->with_fallbacks(index, scores_detail(run->result));
+        row_data.status_detail = status_->with_backups(index, scores_detail(run->result));
     }
     set_row_metrics(*row);
     // Straight onto the graph: a finished video is a line, and waiting for a
@@ -1176,7 +1147,7 @@ void MainWindow::on_job_partially_failed(int index, const ComparisonResult& resu
         return;
     }
     set_row_status(*row, RowState::partly_failed,
-                   status_->with_fallbacks(index, stderr_tail.isEmpty() ? message : message + "\n\n" + stderr_tail));
+                   status_->with_backups(index, stderr_tail.isEmpty() ? message : message + "\n\n" + stderr_tail));
     set_row_metrics(*row);
 }
 
@@ -1199,7 +1170,7 @@ void MainWindow::on_job_failed(int index, const QString& message, const QString&
     }
     rows_[static_cast<std::size_t>(*row)]->metric_failures.clear();  // the video's reason is every metric's
     set_row_status(*row, RowState::failed,
-                   status_->with_fallbacks(index, stderr_tail.isEmpty() ? message : message + "\n\n" + stderr_tail));
+                   status_->with_backups(index, stderr_tail.isEmpty() ? message : message + "\n\n" + stderr_tail));
     set_row_metrics(*row);
 }
 
@@ -1242,9 +1213,7 @@ void MainWindow::export_when_whole(const RowData& row_data) {
     }
 }
 
-void MainWindow::on_all_finished() {
-    // Ends the run: settles the rows it did not finish, says how it ended
-    // (in the log too), and shows its results on Metric Graphs.
+std::set<const RowData*> MainWindow::settle_rows() {
     std::set<const RowData*> not_started;  // by a cancelled run: its message says so (notify_run_end)
     for (const WindowRun::Job& job : run_book_.jobs()) {
         const std::shared_ptr<RowData>& row_data = job.row;
@@ -1265,11 +1234,11 @@ void MainWindow::on_all_finished() {
         }
         set_row_metrics(*row);
     }
-    complete_run_record();
-    status_->end();
-    set_run_ui_active(false);
-    reset_pause_button();
-    job_lines_.hide_all();
+    return not_started;
+}
+
+void MainWindow::tell_run_ended(const std::set<const RowData*>& not_started) {
+    // Says how it ended, in the log too, and shows its results on Metric Graphs.
     // Under Calculate metrics, and on the run badge (its panel, seen from
     // any tab); not beside Export, whose notes are the other tabs' saves.
     show_status(status_->end_message());
@@ -1339,15 +1308,39 @@ MachineFacts MainWindow::current_machine() const {
                         ffmpeg_->tools().ffmpeg.build);
 }
 
+// A run that only counted: the window as before it, and, unless it was cancelled, the rows' scores on the graph as when
+// nothing is to run.
+void MainWindow::tell_count_ended() {
+    show_status(status_->status_before_count());
+    if (run_book_.cancelled()) {
+        return;
+    }
+    std::vector<int> rows;  // those removed during the run left out
+    for (const std::shared_ptr<RowData>& row_data : run_book_.checked()) {
+        if (const std::optional<int> row = row_index_of(row_data.get())) {
+            rows.push_back(*row);
+        }
+    }
+    if (!rows.empty()) {
+        show_already_scored(rows);
+    }
+}
+
 void MainWindow::on_run_ended() {
-    if (run_book_.counting_only()) {
-        end_count_run();
+    const bool only_counted = run_book_.counting_only();
+    const std::set<const RowData*> not_started = settle_rows();
+    if (only_counted) {
+        run_book_.end_count();
+        status_->end_count();
     } else {
-        on_all_finished();
+        complete_run_record();  // with the run's FFmpeg
+        status_->end();
     }
     run_book_.clear_saved_rows();
-    status_->run_ended();
     run_.reset();  // its thread has told its end: joined at once
+    set_run_ui_active(false);
+    reset_pause_button();
+    only_counted ? tell_count_ended() : tell_run_ended(not_started);
     if (defaults_changed_in_run_ && !closing_) {
         on_default_settings_changed();  // what Settings' defaults changed to during the run
     }

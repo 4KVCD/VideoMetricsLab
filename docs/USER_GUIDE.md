@@ -35,6 +35,20 @@
    their timestamps. Otherwise the frames before it are decoded, so it takes a
    while to start, and its progress may stay at 0% until then.
 
+While a video is calculated, its lines under **Calculate metrics** say how far it
+is:
+
+- Its name, a bar, its percent and the time left, or what happens instead
+  (**Checking for black bars**, **Waiting for the GPU**, **Starting over after a
+  GPU error**). The percent and the time are the whole video's, with the metrics
+  still to come: by the speed they run at, or had in an earlier run on this PC.
+  While one of them was never timed on this PC, no time left is said.
+- **CPU metrics** and **GPU metrics**: those calculated now in each place, with
+  their own percent, speed and time left, or what they wait for. Where not all of
+  a place's metrics run side by side, it says which of them these are: **GPU
+  metrics 1–2 of 4**.
+- **Decoder**: where the reference and the test video are decoded.
+
 The model selector includes Netflix VMAF v0 models and the bundled VMAF v1
 models (1080p, phone, 4K, and high-frame-rate variants). VMAF v1 requires an
 On the CPU the app calculates it with its bundled libvmaf-fast; only where that
@@ -318,10 +332,10 @@ theme's colours, with Windows' minimize, maximize and close (hovering
 maximize shows Windows 11's snap layouts, and Alt+Space or a click on the
 icon opens the window menu). Three small buttons sit in it:
 
-- **Progress**, always there: **Ready** before a run, then how many videos are
-  done and about how far the run has got, with a thin bar (**Paused** while
-  paused), then how it ended: **Done**, **Finished · 1 failed** in the error color,
-  or **Cancelled**. That stays until the next run, or until the ticked videos
+- **Progress**, always there: **Ready** before a run, then which videos are
+  calculated now and about how far the run has got, with a thin bar (**Paused**
+  while paused), then how it ended: **Finished**, **Finished · 1 failed** in the
+  error color, or **Canceled**. That stays until the next run, or until the ticked videos
   or their metrics change, when it is **Ready** again. Its tooltip says more:
   the ticked videos before a run; during it the status line, then each video
   in progress with its lines from the Videos tab; after it, how the run ended
@@ -1208,7 +1222,7 @@ notes). A Vship pass whose FFmpeg fails to give it the videos' frames is
 first made once more with the app's own Vship, with no note: only a second failure
 falls back. When the app's own decoder fails on or refuses a video (an
 interlaced one, say) and FFmpeg decodes it instead, a note says that too
-(`decoder_fallback`). The app lists the fallbacks under **Fallbacks** in the
+(`decoder_fallback`). The app lists them under **Backup method used** in the
 tooltip of the video's name.
 
 Options left out take the app's settings, as the window last saved them,
@@ -1246,7 +1260,7 @@ started, then what the event says:
 | `alignment` | A test video whose length differs is lined up by content (`--align on`), before `run_started` (Ctrl+C, the end of the standard input and `--timeout` cancel a check as they cancel the run, the results still given; `--video-timeout` is of the run only): its `path` and `state`, `checking` as it starts, then `done` with its `outcome`, `message` and `from_saved` (its note or error says the same). |
 | `run_started` | The run starts: how many `jobs` (a job is a video, or a further `--cvvdp-display` of one). |
 | `video_started` | A job starts: its `job` (from 0) and its video's `path` (and `cvvdp_display` for a further display). |
-| `progress` | A job's figures, at most once a second: `job`, `path` and its `tasks`, each with its `metrics`, `state` (`starting`, `waiting`, `running`, `done`, `failed`, or `cancelled`: stopped by the run's cancel), the frames `done` of `total` and `fps`. |
+| `progress` | A job's figures, at most once a second: `job`, `path` and its `tasks`, one for each pass over the video, each with its `metrics`, `state` (`starting`, `waiting`, `running`, `done`, `failed`, or `cancelled`: stopped by the run's cancel), the frames `done` of `total` and `fps`. A pass that starts over counts from 0 again, and metrics that go on in another way become a pass of their own. |
 | `video_done` | A job ended: `job`, `path`, `status` (`done`, `partial`, `failed`, `cancelled` or `timed_out`) and its line as `text`. |
 | `message`, `problem` | Any other progress line, as `text`; a `problem` is one `-q` would still show, and every error the command says is one: a wrong command too (exit code 2), its `text` the error without the usage, and then no `run_done`. The one exception: when `--progress` itself cannot be read (`--progress jsonx`), the error is plain text. |
 | `log` | A line of the app's log (its failures, and everything with `-v`): its `level` (`ERROR`, `WARNING`, `INFO`), the `logger` it is from, and its `text`. |

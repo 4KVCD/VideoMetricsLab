@@ -24,7 +24,6 @@
 #include "vml/number_format.h"
 #include "vml/platform/console.h"
 #include "vml/python_text.h"
-#include "vml/run_line.h"
 #include "vml/session.h"
 #include "vml/settings.h"
 #include "vml/video.h"

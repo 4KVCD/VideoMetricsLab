@@ -1,7 +1,6 @@
 #include "job_run.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstddef>
 #include <exception>
@@ -27,6 +26,7 @@
 #include "vml/frame_pairing.h"
 #include "vml/geometry.h"
 #include "vml/gpu_cpu_metrics.h"
+#include "vml/gpu_decoders.h"
 #include "vml/hardware_decoding.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
@@ -122,6 +122,19 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
                              bit_depth(analysis_pix_fmt({job.source_info.pix_fmt, job.distorted_info.pix_fmt})) > 8);
 }
 
+long long pixels_of(const VideoInfo& video) { return static_cast<long long>(video.width) * video.height; }
+
+// A task's metrics but those scored beside them (MetricTask::cpu_beside).
+std::vector<std::string> own_keys(const MetricTask& task) {
+    std::vector<std::string> keys;
+    for (const std::string& key : task.metric_keys) {
+        if (!contains(task.cpu_beside, key)) {
+            keys.push_back(key);
+        }
+    }
+    return keys;
+}
+
 // Where metric `key` of the task is calculated, as planned.
 Device planned_place(const MetricTask& task, const std::string& key, bool vmaf_on_gpu) {
     if (contains(task.gpu_planned, key)) {
@@ -166,20 +179,10 @@ JobRun::JobRun(Scheduler& scheduler, std::size_t index, const VmafJob& job)
       cancel_(scheduler.job_cancels.at(index)),
       options_(job.options),
       tasks_(plan_.size()),
-      video_(passes_of(plan_, job, scheduler.gpu_metrics_together)) {
-    for (std::size_t task = 0; task < tasks_.size(); ++task) {
-        tasks_[task] = fresh_state(task);
-    }
-}
-
-JobRun::TaskState JobRun::fresh_state(std::size_t task) const {
-    TaskState state;
-    if (plan_[task].kind == TaskKind::perceptual) {
-        // Vship's passes come from the plan, and are updated as each starts (report_pass_start), with any retry after
-        // the others
-        state.passes = vship_passes(plan_[task].metric_keys, job_.options.n_subsample, scheduler_.gpu_metrics_together);
-    }
-    return state;
+      video_(passes_of(plan_, job, scheduler.gpu_metrics_together)),
+      progress_(scheduler.events.recorded_speed, pixels_of(job.source_info),
+                estimate_total_frames(job.source_info, job.options,
+                                      job.options.resample_test ? nullptr : &job.distorted_info)) {
 }
 
 bool JobRun::vmaf_family_on_gpu(std::size_t task) const {
@@ -187,6 +190,21 @@ bool JobRun::vmaf_family_on_gpu(std::size_t task) const {
     const std::vector<std::string>& keys = planned.metric_keys;
     const bool kept_on_cpu = planned.kind != TaskKind::gpu_vmaf && (planned.vmaf_on_cpu || has_vmaf_model_key(keys));
     return job_.options.vmaf_on_gpu && !kept_on_cpu;
+}
+
+std::pair<std::vector<std::string>, std::vector<std::string>> JobRun::shown_keys(std::size_t task) const {
+    const MetricTask& planned = plan_[task];
+    std::vector<std::string> own = as_asked(own_keys(planned), job_.metric_keys);
+    std::vector<std::string> beside = as_asked(planned.cpu_beside, job_.metric_keys);
+    // HDR VMAF beside the GPU's VMAF scores its features on the GPU too (hdr_plan; only its pictures are converted
+    // on the CPU), so it is named with the GPU's metrics. In the CPU's task it stays there.
+    if (pool_of(task) == Device::gpu && job_.options.vmaf_on_gpu) {
+        if (const auto hdr = std::find(beside.begin(), beside.end(), "vmaf_hdr"); hdr != beside.end()) {
+            own.push_back(*hdr);
+            beside.erase(hdr);
+        }
+    }
+    return {std::move(own), std::move(beside)};
 }
 
 std::string JobRun::task_name(std::size_t task) const {
@@ -289,7 +307,7 @@ bool JobRun::begin() {
     if (scheduler_.events.job_started) {
         scheduler_.events.job_started(index_);
     }
-    send_snapshots();
+    send_state();
     return true;
 }
 
@@ -299,17 +317,10 @@ void JobRun::take_waits(const TaskWaits& waits) {
         return;  // another lane's later look came first
     }
     waits_number_ = waits.number;
-    bool changed = false;
-    for (std::size_t task = 0; task < tasks_.size(); ++task) {
-        changed = changed || tasks_[task].wait != waits.tasks[task];
-        tasks_[task].wait = waits.tasks[task];
-    }
-    if (!changed) {
-        return;
-    }
-    tell_state([&](StateWriter& video) { video.waits(waits.tasks); });
-    if (claimed_ && !finalized_) {
-        send_snapshots();
+    bool others = false;
+    tell_state([&](StateWriter& video) { others = video.waits(waits.tasks); });
+    if (others && claimed_ && !finalized_) {
+        send_state();
     }
 }
 
@@ -381,7 +392,9 @@ void JobRun::report_pass(std::size_t task, const PerceptualTaskOutput& output) {
     tasks_[task].pass_gave_scores = true;
     tell_state([&](StateWriter& video) { video.made(task, output.metrics.keys()); });
     send_state();
-    send_result_so_far();
+    if (job_.metric_keys.size() > 1) {  // of a single metric the whole result follows at once
+        send_result_so_far();
+    }
 }
 
 void JobRun::drop_pass_scores(std::size_t task) {
@@ -390,11 +403,7 @@ void JobRun::drop_pass_scores(std::size_t task) {
     MetricResultSet own = scores_of(task);
     std::erase_if(pass_outputs_, [task](const auto& pass) { return pass.first == task; });
     begin_anew(task);
-    TaskState& state = tasks_[task];
-    state.progress.reset();
-    state.cpu_keys.clear();
-    state.passes = fresh_state(task).passes;
-    state.pass_counts = false;
+    tasks_[task].on_cpu = false;
     tell_state(
         [&](StateWriter& video) { video.starts_afresh(task, Restart::none, false); });  // its next status says why
     send_state();
@@ -468,7 +477,7 @@ std::vector<std::size_t> JobRun::made_from_wrong_pictures(std::optional<std::siz
 void JobRun::forget_task(std::size_t task) {
     const std::optional<ComparisonResult> before = merged();
     MetricResultSet own = scores_of(task);
-    TaskState fresh = fresh_state(task);
+    TaskState fresh;
     fresh.timings = std::move(tasks_[task].timings);
     tasks_[task] = std::move(fresh);
     std::erase_if(pass_outputs_, [task](const auto& pass) { return pass.first == task; });
@@ -486,14 +495,12 @@ bool JobRun::make_wrong_tasks_again(std::size_t ended) {
     for (const std::size_t task : wrong) {
         logger.info(name() + ": " + task_name(task) + " are made again with the videos decoded on the CPU");
         forget_task(task);
-        TaskState& state = tasks_[task];
-        state.right_pictures = true;  // decoded on the CPU from now on: so once
-        state.restart = Restart::other_decoder;
+        tasks_[task].right_pictures = true;  // decoded on the CPU from now on: so once
         again_.push_back(task);
         --finished_tasks_;
     }
     if (!wrong.empty()) {
-        send_snapshots();
+        send_state();
     }
     return !wrong.empty();
 }
@@ -505,43 +512,19 @@ std::vector<std::size_t> JobRun::take_again() {
 
 void JobRun::report_pass_start(std::size_t task, int number, int count, const std::vector<std::string>& keys) {
     const std::lock_guard lock(mutex_);
-    TaskState& state = tasks_[task];
-    if (!state.passes) {
-        state.passes.emplace();
-    }
-    std::vector<std::vector<std::string>>& passes = *state.passes;
-    if (passes.size() < static_cast<std::size_t>(number)) {
-        passes.resize(static_cast<std::size_t>(number));
-    }
-    passes[static_cast<std::size_t>(number) - 1] = keys;
-    passes.resize(std::min(passes.size(), static_cast<std::size_t>(std::max(count, number))));
     name_pass(task, keys, number == 1);  // counted from 0, as stock Vship's passes after the app's own
     tell_state([&](StateWriter& video) { video.begins_pass(task, keys, count - number + 1, number == 1); });
-    state.pass_counts = false;
-    state.phase = std::array<long long, 3>{number, count, state.counted};
-    if (state.progress) {
-        // The new pass has no speed yet: the last pass's would be shown as
-        // its own, and used for its time left.
-        state.progress->fps = 0.0;
-    }
-    send_snapshots();
+    tasks_[task].named = true;
+    send_state();
 }
 
 void JobRun::report_cpu(std::size_t task, const std::vector<std::string>& keys) {
     const std::lock_guard lock(mutex_);
-    TaskState& state = tasks_[task];
     name_pass(task, keys, true);  // before what follows, which says that the task is on the CPU
-    state.cpu_keys = keys;
+    tasks_[task].on_cpu = true;
+    tasks_[task].named = false;
     tell_state([&](StateWriter& video) { video.goes_on_on_cpu(task, keys); });
-    // The passes are the CPU's now, a metric each (report_pass_start)
-    state.passes.emplace();
-    for (const std::string& key : keys) {
-        state.passes->push_back({key});
-    }
-    state.phase.reset();
-    state.progress.reset();
-    state.pass_counts = false;
-    send_snapshots();
+    send_state();
 }
 
 // The scorers report at most a few times a second, so every report is
@@ -549,40 +532,24 @@ void JobRun::report_cpu(std::size_t task, const std::vector<std::string>& keys) 
 void JobRun::report_progress(std::size_t task, long long current, long long total, double fps) {
     const std::lock_guard lock(mutex_);
     TaskState& state = tasks_[task];
-    if (!state.progress) {
+    if (!std::exchange(state.counts, true)) {
         // On the route through FFmpeg's filters no scorer says where its metrics run: on the CPU, whatever was planned
         std::vector<std::string> unplaced;
         std::copy_if(plan_[task].gpu_planned.begin(), plan_[task].gpu_planned.end(), std::back_inserter(unplaced),
                      [&state](const std::string& key) { return !contains(state.placed_keys, key); });
         tell_state([&](StateWriter& video) { video.places(task, unplaced, {}); });
     }
-    tell_state([&](StateWriter& video) { video.counts(task, {current, total, fps}); });
-    const bool said_why = state.restart != Restart::none;  // a part of the pass starts over (report_status)
-    const bool fell = state.progress && state.pass_counts && !said_why && current < state.progress->current;
+    bool fell = false;
+    tell_state([&](StateWriter& video) { fell = video.counts(task, {current, total, fps}); });
     if (fell) {
-        // Its scorer began again without a status that says why: still a start over, not a percent that falls
         logger.warning(name() + ": " + task_name(task) + " count from " + std::to_string(current) + " again after " +
-                       std::to_string(state.progress->current) + ", and no status said why");
-        state.restart = Restart::error;
-        state.restarting.clear();
-        state.to_cpu.clear();
-        state.pass_counts = false;
+                       std::to_string(state.counted) + ", and no status said why");
     }
     state.counted = current;
     if (state.pass_clock.awaits_first_report()) {
         state.pass_clock.first_report(scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(), current);
     }
-    state.activity = Activity::none;
-    // Not while the first frame is waited for, nor in the report that began the count again, which says why
-    if (!fell && current > (state.phase ? (*state.phase)[2] : 0)) {
-        state.pass_counts = true;
-        state.restart = Restart::none;  // said until now
-    }
-    if (total > 0) {
-        state.expected = total;
-    }
-    state.progress = Counts{current, current > total ? 0 : total, fps};  // past what was expected: not known
-    send_snapshots();
+    send_state();
 }
 
 void JobRun::report_status(std::size_t task, const RunStatus& status) {
@@ -611,7 +578,17 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
         std::copy_if(metrics.begin(), metrics.end(), std::back_inserter(placed),
                      [&placed](const std::string& key) { return !contains(placed, key); });
         tell_state([&](StateWriter& video) { video.places(task, metrics, on_gpu); });
-        send_snapshots();
+        send_state();
+        return;
+    }
+    if (status.kind == StatusKind::part_counts) {
+        const std::lock_guard lock(mutex_);
+        const TaskCount counted{status.progress->done, status.progress->total, 0.0};
+        bool of_a_pass = false;
+        tell_state([&](StateWriter& video) { of_a_pass = video.counts_part(task, status.counting, counted); });
+        if (of_a_pass) {
+            send_state();
+        }
         return;
     }
     if (status.kind == StatusKind::app_decoding_refused) {
@@ -625,33 +602,18 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
     if (status.kind == StatusKind::gpu_decoder_failed || status.kind == StatusKind::vvdec_used ||
         status.kind == StatusKind::vvdec_off) {
         // For the run's process (distrust_failed_decoder, take_child_status), logged above: not a step, though the
-        // task's decoder line changes (shown_decoding)
+        // video's decoders change (shown_decoding)
         const std::lock_guard lock(mutex_);
         tasks_[task].on_vvdec_vulkan = status.kind == StatusKind::vvdec_used;
         tell_state([&](StateWriter& video) { video.decodes(task, shown_decoding(tasks_[task])); });
-        send_snapshots();
+        send_state();
         return;
     }
     const std::lock_guard lock(mutex_);
     TaskState& state = tasks_[task];
     begin_another_attempt(task, status);
     tell_state([&](StateWriter& video) { video.says(task, status); });
-    state.activity = status.activity;
-    state.activity_progress = status.progress;
-    if (status.restart != Restart::none) {
-        // Kept until it counts frames again (report_progress): the statuses between ("Running ...", the black bars)
-        // say nothing of it. The frames counted before stay for the JSON events; the line says only that it starts.
-        state.restart = status.restart;
-        state.restarting = status.restarting;
-        state.to_cpu = status.to_cpu;
-        // Where it is about a part of them alone, the pass's others still count
-        const std::vector<std::string> names = as_asked(plan_[task].metric_keys, job_.metric_keys);
-        const std::vector<std::string> again = as_asked(state.restarting, job_.metric_keys);
-        const bool all = again.empty() || std::all_of(names.begin(), names.end(), [&again](const std::string& name) {
-                             return contains(again, name);
-                         });
-        state.pass_counts = state.pass_counts && !all;
-        // Its scorer says their place only as it starts
+    if (!status.to_cpu.empty()) {  // its scorer says their place only as it starts
         std::erase_if(state.gpu_keys, [&status](const std::string& key) { return contains(status.to_cpu, key); });
         append(state.placed_keys, status.to_cpu);
     }
@@ -662,39 +624,32 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
     if (status.kind == StatusKind::gpu_decoding_off) {
         state.right_pictures = true;
     }
-    if (std::optional<FallbackNote> note = note_of(status)) {
-        state.note = std::move(note);
-    }
-    if (pool_of(task) == Device::gpu && !plan_[task].engine_lane && status.kind == StatusKind::gpu_vmaf_failed) {
-        state.cpu_keys = plan_[task].metric_keys;  // the app's libvmaf-fast, else FFmpeg's libvmaf, takes over
-    }
-    send_snapshots();
+    // The app's libvmaf-fast, else FFmpeg's libvmaf, takes over
+    state.on_cpu = state.on_cpu || status.kind == StatusKind::gpu_vmaf_failed;
+    send_state();
 }
 
 void JobRun::begin_another_attempt(std::size_t task, const RunStatus& status) {
-    TaskState& state = tasks_[task];
     const bool alone = status.kind == StatusKind::gpu_retry_alone;
     // Vship's metrics say so themselves as the CPU takes them (report_cpu)
     const bool to_the_cpu = !plan_[task].perceptual() && status.restart == Restart::gpu_error && !status.to_cpu.empty();
     if (alone || to_the_cpu) {
         begin_anew(task);
     }
-    if (alone || status.kind == StatusKind::gpu_vmaf_failed) {
-        state.progress.reset();
-    }
 }
 
 void JobRun::begin_anew(std::size_t task) {
     TaskState& state = tasks_[task];
     close_pass(task, "failed");
-    state.phase.reset();
+    state.named = false;
+    state.counts = false;
     state.counted = 0;
     open_pass(task, plan_[task].metric_keys);
 }
 
 void JobRun::name_pass(std::size_t task, const std::vector<std::string>& keys, bool counts_anew) {
     TaskState& state = tasks_[task];
-    if (!state.phase && state.pass_clock.awaits_first_report()) {
+    if (!state.named && state.pass_clock.awaits_first_report()) {
         state.pass_clock.rename(keys);  // the time since the task began, or began anew, is its first pass's
         return;
     }
@@ -712,12 +667,13 @@ bool JobRun::run_task(std::size_t task) {
     }
     const std::string half = task_name(task);
     logger.info(name() + ": " + half + " started");
-    for (const LeftToCpu& left : plan_[task].fallbacks) {
-        report_status(task, {.text = left.note,
+    for (const FallbackNote& note : plan_[task].fallbacks) {
+        report_status(task, {.text = note.text + "\xE2\x80\xA6",
                              .kind = StatusKind::gpu_vmaf_failed,
                              .restart = Restart::no_gpu,
-                             .restarting = left.metrics,
-                             .to_cpu = left.metrics});
+                             .restarting = note.backup.metrics,
+                             .to_cpu = note.backup.metrics,
+                             .backup = note.backup});
     }
     const auto began = std::chrono::steady_clock::now();
     std::optional<ComparisonResult> output;
@@ -765,14 +721,11 @@ bool JobRun::run_task(std::size_t task) {
     } else {
         state.result = std::move(output);
         state.perceptual = std::move(perceptual);
-        if (!state.progress) {
-            state.progress = Counts{1, 1, 0.0};
-        }
     }
     tell_state([&](StateWriter& video) {
         video.ends(task, [this, task](const std::string& key) { return metric_end(task, key); });
     });
-    send_snapshots();  // or the task's part of the line would keep showing its last step
+    send_state();
     ++finished_tasks_;
     const bool some_again = make_wrong_tasks_again(task);
     const bool last = finished_tasks_ == tasks_.size();
@@ -1197,12 +1150,49 @@ void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<
     const bool all_on_gpu = !keys.empty() && std::all_of(keys.begin(), keys.end(), [&state](const std::string& key) {
         return contains(state.gpu_keys, key);
     });
-    const bool gpu_route = pool_of(task) == Device::gpu && !plan_[task].engine_lane && state.cpu_keys.empty();
+    const bool gpu_route = pool_of(task) == Device::gpu && !plan_[task].engine_lane && !state.on_cpu;
     pass->on = gpu_route || all_on_gpu ? Device::gpu : Device::cpu;
+    pass->gpu_keys = video_.on_gpu(task, keys);
     pass->end = state.pass_gave_scores ? "done" : end;  // whatever becomes of its scores after it
     pass->decode = shown_decoding(state);
     pass->decode_why = decode_why(state, pass->decode);
     state.timings.push_back(std::move(*pass));
+}
+
+// A task's plan as it is shown. vvdec-vulkan is not one of FFmpeg's decoders, so a plan has nothing for
+// a video it decodes: each VVC video is marked here instead.
+std::optional<HardwareDecoding> JobRun::shown_decoding(const TaskState& state) const {
+    std::optional<HardwareDecoding> shown = state.decode;
+    if (!shown || !state.on_vvdec_vulkan || vvdec_turned_off()) {
+        return shown;
+    }
+    if (ascii_lower(job_.source_info.codec_name) == "vvc") {
+        shown->source = std::string(vvdec_decoder);
+    }
+    if (ascii_lower(job_.distorted_info.codec_name) == "vvc") {
+        shown->distorted = std::string(vvdec_decoder);
+    }
+    return shown;
+}
+
+// Why the task's shown plan left each video it did in software: the run's own reasons, given as it made its plan
+// from the videos as it scores them (decoding_why_status); else, for a video its plan put on the GPU, which the GPU's
+// decoding failing then took off it, or where it gave none (GPU decoding off, a resolution test, whose test video is
+// decoded from the source), the reasons found here.
+SoftwareDecodingWhy JobRun::decode_why(const TaskState& state, const std::optional<HardwareDecoding>& shown) const {
+    if (!shown) {
+        return {};
+    }
+    const VideoInfo& test = options_.resample_test ? job_.source_info : job_.distorted_info;
+    SoftwareDecodingWhy why =
+        software_decoding_why(shown, job_.source_info, test, options_.gpu_decode, gpu_decoding_distrusted());
+    if (!shown->source && !state.plan_why.source.empty()) {
+        why.source = state.plan_why.source;
+    }
+    if (!shown->distorted && !state.plan_why.distorted.empty()) {
+        why.distorted = state.plan_why.distorted;
+    }
+    return why;
 }
 
 void JobRun::send_facts(const std::optional<ComparisonResult>& result, const PerceptualFailures& failed) {
@@ -1264,16 +1254,12 @@ void JobRun::tell_state(const std::function<void(StateWriter& video)>& change) {
     }
 }
 
-void JobRun::send_snapshots() const {
-    if (scheduler_.events.task_progress) {
-        scheduler_.events.task_progress(index_, snapshots());
-    }
-    send_state();
-}
-
-void JobRun::send_state() const {
+void JobRun::send_state() {
     if (scheduler_.events.video_state) {
-        scheduler_.events.video_state(index_, video_.state());
+        VideoState state = video_.state();
+        state.asked = job_.metric_keys;
+        progress_.work_out(state, scheduler_.cancel.now() - scheduler_.cancel.paused_seconds());
+        scheduler_.events.video_state(index_, state);
     }
 }
 

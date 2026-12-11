@@ -51,9 +51,11 @@ public:
     explicit StateWriter(const std::vector<std::vector<PlannedPass>>& tasks);
 
     const VideoState& state() const { return state_; }
+    // Those of the task's metrics `keys` that the GPU calculates.
+    std::vector<std::string> on_gpu(std::size_t task, const std::vector<std::string>& keys) const;
 
-    // What each task waits for; nothing for one that does not.
-    void waits(const std::vector<std::optional<TaskWait>>& tasks);
+    // What each task waits for; nothing for one that does not. Whether that is another than before.
+    bool waits(const std::vector<std::optional<TaskWait>>& tasks);
     // A lane has taken the task: its first pass starts.
     void takes(std::size_t task);
     // The scorer begins a pass of `keys`, the first of `passes_left` as long as it: one it had planned, one again, or
@@ -62,7 +64,11 @@ public:
     void begins_pass(std::size_t task, const std::vector<std::string>& keys, int passes_left, bool counts_anew = false);
     // From here on the CPU calculates `keys`, a pass each, counted from 0. The first starts.
     void goes_on_on_cpu(std::size_t task, const std::vector<std::string>& keys);
-    void counts(std::size_t task, const TaskCount& counted);
+    // Whether the scorer began again without a word of why.
+    bool counts(std::size_t task, const TaskCount& counted);
+    // The same of `keys` alone, which the scorer makes beside others: of the passes that hold nothing else. Whether
+    // there is one.
+    bool counts_part(std::size_t task, const std::vector<std::string>& keys, const TaskCount& counted);
     // What the scorer says it does, and why metrics start over.
     void says(std::size_t task, const RunStatus& status);
     // Of `keys`, the scorer calculates `on_gpu` on the GPU and the others on the CPU.
@@ -115,6 +121,7 @@ private:
     VideoState state_;
     std::vector<Task> tasks_;
     int last_id_ = 0;
+    int begun_ = 0;  // passes
 };
 
 }  // namespace vml::job_parts

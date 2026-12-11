@@ -56,12 +56,12 @@ TEST(RunBadge, LookOfEachPhase) {
     const RunCounts half{2, 1, 0, 0.5};
     const BadgeLook running = badge_look(Phase::running, false, half);
     // The video being worked on: the second, one being over.
-    EXPECT_EQ(running.text, "Video 2 of 2 · 50 %");
-    EXPECT_EQ(running.state, "Video 2 of 2, 50 %");
+    EXPECT_EQ(running.text, "Video 2 of 2 · 50%");
+    EXPECT_EQ(running.state, "Video 2 of 2, 50%");
     EXPECT_DOUBLE_EQ(running.fraction, 0.5);
-    EXPECT_EQ(badge_look(Phase::running, true, half).text, "Paused · Video 2 of 2 · 50 %");
-    EXPECT_EQ(badge_look(Phase::running, false, {1, 0, 0, 0.17, 1}).text, "Video 1 of 1 · 17 %");
-    EXPECT_EQ(badge_look(Phase::running, false, {10, 3, 0, 0.3, 2}).text, "Videos 4\xE2\x80\x93" "5 of 10 · 30 %");
+    EXPECT_EQ(badge_look(Phase::running, true, half).text, "Paused · Video 2 of 2 · 50%");
+    EXPECT_EQ(badge_look(Phase::running, false, {1, 0, 0, 0.17, 1}).text, "Video 1 of 1 · 17%");
+    EXPECT_EQ(badge_look(Phase::running, false, {10, 3, 0, 0.3, 2}).text, "Videos 4\xE2\x80\x93" "5 of 10 · 30%");
     // Cancel clicked: as the status line says, paused or not, never a video's
     // count or a full bar of the videos it cut short; the bar as given.
     for (const bool paused : {false, true}) {
@@ -73,7 +73,7 @@ TEST(RunBadge, LookOfEachPhase) {
     }
 
     const BadgeLook done = badge_look(Phase::done, false, {2, 2, 0, 0.98});
-    EXPECT_EQ(done.text, "Done · 2 of 2");
+    EXPECT_EQ(done.text, "Finished · 2 of 2");
     EXPECT_DOUBLE_EQ(done.fraction, 1.0);  // full, whatever the last tick said
     EXPECT_EQ(done.tone, Tone::normal);
 
@@ -83,7 +83,7 @@ TEST(RunBadge, LookOfEachPhase) {
     EXPECT_EQ(failed.tone, Tone::error);
 
     const BadgeLook cancelled = badge_look(Phase::cancelled, false, {2, 1, 0, 0.62});
-    EXPECT_EQ(cancelled.text, "Canceled · 1 of 2");
+    EXPECT_EQ(cancelled.text, "Canceled · 1 of 2 finished");
     EXPECT_DOUBLE_EQ(cancelled.fraction, 0.62);  // where it stopped
     EXPECT_EQ(cancelled.tone, Tone::muted);
 }

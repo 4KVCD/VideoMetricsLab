@@ -4974,6 +4974,15 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     EXPECT_DOUBLE_EQ(*speeds.seconds_per_frame("vmaf", Device::gpu, hd, pc), 10.0 / 250 / 2);
     EXPECT_DOUBLE_EQ(*speeds.seconds_per_frame("psnr_yuv", Device::cpu, hd, pc), 10.0 / 250 / 2);  // no CPU sample
     EXPECT_FALSE(speeds.seconds_per_frame("psnr_yuv_y", Device::gpu, hd, pc));
+    // The whole pass, by its metrics and their places, at the speed it had once it ran
+    PassState pass;
+    pass.metrics = {{"psnr_yuv"}, {"vmaf", Device::gpu}, {"psnr_yuv_y"}};
+    EXPECT_FALSE(speeds.pass_seconds_per_frame(pass, hd, pc));
+    facts.passes[0].gpu_keys = {"vmaf"};
+    speeds.add_run(facts, pc);
+    EXPECT_DOUBLE_EQ(*speeds.pass_seconds_per_frame(pass, hd, pc), 1.0 / 25.0);
+    EXPECT_DOUBLE_EQ(*speeds.pass_seconds_per_frame(pass, 4 * hd, pc), 4.0 / 25.0);
+    EXPECT_EQ(SpeedHistory::from_json(speeds.to_json()).to_json(), speeds.to_json());
     EXPECT_FALSE(speeds.seconds_per_frame("ssim", Device::gpu, hd, pc));
     MachineFacts new_cpu = pc;
     new_cpu.cpu = "Ryzen 9 9950X3D";

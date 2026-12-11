@@ -1,5 +1,5 @@
 // What the files of job_runner.h share: task_plan.cpp, planned_gpu_checks.cpp,
-// yuv_scores.cpp, job_run.cpp, job_result.cpp, task_snapshot.cpp and job_runner.cpp.
+// yuv_scores.cpp, job_run.cpp, job_result.cpp, job_runner.cpp and video_view.cpp.
 // Private to vml_core: in a namespace of its own, so that no name here meets another
 // file's own helper of the same name.
 #pragma once

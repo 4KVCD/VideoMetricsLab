@@ -8,7 +8,7 @@
 
 The keys are the English text of the C++ window's tr("..."), N_("...") and
 ntr("...", "...") calls with literal text (cpp/app), the engine's texts
-the window shows (N_("...") in cpp/core, and the run line's say("...")),
+the window shows (N_("...") in cpp/core, and a running video's say("...")),
 and the engine's message shapes it translates (the templates in
 cpp/app/i18n.cpp). A catalog,
 resources/translations/<code>.json, holds {"strings": {English:
@@ -119,8 +119,8 @@ def _translated(source: str, start: int, name: str) -> bool:
     """Whether the name at `start` is a call that translates its text (or
     marks it to be translated where it is shown): the window's tr, ntr and
     N_ by their bare names or as app::tr (not another class's, as
-    QObject::tr, nor a member's); the engine's N_; and the run line's
-    Wording (cpp/core/src/run_line.cpp: say and wording.text), which the
+    QObject::tr, nor a member's); the engine's N_; and a running video's
+    Wording (cpp/core/src/video_words.cpp: say and wording.text), which the
     window gives its translation."""
     before = source[max(0, start - 64):start].rstrip()
     if name == "text":

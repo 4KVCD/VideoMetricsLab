@@ -191,8 +191,8 @@ GpuAnswers plan_gpu_answers(const VmafOptions& options, const std::vector<std::s
     return answers;
 }
 
-std::vector<LeftToCpu> fallback_notes(const std::vector<std::pair<std::string, std::string>>& failures,
-                                      const std::vector<std::string>& calculated) {
+std::vector<FallbackNote> fallback_notes(const std::vector<std::pair<std::string, std::string>>& failures,
+                                         const std::vector<std::string>& calculated) {
     std::vector<std::pair<std::string, std::vector<std::string>>> by_reason;
     for (const auto& [key, why] : failures) {
         if (!contains(calculated, key)) {
@@ -203,11 +203,13 @@ std::vector<LeftToCpu> fallback_notes(const std::vector<std::pair<std::string, s
         (same != by_reason.end() ? same->second : by_reason.emplace_back(why, std::vector<std::string>{}).second)
             .push_back(key);
     }
-    std::vector<LeftToCpu> notes;
+    std::vector<FallbackNote> notes;
     for (const auto& [why, keys] : by_reason) {
-        notes.push_back({"The GPU check failed (" + std::string(without_full_stop(why)) + "); calculating " +
-                             metric_labels(keys, " and ") + " on the CPU\xE2\x80\xA6",
-                         keys});
+        const std::string reason(without_full_stop(why));
+        notes.push_back({.code = "gpu_fallback",
+                         .text = "The GPU check failed (" + reason + "); calculating " + metric_labels(keys, " and ") +
+                                 " on the CPU",
+                         .backup = BackupUsed{Backup::cpu_without_gpu, keys, reason}});
     }
     return notes;
 }

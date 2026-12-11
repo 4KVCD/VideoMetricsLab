@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "state_writer.h"
+#include "video_progress.h"
 #include "vml/cancel.h"
 #include "vml/device.h"
 #include "vml/ffmpeg_run.h"
@@ -25,7 +26,6 @@
 #include "vml/run_record.h"
 #include "vml/task_kinds.h"
 #include "vml/task_plan.h"
-#include "vml/task_snapshot.h"
 #include "vml/vmaf_job.h"
 
 namespace vml::job_parts {
@@ -91,13 +91,6 @@ public:
     const GpuCost& gpu_cost(std::size_t task) const { return plan_[task].gpu_cost; }
 
 private:
-    // How far a task is: frames done, frames expected, frames per second.
-    struct Counts {
-        long long current = 0;
-        long long total = 0;
-        double fps = 0.0;
-    };
-
     // One task as it runs.
     struct TaskState {
         // Once it has finished: FFmpeg's or VMAF's result, or a perceptual
@@ -105,31 +98,14 @@ private:
         std::optional<ComparisonResult> result;
         std::optional<PerceptualTaskOutput> perceptual;
         std::exception_ptr error;  // once it has failed or was cancelled
-        std::optional<Counts> progress;
         long long counted = 0;  // its scorer's count over the passes that go on counting from each other
-        // The task's metrics the CPU is calculating since the GPU failed;
-        // its progress figures are then theirs.
-        std::vector<std::string> cpu_keys;
+        bool counts = false;    // whether it has counted since it began, or began anew
+        bool named = false;     // whether its scorer has begun a pass by name since (name_pass)
+        bool on_cpu = false;    // whether the CPU took its metrics over from the GPU
         // Those of its CPU scorers' metrics the GPU calculates (metrics_on_gpu).
         std::vector<std::string> gpu_keys;
         // Every metric a scorer has said the place of (metrics_on_gpu), on the GPU or not.
         std::vector<std::string> placed_keys;
-        // The metrics of each of its passes (Vship's: planned at the start,
-        // then updated as each starts), and the pass under way: its number,
-        // how many there are, and the progress count it started at.
-        std::optional<std::vector<std::vector<std::string>>> passes;
-        std::optional<std::array<long long, 3>> phase;
-        std::optional<TaskWait> wait;  // while no lane has taken it
-        // Whether the pass under way has counted a frame (TaskSnapshot's), and until then why metrics start again.
-        bool pass_counts = false;
-        long long expected = 0;  // the frames last expected (TaskSnapshot's)
-        Restart restart = Restart::none;
-        std::vector<std::string> restarting;
-        std::vector<std::string> to_cpu;
-        // What its latest status says it does, and how far that is; its latest fallback (TaskSnapshot's).
-        Activity activity = Activity::none;
-        std::optional<StepProgress> activity_progress;
-        std::optional<FallbackNote> note;
         std::optional<HardwareDecoding> decode;  // the last decode plan a status named
         SoftwareDecodingWhy plan_why;            // why the run's last plan left videos in software (decoding_why)
         bool on_vvdec_vulkan = false;            // its VVC videos are decoded on the GPU (a vvdec_used status)
@@ -147,7 +123,7 @@ private:
 
     // A task's name in the log: "GPU metrics (SSIMULACRA2, CVVDP)".
     std::string task_name(std::size_t task) const;
-    // A task's metrics as the log and the run line show them: those scored in
+    // A task's metrics as the log shows them: those scored in
     // its own place, and those the CPU scores beside them.
     std::pair<std::vector<std::string>, std::vector<std::string>> shown_keys(std::size_t task) const;
     // Whether the task's run may put VMAF's family (CAMBI, CIEDE2000, MS-SSIM, VMAF U and V, HDR VMAF's features) on
@@ -188,25 +164,15 @@ private:
     void withdraw(MetricResultSet own, const std::optional<ComparisonResult>& before);
     // With mutex_ held: what task `task`, or its finished passes, scored.
     MetricResultSet scores_of(std::size_t task) const;
-    // The state of a task that has not begun.
-    TaskState fresh_state(std::size_t task) const;
-    // Records a GPU pass as it starts: the metrics it scores, and the task's
-    // progress count then, from which the pass's own is counted.
+    // A GPU pass starts, of the metrics `keys`.
     void report_pass_start(std::size_t task, int number, int count, const std::vector<std::string>& keys);
     // From now on the task's progress figures are the CPU's, for `keys`.
     void report_cpu(std::size_t task, const std::vector<std::string>& keys);
     // The rest are called with mutex_ held.
-    std::vector<TaskSnapshot> snapshots() const;
-    // Whether task `task`, under way, may still score its metric `key`.
-    bool may_still_score(std::size_t task, const std::string& key) const;
-    // The metrics still to do of the video's tasks `tasks`.
-    std::vector<std::string> metrics_left(const std::vector<std::size_t>& tasks) const;
     std::optional<HardwareDecoding> shown_decoding(const TaskState& state) const;
     SoftwareDecodingWhy decode_why(const TaskState& state, const std::optional<HardwareDecoding>& shown) const;
-    // Task `task`'s snapshot for its metrics `keys`, as a task of `kind` shown in `lane`.
-    TaskSnapshot snapshot_of(std::size_t task, TaskKind kind, Device lane, const std::vector<std::string>& keys) const;
-    void send_snapshots() const;
-    void send_state() const;
+    // Tells what the video does (RunEvents::video_state), whole.
+    void send_state();
     // Changes what the video is said to do. A fault in that is logged, once, and never ends a run.
     void tell_state(const std::function<void(StateWriter& video)>& change);
     // The video's state has ended as `end`. What no lane came to do is canceled.
@@ -291,7 +257,7 @@ private:
     const CancelToken& cancel_;
     VmafOptions options_;  // the job's, with its share of the cores (set by begin)
     // Guards what follows. The tasks report from their own threads, and the
-    // events are sent with it held: a snapshot built first but sent last
+    // events are sent with it held: a state made first but sent last
     // would leave the line showing an older state, and a result so far sent
     // after the finished result would replace it.
     mutable std::mutex mutex_;
@@ -299,6 +265,7 @@ private:
     // What the video does, in terms of its passes, written by the same reports as tasks_.
     StateWriter video_;
     bool state_fault_logged_ = false;
+    VideoProgress progress_;
     // The scores of the GPU passes of Vship's task that have finished while
     // the task still runs.
     std::vector<std::pair<std::size_t, PerceptualTaskOutput>> pass_outputs_;

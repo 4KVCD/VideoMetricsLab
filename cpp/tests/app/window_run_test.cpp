@@ -18,13 +18,10 @@ std::vector<std::shared_ptr<RowData>> rows(int count) {
     return made;
 }
 
-TaskSnapshot task(TaskStatus state, long long current, long long total) {
-    TaskSnapshot snapshot;
-    snapshot.state = state;
-    snapshot.current = current;
-    snapshot.total = total;
-    snapshot.expected = total;
-    return snapshot;
+VideoState at(double percent) {
+    VideoState state;
+    state.percent = percent;
+    return state;
 }
 
 TEST(WindowRun, ElapsedLeavesOutPausesAndTheRecordCountsAnOpenOne) {
@@ -43,11 +40,11 @@ TEST(WindowRun, ElapsedLeavesOutPausesAndTheRecordCountsAnOpenOne) {
     EXPECT_DOUBLE_EQ(run.record()->paused_seconds.value_or(0), 7.0);  // 3 s, then the 4 s still open
 }
 
-TEST(WindowRun, CountsAVideoInProgressByItsTasks) {
+TEST(WindowRun, CountsAVideoInProgressByItsPercent) {
     WindowRun run;
     run.start(rows(2), {}, 0, 0.0, {});
     run.job_started(0);
-    run.set_tasks(0, {task(TaskStatus::done, 0, 0), task(TaskStatus::running, 50, 100)});
+    run.set_state(0, at(75.0), 0.0);
     run.job_started(1);
     run.job_failed();  // counted before it is marked over, as the window does
     run.mark_over(1);
@@ -68,13 +65,12 @@ TEST(WindowRun, ACancelledRunSaysWhatItCancelled) {
     run.job_started(0);
     run.mark_over(0);
     run.job_started(1);
-    EXPECT_EQ(run.summary(1), "3 videos: 1 done, 1 in progress, 1 queued");
+    EXPECT_EQ(run.summary(1), "3 videos: 1 done, 1 in progress, 1 waiting");
     run.note_cancelled();
     EXPECT_EQ(run.summary(0), "3 videos: 1 done, 1 canceled, 1 not started");
 }
 
-// Cancel clicked with video 1's VMAF done and its PSNR 40 % in, and video 2
-// half done: the progress stays where it was as they stop. Video 1's result
+// Cancel clicked with video 1 at 70 % and video 2 half done: the progress stays where it was as they stop. Video 1's result
 // then comes, its facts saying PSNR was cancelled: cut short, it is canceled,
 // not done, and counted once, before the run's end says it was cancelled and
 // after.
@@ -82,12 +78,12 @@ TEST(WindowRun, AVideoCutShortByCancelIsCanceledNotDone) {
     WindowRun run;
     run.start(rows(2), {}, 0, 0.0, {});
     run.job_started(0);
-    run.set_tasks(0, {task(TaskStatus::done, 0, 0), task(TaskStatus::running, 40, 100)});
+    run.set_state(0, at(70.0), 0.0);
     run.job_started(1);
-    run.set_tasks(1, {task(TaskStatus::running, 50, 100)});
+    run.set_state(1, at(50.0), 0.0);
     run.request_cancel();
     EXPECT_TRUE(run.cancel_requested());
-    run.set_tasks(1, {task(TaskStatus::cancelled, 90, 100)});  // still stopping
+    run.set_state(1, at(90.0), 1.0);  // still stopping
     EXPECT_DOUBLE_EQ(run.counts().fraction, (0.7 + 0.5) / 2.0);
 
     auto facts = std::make_shared<RunFacts>();
@@ -112,34 +108,39 @@ TEST(WindowRun, AVideoCutShortByCancelIsCanceledNotDone) {
 TEST(WindowRun, SaysHowTheRunEnded) {
     WindowRun run;
     run.start(rows(3), {}, 0, 0.0, {});
-    EXPECT_EQ(run.end_message(0, 5.0), "Done in 0:00:05.");
+    EXPECT_EQ(run.end_message(0, 5.0), "Finished in 0:00:05.");
     run.job_failed();
     run.job_partly_failed();
     EXPECT_EQ(run.end_message(1, 5.0),
-              "Finished in 0:00:05: 1 video failed, 1 with some metrics failed, 1 with a fallback (hover over "
-              "their names for why).");
+              "Finished in 0:00:05. 1 video failed, some metrics failed for 1 video, 1 video needed a backup method "
+              "(hover over their names for details).");
     run.note_cancelled();
-    EXPECT_EQ(run.end_message(0, 5.0), "Canceled after 0:00:05.");
+    EXPECT_EQ(run.end_message(0, 5.0), "Canceled after 0:00:05. No scores were finished.");
     run.start(rows(1), {}, 0, 0.0, {});  // a new run starts its counts afresh
-    EXPECT_EQ(run.end_message(0, 1.0), "Done in 0:00:01.");
+    EXPECT_EQ(run.end_message(0, 1.0), "Finished in 0:00:01.");
 }
 
-// Two tasks of the same kind running at once (each Vship metric is a task of its own) each get their own speed, not
-// one made of both tasks' frames.
-TEST(WindowRun, TasksOfTheSameKindEachGetTheirOwnSpeed) {
+// Paused, a video stands where it was at the click, though its scorers go through some frames yet; and its time left does
+// not go on.
+TEST(WindowRun, APausedVideoStandsStill) {
     WindowRun run;
     run.start(rows(1), {}, 0, 0.0, {});
-    std::vector<TaskSnapshot> first{task(TaskStatus::running, 0, 1000), task(TaskStatus::running, 100, 1000)};
-    for (TaskSnapshot& snapshot : first) {
-        snapshot.kind = TaskKind::perceptual;
-    }
-    run.pause_free_rates(0, first, 1.0);
-    std::vector<TaskSnapshot> later = first;
-    later[0].current = 40;
-    later[1].current = 300;
-    run.pause_free_rates(0, later, 5.0);
-    EXPECT_DOUBLE_EQ(later[0].fps, 10.0);
-    EXPECT_DOUBLE_EQ(later[1].fps, 50.0);
+    run.job_started(0);
+    VideoState state = at(40.0);
+    state.seconds_left = 60.0;
+    state.passes.push_back({.id = 1, .phase = PassPhase::playing, .metrics = {{.key = "psnr"}}, .frames = 40});
+    run.set_state(0, state, 10.0);
+    EXPECT_DOUBLE_EQ(run.view(0, 15.0)->seconds_left.value_or(0.0), 55.0);
+    run.pause(15.0);
+    state.percent = 42.0;
+    state.seconds_left = 50.0;
+    run.set_state(0, state, 16.0);
+    EXPECT_EQ(run.view(0, 20.0)->happens, Happens::is_paused);
+    EXPECT_DOUBLE_EQ(run.view(0, 20.0)->percent.value_or(0.0), 40.0);
+    EXPECT_DOUBLE_EQ(run.counts().fraction, 0.4);
+    run.resume(25.0);
+    EXPECT_DOUBLE_EQ(run.view(0, 27.0)->percent.value_or(0.0), 42.0);
+    EXPECT_DOUBLE_EQ(run.view(0, 27.0)->seconds_left.value_or(0.0), 48.0);
 }
 
 }  // namespace

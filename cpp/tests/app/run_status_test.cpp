@@ -1,79 +1,117 @@
 // The lines of the videos in progress as the window draws them (run_status.h).
 #include "run_status.h"
 
-#include <QWidget>
+#include <QLabel>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstddef>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
-#include "job_lines.h"
-#include "label_widgets.h"
-#include "vml/run_line.h"
+#include "video_lines.h"
 #include "window_run.h"
 
 namespace vml::app {
 namespace {
 
-TaskSnapshot task_of(const std::string& key, Device lane, TaskStatus state) {
-    TaskSnapshot task;
-    task.lane = lane;
-    task.metric_keys = {key};
-    task.passes = {{key}};
-    task.state = state;
-    if (state == TaskStatus::running) {
-        task.current = 42;
-        task.total = task.expected = 100;
-        task.fps = 9.8;
+VideoState state_of(const std::vector<std::string>& keys, PassPhase phase) {
+    VideoState state;
+    state.asked = keys;
+    for (const std::string& key : keys) {
+        PassState pass;
+        pass.id = static_cast<int>(state.passes.size()) + 1;
+        pass.phase = phase;
+        const bool runs = phase == PassPhase::playing;
+        pass.metrics.push_back({.key = key, .phase = runs ? MetricPhase::running : MetricPhase::to_do});
+        if (runs) {
+            pass.frames = 42;
+            pass.length = 100;
+            pass.fps = 9.8;
+            state.percent = 42.0;
+            state.seconds_left = 5.0;
+        } else {
+            pass.wait = PassWait{{}, true};
+        }
+        state.passes.push_back(pass);
     }
-    return task;
+    return state;
 }
 
-// Cancel was clicked: every video's line says so at once, with one task or with all of them still waiting, though none
-// of them has said anything since; and goes on saying so whatever they still send.
-TEST(RunStatus, EveryLineSaysCancelingAtTheClick) {
-    QWidget window;
-    JobLines lines;
-    std::vector<WrappingLabel*> labels;
-    for (int line = 0; line < 2; ++line) {
-        labels.push_back(new WrappingLabel(&window));
-        lines.add_label(labels.back());
+class RunStatusTest : public testing::Test {
+protected:
+    // How many labels on the videos' lines show `text`.
+    std::ptrdiff_t shown(const QString& text) const {
+        const QList<QLabel*> labels = lines_.findChildren<QLabel*>();
+        return std::count_if(labels.begin(), labels.end(), [&](const QLabel* label) {
+            return label->isVisibleTo(&lines_) && label->text().contains(text);
+        });
     }
-    WindowRun run;
-    const std::function<double()> clock = [] { return 0.0; };
-    RunStatus status({.book = run,
-                      .lines = lines,
-                      .clock = clock,
-                      .show_status = [](const QString&) {},
-                      .badge = []() -> TitleButtons* { return nullptr; },
-                      .run_active = [] { return true; },
-                      .row_index_of = [](const RowData*) { return std::nullopt; },
-                      .ticks = [] { return RunTicks(); }});
-    run.start({std::make_shared<RowData>(), std::make_shared<RowData>()}, {}, 0, 0.0, {});
-    status.begin();
-    const std::vector<std::vector<TaskSnapshot>> tasks{
-        {task_of("psnr", Device::cpu, TaskStatus::running)},
-        {task_of("ssim", Device::cpu, TaskStatus::waiting), task_of("vmaf", Device::gpu, TaskStatus::waiting)}};
-    const auto send = [&](int video) {
-        run.set_tasks(video, tasks[static_cast<std::size_t>(video)]);
-        status.task_progress(video, line_shape(tasks[static_cast<std::size_t>(video)]));
-    };
-    for (const int video : {0, 1}) {
-        run.job_started(video);
-        status.job_started(video);
-        send(video);
+    void starts(const std::vector<VideoState>& states) {
+        run_.start(std::vector<std::shared_ptr<RowData>>(states.size(), std::make_shared<RowData>()), {}, 0, 0.0, {});
+        status_.begin();
+        for (int video = 0; video < static_cast<int>(states.size()); ++video) {
+            run_.job_started(video);
+            status_.job_started(video);
+            says(video, states[static_cast<std::size_t>(video)]);
+        }
     }
-    ASSERT_TRUE(labels[0]->text().endsWith("PSNR 42.0% (9.8 fps, 0:00:05 remaining)")) << labels[0]->text().toStdString();
+    void says(int video, const VideoState& state) {
+        run_.set_state(video, state, 0.0);
+        status_.video_changed(video);
+    }
+    void cancel() {
+        run_.request_cancel();
+        status_.canceling();
+    }
 
-    run.request_cancel();
-    status.canceling();
-    for (const WrappingLabel* label : labels) {
-        EXPECT_TRUE(label->text().endsWith("— Canceling...")) << label->text().toStdString();
-    }
-    send(0);
-    status.update();
-    EXPECT_TRUE(labels[0]->text().endsWith("— Canceling...")) << labels[0]->text().toStdString();
+    VideoLines lines_{2};
+    WindowRun run_;
+    const std::function<double()> clock_ = [] { return 0.0; };
+    RunStatus status_{{.book = run_,
+                       .lines = lines_,
+                       .clock = clock_,
+                       .show_status = [](const QString&) {},
+                       .badge = []() -> TitleButtons* { return nullptr; },
+                       .run_active = [] { return true; },
+                       .row_index_of = [](const RowData*) { return std::nullopt; },
+                       .ticks = [] { return RunTicks(); }}};
+};
+
+// Cancel was clicked: every video says so at once, under way or still waiting, though none of them has said anything
+// since; and goes on saying so whatever they still send.
+TEST_F(RunStatusTest, EveryVideoSaysCancelingAtTheClick) {
+    const VideoState plays = state_of({"psnr"}, PassPhase::playing);
+    starts({plays, state_of({"ssim", "vmaf"}, PassPhase::queued)});
+    EXPECT_EQ(shown("42.0%"), 2);
+    EXPECT_EQ(shown("0:00:05 remaining"), 2);
+    EXPECT_EQ(shown("Waiting for its turn"), 1);
+
+    cancel();
+    EXPECT_EQ(shown("Canceling..."), 2);
+    says(0, plays);
+    status_.update();
+    EXPECT_EQ(shown("Canceling..."), 2);
+    EXPECT_EQ(shown("remaining"), 0);
+}
+
+// After a run canceled before any score, one that only counts saved videos' frames has no videos on the lines: its Cancel
+// has none of the run before to draw, whose jobs are gone.
+TEST_F(RunStatusTest, ACountAfterACanceledRunHasNoneOfItsVideos) {
+    starts({state_of({"psnr"}, PassPhase::playing)});
+    cancel();
+    run_.note_cancelled();
+    status_.end();
+
+    run_.start_count({std::make_shared<RowData>()});
+    status_.begin_count({});
+    EXPECT_TRUE(run_.progress().running.empty());
+    cancel();
+    EXPECT_EQ(shown("Canceling..."), 0);
 }
 
 }  // namespace

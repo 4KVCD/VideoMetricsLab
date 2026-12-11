@@ -37,6 +37,19 @@ namespace {
 
 std::string label_of(const std::string& key) { return std::string(metric_definition(key).label); }
 
+// Why `keys` failed, each reason once: "out of memory; the device was lost".
+std::string reasons_of(const PerceptualFailures& failures, const std::vector<std::string>& keys) {
+    std::vector<std::string> reasons;
+    for (const std::string& key : keys) {
+        const std::string* found = failure_of(failures, key);
+        const std::string reason(found != nullptr ? without_full_stop(*found) : std::string_view());
+        if (!reason.empty() && std::find(reasons.begin(), reasons.end(), reason) == reasons.end()) {
+            reasons.push_back(reason);
+        }
+    }
+    return join(reasons, "; ");
+}
+
 // Calculates a task's SSIMULACRA2, Butteraugli and CVVDP each where it is
 // set to run (the Python app's _MetricRouting). What Vship-fast fails on the
 // GPU is calculated again with stock Vship 5.1.2 where it is bundled, and
@@ -73,9 +86,12 @@ public:
             // Vship-fast failed its check on this GPU, where stock Vship
             // 5.1.2 passed: a fallback, slower, said as the GPU's failures are.
             // The window names the builds "GPU" and "Vship Vulkan" (stock).
-            hooks_.on_status({"VideoMetricsLab's own Vship could not use the GPU (" + device_->fast_failure +
-                                  "); calculating " + metric_labels(gpu_, " and ") + " with stock Vship\xE2\x80\xA6",
-                              StatusKind::gpu_perceptual_failed});
+            hooks_.on_status({.text = "VideoMetricsLab's own Vship could not use the GPU (" + device_->fast_failure +
+                                      "); calculating " + metric_labels(gpu_, " and ") +
+                                      " with stock Vship\xE2\x80\xA6",
+                              .kind = StatusKind::gpu_perceptual_failed,
+                              .backup = BackupUsed{Backup::gpu_another_way, gpu_,
+                                                   std::string(without_full_stop(device_->fast_failure))}});
         }
         const CropPair crops = routes_.find_crops(request_, hooks_.on_status, cancel_);
         refuse_too_small(request_, keys_, crops);  // before any GPU work; CPU metrics too
@@ -102,7 +118,7 @@ private:
     // by side must never change a score.
     PerceptualTaskOutput run_gpu_alone_if_shared(const CropPair& crops) {
         // The passes it reported (its last count): a retry of only the failed metrics is numbered after them, so that
-        // the run line keeps those done.
+        // the video's state keeps those done.
         int passes_reported = 0;
         PerceptualHooks counted = hooks_;
         counted.on_pass = [&passes_reported, report = hooks_.on_pass](int number, int count,
@@ -284,11 +300,16 @@ private:
         const PerceptualFailures failures = gpu_only_.empty() ? PerceptualFailures{} : gpu_only_failed(reason, true);
         if (hooks_.on_status) {
             const bool failed = routes_.gpu_check_failed && routes_.gpu_check_failed(request_.options.vship_build);
-            hooks_.on_status({.text = "Vship GPU unavailable (" + reason + "); using CPU reference metrics\xE2\x80\xA6",
-                              .kind = failed ? StatusKind::gpu_perceptual_failed : StatusKind::step,
-                              .restart = Restart::no_gpu,
-                              .restarting = retryable_,
-                              .to_cpu = retryable_});
+            RunStatus status{.text = "Vship GPU unavailable (" + reason + "); using CPU reference metrics\xE2\x80\xA6",
+                             .restart = Restart::no_gpu,
+                             .restarting = retryable_,
+                             .to_cpu = retryable_};
+            if (failed) {
+                status.kind = StatusKind::gpu_perceptual_failed;
+                status.backup =
+                    BackupUsed{Backup::cpu_without_gpu, retryable_, std::string(without_full_stop(reason))};
+            }
+            hooks_.on_status(status);
         }
         return on_cpu(retryable_, failures, std::nullopt);
     }
@@ -327,12 +348,13 @@ private:
         logger.warning("Vship-fast failed (" + std::string(error.what()) + "); calculating " +
                        metric_labels(keys, ", ") + " with Vship 5.1.2");
         if (hooks_.on_status) {
-            hooks_.on_status({.text = "VideoMetricsLab's own Vship failed (" +
-                                      std::string(without_full_stop(error.what())) + "); calculating " +
+            const std::string why(without_full_stop(error.what()));
+            hooks_.on_status({.text = "VideoMetricsLab's own Vship failed (" + why + "); calculating " +
                                       metric_labels(keys, " and ") + " with stock Vship\xE2\x80\xA6",
                               .kind = StatusKind::gpu_perceptual_failed,
                               .restart = Restart::gpu_error,
-                              .restarting = keys});
+                              .restarting = keys,
+                              .backup = BackupUsed{Backup::gpu_another_way, keys, why}});
         }
         PerceptualTaskOutput output;
         try {
@@ -368,12 +390,13 @@ private:
             gpu_only_.empty() ? PerceptualFailures{}
                               : gpu_only_failed(error.what(), false, passes != nullptr ? &passes->failures() : nullptr);
         if (hooks_.on_status) {
-            hooks_.on_status({.text = "Vship GPU compute failed (" + std::string(without_full_stop(error.what())) +
-                                      "); using CPU reference metrics\xE2\x80\xA6",
+            const std::string why(without_full_stop(error.what()));
+            hooks_.on_status({.text = "Vship GPU compute failed (" + why + "); using CPU reference metrics\xE2\x80\xA6",
                               .kind = StatusKind::gpu_perceptual_failed,
                               .restart = Restart::gpu_error,
                               .restarting = retryable_,
-                              .to_cpu = retryable_});
+                              .to_cpu = retryable_,
+                              .backup = BackupUsed{Backup::cpu_after_gpu_error, retryable_, why}});
         }
         // After a GPU failure, all metrics run together on the CPU, so that
         // the frames are extracted only once and the result stays whole.
@@ -398,11 +421,12 @@ private:
         }
         logger.warning(metric_labels(keys, ", ") + " failed with Vship-fast; calculating it with Vship 5.1.2");
         if (hooks_.on_status) {
-            hooks_.on_status({.text = metric_labels(keys, " and ") +
-                                      " failed on the GPU; calculating it with stock Vship\xE2\x80\xA6",
-                              .kind = StatusKind::gpu_perceptual_failed,
-                              .restart = Restart::gpu_error,
-                              .restarting = keys});
+            hooks_.on_status(
+                {.text = metric_labels(keys, " and ") + " failed on the GPU; calculating it with stock Vship\xE2\x80\xA6",
+                 .kind = StatusKind::gpu_perceptual_failed,
+                 .restart = Restart::gpu_error,
+                 .restarting = keys,
+                              .backup = BackupUsed{Backup::gpu_another_way, keys, reasons_of(gpu_output.failures, keys)}});
         }
         PerceptualTaskOutput again;
         try {
@@ -483,12 +507,13 @@ private:
         if (hooks_.on_status && gpu_failed.empty()) {
             hooks_.on_status({"Calculating the selected perceptual metrics on the CPU\xE2\x80\xA6"});
         } else if (hooks_.on_status) {
-            hooks_.on_status({.text = metric_labels(gpu_failed, " and ") +
-                                      " failed on the GPU; calculating it on the CPU\xE2\x80\xA6",
-                              .kind = StatusKind::gpu_perceptual_failed,
-                              .restart = Restart::gpu_error,
-                              .restarting = gpu_failed,
-                              .to_cpu = gpu_failed});
+            hooks_.on_status(
+                {.text = metric_labels(gpu_failed, " and ") + " failed on the GPU; calculating it on the CPU\xE2\x80\xA6",
+                 .kind = StatusKind::gpu_perceptual_failed,
+                 .restart = Restart::gpu_error,
+                 .restarting = gpu_failed,
+                              .to_cpu = gpu_failed,
+                              .backup = BackupUsed{Backup::cpu_after_gpu_error, gpu_failed, reasons_of(gpu_reasons, gpu_failed)}});
         }
         // A CPU failure's message, with the GPU failure first if there was one.
         const auto failed_on_cpu = [&gpu_reasons](const std::string& key, const std::string& reason) {

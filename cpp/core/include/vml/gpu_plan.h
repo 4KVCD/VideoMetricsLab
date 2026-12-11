@@ -90,7 +90,7 @@ struct GpuPlan {
     HdrPart hdr;  // how HDR VMAF is scored (backend "hdr", or "vmaf_hdr" in `beside`)
     // Told, as each of the plan's CPU scorers starts (its own, the one beside),
     // which of its metrics the GPU calculates. Set by the process that scores
-    // the plan, for its run line; not in the plan's JSON (plan_json).
+    // the plan, for the video's state; not in the plan's JSON (plan_json).
     GpuMetricsReport on_gpu_metrics;
 };
 

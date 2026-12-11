@@ -1,7 +1,5 @@
-// What a video's task is, where it waits and runs, and how far it is
-// (MetricTask, TaskSnapshot, PassTiming). A kind and a state are written as
-// text only at their boundary, in the words they have always been written
-// in: the run record's "task", the command line's progress "state".
+// What a video's task is (MetricTask, PassTiming). A kind is written as text only at its boundary, in the words it has
+// always been written in: the run record's "task".
 #pragma once
 
 #include <string_view>
@@ -26,37 +24,6 @@ constexpr std::string_view task_kind_text(TaskKind kind) {
         break;
     }
     return "ffmpeg";
-}
-
-// How far a task is. `cancelled`: the run's cancel stopped it, or kept it
-// from finishing. `queued` is a later pass of a task, on its run line only
-// (run_line.cpp's MetricUnit); a task itself is never queued.
-enum class TaskStatus { starting, waiting, running, done, failed, cancelled, queued };
-
-// Whether a task in `status` has ended: done, failed or cancelled.
-constexpr bool task_ended(TaskStatus status) {
-    return status == TaskStatus::done || status == TaskStatus::failed || status == TaskStatus::cancelled;
-}
-
-// As the command line's progress events write it ("state").
-constexpr std::string_view task_status_text(TaskStatus status) {
-    switch (status) {
-    case TaskStatus::waiting:
-        return "waiting";
-    case TaskStatus::running:
-        return "running";
-    case TaskStatus::done:
-        return "done";
-    case TaskStatus::failed:
-        return "failed";
-    case TaskStatus::cancelled:
-        return "cancelled";
-    case TaskStatus::queued:
-        return "queued";
-    case TaskStatus::starting:
-        break;
-    }
-    return "starting";
 }
 
 }  // namespace vml

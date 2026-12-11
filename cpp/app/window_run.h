@@ -8,13 +8,11 @@
 // seconds, passed in as `now`; nothing here reads a clock.
 #pragma once
 
-#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -25,6 +23,8 @@
 #include "vml/comparison_run.h"
 #include "vml/job_runner.h"
 #include "vml/run_record.h"
+#include "vml/video_state.h"
+#include "vml/video_view.h"
 
 namespace vml::app {
 
@@ -54,16 +54,18 @@ public:
         // Over too: cut short by the run's cancel, what had finished kept
         // (a cancelled run's result): canceled, not done.
         std::set<int> cut;
-        std::map<int, std::vector<TaskSnapshot>> tasks;  // the latest state of its tasks
-        // Each video's fallbacks (a GPU route or the app's decoder that
-        // failed, and where its work went instead), as the engine says them
-        // (fallback_note): on its row once it is over, and counted in the
-        // run's end message.
-        std::map<int, std::vector<std::string>> fallbacks;
-        // Each running task's recent progress on the run's clock, by job, the
-        // task snapshot's place in the job's list (two tasks of the same
-        // scorer can run side by side) and pass: (seconds, frames done).
-        std::map<std::tuple<int, std::size_t, long long>, std::deque<std::pair<double, long long>>> rate_samples;
+        // What each does, as it last said, and when that was on the run's clock (elapsed).
+        struct Told {
+            VideoState state;
+            double at = 0.0;
+        };
+        std::map<int, Told> states;
+        // As the states were when Pause was clicked, while it lasts: what is said to be paused stands still, though
+        // its scorers may go through some frames yet.
+        std::map<int, Told> paused;
+        // What was done instead for each video where a GPU route or the app's decoder failed (its reason in the
+        // engine's English): on its row once it is over, and counted in the run's end message.
+        std::map<int, std::vector<BackupUsed>> backups;
     };
 
     // A run of `job_rows`, each with its row's options and display now, for
@@ -110,7 +112,10 @@ public:
     bool cut_by_cancel(int index) const;
 
     // The clock, its pauses left out of elapsed(): nothing before a run.
-    void pause(double now) { paused_since_ = now; }
+    void pause(double now) {
+        paused_since_ = now;
+        progress_.paused = progress_.states;
+    }
     void resume(double now);
     std::optional<double> elapsed(double now) const;
     // The run's record, completed as it ends (complete_record), for the
@@ -123,25 +128,36 @@ public:
     const Progress& progress() const { return progress_; }
     bool over(int index) const { return progress_.finished.contains(index) || progress_.cut.contains(index); }
     void job_started(int index);
-    // A video's tasks' latest state.
-    void set_tasks(int index, std::vector<TaskSnapshot> tasks) { progress_.tasks[index] = std::move(tasks); }
+    // What a video does now, as it says at `now`. Its backup methods are kept for its row (Progress::backups).
+    void set_state(int index, VideoState state, double now);
+    // What is shown of it at `now`, under the user's Pause or Cancel; nothing before it has said anything.
+    std::optional<VideoView> view(int index, double now) const;
     // Takes a video out of the live figures: finished, or `cut` short by the
     // run's cancel (counted as canceled).
     void mark_over(int index, bool cut = false);
     int videos_in_progress() const;
     RunCounts counts() const;
-    void note_fallbacks(int index, const std::vector<TaskSnapshot>& tasks);
-    void pause_free_rates(int index, std::vector<TaskSnapshot>& tasks, double now);
 
-    // The queue in counts, `running` of them in progress (summary's comment).
-    QString summary(int running) const;
-    // How the run ended and how long it took, `fallbacks` videos scored whole
-    // with a fallback.
-    QString end_message(int fallbacks, double now) const;
+    // The queue in counts, `running` of them in progress, and with `now` the
+    // time it has taken (summary's comment).
+    QString summary(int running, std::optional<double> now = {}) const;
+    // How the run ended and how long it took, `backups` videos scored whole
+    // with a backup method.
+    QString end_message(int backups, double now) const;
+    // The same with how many videos there were, for the progress button.
+    QString end_details(int backups, double now) const;
     // The name a video is shown with.
     QString job_label(int index) const;
 
 private:
+    // The video's state that is shown: its last, or while paused the one at the click; null before it has any.
+    const Progress::Told* shown_state(int index) const;
+    // Whether the run has scores to keep: of a video that ended, or of one
+    // its cancel cut short.
+    bool has_scores() const;
+    // " (2 already scored, not recalculated)"; empty where none was left out.
+    QString skipped_text() const;
+
     std::vector<Job> jobs_;
     std::vector<std::shared_ptr<RowData>> checked_;
     std::vector<SavedRow> saved_rows_;

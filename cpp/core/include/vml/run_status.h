@@ -50,14 +50,14 @@ private:
     std::atomic<long long> reached_{0};  // the frames reported, by any thread
 };
 
-// What a task does before it counts frames, for the run line: of the status that says it, until the next status.
+// What a task does before it counts frames, for what is shown of it: of the status that says it, until the next status.
 enum class Activity {
     none,        // nothing with words of its own: it is starting
     black_bars,  // the videos' black bars are looked for (DetectionStatus)
     waiting,     // it waits for the video's other GPU tasks to end (gpu_retry_alone_status)
 };
 
-// Why a task starts its metrics again, or elsewhere, for the run line: shown from the status that says it until the
+// Why a task starts its metrics again, or elsewhere: shown from the status that says it until the
 // first frames are counted (JobRun::report_status), as the statuses between say nothing of it. What exactly went
 // wrong is in the status's text, for the log and the video's note.
 enum class Restart {
@@ -99,7 +99,7 @@ enum class StatusKind {
     decoding_why,
     // Which of a CPU scorer's metrics the GPU calculates, as it starts
     // (GpuMetricsReport; the text is metrics_on_gpu_text's): they show as GPU
-    // metrics on the run line (TaskSnapshot::gpu_keys). The scorer logs it
+    // metrics in the video's state (MetricState::place). The scorer logs it
     // itself, so it is neither logged nor shown.
     metrics_on_gpu,
     // The app's own decoder failed or refused a video (decoding_failed_status), and the pass decodes it another
@@ -116,6 +116,9 @@ enum class StatusKind {
     // decoders it does not notice wrong pictures, so that the scores count no more once the GPU's decoding is found
     // wrong. Neither logged nor shown.
     ffmpeg_gpu_decoding,
+    // How far the metrics `counting` are, that are calculated beside others of their task (SlowerProgress), whose one
+    // count is that of those behind: `progress`'s done and total. Sent within the run's process, and not logged.
+    part_counts,
 };
 
 // StatusKind::metrics_on_gpu's text, for a CPU scorer of `metrics` that
@@ -144,6 +147,23 @@ std::string fallback_note(const std::string& status_text);
 // and the pass decoding it another way; nothing for any other status.
 std::optional<std::string> fallback_note_code(StatusKind kind);
 
+// What was done instead where a GPU or a decoder failed a video's metrics.
+enum class Backup {
+    cpu_after_gpu_error,  // the metrics were calculated on the CPU
+    cpu_without_gpu,      // the same, as the GPU's check failed before they began
+    gpu_another_way,      // the metrics were calculated on the GPU by stock Vship 5.1.2
+    other_decoder,        // another decoder decoded the videos: theirs failed, or does not take them
+    cpu_decoding,         // the videos were decoded on the CPU, as the GPU's decoding was found wrong
+};
+// One such, for its words (video_words.h's backup_words): which metrics (none for the decoders'), and what the engine
+// says of the cause, in English (empty: not known).
+struct BackupUsed {
+    Backup what = Backup::cpu_after_gpu_error;
+    std::vector<std::string> metrics{};
+    std::string reason{};
+    bool operator==(const BackupUsed&) const = default;
+};
+
 // How far a step is, where it says so (the black bars' detection,
 // DetectionStatus): `done` of `total`, and the seconds it has left once
 // they can be told.
@@ -155,13 +175,13 @@ struct StepProgress {
 };
 
 // A run's status. Its text is English for the log (and the video's note, where fallback_note_code gives it one): no
-// part of it is shown on the run line, whose words are made from `activity` and `restart` alone (run_line.h).
+// part of it is shown of a running video, whose words are made from its state alone (video_words.h).
 struct RunStatus {
     std::string text;
     StatusKind kind = StatusKind::step;
     Activity activity = Activity::none;
     Restart restart = Restart::none;
-    // The decode plan the text names, for where the run line says the videos are decoded.
+    // The decode plan the text names, for where the videos are said to be decoded.
     std::optional<HardwareDecoding> decoding{};
     // StatusKind::decoding_why's reasons.
     SoftwareDecodingWhy decoding_why{};
@@ -170,13 +190,19 @@ struct RunStatus {
     // Of `restart`: the metrics it is about (none: all the task's), and those of them that go on on the CPU.
     std::vector<std::string> restarting{};
     std::vector<std::string> to_cpu{};
+    // StatusKind::part_counts's metrics.
+    std::vector<std::string> counting{};
+    // Of a status that leaves a note (fallback_note_code): what was done instead.
+    std::optional<BackupUsed> backup{};
 };
 using StatusCallback = std::function<void(const RunStatus&)>;
 
-// What a fallback leaves with the video's results: its code (fallback_note_code) and its text (fallback_note).
+// What a fallback leaves with the video's results: its code (fallback_note_code) and its text (fallback_note) for
+// programs, in the command line's JSON; and what people read, as facts.
 struct FallbackNote {
-    std::string code;
+    std::string code{};
     std::string text;
+    BackupUsed backup{};
     bool operator==(const FallbackNote&) const = default;
 };
 // The note `status` makes, if it makes one.
@@ -262,6 +288,9 @@ VmafOptions child_options(VmafOptions options);
 // failure's), so that a video's tasks give it once.
 // `restart`: whether the task had begun already.
 RunStatus gpu_decoding_off_status(const std::string& reason, Restart restart);
+// The status of a pass whose decoder failed or refused a video (`error`), decoded `instead` ("through FFmpeg"): a note
+// of the video's.
+RunStatus other_decoder_status(const GpuDecodeFailedError& error, std::string_view instead);
 // The status of a pass that decodes its videos again by the same decoders, and why (`reason`): Restart::decoding.
 RunStatus decoding_again_status(const std::string& reason);
 

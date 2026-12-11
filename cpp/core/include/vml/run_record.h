@@ -46,6 +46,7 @@ struct PassTiming {
     // decode each video with, after the run's own fallbacks.
     std::optional<HardwareDecoding> decode;
     SoftwareDecodingWhy decode_why;  // why each video `decode` left in software was
+    std::vector<std::string> gpu_keys{};  // those of its metrics the GPU calculated (not written in documents)
     bool operator==(const PassTiming&) const = default;
 };
 

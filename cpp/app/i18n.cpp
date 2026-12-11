@@ -290,19 +290,6 @@ QString formatted(const QString& text, const Values& values) { return *format_fi
 // the translation tests check this app's translation of each against the
 // Python app's.
 const char* const templates[] = {
-    // --- a video's fallback notes (fallback_note)
-    "Decoding in VideoMetricsLab failed ({error}); decoding through FFmpeg instead…",
-    "GPU decoding failed ({error}); decoding through FFmpeg instead…",
-    "GPU decoding failed ({error}); decoding with VVdeC on the CPU instead…",
-    "The GPU's video decoding failed ({error}); the videos were decoded on the CPU…",
-    "VMAF on the GPU failed ({error}); calculating it on the CPU…",
-    "{metrics} failed on the GPU; calculating it with stock Vship…",
-    "{metrics} failed on the GPU; calculating it on the CPU…",
-    "Vship GPU unavailable ({reason}); using CPU reference metrics…",
-    "VideoMetricsLab's own Vship failed ({error}); calculating {metrics} with stock Vship…",
-    "VideoMetricsLab's own Vship could not use the GPU ({reason}); calculating {metrics} with stock Vship…",
-    "Vship GPU compute failed ({error}); using CPU reference metrics…",
-    "The GPU check failed ({reason}); calculating {metrics} on the CPU…",
     // --- why a video or a metric failed
     "{metrics} failed: {error}",
     "Canceled by user",

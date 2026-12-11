@@ -103,9 +103,10 @@ void read_packets(std::vector<BitrateVideo>& videos, const std::string& ffprobe,
         // The frames expected only where the file says (a raw stream's are counted as its packets are read)
         const bool total_known = video.info->nb_frames > 0;
         const auto on_progress = [&](long long done, long long total) {
-            progress.job(index, name + ": " + with_thousands(done) + (total_known ? "/" + with_thousands(total) : "") +
-                                    " packets read",
-                         LineShape{});
+            const std::string text =
+                name + ": " + with_thousands(done) + (total_known ? "/" + with_thousands(total) : "") + " packets read";
+            progress.job(
+                index, [text](double, std::size_t width) { return first_characters(text, width); }, false);
         };
         try {
             StoredBitrate stored = saved_or_read_bitrate(ffprobe, *video.info, saved.folder, saved.read, saved.save,

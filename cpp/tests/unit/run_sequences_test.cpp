@@ -166,9 +166,13 @@ private:
         RunEvents events;
         events.video_state = [this](std::size_t video, const VideoState& state) {
             const std::lock_guard lock(mutex_);
+            check_percent(video, states_[video].percent, state);
             states_[video] = state;
             if (const std::string broken = broken_rule(state); !broken.empty()) {
                 wrong(video, broken);
+            }
+            if (const std::string broken = broken_rule_of(video_words(view_of(state))); !broken.empty()) {
+                wrong(video, "its lines: " + broken);
             }
         };
         events.result_updated = [this](std::size_t video, const ComparisonResult& result) { take(video, result); };
@@ -177,12 +181,6 @@ private:
             const std::lock_guard lock(mutex_);
             for (const std::string& key : scores.keys()) {
                 kept_[video].erase(key);
-            }
-        };
-        events.task_progress = [this](std::size_t video, const std::vector<TaskSnapshot>& tasks) {
-            const std::lock_guard lock(mutex_);
-            for (const TaskSnapshot& task : tasks) {
-                check_record(video, task);
             }
         };
         events.job_facts = [this](std::size_t video, const RunFacts& facts) {
@@ -211,15 +209,14 @@ private:
         results_[video] = result.metric_results.keys();
     }
 
-    // With mutex_ held, as are the checks that follow. The old record's: once the CPU has taken metrics over, each has
-    // one pass.
-    void check_record(std::size_t video, const TaskSnapshot& task) {
-        for (const std::string& key : task.metric_keys) {
-            const auto passes = std::count_if(task.passes.begin(), task.passes.end(),
-                                              [&key](const Keys& pass) { return has(pass, key); });
-            if (has(task.cpu_keys, key) && passes != 1) {
-                wrong(video, "the old record has " + key + " in " + std::to_string(passes) + " passes of the CPU");
-            }
+    // With mutex_ held, as are the checks that follow. A percent never falls or goes away, and is whole only at the
+    // end.
+    void check_percent(std::size_t video, const std::optional<double>& before, const VideoState& now) {
+        if (before && now.percent.value_or(-1.0) < *before) {
+            wrong(video, "its percent falls");
+        }
+        if (now.percent.value_or(0.0) > 99.9 && now.end == VideoEnd::none) {
+            wrong(video, "is said to be whole before its end");
         }
     }
     // A video's passes are those its scorers made: each with its metrics and frames, and whether it gave scores; where
@@ -537,6 +534,14 @@ private:
         scorer.counted = said ? scorer.counted : before;
         told(scorer, listed(part.keys) + " has " + std::to_string(part.done) + " frames",
              said ? std::optional(scorer.counted) : std::nullopt);
+        // Where the part is a pass by itself, that has its own count, whoever is behind
+        const std::lock_guard lock(mutex_);
+        const PassState* const pass = pass_of(states_[scorer.video], part.keys.front());
+        if (pass != nullptr && pass->frames != part.done &&
+            std::all_of(pass->metrics.begin(), pass->metrics.end(),
+                        [&part](const MetricState& metric) { return has(part.keys, metric.key); })) {
+            wrong(scorer.video, listed(part.keys) + " is said to have " + std::to_string(pass->frames) + " frames");
+        }
     }
 
     // VMAF's family and the CPU's metrics, in one part, or the GPU's and the CPU's side by side.
