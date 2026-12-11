@@ -172,7 +172,8 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
             },
     });
     update_offer_ = new UpdateOffer({this, settings_, [this] { settings_changed(); }, [this] { return title_buttons_; },
-                                     [this] { return cache_folder(); }});
+                                     [this] { return cache_folder(); },
+                                     [this] { return tabs_->currentIndex() != tab_frame_compare; }});
     stream_records_ = std::make_shared<StreamRecords>();
     // What the records read, on the status line: queued to the window's
     // thread (the records' own calls it from theirs).

@@ -206,6 +206,9 @@ struct Settings {
     std::string key_bindings_json = "{}";
     std::string mouse_bindings_json = "{}";
     std::string skipped_update_version;
+    // The update notice that has opened by itself (app/update_notice.h), as
+    // its version and kind ("3.2 important"): each does so once.
+    std::string opened_update_notice;
     std::string language;
     std::string theme;
     // The accent colour, "#rrggbb", or "" for the system's.

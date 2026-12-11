@@ -2,25 +2,25 @@
 
 #include <QAbstractButton>
 #include <QDesktopServices>
-#include <QHBoxLayout>
-#include <QLabel>
-#include <QNetworkAccessManager>
-#include <QNetworkProxyFactory>
-#include <QNetworkReply>
-#include <QNetworkRequest>
+#include <QMetaObject>
 #include <QPushButton>
-#include <QScrollArea>
+#include <QTimer>
 #include <QUrl>
-#include <QVBoxLayout>
 
+#include <atomic>
+#include <exception>
+#include <mutex>
+#include <system_error>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #include "i18n.h"
 #include "popup_panel.h"
-#include "theme.h"
-#include "title_bar.h"
+#include "title_buttons.h"
+#include "update_notice.h"
+#include "update_panel.h"
 #include "vml/app_log.h"
-#include "vml/python_text.h"
 #include "window_helpers.h"
 
 namespace vml::app {
@@ -31,86 +31,158 @@ const app_log::Logger logger("vml.main_window");  // the window's: the update ch
 
 }  // namespace
 
+struct UpdateOffer::Asking {
+    std::mutex mutex;
+    UpdateOffer* offer = nullptr;  // nullptr once its answer is wanted no more
+    std::atomic<bool> stop = false;
+    UpdateQuestion ask;
+};
+
 UpdateOffer::UpdateOffer(Window window) : QObject(window.widget), window_(std::move(window)) {}
 
+UpdateOffer::~UpdateOffer() { stop_asking(); }
+
 void UpdateOffer::check() {
-    if (!window_.settings.check_for_updates) {
-        return;
-    }
-    // Through the system's proxy, if it names one.
-    QNetworkProxyFactory::setUseSystemConfiguration(true);
-    auto* network = new QNetworkAccessManager(this);
-    QNetworkRequest request(QUrl(QString::fromUtf8(releases_url.data(), static_cast<qsizetype>(releases_url.size()))));
-    request.setRawHeader("Accept", "application/vnd.github+json");
-    // GitHub refuses requests without a User-Agent.
-    request.setHeader(QNetworkRequest::UserAgentHeader, "VideoMetricsLab/" VML_VERSION);
-    request.setTransferTimeout(update_check_timeout_seconds * 1000);
-    QNetworkReply* reply = network->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, network] {
-        const QString error = reply->error() == QNetworkReply::NoError ? QString() : reply->errorString();
-        const QByteArray body = reply->readAll();
-        reply->deleteLater();
-        network->deleteLater();
-        on_answer(body.toStdString(), error);
-    });
-}
-
-void UpdateOffer::show_pending() {
-    if (pending_) {
-        show(*pending_);
+    if (window_.settings.check_for_updates) {
+        QTimer::singleShot(0, this, [this] { ask(); });
     }
 }
 
-void UpdateOffer::on_answer(const std::string& body, const QString& error) {
-    std::optional<Release> release;
+void UpdateOffer::ask() {
+    // Not Qt's network: it finds the proxy on the thread that asks, and the
+    // app's end waits for its look-up of a name. And a thread let go of, not a
+    // pool's, whose end is waited for.
+    asking_ = std::make_shared<Asking>();
+    asking_->offer = this;
+    asking_->ask = window_.ask;
     try {
-        if (!error.isEmpty()) {
-            throw UpdateCheckError(error.toStdString());
-        }
-        release = release_from_answer(body);
-    } catch (const UpdateCheckError& failure) {
-        logger.info(std::string("Update check: GitHub could not be asked (") + failure.what() + ")");
+        std::thread([asking = asking_] {
+            const Answer answer = answer_of(*asking);
+            // Held while the call is queued, so that the offer cannot go in
+            // between; one gone before the call comes takes it with it.
+            const std::lock_guard lock(asking->mutex);
+            if (UpdateOffer* offer = asking->offer) {
+                QMetaObject::invokeMethod(offer, [offer, answer] { offer->on_answer(answer); }, Qt::QueuedConnection);
+            }
+        }).detach();
+    } catch (const std::system_error& error) {  // no thread to be had
+        on_answer({.advice = {}, .newest = {}, .error = error.what()});
         return;
     }
-    if (!is_newer(release->version, VML_VERSION)) {
-        logger.info("Update check: VideoMetricsLab " VML_VERSION " is the latest release");
-        return;
+    // The question has the same limit, but a call it is in may not heed it.
+    QTimer::singleShot(update_check_timeout_seconds * 1000, this,
+                       [this] { on_answer({.advice = {}, .newest = {}, .error = "no answer in time"}); });
+}
+
+UpdateOffer::Answer UpdateOffer::answer_of(const Asking& asking) {
+    Answer answer;
+    try {
+        const std::vector<Release> releases = ask_for_releases([&asking] { return asking.stop.load(); }, asking.ask);
+        answer.advice = update_advice(releases, VML_VERSION);
+        answer.newest = releases.front().version;
+    } catch (const std::exception& error) {
+        answer.error = error.what();
     }
-    if (!offers_package_here(*release)) {
-        logger.info("Update check: VideoMetricsLab " + release->version +
+    return answer;
+}
+
+void UpdateOffer::stop_asking() {
+    if (asking_) {
+        const std::lock_guard lock(asking_->mutex);
+        asking_->offer = nullptr;
+        asking_->stop = true;
+    }
+    asking_.reset();
+}
+
+void UpdateOffer::on_answer(const Answer& answer) {
+    if (!asking_) {
+        return;  // too late, or the time up after the answer
+    }
+    stop_asking();
+    if (!answer.error.empty()) {
+        logger.info("Update check: GitHub could not be asked (" + answer.error + ")");
+    } else if (answer.advice) {
+        logger.info("Update check: VideoMetricsLab " + answer.advice->offered().version +
+                    " is available (this is " VML_VERSION ", " + std::to_string(answer.advice->missed.size()) +
+                    " behind)");
+        offer(*answer.advice);
+    } else if (is_newer(answer.newest, VML_VERSION)) {
+        logger.info("Update check: VideoMetricsLab " + answer.newest +
                     " is available, but not yet for this system (this is " VML_VERSION ")");
-        return;
+    } else {
+        logger.info("Update check: VideoMetricsLab " VML_VERSION " is the latest release");
     }
-    logger.info("Update check: VideoMetricsLab " + release->version + " is available (this is " VML_VERSION ")");
-    offer(*release);
 }
 
-void UpdateOffer::offer(const Release& release) {
-    // Nothing is shown for a release the user chose to skip.
-    if (release.version == window_.settings.skipped_update_version) {
+void UpdateOffer::offer(const UpdateAdvice& advice) {
+    // Nothing is shown for a release the user chose to skip, until updating
+    // is recommended or important.
+    if (advice.kind == UpdateKind::normal && advice.offered().version == window_.settings.skipped_update_version) {
         return;
     }
-    if (TitleButtons* badge = window_.badge()) {
-        // VML Modern: a badge in the title bar, not a dialog taking the focus
-        // at the start; a click on it shows the dialog.
-        pending_ = release;
-        badge->set_update(QString::fromStdString(release.version));
-        // Opened on the badge's press, as Add/remove metrics' panel is on
-        // its button's (popup_panel.h): connected once a badge.
-        auto* button = qobject_cast<QAbstractButton*>(badge->update_button());
-        if (button != nullptr && hooked_badge_ != button) {
-            hooked_badge_ = button;
-            PopupPanel::open_on_press(button, [this] { show_pending(); });
-        }
-        return;
+    offered_ = advice;
+    TitleButtons* badge = window_.badge();
+    badge->set_update(QString::fromStdString(advice.offered().version), advice.kind);
+    // Opened on the badge's press, as Add/remove metrics' panel is on its
+    // button's (popup_panel.h): connected once a badge.
+    auto* button = qobject_cast<QAbstractButton*>(badge->update_button());
+    if (button != nullptr && hooked_badge_ != button) {
+        hooked_badge_ = button;
+        PopupPanel::open_on_press(button, [this] { badge_pressed(); });
     }
-    show(release);
+    if (advice.kind != UpdateKind::normal) {
+        open_by_itself();
+    }
 }
 
-static QString update_headline(const Release& release) {
-    return app::tr("{app} {version} is available. You have {current}.",
-                   {{"app", "VideoMetricsLab"}, {"version", QString::fromStdString(release.version)},
-                    {"current", VML_VERSION}});
+void UpdateOffer::open_by_itself() {
+    QWidget* badge = window_.badge()->update_button();
+    const std::string opened =
+        offered_->offered().version + (offered_->kind == UpdateKind::important ? " important" : " recommended");
+    // Where it may not now, it does at the next start.
+    if (opened == window_.settings.opened_update_notice || !window_.notice_seen() || !UpdateNotice::may_open(badge)) {
+        return;
+    }
+    notice_ = new UpdateNotice(badge);
+    fill(notice_);
+    notice_->setAccessibleDescription(update_reason(*offered_));
+    notice_->open();
+    window_.settings.opened_update_notice = opened;
+    window_.settings_changed();
+}
+
+PopupPanel* UpdateOffer::panel() const { return panel_; }
+UpdateNotice* UpdateOffer::notice() const { return notice_; }
+
+void UpdateOffer::close_notice() {
+    if (notice_ != nullptr) {
+        notice_->close();
+    }
+}
+
+void UpdateOffer::badge_pressed() {
+    if (!offered_) {
+        return;
+    }
+    if (notice_ != nullptr && notice_->isVisible()) {
+        close_notice();  // as a press on a PopupPanel's button closes it
+        return;
+    }
+    delete panel_;  // made again each time, for the update offered now
+    panel_ = new PopupPanel(window_.widget);
+    panel_->setAttribute(Qt::WA_DeleteOnClose);
+    QPushButton* download_button = fill(panel_);
+    panel_->open_under(window_.badge()->update_button());
+    download_button->setFocus();
+}
+
+QPushButton* UpdateOffer::fill(QFrame* panel) {
+    const Release& release = offered_->offered();
+    panel->setAccessibleName(update_heading(offered_->kind));
+    return fill_update_panel(panel, {.advice = *offered_, .keeps = keeps_text()},
+                             {.download = [this, release] { download(release); },
+                              .skip = [this, release] { skip(release); }});
 }
 
 QString UpdateOffer::keeps_text() const {
@@ -128,104 +200,8 @@ void UpdateOffer::download(const Release& release) const {
 void UpdateOffer::skip(const Release& release) {
     window_.settings.skipped_update_version = release.version;
     window_.settings_changed();
-    pending_.reset();
-    if (TitleButtons* badge = window_.badge()) {
-        badge->set_update({});
-    }
-}
-
-void UpdateOffer::show_panel(const Release& release, QWidget* badge) {
-    // Made again each time: a release the badge offers is the one shown.
-    delete panel_;
-    auto* panel = new PopupPanel(window_.widget);
-    panel->setAttribute(Qt::WA_DeleteOnClose);
-    panel->setAccessibleName(app::tr("Update available"));
-    auto* layout = new QVBoxLayout(panel);
-    auto* heading = new QLabel(app::tr("Update available"));
-    theme::set_role(heading, "title");
-    layout->addWidget(heading);
-    auto* headline = new QLabel(update_headline(release));
-    headline->setTextFormat(Qt::PlainText);
-    headline->setWordWrap(true);
-    theme::style(headline, "font-weight: 600;");
-    layout->addWidget(headline);
-    auto* text = new QLabel(keeps_text());
-    text->setTextFormat(Qt::PlainText);
-    text->setWordWrap(true);
-    theme::set_role(text, "hint");
-    layout->addWidget(text);
-    if (!python_strip(release.notes).empty()) {
-        // What's new, scrolled where it is long, selectable to copy.
-        auto* notes = new QLabel(QString::fromStdString(release.notes));
-        notes->setObjectName(QStringLiteral("updateNotes"));
-        notes->setTextFormat(Qt::PlainText);
-        notes->setWordWrap(true);
-        notes->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-        auto* scroll = new QScrollArea;
-        scroll->setWidget(notes);
-        scroll->setWidgetResizable(true);
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setMaximumHeight(panel->fontMetrics().height() * 14);
-        layout->addWidget(scroll, 1);
-    }
-    auto* buttons = new QHBoxLayout;
-    auto* download_button = new QPushButton(app::tr("Download"));
-    theme::set_role(download_button, "primary");
-    auto* skip_button = new QPushButton(app::tr("Skip this version"));
-    auto* later_button = new QPushButton(app::tr("Later"));
-    buttons->addStretch(1);
-    for (QPushButton* button : {download_button, skip_button, later_button}) {
-        buttons->addWidget(button);
-    }
-    layout->addLayout(buttons);
-    connect(download_button, &QPushButton::clicked, panel, [this, panel, release] {
-        panel->close();
-        download(release);
-    });
-    connect(skip_button, &QPushButton::clicked, panel, [this, panel, release] {
-        panel->close();
-        skip(release);
-    });
-    connect(later_button, &QPushButton::clicked, panel, &QWidget::close);
-    // Long lines wrapped, and wide enough that the text reads as lines.
-    panel->setMinimumWidth(panel->fontMetrics().averageCharWidth() * 72);
-    panel->setMaximumWidth(panel->fontMetrics().averageCharWidth() * 80);
-    panel_ = panel;
-    panel->open_under(badge);
-    download_button->setFocus();
-}
-
-void UpdateOffer::show(const Release& release) {
-    if (TitleButtons* badge = window_.badge(); badge != nullptr && badge->update_button()->isVisible()) {
-        show_panel(release, badge->update_button());
-        return;
-    }
-    if (box_ != nullptr) {
-        box_->raise();
-        return;
-    }
-    Message message;
-    message.title = app::tr("Update available");
-    message.headline = update_headline(release);
-    message.text = keeps_text();
-    if (!python_strip(release.notes).empty()) {
-        message.details = QString::fromStdString(release.notes);
-    }
-    constexpr int download_answer = 0;
-    constexpr int skip_answer = 1;
-    message.buttons = {{app::tr("Download"), MessageButton::Role::primary},
-                       {app::tr("Skip this version"), MessageButton::Role::plain},
-                       {app::tr("Later"), MessageButton::Role::plain}};
-    // Not waited for: the window goes on while it is open.
-    AppDialog* box = message_dialog(window_.widget, message, [this, release](MessageAnswer answer) {
-        if (answer.button == download_answer) {
-            download(release);
-        } else if (answer.button == skip_answer) {
-            skip(release);
-        }
-    });
-    box_ = box;
-    box->open();
+    offered_.reset();
+    window_.badge()->set_update({});
 }
 
 }  // namespace vml::app

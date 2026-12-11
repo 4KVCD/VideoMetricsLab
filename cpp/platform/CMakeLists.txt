@@ -18,7 +18,7 @@ else()
         src/system_posix.cpp src/http_posix.cpp)
     target_link_libraries(vml_platform PRIVATE ${CMAKE_DL_LIBS})  # dlopen, where it is not in libc
     if(APPLE)
-        # keep_system_awake: a power assertion (IOKit); http_post: the system's
+        # keep_system_awake: a power assertion (IOKit); http_send: the system's
         # proxy settings (CFNetwork).
         target_link_libraries(vml_platform PRIVATE "-framework IOKit" "-framework CoreFoundation"
                               "-framework CFNetwork")

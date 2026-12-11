@@ -344,7 +344,10 @@ icon opens the window menu). Three small buttons sit in it:
   them, **Light look** and **Dark look** menus of the looks, as in Settings >
   Appearance.
 - **Update to ...**, when a newer version is available: a click shows what's
-  new and the download.
+  new and the download. When your version is more than 3 releases behind, it is
+  a yellow **Update recommended** instead; when an important bug of your version
+  has been fixed (3.1 has a 3.1.1), a red **Important update**. Either opens by
+  itself once for each new version, with what you've missed.
 
 On macOS, and on Windows in a contrast theme, the title bar stays the
 system's and the three buttons sit at the right end of the tab bar, just

@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "Ход вычисления метрик: {state}",
   "Click to open the Videos tab.": "Нажмите, чтобы открыть вкладку «Видео».",
   "Update to {version}": "Обновить до {version}",
+  "Update recommended": "Рекомендуется обновление",
+  "Important update": "Важное обновление",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "Версия {version} исправляет важную ошибку вашей версии {current}. Обновите сейчас.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "В вашей версии {current} есть важная ошибка, исправленная начиная с {fixed_in}. Обновите сейчас до последней — {version}.",
+  "Newer versions are faster and fix many bugs.": "Новые версии работают быстрее и исправляют много ошибок.",
+  "What you've missed": "Что вы пропустили",
+  "Download {version}": "Скачать {version}",
   "{app} {version} is available. Click for what's new and the download.": "Доступна версия {app} {version}. Нажмите, чтобы узнать о новом и скачать.",
   "Window menu (Alt+Space)": "Меню окна (Alt+Пробел)",
   "Minimize": "Свернуть",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "ошибка: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["Ваша версия {current} отстаёт на {count} версию. Последняя — {version}.", "Ваша версия {current} отстаёт на {count} версии. Последняя — {version}.", "Ваша версия {current} отстаёт на {count} версий. Последняя — {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Оценок нет: все метрики завершились с ошибкой (наведите на имя, чтобы узнать причину).", "Оценок нет: все метрики завершились с ошибкой (наведите на имена, чтобы узнать причину).", "Оценок нет: все метрики завершились с ошибкой (наведите на имена, чтобы узнать причину)."],
   "some metrics failed for {count} video": ["часть метрик с ошибкой у {count} видео", "часть метрик с ошибкой у {count} видео", "часть метрик с ошибкой у {count} видео"],
   "{count} video in progress": ["{count} видео в работе", "{count} видео в работе", "{count} видео в работе"],

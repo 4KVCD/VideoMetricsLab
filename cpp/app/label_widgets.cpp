@@ -179,7 +179,9 @@ void ElidedLabel::fit() {
 
 // ----------------------------------------------------------------- WarningNote
 
-WarningGlyph::WarningGlyph(QWidget* parent) : QWidget(parent) {
+WarningGlyph::WarningGlyph(QWidget* parent) : WarningGlyph(MessageKind::warning, parent) {}
+
+WarningGlyph::WarningGlyph(MessageKind kind, QWidget* parent) : QWidget(parent), kind_(kind) {
     const int side = fontMetrics().height();
     setFixedSize(side, side);
     setAttribute(Qt::WA_TransparentForMouseEvents);  // its note's tooltip shows over it too
@@ -187,7 +189,7 @@ WarningGlyph::WarningGlyph(QWidget* parent) : QWidget(parent) {
 
 void WarningGlyph::paintEvent(QPaintEvent* /*event*/) {
     QPainter painter(this);
-    painter.drawPixmap(0, 0, message_icon(MessageKind::warning, width(), devicePixelRatioF()));
+    painter.drawPixmap(0, 0, message_icon(kind_, width(), devicePixelRatioF()));
 }
 
 WarningNote::WarningNote(QWidget* parent) : QWidget(parent) {

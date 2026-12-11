@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "Fortschritt der berechneten Metriken: {state}",
   "Click to open the Videos tab.": "Klicken, um den Tab Videos zu öffnen.",
   "Update to {version}": "Auf {version} aktualisieren",
+  "Update recommended": "Update empfohlen",
+  "Important update": "Wichtiges Update",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "Version {version} behebt einen wichtigen Fehler Ihrer Version {current}. Aktualisieren Sie jetzt.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "Ihre Version {current} hat einen wichtigen Fehler, der seit {fixed_in} behoben ist. Aktualisieren Sie jetzt auf {version}, die neueste Version.",
+  "Newer versions are faster and fix many bugs.": "Neuere Versionen sind schneller und beheben viele Fehler.",
+  "What you've missed": "Was Sie verpasst haben",
+  "Download {version}": "{version} herunterladen",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} ist verfügbar. Klicken für die Neuerungen und den Download.",
   "Window menu (Alt+Space)": "Fenstermenü (Alt+Leertaste)",
   "Minimize": "Minimieren",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "fehlgeschlagen: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["Ihre Version {current} liegt {count} Version zurück. Die neueste ist {version}.", "Ihre Version {current} liegt {count} Versionen zurück. Die neueste ist {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Keine Werte: Alle Metriken sind fehlgeschlagen (für den Grund auf den Namen zeigen).", "Keine Werte: Alle Metriken sind fehlgeschlagen (für den Grund auf die Namen zeigen)."],
   "some metrics failed for {count} video": ["einige Metriken sind bei {count} Video fehlgeschlagen", "einige Metriken sind bei {count} Videos fehlgeschlagen"],
   "{count} video in progress": ["{count} Video in Arbeit", "{count} Videos in Arbeit"],

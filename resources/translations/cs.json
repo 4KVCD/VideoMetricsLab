@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "Průběh počítaných metrik: {state}",
   "Click to open the Videos tab.": "Kliknutím otevřete kartu Videa.",
   "Update to {version}": "Aktualizovat na {version}",
+  "Update recommended": "Aktualizace doporučena",
+  "Important update": "Důležitá aktualizace",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "Verze {version} opravuje důležitou chybu ve vaší verzi {current}. Aktualizujte hned.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "Vaše verze {current} obsahuje důležitou chybu, opravenou od verze {fixed_in}. Aktualizujte hned na nejnovější {version}.",
+  "Newer versions are faster and fix many bugs.": "Novější verze jsou rychlejší a opravují mnoho chyb.",
+  "What you've missed": "Co vám uniklo",
+  "Download {version}": "Stáhnout {version}",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} je k dispozici. Klikněte pro novinky a stažení.",
   "Window menu (Alt+Space)": "Nabídka okna (Alt+Space)",
   "Minimize": "Minimalizovat",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "selhalo: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["Vaše verze {current} je o {count} verzi pozadu. Nejnovější je {version}.", "Vaše verze {current} je o {count} verze pozadu. Nejnovější je {version}.", "Vaše verze {current} je o {count} verzí pozadu. Nejnovější je {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Žádná skóre: všechny metriky selhaly (důvod uvidíte po podržení ukazatele nad názvem).", "Žádná skóre: všechny metriky selhaly (důvod uvidíte po podržení ukazatele nad názvy).", "Žádná skóre: všechny metriky selhaly (důvod uvidíte po podržení ukazatele nad názvy)."],
   "some metrics failed for {count} video": ["některé metriky selhaly u {count} videa", "některé metriky selhaly u {count} videí", "některé metriky selhaly u {count} videí"],
   "{count} video in progress": ["{count} video běží", "{count} videa běží", "{count} videí běží"],

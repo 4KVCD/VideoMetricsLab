@@ -62,8 +62,9 @@ QPushButton* add_dialog_buttons(AppDialog& dialog, QBoxLayout* layout, const QSt
 // error colour, filled, with its headline in that colour.
 enum class MessageKind { information, question, warning, failure, danger };
 
-// The icon of a message of `kind`, `size` pixels square, in the theme in use.
-QPixmap message_icon(MessageKind kind, int size, qreal ratio = 1.0);
+// The icon of a message of `kind`, `size` pixels square, in the theme in use;
+// in `ink`, where it is valid, instead of the kind's own colour.
+QPixmap message_icon(MessageKind kind, int size, qreal ratio = 1.0, const QColor& ink = {});
 
 // The warning icon (message_icon's) as a QIcon for a table cell, drawn at
 // each paint, so that it takes a theme's colours when the theme changes.

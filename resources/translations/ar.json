@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "تقدّم المقاييس قيد الحساب: {state}",
   "Click to open the Videos tab.": "انقر لفتح علامة التبويب الفيديو.",
   "Update to {version}": "التحديث إلى {version}",
+  "Update recommended": "يوصى بالتحديث",
+  "Important update": "تحديث مهم",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "الإصدار {version} يصلح خطأ مهمًا في إصدارك {current}. حدّث الآن.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "في إصدارك {current} خطأ مهم أُصلح منذ الإصدار {fixed_in}. حدّث الآن إلى {version}، وهو الأحدث.",
+  "Newer versions are faster and fix many bugs.": "الإصدارات الأحدث أسرع وتصلح أخطاء كثيرة.",
+  "What you've missed": "ما فاتك",
+  "Download {version}": "تنزيل {version}",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} متاح. انقر لمعرفة الجديد والتنزيل.",
   "Window menu (Alt+Space)": "قائمة النافذة (Alt+Space)",
   "Minimize": "تصغير",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "فشل: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["إصدارك {current} ليس متأخرًا بأي إصدار ({count}). الأحدث هو {version}.", "إصدارك {current} متأخر بإصدار واحد ({count}). الأحدث هو {version}.", "إصدارك {current} متأخر بإصدارين ({count}). الأحدث هو {version}.", "إصدارك {current} متأخر بـ {count} إصدارات. الأحدث هو {version}.", "إصدارك {current} متأخر بـ {count} إصدارًا. الأحدث هو {version}.", "إصدارك {current} متأخر بـ {count} إصدار. الأحدث هو {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["لا نتائج: فشلت كل المقاييس (مرّر المؤشر فوق الاسم لمعرفة السبب).", "لا نتائج: فشلت كل المقاييس (مرّر المؤشر فوق الاسم لمعرفة السبب).", "لا نتائج: فشلت كل المقاييس (مرّر المؤشر فوق الأسماء لمعرفة السبب).", "لا نتائج: فشلت كل المقاييس (مرّر المؤشر فوق الأسماء لمعرفة السبب).", "لا نتائج: فشلت كل المقاييس (مرّر المؤشر فوق الأسماء لمعرفة السبب).", "لا نتائج: فشلت كل المقاييس (مرّر المؤشر فوق الأسماء لمعرفة السبب)."],
   "some metrics failed for {count} video": ["فشلت بعض المقاييس لـ {count} فيديو", "فشلت بعض المقاييس لـ {count} فيديو", "فشلت بعض المقاييس لـ {count} فيديو", "فشلت بعض المقاييس لـ {count} فيديوهات", "فشلت بعض المقاييس لـ {count} فيديو", "فشلت بعض المقاييس لـ {count} فيديو"],
   "{count} video in progress": ["{count} فيديو قيد التنفيذ", "{count} فيديو قيد التنفيذ", "{count} فيديو قيد التنفيذ", "{count} فيديوهات قيد التنفيذ", "{count} فيديو قيد التنفيذ", "{count} فيديو قيد التنفيذ"],

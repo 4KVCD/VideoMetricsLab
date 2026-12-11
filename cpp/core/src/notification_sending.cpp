@@ -131,7 +131,7 @@ NotificationAnswer send_notification(const NotificationRequest& request, const s
     const platform::HttpRequest asked{request.url,     request.content_type, request.body,
                                       request.headers, request.plain_http,   "VideoMetricsLab/" VML_VERSION};
     const auto send = [&] {
-        return post ? post(asked, stop) : platform::http_post(asked, std::chrono::seconds(20), stop);
+        return post ? post(asked, stop) : platform::http_send(asked, std::chrono::seconds(20), stop);
     };
     platform::HttpResponse answer = send();
     // Discord asks to wait a moment when sent to too often: once, a short wait.

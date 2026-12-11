@@ -8,6 +8,7 @@
 
 #include "saved_results_panel.h"
 #include "settings_panel.h"
+#include "update_offer.h"
 #include "window_shortcuts.h"
 
 namespace vml::app {
@@ -24,6 +25,9 @@ void MainWindow::on_tab_changed(int index) {
         if (QWidget* page = tabs_->currentWidget()) {
             page->repaint();
         }
+    }
+    if (index == tab_frame_compare) {
+        update_offer_->close_notice();  // the video's native window would cover it, its buttons too
     }
     // The tab just opened, brought up to date.
     if (index == tab_saved_results) {

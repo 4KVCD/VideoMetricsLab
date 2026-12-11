@@ -119,7 +119,9 @@ add_library(vml_app STATIC
     theme.cpp
     theme_colours.cpp
     title_buttons.cpp
+    update_notice.cpp
     update_offer.cpp
+    update_panel.cpp
     video_compare_view.cpp
     video_lines.cpp
     video_names.cpp

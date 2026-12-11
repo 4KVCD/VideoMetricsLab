@@ -1,5 +1,5 @@
 // --notify: the run's notification, as the app's Settings > Notifications
-// say, and what is said about it; and curl's request (http_post elsewhere
+// say, and what is said about it; and curl's request (http_send elsewhere
 // than on Windows), quoted as curl reads it.
 #include <gtest/gtest.h>
 
@@ -157,6 +157,15 @@ TEST(CliNotify, CurlReadsTheRequestAsSent) {
                                     std::chrono::seconds(20))
                   .find("proto = \"=https,http\"\n"),
               std::string::npos);
+    // A GET (the update check's): no body, packed on its way, followed only to https.
+    platform::HttpRequest get;
+    get.url = "https://a.example/list";
+    get.get = true;
+    const std::string asking = platform::curl_config(get, std::chrono::seconds(8));
+    EXPECT_NE(asking.find("compressed\nlocation\nproto-redir = \"=https\"\n"), std::string::npos);
+    EXPECT_EQ(asking.find("data-binary"), std::string::npos);
+    EXPECT_EQ(asking.find("Content-Type"), std::string::npos);
+    EXPECT_EQ(config.find("location"), std::string::npos);
     // The User-Agent, and macOS's proxy (or none: directly, whatever the
     // environment says).
     const platform::HttpRequest named{"https://a.example/", "application/json", "{}", {}, false, "VideoMetricsLab/2.7"};
@@ -185,7 +194,7 @@ TEST(CliNotify, ALargeRequestIsSentAndAnswered) {
 #ifdef _WIN32
     GTEST_SKIP() << "WinHTTP sends it (http_windows.cpp)";
 #else
-    const platform::HttpResponse response = platform::http_post(
+    const platform::HttpResponse response = platform::http_send(
         {"http://127.0.0.1:9/", "application/json", std::string(1024 * 1024, 'a'), {}, true}, std::chrono::seconds(5));
     EXPECT_EQ(response.status, 0);
     EXPECT_FALSE(response.error.empty());

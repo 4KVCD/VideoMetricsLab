@@ -1,4 +1,4 @@
-// http_post on Linux and macOS: the system's curl, its request (with the URL
+// http_send on Linux and macOS: the system's curl, its request (with the URL
 // and the body, which can hold a key) read from a pipe it inherits, never
 // from its command line, which any user of the system can see. On macOS
 // through the proxy the system's settings give for the URL, as the window's
@@ -173,7 +173,7 @@ std::optional<CurlProxy> system_proxy(const std::string& url, std::chrono::stead
 }  // namespace
 #endif
 
-HttpResponse http_post(const HttpRequest& request, std::chrono::seconds timeout, const std::function<bool()>& stop) {
+HttpResponse http_send(const HttpRequest& request, std::chrono::seconds timeout, const std::function<bool()>& stop) {
     blocking_call("HTTP request");
     HttpResponse response;
     const std::string_view url = request.url;
@@ -251,7 +251,7 @@ HttpResponse http_post(const HttpRequest& request, std::chrono::seconds timeout,
             }
         }
     } catch (const ProgramNotFound&) {
-        response.error = "curl was not found: it sends the notifications from the command line";
+        response.error = "curl was not found: it sends the app's requests";
     } catch (const ProcessError& error) {
         response.error = error.what();
     }

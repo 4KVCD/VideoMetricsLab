@@ -49,11 +49,15 @@ std::string curl_config(const HttpRequest& request, std::chrono::seconds timeout
             config += "proxy-user = " + curl_quoted(proxy->user + ":" + proxy->password) + "\n";
         }
     }
-    config += "header = " + curl_quoted("Content-Type: " + request.content_type) + "\n";
+    if (request.get) {
+        config += "compressed\nlocation\nproto-redir = \"=https\"\n";
+    } else {
+        config += "header = " + curl_quoted("Content-Type: " + request.content_type) + "\n";
+        config += "data-binary = " + curl_quoted(request.body) + "\n";
+    }
     for (const auto& [name, value] : request.headers) {
         config += "header = " + curl_quoted(name + ": " + value) + "\n";
     }
-    config += "data-binary = " + curl_quoted(request.body) + "\n";
     config += "max-time = " + std::to_string(timeout.count()) + "\n";
     config += "silent\n";
     config += "show-error\n";

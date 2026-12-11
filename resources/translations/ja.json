@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "計算中の指標の進行状況：{state}",
   "Click to open the Videos tab.": "クリックすると動画タブを開きます。",
   "Update to {version}": "{version} に更新",
+  "Update recommended": "アップデートをおすすめします",
+  "Important update": "重要なアップデート",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "バージョン {version} は、お使いのバージョン {current} の重大な不具合を修正します。今すぐ更新してください。",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "お使いのバージョン {current} には重大な不具合があり、{fixed_in} 以降で修正されています。今すぐ最新の {version} に更新してください。",
+  "Newer versions are faster and fix many bugs.": "新しいバージョンはより高速で、多くの不具合が修正されています。",
+  "What you've missed": "これまでの更新内容",
+  "Download {version}": "{version} をダウンロード",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} が利用可能です。クリックすると新機能とダウンロードを表示します。",
   "Window menu (Alt+Space)": "ウィンドウ メニュー (Alt+Space)",
   "Minimize": "最小化",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "失敗：{metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["お使いのバージョン {current} は最新版より {count} バージョン古くなっています。最新は {version} です。"],
   "No scores: all metrics failed (hover over the name for why).": ["スコアなし：すべての指標が失敗しました（理由は名前にカーソルを合わせると表示されます）。"],
   "some metrics failed for {count} video": ["{count} 本の動画で一部の指標が失敗"],
   "{count} video in progress": ["{count} 本の動画を処理中"],

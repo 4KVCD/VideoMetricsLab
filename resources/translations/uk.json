@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "Перебіг обчислення метрик: {state}",
   "Click to open the Videos tab.": "Натисніть, щоб відкрити вкладку «Відео».",
   "Update to {version}": "Оновити до {version}",
+  "Update recommended": "Рекомендовано оновити",
+  "Important update": "Важливе оновлення",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "Версія {version} виправляє важливу помилку вашої версії {current}. Оновіть зараз.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "У вашій версії {current} є важлива помилка, виправлена починаючи з {fixed_in}. Оновіть зараз до останньої — {version}.",
+  "Newer versions are faster and fix many bugs.": "Новіші версії працюють швидше й виправляють багато помилок.",
+  "What you've missed": "Що ви пропустили",
+  "Download {version}": "Завантажити {version}",
   "{app} {version} is available. Click for what's new and the download.": "Доступна версія {app} {version}. Натисніть, щоб дізнатися про нове й завантажити.",
   "Window menu (Alt+Space)": "Меню вікна (Alt+Пробіл)",
   "Minimize": "Згорнути",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "помилка: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["Ваша версія {current} відстає на {count} версію. Остання — {version}.", "Ваша версія {current} відстає на {count} версії. Остання — {version}.", "Ваша версія {current} відстає на {count} версій. Остання — {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Оцінок немає: усі метрики завершилися з помилкою (наведіть на назву, щоб побачити причину).", "Оцінок немає: усі метрики завершилися з помилкою (наведіть на назви, щоб побачити причину).", "Оцінок немає: усі метрики завершилися з помилкою (наведіть на назви, щоб побачити причину)."],
   "some metrics failed for {count} video": ["частина метрик з помилкою у {count} відео", "частина метрик з помилкою у {count} відео", "частина метрик з помилкою у {count} відео"],
   "{count} video in progress": ["{count} відео виконується", "{count} відео виконується", "{count} відео виконується"],

@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "Hesaplanan ölçümlerin ilerlemesi: {state}",
   "Click to open the Videos tab.": "Videolar sekmesini açmak için tıklayın.",
   "Update to {version}": "{version} sürümüne güncelle",
+  "Update recommended": "Güncelleme önerilir",
+  "Important update": "Önemli güncelleme",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "{version} sürümü, sizdeki {current} sürümünün önemli bir hatasını düzeltir. Şimdi güncelleyin.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "Sizdeki {current} sürümünde, {fixed_in} sürümünden beri düzeltilmiş önemli bir hata var. Şimdi en yeni sürüme güncelleyin: {version}.",
+  "Newer versions are faster and fix many bugs.": "Yeni sürümler daha hızlıdır ve birçok hatayı düzeltir.",
+  "What you've missed": "Kaçırdıklarınız",
+  "Download {version}": "{version} sürümünü indir",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} kullanılabilir. Yenilikler ve indirme için tıklayın.",
   "Window menu (Alt+Space)": "Pencere menüsü (Alt+Ara Çubuğu)",
   "Minimize": "Simge durumuna küçült",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "başarısız: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["Sizdeki {current} sürümü {count} sürüm geride. En yenisi {version}.", "Sizdeki {current} sürümü {count} sürüm geride. En yenisi {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Puan yok: tüm metrikler başarısız oldu (nedeni için adın üzerine gelin).", "Puan yok: tüm metrikler başarısız oldu (nedeni için adların üzerine gelin)."],
   "some metrics failed for {count} video": ["{count} videoda bazı metrikler başarısız", "{count} videoda bazı metrikler başarısız"],
   "{count} video in progress": ["{count} video sürüyor", "{count} video sürüyor"],

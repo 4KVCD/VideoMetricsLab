@@ -73,6 +73,12 @@
     bugs a released version had: trace each fix to the change that caused
     the bug, and leave out any fix of a bug made and caught while the new
     version was in development, as no user of a released version met it.
+    Open the notes with a paragraph that says in short what the version
+    brings, before any list: the app shows it to those whose version is far
+    behind ("What you've missed"). Number a release X.Y.Z only when it fixes
+    an important bug of X.Y: everyone on that X.Y is told so ("Important
+    update"), and sent to the newest release, so that must have the fix too
+    where an X.(Y+1) is out already.
 12. Compute a SHA-256 checksum for each final zip using `Get-FileHash -Algorithm SHA256`
     (`shasum -a 256` on the Mac).
 13. Upload both packages and their checksums to a GitHub Release only after

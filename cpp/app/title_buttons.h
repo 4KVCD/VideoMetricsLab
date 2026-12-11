@@ -11,6 +11,8 @@
 #include <QString>
 #include <QWidget>
 
+#include "vml/update_check.h"
+
 class QActionGroup;
 class QMenu;
 class QProgressBar;
@@ -40,8 +42,10 @@ public:
         Tone tone = Tone::normal;
     };
     void set_progress(const Progress& progress);
-    // An update's version on its badge; empty: none, the badge hidden.
-    void set_update(const QString& version);
+    // An update's version on its badge; empty: none, the badge hidden. A
+    // recommended update's is yellow and an important one's red, and each says
+    // so instead, with the warning sign.
+    void set_update(const QString& version, UpdateKind kind = UpdateKind::normal);
     // The theme ticked in the theme menu ("", "light" or "dark"), and the
     // looks ticked in its Light look and Dark look menus.
     void set_theme(const QString& theme, const QString& light_look, const QString& dark_look);
@@ -78,7 +82,6 @@ private:
     QActionGroup* light_looks_ = nullptr;  // its Light look menu's
     QActionGroup* dark_looks_ = nullptr;   // its Dark look menu's
     QToolButton* update_ = nullptr;
-    QString update_version_;
     QString theme_value_;
 };
 

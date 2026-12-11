@@ -212,8 +212,8 @@ public:
     // its window.
     ~MainWindow() override;
 
-    // Asks GitHub for the latest release, without holding the window, and
-    // offers it when it is newer and not skipped. Called once, when the app
+    // Asks GitHub for its releases, which nothing waits for, and offers the
+    // newest when it is newer and not skipped. Called once, when the app
     // starts (main.cpp): the window never calls it itself, so building a
     // window never uses the network.
     void check_for_updates();

@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "계산 중인 지표의 진행 상황: {state}",
   "Click to open the Videos tab.": "클릭하면 영상 탭을 엽니다.",
   "Update to {version}": "{version}(으)로 업데이트",
+  "Update recommended": "업데이트 권장",
+  "Important update": "중요 업데이트",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "버전 {version}은(는) 사용 중인 버전 {current}의 중요한 버그를 수정합니다. 지금 업데이트하세요.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "사용 중인 버전 {current}에는 중요한 버그가 있으며 {fixed_in}부터 수정되었습니다. 지금 최신 버전 {version}(으)로 업데이트하세요.",
+  "Newer versions are faster and fix many bugs.": "최신 버전은 더 빠르고 많은 버그가 수정되었습니다.",
+  "What you've missed": "그동안 놓친 내용",
+  "Download {version}": "{version} 다운로드",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version}을(를) 사용할 수 있습니다. 클릭하면 새 기능과 다운로드를 볼 수 있습니다.",
   "Window menu (Alt+Space)": "창 메뉴(Alt+Space)",
   "Minimize": "최소화",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "실패: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["사용 중인 버전 {current}은(는) {count}개 버전 뒤처져 있습니다. 최신 버전은 {version}입니다."],
   "No scores: all metrics failed (hover over the name for why).": ["점수 없음: 모든 지표가 실패했습니다(이유는 이름에 마우스를 올리면 표시됩니다)."],
   "some metrics failed for {count} video": ["영상 {count}개에서 일부 지표 실패"],
   "{count} video in progress": ["영상 {count}개 진행 중"],

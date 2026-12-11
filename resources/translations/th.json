@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "ความคืบหน้าของตัวชี้วัดที่กำลังคำนวณ: {state}",
   "Click to open the Videos tab.": "คลิกเพื่อเปิดแท็บ วิดีโอ",
   "Update to {version}": "อัปเดตเป็น {version}",
+  "Update recommended": "แนะนำให้อัปเดต",
+  "Important update": "อัปเดตสำคัญ",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "เวอร์ชัน {version} แก้บั๊กสำคัญในเวอร์ชัน {current} ของคุณ อัปเดตตอนนี้",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "เวอร์ชัน {current} ของคุณมีบั๊กสำคัญซึ่งแก้แล้วตั้งแต่ {fixed_in} อัปเดตตอนนี้เป็น {version} ซึ่งเป็นเวอร์ชันล่าสุด",
+  "Newer versions are faster and fix many bugs.": "เวอร์ชันที่ใหม่กว่าเร็วกว่าและแก้บั๊กจำนวนมาก",
+  "What you've missed": "สิ่งที่คุณพลาดไป",
+  "Download {version}": "ดาวน์โหลด {version}",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} พร้อมใช้งานแล้ว คลิกเพื่อดูสิ่งใหม่และดาวน์โหลด",
   "Window menu (Alt+Space)": "เมนูหน้าต่าง (Alt+Space)",
   "Minimize": "ย่อ",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "ล้มเหลว: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["เวอร์ชัน {current} ของคุณตามหลังอยู่ {count} เวอร์ชัน เวอร์ชันล่าสุดคือ {version}"],
   "No scores: all metrics failed (hover over the name for why).": ["ไม่มีคะแนน: ทุกเมตริกล้มเหลว (วางเมาส์บนชื่อเพื่อดูสาเหตุ)"],
   "some metrics failed for {count} video": ["บางเมตริกล้มเหลวในวิดีโอ {count} รายการ"],
   "{count} video in progress": ["กำลังทำงานวิดีโอ {count} รายการ"],

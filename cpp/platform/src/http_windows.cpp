@@ -1,4 +1,4 @@
-// http_post on Windows: WinHTTP.
+// http_send on Windows: WinHTTP.
 #include "text_windows.h"  // before <winhttp.h>: it sets <windows.h> up
 
 #include <winhttp.h>
@@ -107,12 +107,21 @@ private:
 
 // Sends the request on `request` and reads the answer into `response`.
 void exchange(HINTERNET request, const HttpRequest& asked, HttpResponse& response) {
-    std::wstring headers = L"Content-Type: " + widen(asked.content_type);
-    for (const auto& [name, value] : asked.headers) {
-        headers += L"\r\n" + widen(name) + L": " + widen(value);
+    std::wstring headers;
+    const auto add_header = [&headers](const std::string& name, const std::string& value) {
+        headers += (headers.empty() ? L"" : L"\r\n") + widen(name) + L": " + widen(value);
+    };
+    if (!asked.get) {
+        add_header("Content-Type", asked.content_type);
     }
+    for (const auto& [name, value] : asked.headers) {
+        add_header(name, value);
+    }
+    // A service's answer to a notification is short; enough to say why.
+    const std::size_t most = asked.get ? 8 * 1024 * 1024 : 64 * 1024;
     const std::string_view body = asked.body;
-    if (!WinHttpSendRequest(request, headers.c_str(), static_cast<DWORD>(headers.size()),
+    if (!WinHttpSendRequest(request, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
+                            static_cast<DWORD>(headers.size()),
                             const_cast<char*>(body.data()), static_cast<DWORD>(body.size()),
                             static_cast<DWORD>(body.size()), 0) ||
         !WinHttpReceiveResponse(request, nullptr)) {
@@ -135,15 +144,15 @@ void exchange(HINTERNET request, const HttpRequest& asked, HttpResponse& respons
             break;
         }
         response.body.append(chunk.data(), read);
-        if (response.body.size() > 64 * 1024) {
-            break;  // a service's answer to a notification is short; enough to say why
+        if (response.body.size() > most) {
+            break;
         }
     }
 }
 
 }  // namespace
 
-HttpResponse http_post(const HttpRequest& asked, std::chrono::seconds timeout, const std::function<bool()>& stop) {
+HttpResponse http_send(const HttpRequest& asked, std::chrono::seconds timeout, const std::function<bool()>& stop) {
     blocking_call("HTTP request");
     HttpResponse response;
     const std::wstring wide_url = widen(asked.url);
@@ -177,15 +186,21 @@ HttpResponse http_post(const HttpRequest& asked, std::chrono::seconds timeout, c
         response.error = last_error("WinHttpConnect");
         return response;
     }
-    InternetHandle request(WinHttpOpenRequest(connection.handle, L"POST", path.c_str(), nullptr, WINHTTP_NO_REFERER,
-                                              WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0));
+    InternetHandle request(WinHttpOpenRequest(connection.handle, asked.get ? L"GET" : L"POST", path.c_str(), nullptr,
+                                              WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                              secure ? WINHTTP_FLAG_SECURE : 0));
     if (request.handle == nullptr) {
         response.error = last_error("WinHttpOpenRequest");
         return response;
     }
-    // A webhook's URL is its key: never followed elsewhere.
-    DWORD no_redirects = WINHTTP_DISABLE_REDIRECTS;
-    WinHttpSetOption(request.handle, WINHTTP_OPTION_DISABLE_FEATURE, &no_redirects, sizeof no_redirects);
+    if (asked.get) {
+        DWORD packed = WINHTTP_DECOMPRESSION_FLAG_ALL;
+        WinHttpSetOption(request.handle, WINHTTP_OPTION_DECOMPRESSION, &packed, sizeof packed);
+    } else {
+        // A webhook's URL is its key: never followed elsewhere.
+        DWORD no_redirects = WINHTTP_DISABLE_REDIRECTS;
+        WinHttpSetOption(request.handle, WINHTTP_OPTION_DISABLE_FEATURE, &no_redirects, sizeof no_redirects);
+    }
     Deadline deadline(request.handle, timeout, stop);
     exchange(request.handle, asked, response);
     if (deadline.stop()) {

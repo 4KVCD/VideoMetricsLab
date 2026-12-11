@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "正在计算的指标进度：{state}",
   "Click to open the Videos tab.": "单击打开“视频”选项卡。",
   "Update to {version}": "更新到 {version}",
+  "Update recommended": "建议更新",
+  "Important update": "重要更新",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "版本 {version} 修复了你的版本 {current} 中的一个重要错误。请立即更新。",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "你的版本 {current} 有一个重要错误，自 {fixed_in} 起已修复。请立即更新到最新版本 {version}。",
+  "Newer versions are faster and fix many bugs.": "较新的版本速度更快，并修复了许多错误。",
+  "What you've missed": "你错过的更新",
+  "Download {version}": "下载 {version}",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} 已推出。单击查看新功能和下载。",
   "Window menu (Alt+Space)": "窗口菜单 (Alt+Space)",
   "Minimize": "最小化",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "失败：{metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["你的版本 {current} 落后 {count} 个版本。最新版本是 {version}。"],
   "No scores: all metrics failed (hover over the name for why).": ["没有分数：所有指标均失败（将鼠标悬停在名称上查看原因）。"],
   "some metrics failed for {count} video": ["{count} 个视频的部分指标失败"],
   "{count} video in progress": ["{count} 个视频进行中"],

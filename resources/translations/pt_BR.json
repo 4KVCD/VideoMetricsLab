@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "Progresso das métricas em cálculo: {state}",
   "Click to open the Videos tab.": "Clique para abrir a guia Vídeos.",
   "Update to {version}": "Atualizar para {version}",
+  "Update recommended": "Atualização recomendada",
+  "Important update": "Atualização importante",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "A versão {version} corrige um bug importante da sua versão {current}. Atualize agora.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "Sua versão {current} tem um bug importante, corrigido desde a {fixed_in}. Atualize agora para a {version}, a mais recente.",
+  "Newer versions are faster and fix many bugs.": "As versões mais novas são mais rápidas e corrigem muitos bugs.",
+  "What you've missed": "O que você perdeu",
+  "Download {version}": "Baixar {version}",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} está disponível. Clique para ver as novidades e o download.",
   "Window menu (Alt+Space)": "Menu da janela (Alt+Espaço)",
   "Minimize": "Minimizar",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "com falha: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["Sua versão {current} está {count} versão atrás. A mais recente é a {version}.", "Sua versão {current} está {count} versões atrás. A mais recente é a {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Sem pontuações: todas as métricas falharam (passe o mouse sobre o nome para ver o motivo).", "Sem pontuações: todas as métricas falharam (passe o mouse sobre os nomes para ver o motivo)."],
   "some metrics failed for {count} video": ["algumas métricas falharam em {count} vídeo", "algumas métricas falharam em {count} vídeos"],
   "{count} video in progress": ["{count} vídeo em andamento", "{count} vídeos em andamento"],

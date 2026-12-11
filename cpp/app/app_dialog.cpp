@@ -145,13 +145,13 @@ QColor ink_of(MessageKind kind) {
 
 }  // namespace
 
-QPixmap message_icon(MessageKind kind, int size, qreal ratio) {
+QPixmap message_icon(MessageKind kind, int size, qreal ratio, const QColor& own_ink) {
     QPixmap pixmap(QSize(size, size) * ratio);
     pixmap.setDevicePixelRatio(ratio);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
-    const QColor ink = ink_of(kind);
+    const QColor ink = own_ink.isValid() ? own_ink : ink_of(kind);
     const bool solid = kind == MessageKind::danger;
     const bool triangle = kind == MessageKind::warning || kind == MessageKind::danger;
     const qreal line = std::max(1.5, size / 16.0);

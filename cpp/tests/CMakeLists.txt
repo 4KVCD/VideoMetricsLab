@@ -217,6 +217,7 @@ if(TARGET vml_app)
         app/series_colors_test.cpp
         app/worst_frames_tab_test.cpp
         app/title_bar_test.cpp
+        app/update_offer_test.cpp
         app/i18n_test.cpp
         app/dev_tools_test.cpp
         app/keyboard_test.cpp

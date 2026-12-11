@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "A számított metrikák állapota: {state}",
   "Click to open the Videos tab.": "Kattintson a(z) Videók lap megnyitásához.",
   "Update to {version}": "Frissítés erre: {version}",
+  "Update recommended": "Frissítés ajánlott",
+  "Important update": "Fontos frissítés",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "A(z) {version} verzió fontos hibát javít az Ön {current} verziójában. Frissítsen most.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "Az Ön {current} verziójában fontos hiba van, amely {fixed_in} óta javítva van. Frissítsen most a legújabbra: {version}.",
+  "Newer versions are faster and fix many bugs.": "Az újabb verziók gyorsabbak, és sok hibát javítanak.",
+  "What you've missed": "Amiről lemaradt",
+  "Download {version}": "{version} letöltése",
   "{app} {version} is available. Click for what's new and the download.": "Elérhető: {app} {version}. Kattintson az újdonságokért és a letöltésért.",
   "Window menu (Alt+Space)": "Ablakmenü (Alt+Szóköz)",
   "Minimize": "Kis méret",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "sikertelen: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["Az Ön {current} verziója {count} verzióval van lemaradva. A legújabb: {version}.", "Az Ön {current} verziója {count} verzióval van lemaradva. A legújabb: {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Nincs pontszám: minden metrika sikertelen (az okhoz mutasson a névre).", "Nincs pontszám: minden metrika sikertelen (az okhoz mutasson a nevekre)."],
   "some metrics failed for {count} video": ["{count} videónál néhány metrika sikertelen", "{count} videónál néhány metrika sikertelen"],
   "{count} video in progress": ["{count} videó fut", "{count} videó fut"],

@@ -1,5 +1,7 @@
-// An HTTP POST without a GUI toolkit, for the notifications of both programs
-// (notification_sending.h's send_notification): WinHTTP on Windows, through the
+// An HTTP request without a GUI toolkit: the notifications of both programs
+// (notification_sending.h's send_notification), and the update check's
+// (update_check.h), which must hold up neither the window's thread nor the
+// program's end, as Qt's network does. WinHTTP on Windows, through the
 // system's proxy settings; elsewhere the system's curl, given its request on
 // a descriptor of its own, so that a URL, a header or a body holding a key is
 // never on a command line, through macOS's proxy settings there (curl reads
@@ -15,7 +17,7 @@
 
 namespace vml::platform {
 
-// A POST: where, its body and its headers.
+// A POST: where, its body and its headers; or a GET (`get`).
 struct HttpRequest {
     std::string url;
     std::string content_type;
@@ -28,6 +30,10 @@ struct HttpRequest {
     // Sent as the User-Agent ("VideoMetricsLab/2.7"); empty: the bare name
     // on Windows, curl's own elsewhere.
     std::string user_agent{};
+    // A GET: no body or content type, redirects followed (from https only to
+    // https), the answer packed on its way (gzip). On Windows up to 8 MB of
+    // it is read; curl's is limited by the time alone.
+    bool get = false;
 };
 
 // What the server answered: its HTTP status (0 when none came) and body, or
@@ -40,9 +46,9 @@ struct HttpResponse {
     bool stopped = false;      // ended because the caller's `stop` said so
 };
 
-// POSTs `request`, following no redirect, giving up after `timeout`, or once
-// `stop` returns true (asked every 100 ms).
-HttpResponse http_post(const HttpRequest& request, std::chrono::seconds timeout = std::chrono::seconds(20),
+// Sends `request` (a POST follows no redirect), giving up after `timeout`, or
+// once `stop` returns true (asked every 100 ms).
+HttpResponse http_send(const HttpRequest& request, std::chrono::seconds timeout = std::chrono::seconds(20),
                        const std::function<bool()>& stop = nullptr);
 
 // A proxy curl is told to use: its URL ("http://host:port",
@@ -54,7 +60,7 @@ struct CurlProxy {
     std::string password;
 };
 
-// curl's configuration for http_post's request (curl -K), each value quoted
+// curl's configuration for http_send's request (curl -K), each value quoted
 // as curl reads a quoted value: backslashes, quotes and line breaks escaped.
 // It asks for the status on the last line of the output. With `proxy`,
 // through it (or directly); without, as curl's environment says.

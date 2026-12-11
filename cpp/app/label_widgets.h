@@ -16,6 +16,8 @@ class QPalette;
 
 namespace vml::app {
 
+enum class MessageKind;  // app_dialog.h
+
 // One line of text cut to the width it is given, ending in "…", with the
 // whole text in the tooltip when it is cut (or a shorter text is shown in
 // its place). A plain QLabel asks for its text's full width, so one long
@@ -96,14 +98,19 @@ private:
 // The app's own warning glyph (the dialogs', message_icon), square at the
 // text's height, drawn at each paint in the theme's colours as they are
 // then. Beside a warning's text (WarningNote, or a wrapped note of its own).
+// `kind`: MessageKind::danger for its filled one, in the error colour.
 class WarningGlyph : public QWidget {
     Q_OBJECT
 
 public:
     explicit WarningGlyph(QWidget* parent = nullptr);
+    explicit WarningGlyph(MessageKind kind, QWidget* parent = nullptr);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+
+private:
+    MessageKind kind_;
 };
 
 // A warning on a line of the window: the app's own warning glyph (the

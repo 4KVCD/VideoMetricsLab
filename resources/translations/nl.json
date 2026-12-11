@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "Voortgang van de metrieken die worden berekend: {state}",
   "Click to open the Videos tab.": "Klik om het tabblad Video's te openen.",
   "Update to {version}": "Bijwerken naar {version}",
+  "Update recommended": "Update aanbevolen",
+  "Important update": "Belangrijke update",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "Versie {version} lost een belangrijke bug in uw versie {current} op. Werk nu bij.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "Uw versie {current} heeft een belangrijke bug, opgelost sinds {fixed_in}. Werk nu bij naar {version}, de nieuwste.",
+  "Newer versions are faster and fix many bugs.": "Nieuwere versies zijn sneller en lossen veel bugs op.",
+  "What you've missed": "Wat u hebt gemist",
+  "Download {version}": "{version} downloaden",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} is beschikbaar. Klik voor wat er nieuw is en de download.",
   "Window menu (Alt+Space)": "Venstermenu (Alt+Spatie)",
   "Minimize": "Minimaliseren",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "mislukt: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["Uw versie {current} loopt {count} versie achter. De nieuwste is {version}.", "Uw versie {current} loopt {count} versies achter. De nieuwste is {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Geen scores: alle metrieken zijn mislukt (wijs de naam aan om te zien waarom).", "Geen scores: alle metrieken zijn mislukt (wijs de namen aan om te zien waarom)."],
   "some metrics failed for {count} video": ["sommige metrieken mislukt voor {count} video", "sommige metrieken mislukt voor {count} video's"],
   "{count} video in progress": ["{count} video bezig", "{count} video's bezig"],

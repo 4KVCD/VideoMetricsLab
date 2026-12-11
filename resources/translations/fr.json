@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "Progression des métriques en cours de calcul : {state}",
   "Click to open the Videos tab.": "Cliquez pour ouvrir l'onglet Vidéos.",
   "Update to {version}": "Mettre à jour vers {version}",
+  "Update recommended": "Mise à jour recommandée",
+  "Important update": "Mise à jour importante",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "La version {version} corrige un bug important de votre version {current}. Mettez à jour maintenant.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "Votre version {current} a un bug important, corrigé depuis la {fixed_in}. Passez maintenant à la {version}, la plus récente.",
+  "Newer versions are faster and fix many bugs.": "Les versions plus récentes sont plus rapides et corrigent de nombreux bugs.",
+  "What you've missed": "Ce que vous avez manqué",
+  "Download {version}": "Télécharger {version}",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} est disponible. Cliquez pour les nouveautés et le téléchargement.",
   "Window menu (Alt+Space)": "Menu de la fenêtre (Alt+Espace)",
   "Minimize": "Réduire",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "échec : {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["Votre version {current} a {count} version de retard. La plus récente est la {version}.", "Votre version {current} a {count} versions de retard. La plus récente est la {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Aucun score : toutes les métriques ont échoué (survolez le nom pour voir pourquoi).", "Aucun score : toutes les métriques ont échoué (survolez les noms pour voir pourquoi)."],
   "some metrics failed for {count} video": ["certaines métriques ont échoué pour {count} vidéo", "certaines métriques ont échoué pour {count} vidéos"],
   "{count} video in progress": ["{count} vidéo en cours", "{count} vidéos en cours"],

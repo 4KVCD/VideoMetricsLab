@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "Postęp obliczanych metryk: {state}",
   "Click to open the Videos tab.": "Kliknij, aby otworzyć kartę Wideo.",
   "Update to {version}": "Aktualizuj do {version}",
+  "Update recommended": "Zalecana aktualizacja",
+  "Important update": "Ważna aktualizacja",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "Wersja {version} naprawia ważny błąd Twojej wersji {current}. Zaktualizuj teraz.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "Twoja wersja {current} ma ważny błąd, naprawiony od wersji {fixed_in}. Zaktualizuj teraz do najnowszej: {version}.",
+  "Newer versions are faster and fix many bugs.": "Nowsze wersje są szybsze i naprawiają wiele błędów.",
+  "What you've missed": "Co Cię ominęło",
+  "Download {version}": "Pobierz {version}",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} jest dostępna. Kliknij, aby zobaczyć nowości i pobrać.",
   "Window menu (Alt+Space)": "Menu okna (Alt+Spacja)",
   "Minimize": "Minimalizuj",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "niepowodzenie: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["Twoja wersja {current} jest {count} wersję za najnowszą. Najnowsza to {version}.", "Twoja wersja {current} jest {count} wersje za najnowszą. Najnowsza to {version}.", "Twoja wersja {current} jest {count} wersji za najnowszą. Najnowsza to {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Brak wyników: wszystkie metryki zakończyły się błędem (najedź na nazwę, aby zobaczyć przyczynę).", "Brak wyników: wszystkie metryki zakończyły się błędem (najedź na nazwy, aby zobaczyć przyczynę).", "Brak wyników: wszystkie metryki zakończyły się błędem (najedź na nazwy, aby zobaczyć przyczynę)."],
   "some metrics failed for {count} video": ["część metryk z błędem dla {count} wideo", "część metryk z błędem dla {count} wideo", "część metryk z błędem dla {count} wideo"],
   "{count} video in progress": ["{count} wideo w toku", "{count} wideo w toku", "{count} wideo w toku"],

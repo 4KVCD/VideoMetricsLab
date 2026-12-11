@@ -425,7 +425,10 @@ button). A panel is a `PopupPanel` (`app/popup_panel.h`; Add/remove metrics'
 
 A new button that opens a panel takes all three: a `PopupPanel` given its
 button with `set_anchor`, opened with `open_on_press`. Not a `QDialog`, not a
-popup of its own, not `clicked`. `MetricsPanelInWindow.APressOpensThePanelAtOnce`
+popup of its own, not `clicked`. (What opens by itself is no popup, which
+would take the keyboard from the user: a recommended update's
+`UpdateNotice`, `app/update_notice.h`, is a frame of the window.)
+`MetricsPanelInWindow.APressOpensThePanelAtOnce`
 checks each such button; add a new one to it.
 
 Every control a click or Tab reaches says what it is to a screen reader: a

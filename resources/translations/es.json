@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "Progreso de las métricas en cálculo: {state}",
   "Click to open the Videos tab.": "Haz clic para abrir la pestaña Videos.",
   "Update to {version}": "Actualizar a {version}",
+  "Update recommended": "Actualización recomendada",
+  "Important update": "Actualización importante",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "La versión {version} corrige un error importante de tu versión {current}. Actualiza ahora.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "Tu versión {current} tiene un error importante, corregido desde la {fixed_in}. Actualiza ahora a la {version}, la más reciente.",
+  "Newer versions are faster and fix many bugs.": "Las versiones más recientes son más rápidas y corrigen muchos errores.",
+  "What you've missed": "Lo que te has perdido",
+  "Download {version}": "Descargar {version}",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} está disponible. Haz clic para ver las novedades y la descarga.",
   "Window menu (Alt+Space)": "Menú de la ventana (Alt+Espacio)",
   "Minimize": "Minimizar",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "con error: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["Tu versión {current} está {count} versión por detrás. La más reciente es la {version}.", "Tu versión {current} está {count} versiones por detrás. La más reciente es la {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Sin puntuaciones: fallaron todas las métricas (pasa el cursor sobre el nombre para ver el motivo).", "Sin puntuaciones: fallaron todas las métricas (pasa el cursor sobre los nombres para ver el motivo)."],
   "some metrics failed for {count} video": ["fallaron algunas métricas de {count} vídeo", "fallaron algunas métricas de {count} vídeos"],
   "{count} video in progress": ["{count} vídeo en curso", "{count} vídeos en curso"],

@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "Avanzamento delle metriche in calcolo: {state}",
   "Click to open the Videos tab.": "Fai clic per aprire la scheda Video.",
   "Update to {version}": "Aggiorna a {version}",
+  "Update recommended": "Aggiornamento consigliato",
+  "Important update": "Aggiornamento importante",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "La versione {version} corregge un bug importante della tua versione {current}. Aggiorna ora.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "La tua versione {current} ha un bug importante, corretto dalla {fixed_in}. Aggiorna ora alla {version}, la più recente.",
+  "Newer versions are faster and fix many bugs.": "Le versioni più recenti sono più veloci e correggono molti bug.",
+  "What you've missed": "Che cosa ti sei perso",
+  "Download {version}": "Scarica {version}",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} è disponibile. Fai clic per le novità e il download.",
   "Window menu (Alt+Space)": "Menu finestra (Alt+Spazio)",
   "Minimize": "Riduci a icona",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "non riusciti: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["La tua versione {current} è indietro di {count} versione. La più recente è la {version}.", "La tua versione {current} è indietro di {count} versioni. La più recente è la {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Nessun punteggio: tutte le metriche non sono riuscite (passa sopra il nome per vedere il motivo).", "Nessun punteggio: tutte le metriche non sono riuscite (passa sopra i nomi per vedere il motivo)."],
   "some metrics failed for {count} video": ["alcune metriche non riuscite per {count} video", "alcune metriche non riuscite per {count} video"],
   "{count} video in progress": ["{count} video in corso", "{count} video in corso"],

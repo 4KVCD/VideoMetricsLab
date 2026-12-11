@@ -24,9 +24,11 @@
 #include <algorithm>
 #include <optional>
 
+#include "app_dialog.h"
 #include "i18n.h"
 #include "progress_panel.h"
 #include "theme.h"
+#include "update_panel.h"
 
 namespace vml::app {
 
@@ -89,26 +91,62 @@ private:
     }
 };
 
-// The update's badge: its text on a pill in the accent.
+// The update's badge: its text on a pill in the accent, or, after the warning
+// sign, in the warning banner's yellow (a recommended update) or the error
+// colour (an important one).
 class BadgeButton : public QToolButton {
+public:
+    UpdateKind kind = UpdateKind::normal;
+
+    QSize sizeHint() const override {
+        return QSize(2 * side_room + sign_room() + fontMetrics().horizontalAdvance(text()), theme::scaled(30));
+    }
+
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        QColor fill = palette().highlight().color();
+        QColor fill = fill_colour();
         if (underMouse()) {
             fill = fill.lighter(112);
         }
+        const QColor ink = kind == UpdateKind::recommended ? theme::color("banner_text") : theme::text_on(fill);
         const QRectF pill = QRectF(rect()).adjusted(2, 5, -2, -5);
         QPainterPath path;
         path.addRoundedRect(pill, pill.height() / 2, pill.height() / 2);
         painter.fillPath(path, fill);
-        painter.setPen(theme::text_on(fill));
-        painter.drawText(pill, Qt::AlignCenter, text());
+        if (kind == UpdateKind::recommended) {
+            painter.strokePath(path, theme::color("banner_border"));  // all a contrast theme's pill is seen by
+        }
+        const QRect inside = rect().adjusted(side_room, 0, -side_room, 0);
+        if (sign_room() > 0) {
+            const int side = sign_side();
+            const QRect sign(inside.left(), (height() - side) / 2, side, side);
+            painter.drawPixmap(QStyle::visualRect(layoutDirection(), rect(), sign),
+                               message_icon(MessageKind::warning, side, devicePixelRatioF(), ink));
+        }
+        painter.setPen(ink);
+        painter.drawText(QStyle::visualRect(layoutDirection(), rect(), inside.adjusted(sign_room(), 0, 0, 0)),
+                         Qt::AlignCenter, text());
     }
-    QSize sizeHint() const override {
-        return QSize(fontMetrics().horizontalAdvance(text()) + 24, theme::scaled(30));
+
+private:
+    static constexpr int side_room = 12;  // beside the text, at each end
+
+    QColor fill_colour() const {
+        switch (kind) {
+        case UpdateKind::recommended:
+            return theme::color("banner_background");
+        case UpdateKind::important:
+            return theme::color("error_border");
+        case UpdateKind::normal:
+            break;
+        }
+        return palette().highlight().color();
     }
+    int sign_side() const { return fontMetrics().height(); }
+    // The warning sign and the gap after it.
+    int sign_room() const { return kind == UpdateKind::normal ? 0 : sign_side() + 4; }
 };
 
 }  // namespace
@@ -221,16 +259,18 @@ void TitleButtons::set_progress(const Progress& progress) {
     }
 }
 
-void TitleButtons::set_update(const QString& version) {
-    update_version_ = version;
+void TitleButtons::set_update(const QString& version, UpdateKind kind) {
     update_->setVisible(!version.isEmpty());
     if (version.isEmpty()) {
         return;
     }
-    update_->setText(app::tr("Update to {version}", {{"version", version}}));
+    static_cast<BadgeButton*>(update_)->kind = kind;
+    update_->setText(kind == UpdateKind::normal ? app::tr("Update to {version}", {{"version", version}})
+                                                : update_heading(kind));
     update_->setToolTip(app::tr("{app} {version} is available. Click for what's new and the download.",
                                 {{"app", "VideoMetricsLab"}, {"version", version}}));
     update_->updateGeometry();
+    update_->update();
 }
 
 void TitleButtons::set_theme(const QString& theme, const QString& light_look, const QString& dark_look) {

@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "Tiến độ các chỉ số đang tính: {state}",
   "Click to open the Videos tab.": "Nhấp để mở tab Video.",
   "Update to {version}": "Cập nhật lên {version}",
+  "Update recommended": "Nên cập nhật",
+  "Important update": "Bản cập nhật quan trọng",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "Phiên bản {version} sửa một lỗi quan trọng trong phiên bản {current} của bạn. Hãy cập nhật ngay.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "Phiên bản {current} của bạn có một lỗi quan trọng, đã được sửa từ {fixed_in}. Hãy cập nhật ngay lên {version}, bản mới nhất.",
+  "Newer versions are faster and fix many bugs.": "Các phiên bản mới hơn nhanh hơn và sửa nhiều lỗi.",
+  "What you've missed": "Những gì bạn đã bỏ lỡ",
+  "Download {version}": "Tải xuống {version}",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} đã có. Nhấp để xem điểm mới và tải xuống.",
   "Window menu (Alt+Space)": "Menu cửa sổ (Alt+Space)",
   "Minimize": "Thu nhỏ",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "thất bại: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["Phiên bản {current} của bạn chậm {count} phiên bản. Mới nhất là {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Không có điểm: mọi chỉ số đều thất bại (rê chuột lên tên để xem lý do)."],
   "some metrics failed for {count} video": ["một số chỉ số thất bại ở {count} video"],
   "{count} video in progress": ["{count} video đang chạy"],

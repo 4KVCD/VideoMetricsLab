@@ -260,6 +260,13 @@
   "Progress of the metrics being calculated: {state}": "Kemajuan metrik yang sedang dihitung: {state}",
   "Click to open the Videos tab.": "Klik untuk membuka tab Video.",
   "Update to {version}": "Perbarui ke {version}",
+  "Update recommended": "Pembaruan disarankan",
+  "Important update": "Pembaruan penting",
+  "Version {version} fixes an important bug in your version {current}. Update now.": "Versi {version} memperbaiki bug penting di versi Anda, {current}. Perbarui sekarang.",
+  "Your version {current} has an important bug, fixed since {fixed_in}. Update now to {version}, the latest.": "Versi Anda, {current}, memiliki bug penting yang sudah diperbaiki sejak {fixed_in}. Perbarui sekarang ke {version}, yang terbaru.",
+  "Newer versions are faster and fix many bugs.": "Versi yang lebih baru lebih cepat dan memperbaiki banyak bug.",
+  "What you've missed": "Yang Anda lewatkan",
+  "Download {version}": "Unduh {version}",
   "{app} {version} is available. Click for what's new and the download.": "{app} {version} tersedia. Klik untuk melihat yang baru dan unduhannya.",
   "Window menu (Alt+Space)": "Menu jendela (Alt+Spasi)",
   "Minimize": "Minimalkan",
@@ -1891,6 +1898,7 @@
   "failed: {metrics}": "gagal: {metrics}"
  },
  "plurals": {
+  "Your version {current} is {count} version behind. The latest is {version}.": ["Versi Anda, {current}, tertinggal {count} versi. Yang terbaru adalah {version}."],
   "No scores: all metrics failed (hover over the name for why).": ["Tidak ada skor: semua metrik gagal (arahkan kursor ke namanya untuk melihat alasannya)."],
   "some metrics failed for {count} video": ["beberapa metrik gagal untuk {count} video"],
   "{count} video in progress": ["{count} video berjalan"],

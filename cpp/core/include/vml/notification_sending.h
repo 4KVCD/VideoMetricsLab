@@ -55,11 +55,11 @@ struct NotificationAnswer {
     std::string error;
 };
 
-// Sends a request: platform::http_post, or a stand-in for the tests.
+// Sends a request: platform::http_send, or a stand-in for the tests.
 using NotificationPost =
     std::function<platform::HttpResponse(const platform::HttpRequest&, const std::function<bool()>& stop)>;
 
-// Sends `request` through `post` (none: platform::http_post), with
+// Sends `request` through `post` (none: platform::http_send), with
 // "VideoMetricsLab/<version>" as its User-Agent. A service that asks to wait
 // up to 5 seconds before sending again (retry_after) gets it once more after
 // that wait. `stop` (asked every 100 ms) ends it, the wait too: the window's
