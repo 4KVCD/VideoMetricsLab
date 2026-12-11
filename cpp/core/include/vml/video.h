@@ -180,6 +180,10 @@ struct VideoInfo {
     // scaled to first, so that the whole video is scored at one size
     // (size_changes.h). Nothing for any other video.
     std::optional<std::pair<int, int>> scaled_to;
+    // With scaled_to: it changes partway at its own size, so what changes is
+    // its pixel format (its bit depth too), its colour tags or the like.
+    // Only for what is said of it (what_changes).
+    bool keeps_its_size = false;
     // Set for a resolution test's test video, which the app's decoders
     // (DecodePlan::via_w) or FFmpeg's filters (video_chains) make from the
     // source: each frame scaled to this size, then back to the size compared
@@ -225,7 +229,8 @@ struct VideoInfo {
     // fewer details than a reading finds (result_json.cpp's video_info_to_dict:
     // no container, start offset, lead-in, level or encoder), and older ones
     // another bitrate rule and no film grain choice. Only what the run found
-    // as it scored stays: the size every frame was scaled to (scaled_to).
+    // as it scored stays: the size every frame was scaled to (scaled_to,
+    // and keeps_its_size with it).
     // Not for run files, which keep their details and may be another file now:
     // hardware_decoding.h's take_read_details.
     void take_current_reading(const VideoInfo& read);

@@ -688,11 +688,12 @@ PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const
                 if (scored.options.resample_test) {
                     throw PerceptualRunError(size_change_in_resample_test);
                 }
-                if (!marks.after(changed, scored.options.scale_algorithm)) {
+                const std::optional<std::string> found = marks.after(changed, scored.options.scale_algorithm);
+                if (!found) {
                     throw PerceptualRunError(size_change_unfixed);
                 }
                 if (hooks.on_status) {
-                    hooks.on_status(decoding_again_status(size_change_found));
+                    hooks.on_status(decoding_again_status(*found));
                 }
             },
         .may_be_wrong = [&origin] { return origin.may_be_wrong(); },

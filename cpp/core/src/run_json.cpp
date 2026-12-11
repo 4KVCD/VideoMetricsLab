@@ -164,6 +164,9 @@ nlohmann::json video_json(const VideoInfo& info) {
     if (info.scaled_to) {  // only where set, so that other videos' text stays as it was
         text["scaled_to"] = {info.scaled_to->first, info.scaled_to->second};
     }
+    if (info.keeps_its_size) {  // likewise
+        text["keeps_its_size"] = true;
+    }
     if (info.resample_via) {  // likewise
         text["resample_via"] = {info.resample_via->first, info.resample_via->second};
     }
@@ -212,6 +215,7 @@ VideoInfo video_from(const nlohmann::json& text) {
     if (const auto scaled = text.find("scaled_to"); scaled != text.end()) {
         info.scaled_to = std::pair(scaled->at(0).get<int>(), scaled->at(1).get<int>());
     }
+    info.keeps_its_size = text.value("keeps_its_size", false);
     if (const auto via = text.find("resample_via"); via != text.end()) {
         info.resample_via = std::pair(via->at(0).get<int>(), via->at(1).get<int>());
     }

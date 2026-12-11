@@ -175,6 +175,7 @@ std::optional<std::string> size_change_scale(const VideoInfo& info, const std::s
 std::pair<VideoInfo, std::optional<CropBox>> at_own_size(const VideoInfo& info, const std::optional<CropBox>& crop) {
     VideoInfo own = info;
     own.scaled_to.reset();
+    own.keeps_its_size = false;
     if (!info.scaled_to || !crop || info.scaled_to->first <= 0 || info.scaled_to->second <= 0) {
         return {own, crop};
     }

@@ -100,9 +100,11 @@ void VideoInfo::take_bit_rate(const VideoInfo& from) {
 }
 
 void VideoInfo::take_current_reading(const VideoInfo& read) {
-    std::optional<std::pair<int, int>> scaled = std::move(scaled_to);
+    const std::optional<std::pair<int, int>> scaled = scaled_to;
+    const bool at_its_own_size = keeps_its_size;
     *this = read;
-    scaled_to = std::move(scaled);
+    scaled_to = scaled;
+    keeps_its_size = at_its_own_size;
 }
 
 bool VideoInfo::is_raw_stream() const {

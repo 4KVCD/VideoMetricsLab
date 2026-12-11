@@ -24,6 +24,7 @@
 #include "vml/gpu_choice.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/size_changes.h"
 #include "vml/vmaf_cuda.h"
 
 #ifdef __APPLE__
@@ -569,7 +570,7 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
         return "GPU decoding is off";
     }
     if (info.scaled_to) {
-        return "its picture size changes partway through";
+        return what_changes(info);
     }
     if (!downloads_from_gpu(info.pix_fmt, info.width, info.height)) {
         return "GPU decoding takes 4:2:0 at 8 or 10 bits and an even size, not " + info.pix_fmt + " at " +

@@ -797,11 +797,12 @@ ComparisonResult run_vmaf(const RunEnvironment& environment, const VideoInfo& so
         .on_size_change =
             [&](const VideoSizeChanged& changed) {
                 cancel.throw_if_cancelled();  // not made again after a Cancel
-                if (!marks.after(changed, options.scale_algorithm)) {
+                const std::optional<std::string> found = marks.after(changed, options.scale_algorithm);
+                if (!found) {
                     throw VmafRunError(size_change_unfixed);
                 }
                 if (on_status) {
-                    on_status(decoding_again_status(size_change_found));
+                    on_status(decoding_again_status(*found));
                 }
             },
     };

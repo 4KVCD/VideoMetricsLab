@@ -105,6 +105,11 @@ std::pair<int, int> size_change_target(const VideoInfo& test, const VideoInfo& s
 // size), the source to its own probed size.
 void mark_size_changes(VideoInfo& source, VideoInfo& test);
 
+// What changes partway through `scaled`, a video with scaled_to, as the reason
+// it is decoded in software: its picture size, or at one size its format; or
+// that its header names another size than its pictures have.
+std::string what_changes(const VideoInfo& scaled);
+
 // The marks a pair's runs are made with (run_vmaf, run_perceptual_task):
 // those this process found first (mark_size_changes), then those its runs
 // find. A run that stops names the video FFmpeg rebuilt its filters for
@@ -117,31 +122,31 @@ public:
     SizeChangeMarks(VideoInfo& source, VideoInfo& test);
 
     // After a run stopped (`changed`): marks the pair for the next run, and
-    // logs each video marked, its frames scaled with `scale_algorithm`. False
-    // when nothing is left to try. A test video rebuilt at its own size is
-    // marked with that size, not size_change_target.
-    bool after(const VideoSizeChanged& changed, const std::string& scale_algorithm);
+    // logs each video marked, its frames scaled with `scale_algorithm`. Says
+    // what was found, for decoding_again_status; nothing when nothing is left
+    // to try. A test video rebuilt at its own size is marked with that size,
+    // not size_change_target.
+    std::optional<std::string> after(const VideoSizeChanged& changed, const std::string& scale_algorithm);
 
     // After a run that finished: notes its marked videos for this process's
     // later runs of them.
     void finished() const;
 
 private:
-    void mark(VideoInfo& video, std::optional<std::pair<int, int>> new_size, const std::string& scale_algorithm);
+    std::string mark(VideoInfo& video, std::optional<std::pair<int, int>> new_size, const std::string& scale_algorithm);
 
     VideoInfo& source_;
     VideoInfo& test_;
     bool test_guessed_ = false;  // the test video is marked on a guess (one FFmpeg decoded both)
-    bool test_keeps_its_size_ = false;  // the test video was marked because of a rebuild at its own size
 };
 
+// Why a resolution test cannot be made of a video whose size or format
+// changes: its frames are scaled down and up again as they come in.
+inline constexpr const char* size_change_in_resample_test =
+    "The video's picture size or format changes partway through; a resolution round-trip test needs a video of one "
+    "size and format.";
 // Why a pair cannot be scored when FFmpeg rebuilt its filters with both
 // videos marked.
-// Why a resolution test cannot be made of a video whose size changes: its
-// frames are scaled down and up again at the size they come in.
-inline constexpr const char* size_change_in_resample_test =
-    "The video's picture size changes partway through; a resolution round-trip test needs a video of one size.";
-inline constexpr const char* size_change_found = "a video's picture size changes partway";  // it is scaled first now
 inline constexpr const char* size_change_unfixed =
     "FFmpeg rebuilt its filters partway through the videos even with each scaled to one size; they cannot be "
     "compared";

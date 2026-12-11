@@ -21,6 +21,7 @@
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_vmaf.h"
+#include "vml/hardware_decoding.h"
 #include "vml/perceptual.h"
 #include "vml/platform/system.h"
 #include "vml/run_json.h"
@@ -446,8 +447,9 @@ TEST(FfmpegRun, TheDecodePlanNamesTheGpusMaker) {
 }
 
 // A test video FFmpeg rebuilt its filters for at its own size (its colour tags
-// flipped) stays at that size, in this run and this process's later runs; one
-// rebuilt at another size goes to the source's width.
+// flipped, its bit depth changed) stays at that size, in this run and this
+// process's later runs, and is not said to change its size; one rebuilt at
+// another size goes to the source's width.
 TEST(SizeChanges, ATestVideoRebuiltAtItsOwnSizeKeepsIt) {
     VideoInfo source;
     source.path = "source.mkv";
@@ -461,27 +463,37 @@ TEST(SizeChanges, ATestVideoRebuiltAtItsOwnSizeKeepsIt) {
     resized.path = "size_changes.ts";
 
     SizeChangeMarks flipped_marks(source, flipped);
-    ASSERT_TRUE(flipped_marks.after(VideoSizeChanged(flipped.path, std::pair(640, 360)), "bicubic"));
+    const std::string format_changes = "its format changes partway through, such as its bit depth or color tags";
+    const std::string size_changes = "its picture size changes partway through";
+    EXPECT_EQ(flipped_marks.after(VideoSizeChanged(flipped.path, std::pair(640, 360)), "bicubic"),
+              "a video's format changes partway");
+    EXPECT_EQ(software_decoding_rule(flipped, true, MacGpuDecoding::on), format_changes);
     EXPECT_EQ(flipped.scaled_to, std::pair(640, 360));
     flipped_marks.finished();
     SizeChangeMarks resized_marks(source, resized);
-    ASSERT_TRUE(resized_marks.after(VideoSizeChanged(resized.path, std::pair(320, 180)), "bicubic"));
+    EXPECT_EQ(resized_marks.after(VideoSizeChanged(resized.path, std::pair(320, 180)), "bicubic"),
+              "a video's picture size changes partway");
+    EXPECT_EQ(software_decoding_rule(resized, true, MacGpuDecoding::on), size_changes);
     EXPECT_EQ(resized.scaled_to, std::pair(1280, 720));
     resized_marks.finished();
 
-    flipped.scaled_to.reset();
-    resized.scaled_to.reset();
-    mark_size_changes(source, flipped);
-    mark_size_changes(source, resized);
-    EXPECT_EQ(flipped.scaled_to, std::pair(640, 360));
-    EXPECT_EQ(resized.scaled_to, std::pair(1280, 720));
-
-    VideoInfo coded_smaller = flipped;
+    VideoInfo flipped_later;
+    flipped_later.path = flipped.path;
+    flipped_later.width = 640;
+    flipped_later.height = 360;
+    VideoInfo resized_later = flipped_later;
+    resized_later.path = resized.path;
+    VideoInfo coded_smaller = flipped_later;
     coded_smaller.path = "coded_smaller.mkv";
-    coded_smaller.scaled_to.reset();
+    mark_size_changes(source, flipped_later);
+    mark_size_changes(source, resized_later);
+    EXPECT_EQ(flipped_later, flipped);
+    EXPECT_EQ(resized_later, resized);
+
     coded_smaller.coded_at_another_size = true;
     mark_size_changes(source, coded_smaller);
     EXPECT_EQ(coded_smaller.scaled_to, std::pair(1280, 720));
+    EXPECT_EQ(what_changes(coded_smaller), "its pictures are not of the size its header says");
 }
 
 // Compared against itself, a video that changes size rebuilds in both of its FFmpegs.

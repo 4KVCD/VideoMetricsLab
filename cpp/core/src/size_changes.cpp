@@ -20,11 +20,16 @@ namespace {
 
 const app_log::Logger logger("vml.size_changes");
 
-// The videos found to change size, by their keys (platform::file_key), each with
-// whether it was only rebuilt at its own size.
+// What was found of a video that changes partway.
+struct Change {
+    bool tested_at_its_own_size;  // as a test video: scaled to its own size, not to size_change_target
+    bool keeps_its_size;          // VideoInfo::keeps_its_size
+};
+
+// The videos found to change, by their keys (platform::file_key).
 struct Noted {
     std::mutex mutex;
-    std::map<std::string, bool, std::less<>> keeps_its_size;
+    std::map<std::string, Change, std::less<>> changes;
 };
 
 Noted& noted() {
@@ -32,25 +37,24 @@ Noted& noted() {
     return videos;
 }
 
-// Notes that `video`'s picture size changes, for this process's runs of it
+// Notes how `video` changes partway, for this process's runs of it
 // as it is now (file_key): an encode made again under its name is not taken
 // for the one found to change.
 // What is noted first stays: a run marked by the note has not looked again.
-void note_size_change(const std::filesystem::path& video, bool keeps_its_size) {
+void note_change(const std::filesystem::path& video, Change change) {
     std::string key = platform::file_key(video);
     Noted& videos = noted();
     const std::lock_guard lock(videos.mutex);
-    videos.keeps_its_size.try_emplace(std::move(key), keeps_its_size);
+    videos.changes.try_emplace(std::move(key), change);
 }
 
-// Whether `video` was found to change size, and if so whether it was only
-// rebuilt at its own size.
-std::optional<bool> noted_keeps_its_size(const std::filesystem::path& video) {
+// How `video` was found to change partway, if it was.
+std::optional<Change> noted_change(const std::filesystem::path& video) {
     const std::string key = platform::file_key(video);
     Noted& videos = noted();
     const std::lock_guard lock(videos.mutex);
-    const auto found = videos.keeps_its_size.find(key);
-    return found != videos.keeps_its_size.end() ? std::optional(found->second) : std::nullopt;
+    const auto found = videos.changes.find(key);
+    return found != videos.changes.end() ? std::optional(found->second) : std::nullopt;
 }
 
 constexpr std::string_view rebuild_words = "Reconfiguring filter graph";
@@ -144,82 +148,96 @@ std::pair<int, int> size_change_target(const VideoInfo& test, const VideoInfo& s
 }
 
 void mark_size_changes(VideoInfo& source, VideoInfo& test) {
-    if (!source.scaled_to && (source.coded_at_another_size || noted_keeps_its_size(source.path))) {
-        source.scaled_to = std::pair(source.width, source.height);
+    if (!source.scaled_to) {
+        const std::optional<Change> noted = noted_change(source.path);
+        if (source.coded_at_another_size || noted) {
+            source.scaled_to = std::pair(source.width, source.height);
+            source.keeps_its_size = noted && noted->keeps_its_size;
+        }
     }
     if (!test.scaled_to && test.coded_at_another_size) {
         test.scaled_to = size_change_target(test, source);
     }
     if (!test.scaled_to) {
-        if (const std::optional<bool> keeps_its_size = noted_keeps_its_size(test.path)) {
-            test.scaled_to = *keeps_its_size ? std::pair(test.width, test.height) : size_change_target(test, source);
+        if (const std::optional<Change> noted = noted_change(test.path)) {
+            test.scaled_to =
+                noted->tested_at_its_own_size ? std::pair(test.width, test.height) : size_change_target(test, source);
+            test.keeps_its_size = noted->keeps_its_size;
         }
     }
+}
+
+std::string what_changes(const VideoInfo& scaled) {
+    if (scaled.keeps_its_size) {
+        return "its format changes partway through, such as its bit depth or color tags";
+    }
+    return scaled.coded_at_another_size ? "its pictures are not of the size its header says"
+                                        : "its picture size changes partway through";
 }
 
 SizeChangeMarks::SizeChangeMarks(VideoInfo& source, VideoInfo& test) : source_(source), test_(test) {
     mark_size_changes(source_, test_);
 }
 
-bool SizeChangeMarks::after(const VideoSizeChanged& changed, const std::string& scale_algorithm) {
+std::optional<std::string> SizeChangeMarks::after(const VideoSizeChanged& changed, const std::string& scale_algorithm) {
     if (const std::optional<std::filesystem::path>& video = changed.video()) {
         // A video against itself has two FFmpegs of one path: the one not marked yet rebuilt.
         const bool the_test = *video == test_.path && (!test_.scaled_to || *video != source_.path);
         VideoInfo* rebuilt = the_test ? &test_ : *video == source_.path ? &source_ : nullptr;
         if (rebuilt != nullptr) {
             if (rebuilt->scaled_to) {
-                return false;  // its FFmpeg rebuilt them though it was told to keep them
+                return std::nullopt;  // its FFmpeg rebuilt them though it was told to keep them
             }
-            mark(*rebuilt, changed.new_size(), scale_algorithm);
             if (rebuilt == &test_) {
                 test_guessed_ = false;
             }
-            return true;
+            return mark(*rebuilt, changed.new_size(), scale_algorithm);
         }
     }
     if (!test_.scaled_to) {
-        mark(test_, changed.new_size(), scale_algorithm);
         test_guessed_ = !source_.scaled_to;  // with the source marked, only the test is left to rebuild
-        return true;
+        return mark(test_, changed.new_size(), scale_algorithm);
     }
     if (!source_.scaled_to) {
         // With the test video marked, it was the source.
-        mark(source_, changed.new_size(), scale_algorithm);
+        std::string found = mark(source_, changed.new_size(), scale_algorithm);
         if (test_guessed_) {
             test_.scaled_to.reset();  // tried again: it is marked once it rebuilds with the source marked
+            test_.keeps_its_size = false;
             test_guessed_ = false;
-            test_keeps_its_size_ = false;
             logger.info(platform::path_text(test_.path.filename()) + ": scored at its own size again; it is " +
-                        platform::path_text(source_.path.filename()) + " whose size changes");
+                        platform::path_text(source_.path.filename()) + " that changes");
         }
-        return true;
+        return found;
     }
-    return false;
+    return std::nullopt;
 }
 
 void SizeChangeMarks::finished() const {
     if (source_.scaled_to) {
-        note_size_change(source_.path, false);  // as a test video later, it is scaled to its reference
+        // As a test video later, it is scaled to its reference.
+        note_change(source_.path, {.tested_at_its_own_size = false, .keeps_its_size = source_.keeps_its_size});
     }
     if (test_.scaled_to) {
-        note_size_change(test_.path, test_keeps_its_size_);
+        note_change(test_.path,
+                    {.tested_at_its_own_size = test_.keeps_its_size, .keeps_its_size = test_.keeps_its_size});
     }
 }
 
-void SizeChangeMarks::mark(VideoInfo& video, std::optional<std::pair<int, int>> new_size,
-                           const std::string& scale_algorithm) {
+std::string SizeChangeMarks::mark(VideoInfo& video, std::optional<std::pair<int, int>> new_size,
+                                  const std::string& scale_algorithm) {
     const std::pair own_size(video.width, video.height);
-    const bool keeps_its_size = new_size == own_size;
-    if (&video == &test_) {
-        test_keeps_its_size_ = keeps_its_size;
-    }
-    video.scaled_to = &video == &test_ && !keeps_its_size ? size_change_target(test_, source_) : own_size;
+    video.keeps_its_size = new_size == own_size;
+    video.scaled_to = &video == &test_ && !video.keeps_its_size ? size_change_target(test_, source_) : own_size;
     const std::string scored_at = "every frame is scored at " + std::to_string(video.scaled_to->first) + "x" +
                                   std::to_string(video.scaled_to->second);
-    logger.info(platform::path_text(video.path.filename()) +
-                (keeps_its_size ? ": FFmpeg rebuilt its filters partway through at the video's own size; " + scored_at
-                                : ": its picture size changes partway through; " + scored_at + ", scaled with " +
-                                      scale_algorithm));
+    const std::string found =
+        video.keeps_its_size
+            ? "its format changes partway through, not its picture size; " + scored_at
+            : "its picture size changes partway through; " + scored_at + ", scaled with " + scale_algorithm;
+    logger.info(platform::path_text(video.path.filename()) + ": " + found);
+    return video.keeps_its_size ? "a video's format changes partway"
+                                : "a video's picture size changes partway";
 }
 
 }  // namespace vml
