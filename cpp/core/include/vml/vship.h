@@ -176,8 +176,9 @@ struct ScoreCvvdp {
 // API. A library without it (4.x) is refused rather than used through old
 // entry points.
 struct VshipLibrary {
-    // Throws VshipUnavailableError for a library older than 5.1.
-    explicit VshipLibrary(platform::DynamicLibrary loaded);
+    // Loads `build`'s library (vship_library_path). Throws VshipUnavailableError for one older than 5.1, and
+    // platform::LibraryError where it cannot be loaded.
+    explicit VshipLibrary(VshipBuild build);
 
     platform::DynamicLibrary library;
     vship_api::Version (*get_version)();

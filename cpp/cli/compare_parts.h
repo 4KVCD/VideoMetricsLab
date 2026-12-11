@@ -117,6 +117,9 @@ public:
     std::optional<std::string> command_wrong;
 
 private:
+    // Gives `video` the metrics of `entry` that can be calculated for it, and its notes. False, with the video's error,
+    // where none can.
+    bool choose_metrics(TestVideo& video, const ComparisonEntry& entry) const;
     void leave_out_unavailable(TestVideo& video, const VmafOptions& options) const;
     void add_colour_notes(TestVideo& video) const;
     void add_film_grain_notes(TestVideo& video) const;

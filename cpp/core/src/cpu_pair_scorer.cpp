@@ -1,6 +1,7 @@
 #include "vml/cpu_pair_scorer.h"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <new>
 #include <optional>
@@ -13,6 +14,7 @@
 #include "vml/jxl_linear.h"
 #include "vml/perceptual.h"
 #include "vml/perceptual_cpu.h"
+#include "vml/python_text.h"
 #include "vml/ssimulacra2.h"
 
 namespace vml {
@@ -62,6 +64,17 @@ float butteraugli_intensity_of(const VideoColour& source, const VideoColour& tes
     return 80.0f;
 }
 
+double as_printed_by_ssimulacra2(double score) {
+    std::array<char, 64> printed{};
+    std::snprintf(printed.data(), printed.size(), "%.8f", score);
+    // Windows prints a NaN as "-nan(ind)", which is no number to python_float
+    const std::optional<double> rounded = python_float(printed.data());
+    if (!rounded || !std::isfinite(*rounded)) {
+        throw PerceptualRunError(std::string("ssimulacra2 did not produce a numeric score: ") + printed.data());
+    }
+    return *rounded;
+}
+
 struct CpuPairScorer::State {
     std::vector<std::string> keys;
     std::size_t width = 0;
@@ -71,13 +84,8 @@ struct CpuPairScorer::State {
     std::optional<Ssimulacra2> ssimulacra2;
     std::optional<Butteraugli> butteraugli;
 
-    // SSIMULACRA2's score as the tool prints it ("%.8f") and the tool route
-    // reads it back: its scores are those decimals.
     double ssimulacra2_score() {
-        const std::size_t stride = width * 3;
-        std::array<char, 64> printed{};
-        std::snprintf(printed.data(), printed.size(), "%.8f", ssimulacra2->score(source.data(), test.data(), stride));
-        return parse_score("ssimulacra2", printed.data());
+        return as_printed_by_ssimulacra2(ssimulacra2->score(source.data(), test.data(), width * 3));
     }
 
     // Butteraugli's score as the tool route takes it from the tool's map

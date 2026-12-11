@@ -31,9 +31,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <future>
 #include <set>
 #include <stdexcept>
-#include <thread>
 
 #include "i18n.h"
 #include "key_bindings.h"
@@ -378,24 +378,10 @@ void FrameComparePanel::detect_crops(const PairKey& key, const CropDetectJob& jo
         DetectedCrops crops;
         if (!job.known_source && !job.known_distorted && !same_file) {
             // Both at once: two decoders, in about half the time.
-            std::exception_ptr failure;
-            std::thread other([&] {
-                try {
-                    crops.distorted = detect_bars(job.ffmpeg, job.distorted, cancel);
-                } catch (...) {
-                    failure = std::current_exception();
-                }
-            });
-            try {
-                crops.source = detect_bars(job.ffmpeg, job.source, cancel);
-            } catch (...) {
-                other.join();
-                throw;
-            }
-            other.join();
-            if (failure) {
-                std::rethrow_exception(failure);
-            }
+            std::future<std::optional<CropBox>> distorted =
+                std::async(std::launch::async, [&] { return detect_bars(job.ffmpeg, job.distorted, cancel); });
+            crops.source = detect_bars(job.ffmpeg, job.source, cancel);
+            crops.distorted = distorted.get();
         } else {
             crops.source = job.known_source ? *job.known_source : detect_bars(job.ffmpeg, job.source, cancel);
             crops.distorted = same_file             ? crops.source

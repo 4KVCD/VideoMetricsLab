@@ -115,6 +115,12 @@ std::optional<std::string> output_files_refusal(const std::vector<OutputFile>& o
 // that file as it is asked to.
 void add_settings_input(std::vector<InputFile>& inputs, const ProfileArguments& profile);
 
+// The files `videos` name (expand_videos), for a command whose only output is --json's. Nothing, with the refusal
+// printed (exit_usage), where that would replace one of them or the settings file (output_files_refusal).
+std::optional<std::vector<std::filesystem::path>> videos_to_read(const std::vector<std::string>& videos,
+                                                                 const ProfileArguments& profile,
+                                                                 const std::optional<std::string>& json_path);
+
 // A file's bytes. Throws std::runtime_error saying why it could not be read, as the system says it.
 std::string read_whole_file(const std::filesystem::path& path);
 

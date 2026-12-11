@@ -1,7 +1,7 @@
 // The scores FFmpeg writes: libvmaf's JSON log, read as it streams past,
 // and xpsnr's stats file, as one run's per-frame scores (ParsedScores), and
 // a ranged run's cut to its range.
-#include "vml/score_logs.h"
+#include "ffmpeg_run_parts.h"
 
 #include <nlohmann/json.hpp>
 
@@ -12,7 +12,6 @@
 #include <map>
 #include <regex>
 
-#include "ffmpeg_run_parts.h"
 #include "vml/python_text.h"
 
 namespace vml {
@@ -273,11 +272,5 @@ ParsedScores parse_log(const std::filesystem::path& log_path, double fps,
 }
 
 }  // namespace run_parts
-
-FrameScores parse_libvmaf_log(const std::filesystem::path& log, double fps,
-                              const std::optional<std::filesystem::path>& xpsnr_log) {
-    ParsedScores parsed = parse_log(log, fps, xpsnr_log);
-    return FrameScores{std::move(parsed.frame), std::move(parsed.time), std::move(parsed.metrics)};
-}
 
 }  // namespace vml

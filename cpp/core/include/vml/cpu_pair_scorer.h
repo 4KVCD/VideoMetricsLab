@@ -25,6 +25,10 @@ inline constexpr std::string_view in_app_scoring_version = "libjxl 0.12.0 scores
 // for HLG), or the tool's 80 when the source is neither PQ nor HLG.
 float butteraugli_intensity_of(const VideoColour& source, const VideoColour& test);
 
+// SSIMULACRA2's `score` as its tool gives it: the 8 decimals it prints. Throws PerceptualRunError for one that is not
+// finite.
+double as_printed_by_ssimulacra2(double score);
+
 // One worker's scorer of frame pairs of `width` x `height`, the source's
 // pictures read with `source_colour` and the test's with `test_colour`: each
 // pair by `keys`' metrics ("ssimulacra2", "butteraugli"), one after the other,

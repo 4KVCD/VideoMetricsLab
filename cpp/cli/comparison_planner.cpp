@@ -521,17 +521,8 @@ void ComparisonPlanner::plan_entry(const ComparisonEntry& entry, const VideoInfo
     video.save_scores = !arguments_.colour && !source_.timed_raw && video.info->format_name != "rawvideo";
     note_argument_use(*video.info);
     test_video_read_ = true;
-    add_film_grain_notes(video);
-    video.metrics = with_metric_inputs(entry.metrics);  // VMAF with VMAF YUV, which is made from its score
-    leave_out_unavailable(video, entry.options);
-    if (video.metrics.empty()) {
-        video.error = "none of the metrics asked for can be calculated for it";
-        video.error_code = codes::no_metric;
+    if (!choose_metrics(video, entry)) {
         return;
-    }
-    add_colour_notes(video);
-    if (const std::optional<std::string> note = sdr_display_note(arguments_, video.source, video, displays_)) {
-        video.note(codes::sdr_display, *note);
     }
     std::optional<ComparisonEntry> aligned;
     const bool aligning = arguments_.align.value_or(settings_.align_by_content);
@@ -680,17 +671,8 @@ void ComparisonPlanner::plan_resolution_test(const ComparisonEntry& entry, const
     // Saved as the reference's own scores are kept: not those read with
     // --colour, nor of a raw stream or raw YUV file.
     video.save_scores = !arguments_.colour && !source_.timed_raw && source_.format_name != "rawvideo";
-    add_film_grain_notes(video);
-    video.metrics = with_metric_inputs(entry.metrics);  // VMAF with VMAF YUV, which is made from its score
-    leave_out_unavailable(video, entry.options);
-    if (video.metrics.empty()) {
-        video.error = "none of the metrics asked for can be calculated for it";
-        video.error_code = codes::no_metric;
+    if (!choose_metrics(video, entry)) {
         return;
-    }
-    add_colour_notes(video);
-    if (const std::optional<std::string> note = sdr_display_note(arguments_, video.source, video, displays_)) {
-        video.note(codes::sdr_display, *note);
     }
     try {
         queue_jobs(video, entry, entry, ffmpeg);
@@ -707,6 +689,22 @@ std::vector<TestVideo*> ComparisonPlanner::job_targets() {
         targets.push_back(display ? &video.other_displays[*display] : &video);
     }
     return targets;
+}
+
+bool ComparisonPlanner::choose_metrics(TestVideo& video, const ComparisonEntry& entry) const {
+    add_film_grain_notes(video);
+    video.metrics = with_metric_inputs(entry.metrics);  // VMAF with VMAF YUV, which is made from its score
+    leave_out_unavailable(video, entry.options);
+    if (video.metrics.empty()) {
+        video.error = "none of the metrics asked for can be calculated for it";
+        video.error_code = codes::no_metric;
+        return false;
+    }
+    add_colour_notes(video);
+    if (const std::optional<std::string> note = sdr_display_note(arguments_, video.source, video, displays_)) {
+        video.note(codes::sdr_display, *note);
+    }
+    return true;
 }
 
 // The metrics of `video` that cannot be calculated with `options` left out

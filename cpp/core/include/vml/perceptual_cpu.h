@@ -55,11 +55,6 @@ struct InAppSchedule {
 InAppSchedule in_app_schedule(int width, int height, const std::vector<std::string>& metrics, unsigned cores,
                               std::optional<unsigned long long> free_memory);
 
-// The score in a tool's printed output (as the engines' SSIMULACRA2 score
-// is printed, to round it as the tool does): its last number. Throws
-// PerceptualRunError when there is none.
-double parse_score(std::string_view metric, std::string_view output);
-
 // The 3-norm of a Butteraugli distortion map held top row first, in rows of
 // `width` values (as the app's engine makes it): the cube root of the mean
 // of the cubes, as Vship reports it, worked out as numpy works it out on the

@@ -1,12 +1,11 @@
 // SSIMULACRA2 and Butteraugli on the CPU (perceptual_cpu.h), held to perceptual_cpu.json: the filter graphs that make
-// the pictures, the scores read from the tools' output, and Butteraugli's 3-norm. Where FFmpeg runs: the pictures are
-// each video's frame N. And where each metric goes (run_perceptual_task).
+// the pictures, and Butteraugli's 3-norm. Where FFmpeg runs: the pictures are each video's frame N. And where each metric
+// goes (run_perceptual_task).
 #include "vml/perceptual_cpu.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -181,27 +180,6 @@ TEST(PerceptualCpu, AResolutionTestsPictureIsScaledAndItsScoresSaySo) {
         ASSERT_NE(scaled.frame(key), nullptr);
         EXPECT_EQ(scaled.frame(key)->provenance.parameters.at(via), "[960,540]");
         EXPECT_FALSE(plain.frame(key)->provenance.parameters.contains(via));
-    }
-}
-
-// The score a tool printed, or the same refusal.
-TEST(PerceptualCpu, ReadsScoresAsThePythonApp) {
-    for (const Json& expected : reference()["scores"]) {
-        const std::string text = expected["text"].get<std::string>();
-        SCOPED_TRACE(text);
-        if (expected.contains("error")) {
-            try {
-                parse_score("ssimulacra2", text);
-                ADD_FAILURE() << "no error";
-            } catch (const PerceptualRunError& error) {
-                EXPECT_EQ(std::string(error.what()), expected["error"].get<std::string>());
-            }
-            continue;
-        }
-        const double wanted = *test::reference_number(expected["score"]);
-        const double score = parse_score("ssimulacra2", text);
-        EXPECT_EQ(score, wanted);
-        EXPECT_EQ(std::signbit(score), std::signbit(wanted));
     }
 }
 

@@ -121,24 +121,20 @@ constexpr std::array<const char*, 13> api_functions{
     "Vship_ResetScore",
 };
 
-// A build without Vship 5.1's API, refused by the probe.
-class OldVshipError : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
-};
-
 bool has_api(const platform::DynamicLibrary& library) {
     return std::all_of(api_functions.begin(), api_functions.end(),
                        [&library](const char* name) { return library.find(name) != nullptr; });
 }
 
-// The library this process has loaded, or else `load`ed and kept: of the
-// build asked for, as a process keeps only one.
-const VshipLibrary& kept_library(const std::function<platform::DynamicLibrary()>& load, VshipBuild build) {
+// The library this process has loaded, or else loaded now and kept: of the
+// build asked for, as a process keeps only one. Throws VshipUnavailableError
+// where that is another build or the library is older than 5.1, and
+// platform::LibraryError where it cannot be loaded.
+const VshipLibrary& kept_library(VshipBuild build) {
     LoadedLibrary& loaded = loaded_library();
     const std::lock_guard lock(loaded.mutex);
     if (!loaded.library) {
-        loaded.library = std::make_unique<VshipLibrary>(load());
+        loaded.library = std::make_unique<VshipLibrary>(build);
         loaded.build = build;
     } else if (loaded.build != build) {
         throw VshipUnavailableError("this process has loaded " + std::string(vship_build_label(loaded.build)) +
@@ -270,9 +266,9 @@ std::pair<std::optional<VshipDevice>, std::string> probe_isolated(VshipBuild bui
 
 // ------------------------------------------------------------------ library
 
-VshipLibrary::VshipLibrary(platform::DynamicLibrary loaded) : library(std::move(loaded)) {
+VshipLibrary::VshipLibrary(VshipBuild build) : library(vship_library_path(build)) {
     if (!has_api(library)) {
-        throw VshipUnavailableError(platform::path_text(library.path()) + " is older than Vship 5.1");
+        throw VshipUnavailableError("Vship's " + vship_build_api(build) + " library is older than 5.1");
     }
     get_version = library.function<decltype(get_version)>("Vship_GetVersion");
     get_device_count = library.function<decltype(get_device_count)>("Vship_GetDeviceCount");
@@ -353,7 +349,7 @@ VshipBuild default_vship_build(std::string_view setting) {
 
 const VshipLibrary& vship_library(VshipBuild build) {
     try {
-        return kept_library([build] { return platform::DynamicLibrary(vship_library_path(build)); }, build);
+        return kept_library(build);
     } catch (const platform::LibraryError& error) {
         throw VshipUnavailableError(error.what());
     }
@@ -393,9 +389,8 @@ VshipProbe probe_vship_device(VshipBuild build, const SkippedGpus& skipped,
         return {std::nullopt, "Vship GPU acceleration is only bundled for Windows and macOS."};
     }
     const std::string api = vship_build_api(build);
-    const std::filesystem::path path = vship_library_path(build);
     std::error_code missing;
-    if (!std::filesystem::is_regular_file(path, missing)) {
+    if (!std::filesystem::is_regular_file(vship_library_path(build), missing)) {
         return {std::nullopt, (build == VshipBuild::stock ? "stock Vship's " : "Vship's ") + api + " library is missing"};
     }
     if (vship_build_on_vulkan(build)) {
@@ -405,18 +400,8 @@ VshipProbe probe_vship_device(VshipBuild build, const SkippedGpus& skipped,
     }
     const VshipLibrary* library = nullptr;
     try {
-        library = &kept_library(
-            [&path, &api] {
-                platform::DynamicLibrary loaded(path);
-                if (!has_api(loaded)) {
-                    throw OldVshipError("Vship's " + api + " library is older than 5.1");
-                }
-                return loaded;
-            },
-            build);
-    } catch (const OldVshipError& error) {
-        return {std::nullopt, error.what()};
-    } catch (const VshipUnavailableError& error) {  // the other build is loaded in this process
+        library = &kept_library(build);
+    } catch (const VshipUnavailableError& error) {
         return {std::nullopt, error.what()};
     } catch (const platform::LibraryError& error) {
         return {std::nullopt, "Vship's " + api + " library could not be loaded" +

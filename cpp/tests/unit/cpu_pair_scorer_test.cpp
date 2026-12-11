@@ -2,16 +2,20 @@
 // the scores of libjxl 0.12.0's official tools to the last bit, on a small
 // pair of odd size read as BT.709 SDR, as PQ, and with the source and the
 // test read with different colours; and the same scores whatever number of
-// threads each engine's work is split between.
+// threads each engine's work is split between. And SSIMULACRA2's scores are the decimals its tool prints.
 #include "vml/cpu_pair_scorer.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <limits>
+#include <string>
 #include <vector>
 
 #include "vml/colour.h"
+#include "vml/perceptual.h"
 
 namespace vml {
 namespace {
@@ -66,6 +70,22 @@ TEST(CpuPairScorer, GivesTheOfficialToolsScores) {
     // multiply-adds), whose scores of this pair are not recorded here yet.
     GTEST_SKIP() << "the tools' scores of this pair are recorded for Windows only";
 #endif
+}
+
+TEST(CpuPairScorer, Ssimulacra2sScoreIsTheDecimalsItsToolPrints) {
+    EXPECT_EQ(as_printed_by_ssimulacra2(72.451428254), 72.45142825);
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    // How a NaN is printed differs: "-nan(ind)" on Windows, "-nan" or "nan" elsewhere
+    for (const double score : {nan, std::copysign(nan, -1.0), std::numeric_limits<double>::infinity()}) {
+        SCOPED_TRACE(score);
+        try {
+            as_printed_by_ssimulacra2(score);
+            ADD_FAILURE() << "no error";
+        } catch (const PerceptualRunError& error) {
+            EXPECT_TRUE(std::string(error.what()).starts_with("ssimulacra2 did not produce a numeric score: "))
+                << error.what();
+        }
+    }
 }
 
 TEST(CpuPairScorer, ThreadsDoNotChangeTheScores) {

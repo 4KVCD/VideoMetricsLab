@@ -18,7 +18,6 @@
 #include "vml/run_environment.h"
 #include "vml/run_errors.h"
 #include "vml/run_status.h"
-#include "vml/score_logs.h"
 #include "vml/video.h"
 
 namespace vml {

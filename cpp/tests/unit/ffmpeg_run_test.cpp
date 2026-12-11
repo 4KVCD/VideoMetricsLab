@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "ffmpeg_run_parts.h"
 #include "reference.h"
 #include "test_scopes.h"
 #include "vml/cancel.h"
@@ -276,7 +277,7 @@ TEST(FfmpegRun, ReadsLibvmafsLogAsThePythonAppDoes) {
             xpsnr_log = folder / "vml_test_xpsnr_log.txt";
             std::ofstream(*xpsnr_log, std::ios::binary) << item["xpsnr_log"].get<std::string>();
         }
-        const FrameScores scores = parse_libvmaf_log(log, fps, xpsnr_log);
+        const run_parts::ParsedScores scores = run_parts::parse_log(log, fps, xpsnr_log);
         EXPECT_EQ(scores.frame, item["frames"].get<std::vector<int>>());
         EXPECT_EQ(scores.time, test::reference_numbers(item["times"]));
         ASSERT_EQ(scores.metrics.size(), item["metrics"].size());

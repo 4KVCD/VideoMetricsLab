@@ -183,6 +183,22 @@ void add_settings_input(std::vector<InputFile>& inputs, const ProfileArguments& 
     }
 }
 
+std::optional<std::vector<std::filesystem::path>> videos_to_read(const std::vector<std::string>& videos,
+                                                                 const ProfileArguments& profile,
+                                                                 const std::optional<std::string>& json_path) {
+    std::vector<std::filesystem::path> paths = expand_videos(videos, std::nullopt);
+    std::vector<InputFile> inputs;
+    for (const std::filesystem::path& path : paths) {
+        inputs.emplace_back(path, "one of the videos");
+    }
+    add_settings_input(inputs, profile);
+    if (const std::optional<std::string> wrong = output_files_refusal({{"--json", json_path}}, inputs)) {
+        print_error(*wrong);
+        return std::nullopt;
+    }
+    return paths;
+}
+
 std::string read_whole_file(const std::filesystem::path& path) {
     errno = 0;
     std::ifstream file(path, std::ios::binary);

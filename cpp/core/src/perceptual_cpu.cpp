@@ -87,55 +87,6 @@ std::string as_text(std::string_view output) {
     return replace_invalid_utf8(text);
 }
 
-bool is_digit(char c) { return c >= '0' && c <= '9'; }
-
-// Whether `c` counts as a word character before a score: an ASCII letter, digit or underscore, or a byte of a character
-// past ASCII, most of which are letters.
-bool is_word_character(char c) {
-    const auto byte = static_cast<unsigned char>(c);
-    return is_digit(c) || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || c == '_' || byte >= 0x80;
-}
-
-// Where the number that starts at `start` ends (the pattern
-// [-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?), or `start` when none starts there.
-std::size_t number_end(std::string_view text, std::size_t start) {
-    std::size_t at = start;
-    if (at < text.size() && (text[at] == '+' || text[at] == '-')) {
-        ++at;
-    }
-    if (at < text.size() && is_digit(text[at])) {
-        while (at < text.size() && is_digit(text[at])) {
-            ++at;
-        }
-        if (at < text.size() && text[at] == '.') {
-            ++at;
-            while (at < text.size() && is_digit(text[at])) {
-                ++at;
-            }
-        }
-    } else if (at + 1 < text.size() && text[at] == '.' && is_digit(text[at + 1])) {
-        at += 2;
-        while (at < text.size() && is_digit(text[at])) {
-            ++at;
-        }
-    } else {
-        return start;
-    }
-    if (at < text.size() && (text[at] == 'e' || text[at] == 'E')) {
-        std::size_t exponent = at + 1;
-        if (exponent < text.size() && (text[exponent] == '+' || text[exponent] == '-')) {
-            ++exponent;
-        }
-        if (exponent < text.size() && is_digit(text[exponent])) {
-            while (exponent < text.size() && is_digit(text[exponent])) {
-                ++exponent;
-            }
-            at = exponent;
-        }
-    }
-    return at;
-}
-
 // ------------------------------------------------------------ the pictures
 
 // The crop filter that removes a video's black bars, if there are any.
@@ -362,34 +313,6 @@ InAppSchedule in_app_schedule(int width, int height, const std::vector<std::stri
         }
     }
     return schedule;
-}
-
-double parse_score(std::string_view metric, std::string_view output) {
-    // The last number not straight after a word character or a point.
-    std::optional<std::string_view> last;
-    std::size_t at = 0;
-    while (at < output.size()) {
-        if (at > 0 && (is_word_character(output[at - 1]) || output[at - 1] == '.')) {
-            ++at;
-            continue;
-        }
-        const std::size_t end = number_end(output, at);
-        if (end > at) {
-            last = output.substr(at, end - at);
-            at = end;
-        } else {
-            ++at;
-        }
-    }
-    if (!last) {
-        throw PerceptualRunError(std::string(metric) + " did not produce a numeric score: " +
-                                 first_characters(python_strip(output), 300));
-    }
-    const std::optional<double> score = python_float(*last);
-    if (!score) {
-        throw PerceptualRunError("Could not parse " + std::string(metric) + " score.");
-    }
-    return *score;
 }
 
 double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, std::size_t width,
