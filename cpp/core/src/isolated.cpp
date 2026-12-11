@@ -1,6 +1,5 @@
 #include "vml/isolated.h"
 
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -54,9 +53,17 @@ namespace {
 constexpr std::chrono::seconds folder_wait{5};
 
 // The waits for a child's end (set_child_end_waits).
-std::atomic<ChildEndWaits>& end_waits() {
-    static std::atomic<ChildEndWaits> waits{ChildEndWaits{}};
+struct EndWaits {
+    std::mutex mutex;
+    ChildEndWaits waits;
+};
+EndWaits& end_waits() {
+    static EndWaits waits;
     return waits;
+}
+ChildEndWaits child_end_waits() {
+    const std::lock_guard lock(end_waits().mutex);
+    return end_waits().waits;
 }
 
 // The children asked to stop that the run left to end on their own and that are still ending (asked_children_ending).
@@ -489,7 +496,7 @@ std::optional<nlohmann::json> converse(platform::ChildProcess child, const std::
             on_message(message);
         }
     };
-    const ChildEndWaits waits = end_waits().load();
+    const ChildEndWaits waits = child_end_waits();
     const bool ask = gpu != ChildGpu::none;
     const auto state = std::make_shared<ChildState>(std::move(child));
     state->start_reading();
@@ -617,7 +624,10 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
     return *converse(std::move(child), folder, task, what, on_message, cancel, on_files, false, gpu);
 }
 
-void set_child_end_waits(ChildEndWaits waits) { end_waits().store(waits); }
+void set_child_end_waits(ChildEndWaits waits) {
+    const std::lock_guard lock(end_waits().mutex);
+    end_waits().waits = waits;
+}
 
 int asked_children_ending() {
     AskedChildren& children = asked_children();

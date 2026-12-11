@@ -5,6 +5,7 @@
 #include <fstream>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vml::test {
@@ -15,9 +16,9 @@ struct SourceFile {
 };
 
 // The C++ and Objective-C++ files of cpp/`part`, its folders' too: read once in a run of the tests.
-inline const std::vector<SourceFile>& source_files(const std::string& part) {
+inline const std::vector<SourceFile>& source_files(std::string_view part) {
     static std::map<std::string, std::vector<SourceFile>> read;
-    const auto [entry, first] = read.try_emplace(part);
+    const auto [entry, first] = read.try_emplace(std::string(part));
     if (first) {
         const std::filesystem::path root(VML_SOURCE_DIR);
         for (const auto& file : std::filesystem::recursive_directory_iterator(root / part)) {

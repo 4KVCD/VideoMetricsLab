@@ -80,7 +80,8 @@ jobs:
         # without it the window's tests would not check the translation catalogs.
         run: cmake --preset ${{ matrix.configure }} "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP\Qt" -DVML_BUILD_NATIVE_LIBRARIES=OFF -DCMAKE_REQUIRE_FIND_PACKAGE_Python3=ON
       - name: Build
-        run: cmake --build --preset ${{ matrix.build }}
+        # Ninja goes on after an error (MSBuild does anyway): one run names them all.
+        run: cmake --build --preset ${{ matrix.build }} ${{ runner.os == 'Linux' && '-- -k 0' || '' }}
       - name: Test
         # The offscreen platform finds no fonts of its own on Windows.
         env:
