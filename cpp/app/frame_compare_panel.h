@@ -28,6 +28,7 @@
 #include <utility>
 #include <vector>
 
+#include "app_hide.h"
 #include "background_tasks.h"
 #include "label_widgets.h"
 #include "quick_save.h"
@@ -581,6 +582,7 @@ private:
     // The displays' settings changing (macOS), which re-asks; a member, gone
     // before the timers it starts.
     std::unique_ptr<DisplayWatch> display_watch_;
+    std::unique_ptr<AppHideWatch> app_hide_watch_;
     // The frames extracted, oldest first, and why some could not be.
     std::deque<std::pair<CacheKey, QImage>> cache_;
     std::map<CacheKey, QString> errors_;

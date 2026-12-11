@@ -751,6 +751,13 @@ void FrameComparePanel::make_timers() {
     display_timer_->setInterval(200);
     connect(display_timer_, &QTimer::timeout, this, [this] { on_display_maybe_changed(); });
     display_watch_ = std::make_unique<DisplayWatch>([this] { display_timer_->start(); });
+    // Pauses as Pause does: Loop does not start it again.
+    app_hide_watch_ = std::make_unique<AppHideWatch>([this] {
+        if (video_view != nullptr && video_view->playback_requested()) {
+            user_paused_ = true;
+            video_view->set_playing(false);
+        }
+    });
     // While playing, the seek widgets and the frame line follow the frames
     // ten times a second, not at each.
     position_timer_ = new QTimer(this);

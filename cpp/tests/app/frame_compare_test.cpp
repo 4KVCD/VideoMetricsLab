@@ -50,6 +50,10 @@
 #include <tuple>
 #include <vector>
 
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
+
 #include "fake_hosts.h"
 #include "i18n.h"
 #include "key_bindings.h"
@@ -935,6 +939,29 @@ TEST_F(FramePanelTest, LoopingAtTheLastFrameStartsTheLoopOnce) {
     EXPECT_TRUE(panel->loop_checkbox->isChecked());
     EXPECT_TRUE(panel->video_view->playback_requested());  // the loop playing
 }
+
+#ifdef __APPLE__
+// Hiding the app (Cmd+H) pauses playback, also at the last frame with Loop
+// ticked, where a stop plays the loop again; Play plays on.
+TEST_F(FramePanelTest, HidingTheAppPausesPlayback) {
+    const auto panel = make_panel("ffmpeg", PreviewColorMode::unmanaged);
+    idle_view(*panel);
+    const test::Folder folder;
+    panel->set_runs({tagged(folder, "bt709", "bt709")});
+    panel->set_loop_on(true);
+    panel->set_frame(119);
+    panel->resize(1400, 900);
+    panel->show();
+    QCoreApplication::processEvents();
+    ASSERT_TRUE(panel->video_view->playback_requested());
+    panel->set_frame(119);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetLocalCenter(),
+                                         CFSTR("NSApplicationDidHideNotification"), nullptr, nullptr, true);
+    EXPECT_FALSE(panel->video_view->playback_requested());
+    panel->play_button->click();
+    EXPECT_TRUE(panel->video_view->playback_requested());
+}
+#endif
 
 // The loop's seconds are to the millisecond, and beside each its frames at
 // the pair's frame rate: either sets the other, and the seconds are saved.

@@ -145,12 +145,13 @@ target_include_directories(vml_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(vml_app PUBLIC vml_application Qt6::Concurrent Qt6::Network Qt6::Widgets PRIVATE vml_compile_options)
 # The display's HDR state for Video Compare (display_hdr.h): macOS asks its
 # NSScreen (AppKit), the others vml_platform.
+# The watch on the app being hidden (app_hide.h) is macOS's alone.
 if(APPLE)
-    target_sources(vml_app PRIVATE display_hdr_mac.mm)
-    set_source_files_properties(display_hdr_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_sources(vml_app PRIVATE app_hide_mac.mm display_hdr_mac.mm)
+    set_source_files_properties(app_hide_mac.mm display_hdr_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(vml_app PUBLIC "-framework AppKit")
 else()
-    target_sources(vml_app PRIVATE display_hdr.cpp)
+    target_sources(vml_app PRIVATE app_hide.cpp display_hdr.cpp)
 endif()
 
 if(WIN32)
