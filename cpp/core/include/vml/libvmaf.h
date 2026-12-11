@@ -1,8 +1,6 @@
-// The app's own libvmaf: libvmaf-fast (github.com/4KVCD/libvmaf-fast), a
-// fork of libvmaf shipped in resources/tools/libvmaf. The app calls it in its
-// own process: to have libvmaf predict VMAF from the features the Vulkan
-// engine measures, for VMAF and NEG with CUDA, and for PSNR, SSIM and XPSNR.
-// A port of vmaf_app/core/libvmaf.py.
+// The app's own libvmaf: libvmaf-fast (github.com/4KVCD/libvmaf-fast), a fork of libvmaf shipped in
+// resources/tools/libvmaf. The app calls it in its own process: to have libvmaf predict VMAF from the features the
+// Vulkan engine measures, for VMAF and NEG with CUDA, and for PSNR, SSIM and XPSNR.
 //
 // Its functions are declared by its own public headers, at the commit the
 // bundled library was built from (third_party/libvmaf-fast), so that the
@@ -35,8 +33,8 @@ public:
 // Throws LibvmafError if a libvmaf call returned an error, saying what failed.
 void check_libvmaf(int error, const std::string& what);
 
-// A score kept to 6 decimals, as libvmaf's JSON log keeps it and the Python
-// app keeps every score it reads from libvmaf: float(f"{value:.6f}").
+// A score kept to 6 decimals, as libvmaf's JSON log keeps it, so that a score calculated in the app is rounded as one
+// read from FFmpeg's log is.
 double to_6_decimals(double value);
 
 // The bundled library and the functions of it the app calls.
@@ -162,10 +160,9 @@ std::string libvmaf_fast_version();
 // extractor gives it. The values stay where they are, not copied.
 using FeatureValues = std::pair<std::string, std::span<const double>>;
 
-// A libvmaf model's scores for frames, predicted by libvmaf itself from
-// `features`, each with a value for every frame. `version` names a model
-// libvmaf has built in, such as "vmaf_v0.6.1". Each score is kept to 6
-// decimals, as the Python app kept it. Throws LibvmafError.
+// A libvmaf model's scores for frames, predicted by libvmaf itself from `features`, each with a value for every frame.
+// `version` names a model libvmaf has built in, such as "vmaf_v0.6.1". Each score is kept to 6 decimals
+// (to_6_decimals). Throws LibvmafError.
 std::vector<double> predict_scores(const std::string& version, const std::vector<unsigned>& frames,
                                    const std::vector<FeatureValues>& features);
 

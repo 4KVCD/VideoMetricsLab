@@ -22,9 +22,7 @@ std::string safe_filename_stem(const std::string& label) {
     for (std::size_t i = 0; i < label.size(); ++i) {
         const auto c = static_cast<unsigned char>(label[i]);
         if (c >= 0x80) {
-            // A character past ASCII is kept whole. Python's isalnum() keeps
-            // the letters and digits of every script, but would replace the
-            // rest, such as a dash or a symbol, with "_".
+            // A character past ASCII is kept whole.
             stem += label[i];
         } else if (std::isalnum(c) != 0 || c == '-' || c == '_' || c == '.') {
             stem += static_cast<char>(c);

@@ -1,7 +1,6 @@
-// How a test-video row's analysis stands: the phrase shown on its file name
-// (the Python app's vmaf_app/ui/row_state.py). Each state is a member here,
-// rather than an English string set in one place and compared in others; its
-// text is the English, marked for translation and shown with tr().
+// How a test-video row's analysis stands: the phrase shown on its file name. Each state is a member here, rather than
+// an English string set in one place and compared in others; its text is the English, marked for translation and shown
+// with tr().
 #pragma once
 
 #include <QString>
@@ -29,7 +28,7 @@ enum class RowState {
     not_calculated,
 };
 
-// The state's English text, as the Python app's RowState value.
+// The state's English text.
 const char* row_state_text(RowState state);
 
 // The state's text in the window's language.

@@ -1,10 +1,7 @@
-// The videos' looks on the graphs, a colour and a line style each (the
-// Python app's vmaf_app/ui/series_colors.py, grown): one per video, the same
-// on Metric Graphs, the Bitrate Viewer, Worst Frames and every exported
-// graph. A video's look comes from its place in the Videos list (its slot),
-// so the same list gives the same looks every session; past the palette's
-// colours, the same colours again dashed, then dotted, then dash-dotted. The
-// reference is gray. A look picked by hand on a video's square is kept by
+// The videos' looks on the graphs, a colour and a line style each: one per video, the same on Metric Graphs, the
+// Bitrate Viewer, Worst Frames and every exported graph. A video's look comes from its place in the Videos list (its
+// slot), so the same list gives the same looks every session; past the palette's colours, the same colours again
+// dashed, then dotted, then dash-dotted. The reference is gray. A look picked by hand on a video's square is kept by
 // its path (Settings' graph_video_looks) and wins over its slot's.
 #pragma once
 

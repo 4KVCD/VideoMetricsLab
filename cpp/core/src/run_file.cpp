@@ -19,7 +19,7 @@ namespace vml {
 
 namespace {
 
-// The run files' format, as the Python app's FORMAT_VERSION.
+// The run files' format.
 constexpr int format_version = 2;
 
 using Json = nlohmann::ordered_json;
@@ -118,7 +118,7 @@ Timeline timeline_from(const nlohmann::json& frames, const nlohmann::json& times
     return timeline;
 }
 
-// A metric's result read back from metric_to_dict's form (_metric_from_dict).
+// A metric's result read back from metric_to_dict's form.
 std::variant<FrameMetricResult, SequenceMetricResult> metric_from_dict(const nlohmann::json& data) {
     if (!data.is_object()) {
         throw std::invalid_argument("metric result must be an object");
@@ -191,9 +191,8 @@ std::string python_type_name(const nlohmann::json& value) {
     }
 }
 
-// An old file's VMAF v1 scores become VMAF v1's, so that they show in the
-// VMAF v1 column and are never taken for VMAF v0.6.1's (the Python app's
-// _v1_from_old_vmaf_column).
+// An old file's VMAF v1 scores become VMAF v1's, so that they show in the VMAF v1 column and are never taken for
+// VMAF v0.6.1's.
 void v1_from_old_vmaf_column(ComparisonResult& result) {
     std::optional<MetricResultSet> scores = with_v1_in_its_column(result);
     if (!scores) {
@@ -322,8 +321,7 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
                 },
                 metric_from_dict(item));
         }
-        // In the order Python reads them, so that a file missing several
-        // gives the same first complaint.
+        // Always in this order, so that a file missing several gives the same first complaint.
         result.source = platform::path_from_text(python_item(data, "source").get<std::string>());
         result.distorted = platform::path_from_text(python_item(data, "distorted").get<std::string>());
         result.fps = python_item(data, "fps").get<double>();
@@ -367,8 +365,7 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
         if (const nlohmann::json choice_hdr = data.value("model_choice_hdr", nlohmann::json()); choice_hdr.is_string()) {
             result.model_choice_hdr = choice_hdr.get<std::string>();
         }
-        // A file that does not count its frames counts those its scores
-        // have, as the Python app's ComparisonResult does.
+        // A file that does not count its frames counts those its scores have.
         if (result.compared_frame_count <= 0) {
             if (const FrameScores frames = frame_scores_from_results(result.metric_results); !frames.frame.empty()) {
                 result.compared_frame_count = frames.frame.back() + 1LL;

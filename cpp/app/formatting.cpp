@@ -72,7 +72,7 @@ QString bitrate_string(const VideoInfo& info) {
     if (info.bit_rate >= 1'000'000) {
         return approximate + tr("{rate:.1f} Mb/s", {{"rate", static_cast<double>(info.bit_rate) / 1'000'000.0}});
     }
-    // Python's floor division: bitrates are never negative.
+    // Rounded down to whole kb/s.
     return approximate + tr("{rate} kb/s", {{"rate", info.bit_rate / 1000}});
 }
 

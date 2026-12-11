@@ -11,10 +11,8 @@
 
 namespace vml {
 
-// The probe's frame pairs (reference frames, distorted frames), at 960x720:
-// textured and moving, the test frames blurred and noisy, made with integer
-// arithmetic only, so they are the same bytes on every PC, and the Python
-// app's own.
+// The probe's frame pairs (reference frames, distorted frames), at 960x720: textured and moving, the test frames
+// blurred and noisy, made with integer arithmetic only, so they are the same bytes on every PC.
 VulkanProbeFrames v1_probe_frames(int bits, int count = 4);
 inline constexpr int v1_probe_width = 960, v1_probe_height = 720;
 

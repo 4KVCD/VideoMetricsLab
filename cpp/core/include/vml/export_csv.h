@@ -1,6 +1,5 @@
-// A result's per-frame scores as CSV, as the window's per-frame scores
-// exports write them (a port of export_csv in vmaf_app/core/run_io.py), or as
-// JSON. The files' names: output_names.h.
+// A result's per-frame scores as CSV, as the window's per-frame scores exports write them, or as JSON. The files'
+// names: output_names.h.
 #pragma once
 
 #include <filesystem>

@@ -1,6 +1,5 @@
-// A run's Cancel reaches every program it runs (cancel.h), as the Python
-// app's process handles do (tests/test_process_control.py), here with real
-// programs: the test child, sleeping for a minute.
+// A run's Cancel reaches every program it runs (cancel.h), here with real programs: the test child, sleeping for a
+// minute.
 #include "vml/cancel.h"
 
 #include <gtest/gtest.h>
@@ -18,10 +17,8 @@ namespace {
 
 platform::ChildProcess sleeping() { return platform::ChildProcess::start({VML_TEST_CHILD, "sleep"}); }
 
-// A paused program writes nothing, so the code reading it cannot look at the
-// flag: Cancel ends the run's programs, which ends the read (the Python app
-// waited for good there before release/v2.1 c21eebf). A program attached
-// after the Cancel ends at once: a fallback started then would otherwise run
+// A paused program writes nothing, so the code reading it cannot look at the flag: Cancel ends the run's programs,
+// which ends the read. A program attached after the Cancel ends at once: a fallback started then would otherwise run
 // on, and the run wait for it.
 TEST(CancelToken, CancelEndsEveryProgramOfTheRunEvenPausedAndAnyAttachedAfter) {
     CancelToken cancel;

@@ -1,9 +1,8 @@
-// VideoMetricsLab's window, in C++: the Python app's vmaf_app/main.py.
+// VideoMetricsLab's window.
 //
-// This program is also the process of its own that native GPU code runs in
-// (isolated.h), as the Python app's packaged program is: started with
-// isolated_argument, it runs that task and makes no window. Started with
-// --self-test, it checks what it finds at run time (self_test.h).
+// This program is also the process of its own that native GPU code runs in (isolated.h): started with
+// isolated_argument, it runs that task and makes no window. Started with --self-test, it checks what it finds at run
+// time (self_test.h).
 #include <QApplication>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -138,8 +137,7 @@ void log_uncaught_exception() {
     std::abort();
 }
 
-// Starts this session's log, headed with what the app runs on (the Python
-// app's start_session_log).
+// Starts this session's log, headed with what the app runs on.
 void start_session_log() {
     if (!vml::app_log::start_logging()) {
         return;

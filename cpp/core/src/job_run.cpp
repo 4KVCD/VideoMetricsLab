@@ -571,8 +571,7 @@ void JobRun::report_cpu(std::size_t task, const std::vector<std::string>& keys) 
     send_state();
 }
 
-// The scorers report at most a few times a second, so every report is
-// passed on (the Python app's, reporting every few frames, are thinned).
+// The scorers report at most a few times a second, so every report is passed on.
 void JobRun::report_progress(std::size_t task, long long current, long long total, double fps) {
     const std::lock_guard lock(mutex_);
     TaskState& state = tasks_[task];
@@ -1181,7 +1180,7 @@ void JobRun::report_partial(const ComparisonResult& result, const std::string& m
     logger.warning(name() + " finished with failed metrics (kept: " + (metrics.empty() ? "none" : metrics) + "):\n" +
                    message + stderr_note(stderr_tail));
     if (scheduler_.events.job_partially_failed) {
-        // Each metric once, its last reason (the Python app's dict).
+        // Each metric once, its last reason.
         scheduler_.events.job_partially_failed(index_, result, message, stderr_tail,
                                                failures_by_metric(failed_metrics, failed, FailureOrder::tasks_first));
     }

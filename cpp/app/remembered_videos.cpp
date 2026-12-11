@@ -72,11 +72,9 @@ void RememberedVideos::save() {
 }
 
 void RememberedVideos::restore() {
-    // Looked for on a thread of its own: a path on a network drive that is
-    // not there can take many seconds to say so, and the window would not
-    // respond meanwhile. A thread let go of, not Qt's pool, which the app
-    // waits for as it ends: closed meanwhile, it would stay running until
-    // the drive had answered (the Python app's thread is a daemon too).
+    // Looked for on a thread of its own: a path on a network drive that is not there can take many seconds to say so,
+    // and the window would not respond meanwhile. A thread let go of, not Qt's pool, which the app waits for as it
+    // ends: closed meanwhile, it would stay running until the drive had answered.
     const Settings& settings = window_.settings;
     if (!settings.remember_videos) {
         return;

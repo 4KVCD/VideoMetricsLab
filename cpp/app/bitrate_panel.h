@@ -1,8 +1,6 @@
-// The Bitrate Viewer tab (the Python app's vmaf_app/ui/bitrate_panel.py and
-// bitrate_worker.py): a list of videos of its own, each read packet by
-// packet with ffprobe, and graphs of their bitrate per frame, per second or
-// per group of pictures. It works apart from the Videos tab: a finished run
-// adds its videos here, and files can be added here alone.
+// The Bitrate Viewer tab: a list of videos of its own, each read packet by packet with ffprobe, and graphs of their
+// bitrate per frame, per second or per group of pictures. It works apart from the Videos tab: a finished run adds its
+// videos here, and files can be added here alone.
 #pragma once
 
 #include <QColor>

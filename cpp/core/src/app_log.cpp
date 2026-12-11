@@ -32,8 +32,7 @@ namespace {
 constexpr std::uintmax_t max_bytes = 5 * 1024 * 1024;
 constexpr int backups = 4;
 
-// Each line ends as a text file's lines do on the system, as Python writes
-// them.
+// Each line ends as a text file's lines do on the system.
 #ifdef _WIN32
 constexpr std::string_view newline = "\r\n";
 #else
@@ -121,10 +120,8 @@ std::string three_digits(int milliseconds) {
     return digits;
 }
 
-// "2026-10-14 10:21:36.123 INFO    [MainThread] vml.job_runner: text", as
-// the Python app's logging writes a line to its file ("%(asctime)s.%(msecs)03d
-// %(levelname)-7s [%(threadName)s] %(name)s: %(message)s"), the line breaks
-// in `text` the system's own.
+// "2026-10-14 10:21:36.123 INFO    [MainThread] vml.job_runner: text": a line of the log's file, the line breaks in
+// `text` the system's own.
 std::string file_line(int level, std::string_view name, std::string_view text) {
     const auto [stamp, milliseconds] = timestamp();
     std::string level_text = level_name(level);
@@ -159,10 +156,9 @@ std::filesystem::path numbered(const std::filesystem::path& path, int number) {
     return rotated;
 }
 
-// Python's RotatingFileHandler.doRollover: each older file one number up,
-// the oldest dropped, the log the first of them, and a new log started. A
-// log another program holds stays where it is with the older ones, the log
-// goes on in it, and this is tried again only after another bit of log.
+// Each older file one number up, the oldest dropped, the log the first of them, and a new log started. A log another
+// program holds stays where it is with the older ones, the log goes on in it, and this is tried again only after
+// another bit of log.
 void rotate(State& log) {
     log.file.close();
     std::error_code error;
@@ -216,7 +212,7 @@ void write_line(int level, std::string_view name, std::string_view text) {
         return;
     }
     const std::string line = file_line(level, name, text);
-    // As Python's shouldRollover: never an empty file.
+    // An empty log is never rotated, however long the line.
     if (log.size > 0 && log.size + line.size() >= std::max<std::uintmax_t>(max_bytes, log.next_rotation)) {
         rotate(log);
     }
@@ -309,8 +305,7 @@ void write(int level, std::string_view name, std::string_view text) {
 void set_thread_name(std::string name) { name_this_thread(name); }
 
 std::vector<std::filesystem::path> log_files(const std::optional<std::filesystem::path>& directory) {
-    // As the Python app's glob("*.log*"): the log, its rotations, the crash
-    // report.
+    // The files named *.log*: the log, its rotations, the crash report.
     const std::filesystem::path folder = directory.value_or(log_dir());
     std::vector<std::filesystem::path> files;
     std::error_code error;
@@ -448,7 +443,7 @@ std::vector<std::string> environment_lines(std::string_view version) {
             std::to_string(platform::logical_cores()) + " logical processors",
     };
     if (const std::optional<unsigned long long> memory = platform::total_memory()) {
-        // Whole gigabytes, a half to the even one as Python's format rounds.
+        // Whole gigabytes, a half to the even one.
         const double gigabytes = static_cast<double>(*memory) / (1024.0 * 1024.0 * 1024.0);
         lines.push_back("Memory: " + std::to_string(static_cast<long long>(std::nearbyint(gigabytes))) + " GB");
     }

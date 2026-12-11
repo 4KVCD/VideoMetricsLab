@@ -36,13 +36,10 @@ bool cuts_as_saved(const ComparisonResult& saved, const VideoInfo& source, const
     return same_box(saved.source_crop, source_crop, source) && same_box(saved.distorted_crop, distorted_crop, distorted);
 }
 
-// A task's result with each metric on the frames the video's request covers
-// (the Python app's as_requested). FFmpeg's metrics cover every
-// n_subsample-th frame when libvmaf calculates any of them, and XPSNR alone
-// covers every frame. XPSNR in one FFmpeg run with libvmaf's metrics is
-// reported for the frames libvmaf's log has. Scored apart from them, beside
-// VMAF on the GPU, it comes back for every frame, and kept that way it would
-// fall off the shared frames, out of the table and the CSV.
+// A task's result with each metric on the frames the video's request covers. FFmpeg's metrics cover every
+// n_subsample-th frame when libvmaf calculates any of them, and XPSNR alone covers every frame. XPSNR in one FFmpeg run
+// with libvmaf's metrics is reported for the frames libvmaf's log has. Scored apart from them, beside VMAF on the GPU,
+// it comes back for every frame, and kept that way it would fall off the shared frames, out of the table and the CSV.
 void conform(ComparisonResult& result, const VmafJob& job) {
     const bool libvmaf = std::any_of(job.metric_keys.begin(), job.metric_keys.end(), [](const std::string& key) {
         return key != "xpsnr" && metric_definition(key).ffmpeg_binding;
@@ -97,10 +94,6 @@ std::optional<PerceptualTaskOutput> JobRun::perceptual_so_far() const {
     return combined;
 }
 
-// The video's result from its finished tasks (the Python app's
-// JobRun._merged): FFmpeg's, with VMAF, NEG and VMAF v1 from the GPU's task
-// beside it, and the perceptual metrics so far. Nothing until a task, or a
-// pass of Vship's, has finished.
 bool JobRun::task_calculates(const std::string& key) const {
     return std::any_of(plan_.begin(), plan_.end(), [&key](const MetricTask& task) {
         return contains(task.metric_keys, key) || contains(task.cpu_beside, key);
@@ -124,6 +117,9 @@ bool JobRun::saved_scores_fit() const {
            });
 }
 
+// The video's result from its finished tasks: FFmpeg's, with VMAF, NEG and VMAF v1 from the GPU's task beside it, the
+// perceptual metrics so far, and the saved scores the run keeps. Nothing until a task, or a pass of Vship's, has
+// finished, where it keeps none.
 std::optional<ComparisonResult> JobRun::merged() const {
     // The tasks' results in the plan's order: the base is the first (FFmpeg's, with the CPU-only metrics, where
     // it has one: plan_tasks), and the others' scores are added to it.

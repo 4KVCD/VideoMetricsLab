@@ -7,10 +7,8 @@
 // written or touched since (the sampled hash cannot tell a change between its
 // samples), are read again.
 //
-// <base>/bitrate/<sampled hash>.npz, beside the scores' v2 folder (the Python
-// app does not read it): the packets' times, durations, sizes and keyframes,
-// the frame types where they were read (the window reads them; the command
-// line does not), and the video's details.
+// <base>/bitrate/<sampled hash>.npz, beside the scores' v2 folder: the packets' times, durations, sizes and keyframes,
+// the frame types where they were read (the window reads them; the command line does not), and the video's details.
 #pragma once
 
 #include <cstdint>

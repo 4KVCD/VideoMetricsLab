@@ -1,5 +1,4 @@
-// The window's colours, for a light or a dark theme (the Python app's
-// vmaf_app/ui/theme.py).
+// The window's colours, for a light or a dark theme.
 //
 // VML Modern draws the window in light or dark colours (Windows', or the
 // ones Settings > Window > Theme asks for: apply_theme) in Fusion with the

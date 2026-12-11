@@ -1,8 +1,6 @@
-// VMAF and VMAF NEG on any GPU with Vulkan. The features VMAF is predicted
-// from (VIF, ADM and motion) are calculated by the bundled Vulkan engine
-// (tools/vmaf_vulkan, built from libvmaf-fast's fast/vulkan folder, from
-// the same release as the bundled libvmaf), and libvmaf predicts the scores
-// from them (predict_scores). A port of vmaf_app/core/vmaf_vulkan.py.
+// VMAF and VMAF NEG on any GPU with Vulkan. The features VMAF is predicted from (VIF, ADM and motion) are calculated by
+// the bundled Vulkan engine (tools/vmaf_vulkan, built from libvmaf-fast's fast/vulkan folder, from the same release as
+// the bundled libvmaf), and libvmaf predicts the scores from them (predict_scores).
 //
 // The engine's shaders use integer arithmetic only, so its features are
 // those of libvmaf's CUDA code to the last bit, on any GPU whose driver
@@ -162,8 +160,7 @@ struct VulkanEngine {
     int (*memory)(int device, std::uint64_t* used, std::uint64_t* budget, std::uint64_t* spilled);
 };
 
-// How many frames the engine works on at once, as the Python app asks for
-// (bits 8 to 15 of a context's flags).
+// How many frames the engine works on at once (bits 8 to 15 of a context's flags).
 inline constexpr int vulkan_frames_in_flight = 3;
 // One more for a context with vulkan_split_flag: a frame's work on the GPU
 // waits for vvdec-vulkan's copy, which its decoding queue runs behind about
@@ -232,12 +229,10 @@ std::optional<VulkanDevice> chosen_vulkan_device(const std::vector<VulkanDevice>
 // the engine or the driver cannot say. Never throws.
 std::optional<GpuMemory> vulkan_memory(int device);
 
-// The buffers that a context made with vulkan_shared_flag reads each pair's
-// planes from: GPU memory that a decoder on the same GPU imports and copies
-// the planes into, so that they never leave the GPU (the Python app's
-// SharedLumas). NVIDIA's decoder imports it, and AMD's handing over, into a
-// Vulkan device of its own that must be the engine's GPU and driver
-// (vv_shared_device). vvdec-vulkan imports it into its own Vulkan device too.
+// The buffers that a context made with vulkan_shared_flag reads each pair's planes from: GPU memory that a decoder on
+// the same GPU imports and copies the planes into, so that they never leave the GPU. NVIDIA's decoder imports it, and
+// AMD's handing over, into a Vulkan device of its own that must be the engine's GPU and driver (vv_shared_device).
+// vvdec-vulkan imports it into its own Vulkan device too.
 class SharedSlots {
 public:
     // The memory imported by `decoder`, the test video's, which the source's
@@ -425,10 +420,10 @@ std::function<std::uint64_t(std::uint64_t, std::int64_t)> luma_copy(const Vulkan
 void copy_packed_rows(const std::uint8_t* packed, std::size_t row_bytes, std::size_t rows, std::uint8_t* plane,
                       std::ptrdiff_t stride);
 
-// The probe's frame pairs (reference frames, distorted frames): flat,
-// smooth and textured areas, blurred, noisy and sharpened in turn, so that
-// every branch of the shaders is taken. Made with integer arithmetic only,
-// they are the same bytes on every PC, and the Python app's own.
+// The probe's frame pairs (reference frames, distorted frames): flat, smooth and textured areas, blurred, noisy and
+// sharpened in turn, so that every branch of the shaders is taken. Made with integer arithmetic only, they are the same
+// bytes on every PC: what a GPU makes of them is checked with digests kept in the code (probe_digests,
+// vmaf_vulkan.cpp).
 struct VulkanProbeFrames {
     std::vector<std::vector<std::uint8_t>> reference;
     std::vector<std::vector<std::uint8_t>> distorted;

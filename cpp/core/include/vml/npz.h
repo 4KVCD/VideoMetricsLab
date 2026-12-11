@@ -1,8 +1,5 @@
-// numpy's .npy arrays and .npz files (zip archives of them), as the Python
-// app's saved scores hold them (metric_cache.py writes them with
-// np.savez_compressed and reads them with np.load). Only what those files
-// hold: one-dimensional and scalar arrays of little-endian integers and
-// floats, and Unicode text.
+// numpy's .npy arrays and .npz files (zip archives of them), which the saved scores are kept in (metric_cache.h). Only
+// what those files hold: one-dimensional and scalar arrays of little-endian integers and floats, and Unicode text.
 #pragma once
 
 #include <cstddef>
@@ -24,10 +21,9 @@ struct NpyArray {
     std::string data;
 };
 
-// Arrays of the types the Python app saved scores in: frame numbers as
-// 32-bit integers, times as 64-bit floats, scores as 32-bit floats, a
-// whole-video score as a 64-bit float scalar, and text as a Unicode scalar
-// (numpy's '<U', 4 bytes a character).
+// Arrays of the types that scores are saved in: frame numbers as 32-bit integers, times as 64-bit floats, scores as
+// 32-bit floats, a whole-video score as a 64-bit float scalar, and text as a Unicode scalar (numpy's '<U', 4 bytes a
+// character).
 NpyArray npy_int32(const std::vector<int>& values);
 NpyArray npy_float64(const std::vector<double>& values);
 NpyArray npy_float32(const std::vector<float>& values);

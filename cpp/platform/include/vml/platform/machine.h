@@ -7,7 +7,7 @@
 
 namespace vml::platform {
 
-// How many logical cores the CPU has (Python's os.cpu_count()), at least 1.
+// How many logical cores the CPU has, at least 1.
 unsigned logical_cores();
 
 // Whether the CPU and the system run x86-64-v3 code (AVX, AVX2, BMI1, BMI2,
@@ -34,9 +34,8 @@ std::optional<unsigned long long> total_memory();
 // The local time of `time` (seconds since 1970), for the log's timestamps.
 std::tm local_time(std::time_t time);
 
-// The system, as the Python app's log names it: on Windows Python's
-// platform.platform() form, such as "Windows-11-10.0.26300-SP0"; elsewhere
-// the kernel's name, release and machine, such as "Linux-6.8.0-x86_64".
+// The system, as the log names it: on Windows in the form of Python's platform.platform(), such as
+// "Windows-11-10.0.26300-SP0"; elsewhere the kernel's name, release and machine, such as "Linux-6.8.0-x86_64".
 std::string system_description();
 
 // The processor, as Python's platform.processor() names it: on Windows the
@@ -55,12 +54,10 @@ std::string cpu_model_name();
 std::string chip_name();
 #endif
 
-// Holds (`awake`) or releases Windows' "system required" request, which
-// keeps the PC from going to sleep while a run takes hours; the screen may
-// still turn off (the Python app's power.keep_system_awake). The request is
-// the calling thread's, and ends with it at the latest. On macOS a power
-// assertion against idle sleep (the process's), which also keeps App Nap
-// off. False where nothing was done: Linux, or the system refused.
+// Holds (`awake`) or releases Windows' "system required" request, which keeps the PC from going to sleep while a run
+// takes hours; the screen may still turn off. The request is the calling thread's, and ends with it at the latest. On
+// macOS a power assertion against idle sleep (the process's), which also keeps App Nap off. False where nothing was
+// done: Linux, or the system refused.
 bool keep_system_awake(bool awake);
 
 }  // namespace vml::platform

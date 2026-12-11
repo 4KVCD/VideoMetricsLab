@@ -1,9 +1,6 @@
-// SSIMULACRA2 and Butteraugli on the CPU (perceptual_cpu.h), held to the
-// Python app's (perceptual_cpu.json, from perceptual_cpu.py): the filter
-// graphs that make the pictures, the scores read from the tools' output, and
-// Butteraugli's 3-norm. Where FFmpeg runs: the pictures are each video's
-// frame N. And each metric goes where the Python app sends it
-// (run_perceptual_task).
+// SSIMULACRA2 and Butteraugli on the CPU (perceptual_cpu.h), held to perceptual_cpu.json: the filter graphs that make
+// the pictures, the scores read from the tools' output, and Butteraugli's 3-norm. Where FFmpeg runs: the pictures are
+// each video's frame N. And where each metric goes (run_perceptual_task).
 #include "vml/perceptual_cpu.h"
 
 #include <gtest/gtest.h>
@@ -68,7 +65,7 @@ std::string bytes_from_hex(const std::string& hex) {
     return bytes;
 }
 
-// A video as the Python app's reference cases make one by default.
+// A video as the reference's cases have one by default.
 VideoInfo plain_video(const std::filesystem::path& path) {
     VideoInfo video;
     video.path = path;
@@ -208,9 +205,8 @@ TEST(PerceptualCpu, ReadsScoresAsThePythonApp) {
     }
 }
 
-// The values of a little-endian greyscale PFM file of the Python app's
-// cases, top row first, and its width; nothing for a file of another kind
-// (the app reads no such file now).
+// The values of a little-endian greyscale PFM file of the reference's cases, top row first, and its width; nothing for
+// a file of another kind (the app reads no such file now).
 std::optional<std::pair<std::vector<float>, std::size_t>> top_row_first_map(const std::string& pfm) {
     std::istringstream header(pfm);
     std::string kind;

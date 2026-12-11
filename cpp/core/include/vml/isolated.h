@@ -1,7 +1,5 @@
-// Native GPU code (the Vulkan engine, libvmaf, the GPU's driver) run in a
-// process of its own, so that a crash in it ends that process and not the
-// run: a port of vmaf_app/core/isolated.py for the work the C++ app does
-// that way.
+// Native GPU code (the Vulkan engine, libvmaf, the GPU's driver) run in a process of its own, so that a crash in it
+// ends that process and not the run.
 //
 // The child is this program again, started with `isolated_argument`, a
 // task's name and the file that holds the task's request (main() hands
@@ -81,10 +79,10 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
                             const std::function<void(const nlohmann::json&)>& on_message, const CancelToken& cancel,
                             const IsolatedFiles& on_files = {}, ChildGpu gpu = ChildGpu::none);
 
-// How long run_isolated waits for a child's process to end once the child has answered or been ended (`end`), and
-// how long a child left to end on its own may still run after its answer before it is ended (`answered`): one that
-// hangs as it ends (a GPU driver unloading) must not run on for good, and its answer is all that is wanted (the
-// Python app's join(timeout=5)). The tests shorten them.
+// How long run_isolated waits for a child's process to end once the child has answered or been ended (`end`), and how
+// long a child left to end on its own may still run after its answer before it is ended (`answered`): one that hangs as
+// it ends (a GPU driver unloading) must not run on for good, and its answer is all that is wanted. The tests shorten
+// them.
 // `grace`: how long a child asked to stop (ChildGpu) has to answer before it is ended: its GPU work closed in 0.3-2.9 s
 // on an RTX 5090, the longest while its decoders and engine were still opening.
 struct ChildEndWaits {

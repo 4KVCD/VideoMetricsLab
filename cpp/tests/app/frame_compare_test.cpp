@@ -1,7 +1,4 @@
-// Video Compare's still frames: the Python app's tests of the same
-// behaviour (tests/test_frame_compare_panel.py, test_zoom.py), for what is
-// ported (frame_compare_panel.h), and real frames of real clips through the
-// panel.
+// Video Compare's still frames (frame_compare_panel.h), and real frames of real clips through the panel.
 #include "frame_compare_panel.h"
 
 #include <QAbstractItemView>
@@ -1694,12 +1691,10 @@ TEST_F(FramePanelTest, TheScreenIsTheThemesWhenEmptyAndBlackAroundAFrame) {
     EXPECT_EQ(corner(), QColor(0, 0, 0));
 }
 
-// A pair keeps its identity while its frames change: its black bars found,
-// its scaling edited, another reference chosen. The frames kept from before
-// were shown again (in both apps, the uncropped one extracted while the bars
-// were looked for stayed on screen, while the line no longer said anything
-// was pending): they must be extracted again. A side whose frame is the
-// same is kept.
+// A pair keeps its identity while its frames change: its black bars found, its scaling edited, another reference
+// chosen. The frames kept from before were shown again (the uncropped one extracted while the bars were looked for
+// stayed on screen, while the line no longer said anything was pending): they must be extracted again. A side whose
+// frame is the same is kept.
 TEST_F(FramePanelTest, AFrameKeptIsNotShownOnceWhatItIsMadeFromChanges) {
     using Sides = std::vector<std::string>;
     const auto with_frames_kept = [](const FrameComparisonEntry& entry) {
@@ -1743,10 +1738,9 @@ TEST_F(FramePanelTest, AFrameKeptIsNotShownOnceWhatItIsMadeFromChanges) {
     }
 }
 
-// A pair keeps its identity when another reference is chosen. The bars found
-// against the old one were kept for it (in both apps: a 4K reference's
-// 3360x1600 crop applied to a 1080p one, which FFmpeg refuses): they must be
-// looked for again. The pair's own files again, and they are known.
+// A pair keeps its identity when another reference is chosen. The bars found against the old one were kept for it (a 4K
+// reference's 3360x1600 crop applied to a 1080p one, which FFmpeg refuses): they must be looked for again. The pair's
+// own files again, and they are known.
 TEST_F(FramePanelTest, TheBlackBarsFoundAgainstOneReferenceAreNotUsedWithAnother) {
     const auto panel = make_panel();
     FrameComparisonEntry pair = unscored("encode");

@@ -443,8 +443,7 @@ std::optional<PageLines::HoverPoint> PageLines::find_hover_point(const std::vect
         }
         return nearest;
     }
-    // Compared as 32-bit floats, as numpy compares the scores with the
-    // pointer. NaN is never at or below it.
+    // Compared as 32-bit floats, which the scores are. NaN is never at or below it.
     const auto at_or_below = static_cast<float>(y * sign_);
     std::optional<HoverPoint> best;
     double best_distance = 0;

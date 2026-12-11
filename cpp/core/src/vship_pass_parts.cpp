@@ -185,8 +185,7 @@ MetricResultSet pass_results(const PerceptualRequest& request, const PassPlan& p
         frame_numbers.push_back(number);
         times.push_back(static_cast<double>(number) / std::max(request.source.fps, 1.0));
     }
-    // How the frames reached Vship and how the videos' colour tags were
-    // read, as the Python app records it (its values as JSON text).
+    // How the frames reached Vship and how the videos' colour tags were read (each value as JSON text).
     const std::map<std::string, std::string> parameters{
         {"gpu_backend", nlohmann::json(plan.device.backend).dump()},
         {"gpu_name", nlohmann::json(plan.device.name).dump()},

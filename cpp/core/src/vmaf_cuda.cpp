@@ -132,9 +132,8 @@ void pack_plane(Plane plane, std::size_t rows, std::size_t row_bytes, std::uint8
 
 }  // namespace
 
-// Copies frames' luma from system memory into libvmaf's pictures on the GPU,
-// through one page-locked buffer per side, allocated once, on a CUDA stream
-// of its own (the Python app's _HostUpload).
+// Copies frames' luma from system memory into libvmaf's pictures on the GPU, through one page-locked buffer per side,
+// allocated once, on a CUDA stream of its own.
 //
 // This is faster than libvmaf's own handling of frames in system memory (a
 // pool of CPU pictures, each uploaded from pageable memory when it is read):

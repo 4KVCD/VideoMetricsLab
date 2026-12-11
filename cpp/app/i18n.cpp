@@ -216,9 +216,8 @@ QString padded(const QString& text, const Spec& spec, bool numeric) {
     return QString(missing, spec.fill) + text;
 }
 
-// `text` formatted as Python's str.format(**values). A field that names no
-// value (or a brace that opens none) gives nothing, as Python raises
-// KeyError, or with `keep_unknown` is left as it is.
+// `text` formatted as Python's str.format(**values). A field that names no value (or a brace that opens none) gives
+// nothing, or with `keep_unknown` is left as it is.
 std::optional<QString> format_fields(const QString& text, const Values& values, bool keep_unknown) {
     QString out;
     const qsizetype size = text.size();
@@ -284,11 +283,8 @@ std::span<const NamedValue> all(std::initializer_list<NamedValue> values) { retu
 QString formatted(const QString& text, const Values& values) { return *format_fields(text, values, true); }
 
 // --------------------------------------------------------------- core messages
-// The shapes of the engine's statuses and errors that the window shows, as
-// templates. "{name}" matches any text, which is itself translated when it
-// is a message too. Each is one of the Python app's MESSAGE_TEMPLATES, and
-// the translation tests check this app's translation of each against the
-// Python app's.
+// The shapes of the engine's statuses and errors that the window shows, as templates. "{name}" matches any text, which
+// is itself translated when it is a message too. The window's tests hold their translations to reference/i18n.json.
 const char* const templates[] = {
     // --- why a video or a metric failed
     "{metrics} failed: {error}",
@@ -620,8 +616,7 @@ QString translate_line(const QString& line) {
     return out;
 }
 
-// tr(): with no values, the text is not formatted at all, as Python's
-// text.format() is not called then.
+// tr(): with no values, the text is not formatted at all: its braces stay as they are.
 QString translated(const QString& text, std::span<const NamedValue> values) {
     QString shown = text;
     if (active()) {

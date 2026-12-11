@@ -21,12 +21,9 @@ namespace {
 
 using namespace run_parts;
 
-// Reads libvmaf's JSON log as it streams past, keeping only the per-frame
-// scores the app uses. A feature-length log runs to hundreds of megabytes,
-// and a parsed copy of the whole of it to gigabytes; this keeps four bytes
-// per score. It reads what the Python app's _parse_log reads: the root's
-// "frames", each frame's "frameNum" and its "metrics", the last of a key
-// given twice.
+// Reads libvmaf's JSON log as it streams past, keeping only the per-frame scores the app uses. A feature-length log
+// runs to hundreds of megabytes, and a parsed copy of the whole of it to gigabytes; this keeps four bytes per score. It
+// reads the root's "frames", each frame's "frameNum" and its "metrics", the last of a key given twice.
 class LogReader final : public nlohmann::json::json_sax_t {
 public:
     explicit LogReader(const std::map<int, double>& xpsnr) : xpsnr_(xpsnr) {}

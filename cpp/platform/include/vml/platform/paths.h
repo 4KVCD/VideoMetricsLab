@@ -14,8 +14,7 @@
 
 namespace vml::platform {
 
-// The user's home folder, as Python's Path.home() finds it: USERPROFILE on
-// Windows, HOME elsewhere.
+// The user's home folder: USERPROFILE on Windows, HOME elsewhere.
 std::filesystem::path home_directory();
 
 // Whether the file `path` is open elsewhere in a way that keeps it from
@@ -44,8 +43,7 @@ std::string executable_name(std::string_view name);
 // "libvmaf.so" on Linux, "libvmaf.dylib" on macOS, for "libvmaf".
 std::string shared_library_name(std::string_view name);
 
-// The program `name` as Python's shutil.which finds it: in the current
-// folder and then each folder on the PATH on Windows (with PATHEXT's
+// The program `name`, looked for in the current folder and then each folder on the PATH on Windows (with PATHEXT's
 // extensions), on the PATH elsewhere. Nothing when it is not found.
 std::optional<std::filesystem::path> find_on_path(std::string_view name);
 
@@ -61,8 +59,7 @@ std::chrono::system_clock::time_point system_time(std::filesystem::file_time_typ
 // is kept as picked anyway.
 bool file_pickers_keep_links();
 
-// When a file was last written, in nanoseconds since 1970 (Python's
-// st_mtime_ns), a symbolic link's being the file's it leads to; nothing when
+// When a file was last written, in nanoseconds since 1970, a symbolic link's being the file's it leads to; nothing when
 // it cannot be read.
 std::optional<long long> modified_ns(const std::filesystem::path& file);
 
@@ -85,8 +82,7 @@ std::string file_key(const std::filesystem::path& file);
 // used there (saved_index.cpp). False where it cannot be told.
 bool on_network_drive(const std::filesystem::path& path);
 
-// The whole of a file, in one read, as Python's read_bytes() reads it, or
-// nothing when it cannot be read. Read byte by byte through a stream, a 20 MB
+// The whole of a file, in one read, or nothing when it cannot be read. Read byte by byte through a stream, a 20 MB
 // picture of a 4K frame took 64 ms rather than 15.
 std::optional<std::string> read_file(const std::filesystem::path& path);
 
@@ -113,11 +109,9 @@ std::string_view pasted_path(std::string_view text);
 // with either slash), which Windows takes as it is written. Never elsewhere.
 bool is_device_path(std::string_view text);
 
-// `path` made absolute, from the working folder, as the window gives its
-// videos: a video's path is recorded and read again from other folders (the
-// saved scores' context.json, which the window's Saved Results reads). Links
-// are not followed and ".." is kept, as Python's path.absolute() keeps them.
-// `path` as it is where it cannot be made absolute.
+// `path` made absolute, from the working folder, as the window gives its videos: a video's path is recorded and read
+// again from other folders (the saved scores' context.json, which the window's Saved Results reads). Links are not
+// followed and ".." is kept. `path` as it is where it cannot be made absolute.
 std::filesystem::path absolute_path(const std::filesystem::path& path);
 
 // An existing file's path as a library that opens files with fopen() needs

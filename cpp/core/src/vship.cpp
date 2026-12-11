@@ -99,9 +99,8 @@ VshipImageFormat format_yuv(const std::string& sampling, int depth) {
 
 // ----------------------------------------------------- the loaded library
 
-// The library once this process has loaded it, kept until it ends: a
-// library that started a GPU driver is never unloaded, as Python's ctypes
-// never unloads one.
+// The library once this process has loaded it, kept until it ends: a library that started a GPU driver is never
+// unloaded.
 struct LoadedLibrary {
     std::mutex mutex;
     std::unique_ptr<VshipLibrary> library;

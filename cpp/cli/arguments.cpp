@@ -84,8 +84,7 @@ std::vector<std::string> metric_list(const std::string& text) {
     return keys;
 }
 
-// A whole number above 0, read as Python's int() reads it (the app's
-// _positive types).
+// A whole number above 0, read as Python's int() reads it.
 long long positive_int(const std::string& text) {
     const std::optional<long long> value = python_int(text);
     if (!value) {

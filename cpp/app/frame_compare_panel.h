@@ -1,9 +1,7 @@
-// The Video Compare tab (the Python app's vmaf_app/ui/frame_compare_panel.py):
-// the source and a test video frame by frame, with zoom, a seek bar, the
-// frame's scores and HDR display handling. Still frames are made by FFmpeg,
-// from the app's own decoder's pictures for VVC (frame_extract.h); pairs that can play are played by a
-// VideoCompareView (video_compare_view.h), and resolution tests and pairs
-// that cannot play show as still frames.
+// The Video Compare tab: the source and a test video frame by frame, with zoom, a seek bar, the frame's scores and HDR
+// display handling. Still frames are made by FFmpeg, from the app's own decoder's pictures for VVC (frame_extract.h);
+// pairs that can play are played by a VideoCompareView (video_compare_view.h), and resolution tests and pairs that
+// cannot play show as still frames.
 #pragma once
 
 #include <QElapsedTimer>

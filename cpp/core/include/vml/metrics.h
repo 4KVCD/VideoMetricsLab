@@ -1,7 +1,5 @@
-// The metrics VideoMetricsLab supports: each one's key, labels, number
-// format, direction, way of averaging and score bands. A port of
-// vmaf_app/core/metrics.py; the registry's order is the order the app shows
-// the metrics in.
+// The metrics VideoMetricsLab supports: each one's key, labels, number format, direction, way of averaging and score
+// bands. The registry's order is the order the app shows the metrics in.
 #pragma once
 
 #include <optional>

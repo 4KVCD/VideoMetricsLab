@@ -43,8 +43,7 @@ struct JsonObject {
 using Field = std::variant<bool Settings::*, int Settings::*, std::string Settings::*,
                            std::vector<std::string> Settings::*, std::vector<int> Settings::*, JsonList, JsonObject>;
 
-// Every setting by its key in settings.json, in the file's order: the Python dataclass's field names and order, which
-// json.dumps(asdict(...)) kept.
+// Every setting by its key in settings.json, in the file's order.
 struct KeyedField {
     std::string_view key;
     Field field;
@@ -223,9 +222,8 @@ bool is_list_of(const Json& value, bool (*fits)(const Json&)) {
     return value.is_array() && std::all_of(value.begin(), value.end(), fits);
 }
 
-// What `value` should be and is not, to be the setting `key`'s in a settings
-// file, for the log: its type, as Python names it (as Python's _fits checks
-// it: a bool is not an int). None where it is, or where `key` is no setting.
+// What `value` should be and is not, to be the setting `key`'s in a settings file, for the log: its type, as Python
+// names it (a bool is not an int). None where it is, or where `key` is no setting.
 std::optional<std::string> misfit(const std::string& key, const Json& value) {
     const Field* const found = field_of(key);
     if (found == nullptr) {

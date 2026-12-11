@@ -1,6 +1,5 @@
-// One frame of a video as a PNG, for Video Compare's still frames (the Python
-// app's core/frame_extract.py): cropped and scaled as a metric run would
-// compare it, and converted for the display (PreviewColorSettings).
+// One frame of a video as a PNG, for Video Compare's still frames: cropped and scaled as a metric run would compare it,
+// and converted for the display (PreviewColorSettings).
 #pragma once
 
 #include <filesystem>
@@ -44,8 +43,7 @@ struct PreviewColorSettings {
     // content brightness while its HDR is on (Display-aware), within 40 to
     // 1000 nits; otherwise 100.
     double target_nits() const;
-    // What the converted picture depends on, for keeping it: the mode,
-    // Windows' HDR state and the target, as the Python app's cache_token.
+    // What the converted picture depends on, for keeping it: the mode, Windows' HDR state and the target.
     std::string cache_token() const;
     bool operator==(const PreviewColorSettings&) const = default;
 };

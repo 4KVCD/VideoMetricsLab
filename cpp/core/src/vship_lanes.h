@@ -159,10 +159,8 @@ private:
     std::thread thread_;
 };
 
-// One of SSIMULACRA2's or Butteraugli's handlers (the Python app's
-// _MetricLane). Frame pairs are dealt to a metric's lanes in turn; each lane
-// writes its score by frame index, so the order they finish in does not
-// matter.
+// One of SSIMULACRA2's or Butteraugli's handlers. Frame pairs are dealt to a metric's lanes in turn; each lane writes
+// its score by frame index, so the order they finish in does not matter.
 class MetricLane : public Lane {
 public:
     MetricLane(LaneSetup setup, std::string key, ScoreArray& scores)
@@ -262,12 +260,9 @@ private:
     ScoreArray& scores_;
 };
 
-// CVVDP's one handler, fed every frame pair in order (the Python app's
-// _CvvdpLane). CVVDP judges each frame together with the ones before it, so
-// its pairs cannot be dealt in turn to two handlers. Its score is reset at
-// each new second of video, which gives each second's JOD (the timeline),
-// and the whole video's JOD is pooled from those seconds
-// (pool_cvvdp_windows).
+// CVVDP's one handler, fed every frame pair in order. CVVDP judges each frame together with the ones before it, so its
+// pairs cannot be dealt in turn to two handlers. Its score is reset at each new second of video, which gives each
+// second's JOD (the timeline), and the whole video's JOD is pooled from those seconds (pool_cvvdp_windows).
 class CvvdpLane : public Lane {
 public:
     // `first_frame`: the first pair's frame in the whole video (a ranged

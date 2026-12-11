@@ -1,7 +1,5 @@
-// Turning a comparison's VMAF model choice into the FFmpeg model= value it
-// means, choosing the 4K model for "Auto" at 4K; and the VMAF model files
-// the app ships. A port of vmaf_app/core/model_select.py and
-// builtin_models.py.
+// Turning a comparison's VMAF model choice into the FFmpeg model= value it means, choosing the 4K model for "Auto" at
+// 4K; and the VMAF model files the app ships.
 #pragma once
 
 #include <filesystem>

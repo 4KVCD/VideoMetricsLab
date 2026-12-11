@@ -1,7 +1,6 @@
-// The run's pure decisions, held to the Python app's own (decisions.json):
-// pixel formats and GPU decoding, frame-rate fractions and frame counts,
-// the filters that pair frames, why two videos cannot be compared, the
-// shapes they are compared at, and the VMAF model.
+// The run's pure decisions, held to decisions.json: pixel formats and GPU decoding, frame-rate fractions and frame
+// counts, the filters that pair frames, why two videos cannot be compared, the shapes they are compared at, and the
+// VMAF model.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -78,10 +77,8 @@ TEST(Decisions, PixelFormatsAreReadAsThePythonAppReadsThem) {
     }
 }
 
-// As the Python app chose, but for MPEG-2, which is decoded in software now
-// (gpu_decodes_exactly). Its NVIDIA GPUs took 10-bit H.264, as the RTX 50
-// series' decoder does (H264In444ProfilesIsGpuDecodedOnlyWhereItIsExact has
-// the earlier ones).
+// MPEG-2 is decoded in software (gpu_decodes_exactly). The cases' NVIDIA GPUs take 10-bit H.264, as the RTX 50 series'
+// decoder does (H264In444ProfilesIsGpuDecodedOnlyWhereItIsExact has the earlier ones).
 TEST(Decisions, GpuDecodingIsChosenAsThePythonAppChoosesIt) {
     ASSERT_FALSE(decisions()["decode"].empty());
     for (const Json& item : decisions()["decode"]) {
@@ -592,8 +589,8 @@ TEST(Decisions, ShapesAndComparedSizesAreThePythonAppsOwn) {
     }
 }
 
-// The Python app's cases, but for the 853x480 source against its 1706x960 test video, whose test box is now the
-// source's scaled exactly (AScaledTestVideosBoxLinesUpWithTheSourcesRowForRow).
+// The 853x480 source's 1706x960 test video has the source's box scaled exactly
+// (AScaledTestVideosBoxLinesUpWithTheSourcesRowForRow).
 TEST(Decisions, BlackBarBoxesCoverTheSamePicture) {
     ASSERT_FALSE(decisions()["common_picture"].empty());
     const auto box = [](const Json& values) {

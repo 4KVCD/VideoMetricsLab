@@ -48,11 +48,9 @@ namespace {
 
 // ------------------------------------------------------------------- a pass
 
-// One pass of Vship's metrics over a pair of videos (the Python app's
-// _VshipPass): both videos are decoded once, their frames paired, and each
-// pair handed to every metric's lanes and then given back to its decoder. A
-// pair's two slots are counted: a slot goes back to its stream once the
-// pairing and every metric are done with it.
+// One pass of Vship's metrics over a pair of videos: both videos are decoded once, their frames paired, and each pair
+// handed to every metric's lanes and then given back to its decoder. A pair's two slots are counted: a slot goes back
+// to its stream once the pairing and every metric are done with it.
 class VshipPass {
 public:
     // `native` decodes a video in this process where a decoder of the app's
@@ -485,10 +483,8 @@ private:
         return frame;
     }
 
-    // Passes the pass's progress on, at most every tenth of a second besides
-    // its first figures (its last are run's): the pairs come up to hundreds a second, and
-    // each report crosses to the run's process (the Python app's job queue
-    // thins them the same way).
+    // Passes the pass's progress on, at most every tenth of a second besides its first figures (its last are run's):
+    // the pairs come up to hundreds a second, and each report crosses to the run's process.
     void report_progress(long long done, double fps) {
         if (!on_progress_) {
             return;
@@ -591,9 +587,8 @@ nlohmann::json request_json(const PerceptualRequest& request, const PassPlan& pl
     return text;
 }
 
-// One pass in this process (the Python app's _score_vship_pass), with the
-// videos that a decoder of the app's takes decoded here, made again where
-// that can give its scores (remade_vship_pass).
+// One pass in this process, with the videos that a decoder of the app's takes decoded here, made again where that can
+// give its scores (remade_vship_pass).
 PerceptualTaskOutput score_vship_pass(const PerceptualRequest& request, const PassPlan& plan,
                                       const ProgressCallback& on_progress, const StatusCallback& on_status,
                                       const CancelToken& cancel) {
@@ -624,10 +619,8 @@ PerceptualTaskOutput run_vship_child(const PerceptualRequest& request, const Pas
 
 namespace vship_parts {
 
-// One pass, in a process of its own where a program to run it is set (the
-// Python app's _run_vship_pass): Vship and the GPU's driver run in the
-// process that loads them, and a crash in either then ends only that
-// process, failing the pass like any other GPU failure.
+// One pass, in a process of its own where a program to run it is set: Vship and the GPU's driver run in the process
+// that loads them, and a crash in either then ends only that process, failing the pass like any other GPU failure.
 PerceptualTaskOutput run_vship_pass(const PerceptualRequest& request, const PassPlan& plan,
                                     const ProgressCallback& on_progress, const StatusCallback& on_status,
                                     const CancelToken& cancel) {

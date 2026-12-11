@@ -32,10 +32,8 @@ inline const app_log::Logger logger("vml.crop_detect");
 
 using namespace std::chrono_literals;
 
-// What an answer depends on: which bytes are in the file, and which stretch
-// of it is sampled (not how it was decoded: the GPUs that decode a video
-// give the pixels the CPU does, pick_decode). The Python app's key, so both
-// apps read each other's store.
+// What an answer depends on: which bytes are in the file, and which stretch of it is sampled (not how it was decoded:
+// the GPUs that decode a video give the pixels the CPU does, pick_decode).
 struct AnswerKey {
     std::string path;
     long long size = 0;

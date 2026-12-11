@@ -1,11 +1,6 @@
-// Comparing two videos: with FFmpeg's own metric filters, libvmaf (VMAF
-// v0.6.1, NEG and v1, PSNR, SSIM) and xpsnr, on the CPU; or with VMAF, NEG
-// and VMAF v1 scored on the GPU by the Vulkan engine (gpu_vmaf.h,
-// vmaf_v1_gpu.h), from frames the app decodes itself (gpu_frames.h) or
-// FFmpeg's, and FFmpeg's filters taking over if that fails. A port of
-// vmaf_app/core/vmaf_runner.py: the same checks, the same filter graphs and
-// commands, the same fallback from GPU decoding, and the same reading of
-// the logs.
+// Comparing two videos: with FFmpeg's own metric filters, libvmaf (VMAF v0.6.1, NEG and v1, PSNR, SSIM) and xpsnr, on
+// the CPU; or with VMAF, NEG and VMAF v1 scored on the GPU by the Vulkan engine (gpu_vmaf.h, vmaf_v1_gpu.h), from
+// frames the app decodes itself (gpu_frames.h) or FFmpeg's, and FFmpeg's filters taking over if that fails.
 #pragma once
 
 #include <nlohmann/json.hpp>

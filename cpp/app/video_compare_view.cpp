@@ -1349,8 +1349,7 @@ NativeOutput::Placement VideoCompareView::native_placement(const NativeFrame& fr
                             static_cast<int>(target_h)};
         return placement;
     }
-    // Zoomed: the part of the comparison-sized frame in view (the Python
-    // app's native_view), then that part in the decoded picture's pixels.
+    // Zoomed: the part of the comparison-sized frame in view, then that part in the decoded picture's pixels.
     const std::optional<ZoomContext> context = zoom_context(size);
     if (!context) {
         placement.source = {crop_x, crop_y, crop_w, crop_h};

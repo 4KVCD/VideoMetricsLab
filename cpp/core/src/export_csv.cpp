@@ -139,8 +139,7 @@ CsvTable csv_table(const MetricResultSet& metrics) {
     return table;
 }
 
-// Python's csv.writer: comma-separated, rows ended with CR LF; none of
-// these cells needs quotes.
+// Comma-separated, rows ended with CR LF; none of these cells needs quotes.
 std::string csv_text(const CsvTable& table) {
     std::string text = "frame,time_s";
     for (const std::string& name : table.names) {

@@ -115,11 +115,9 @@ std::vector<std::vector<std::string>> rgb_stream_commands(
     const std::optional<std::vector<std::string>>& distorted_fed = {},
     const std::optional<std::vector<std::string>>& source_fed = {});
 
-// Calculates `keys` (SSIMULACRA2 and Butteraugli) on the CPU and returns
-// each frame's scores (the Python app's run_perceptual_task): with the black
-// bars `crops` already found, or else found here. Throws Cancelled,
-// ComparisonCutShortError (a video ends long before its stated length),
-// PerceptualRunError and CropDetectError.
+// Calculates `keys` (SSIMULACRA2 and Butteraugli) on the CPU and returns each frame's scores: with the black bars
+// `crops` already found, or else found here. Throws Cancelled, ComparisonCutShortError (a video ends long before its
+// stated length), PerceptualRunError and CropDetectError.
 PerceptualTaskOutput run_cpu_perceptual_task(const PerceptualRequest& request, const std::vector<std::string>& keys,
                                              const std::optional<CropPair>& crops,
                                              const ProgressCallback& on_progress, const StatusCallback& on_status,

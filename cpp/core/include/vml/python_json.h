@@ -1,6 +1,5 @@
-// JSON written as the Python app (v2.0 and before) wrote it, so that
-// scripts reading the command line's --json, and files compared byte for
-// byte, see no difference from it.
+// JSON text in the form Python's json module writes: the form of the app's saved files and of the command line's
+// --json. Scripts read it, and a file saved again must be the same to the byte.
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -17,16 +16,13 @@ namespace vml {
 // -Infinity), although JSON has none.
 std::string python_json_dumps(const nlohmann::ordered_json& value, int indent = 2);
 
-// `value` as the Python app's saved scores write it (metric_cache's
-// _canonical): json.dumps(value, sort_keys=True, separators=(",", ":"),
-// allow_nan=False). A sorted json keeps its keys in Python's order. Throws
+// `value` as the saved scores write it (metric_cache.h), and as the text their names are hashed from: json.dumps(value,
+// sort_keys=True, separators=(",", ":"), allow_nan=False). A sorted json keeps its keys in Python's order. Throws
 // std::invalid_argument for NaN or an infinity, which Python refuses too.
 std::string python_json_compact(const nlohmann::json& value);
 
-// `value` as the Python app's saved runs write it (run_io.save_run):
-// json.dumps(value, allow_nan=False), on one line with ", " between items
-// and ": " after keys, keys in their order. Throws std::invalid_argument for
-// NaN or an infinity.
+// `value` as saved runs write it (run_file.h): json.dumps(value, allow_nan=False), on one line with ", " between items
+// and ": " after keys, keys in their order. Throws std::invalid_argument for NaN or an infinity.
 std::string python_json_line(const nlohmann::ordered_json& value);
 
 // JSON text these write made readable by nlohmann's parser: a file name's byte

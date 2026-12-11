@@ -18,10 +18,8 @@ struct DisplayHdrInfo {
     bool operator==(const DisplayHdrInfo&) const = default;
 };
 
-// The HDR state of the monitor nearest `window` (a native window handle),
-// as Windows' display configuration says it (the Python app's
-// display_hdr.py); all unknown elsewhere, or when a driver does not say.
-// Only read: nothing about the display is changed.
+// The HDR state of the monitor nearest `window` (a native window handle), as Windows' display configuration says it;
+// all unknown elsewhere, or when a driver does not say. Only read: nothing about the display is changed.
 DisplayHdrInfo query_display_hdr(void* window);
 
 // A macOS display's HDR state from its NSScreen's

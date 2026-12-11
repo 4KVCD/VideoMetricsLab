@@ -35,7 +35,7 @@ constexpr double catch_up_seconds = 0.2;
 // How long the soundtrack may take to be ready to play.
 constexpr double audio_preroll_seconds = 15.0;
 
-// Python's round(): halves to even.
+// The nearest whole number; a half goes to the even one.
 long long round_even(double value) { return static_cast<long long>(std::nearbyint(value)); }
 
 // Ends something of native playback's (the presenter, the sound) on a thread

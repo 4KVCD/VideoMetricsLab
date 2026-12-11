@@ -1,5 +1,4 @@
-// InboundPipe on Windows: a named pipe, as the Python app made it
-// (vmaf_gpu._StreamReader).
+// InboundPipe on Windows: a named pipe.
 #include "vml/platform/pipe.h"
 
 #include "text_windows.h"  // first: it sets <windows.h> up

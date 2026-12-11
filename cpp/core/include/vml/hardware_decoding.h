@@ -1,6 +1,4 @@
-// How FFmpeg decodes each video on this PC's GPUs (its -hwaccel), and the
-// pixel formats and bit depths decoding gives. A port of the parts of
-// vmaf_app/core/gpu.py the FFmpeg runs use.
+// How FFmpeg decodes each video on this PC's GPUs (its -hwaccel), and the pixel formats and bit depths decoding gives.
 //
 // The choice is cautious: a -hwaccel likely to work for the video's codec,
 // with the run falling back to software decoding if it fails to start. The
@@ -82,10 +80,8 @@ struct DecodingCapabilities {
     static void forget_remembered();
 };
 
-// The makers of the GPUs DirectX lists (none on other systems so far): NVIDIA
-// first, then Intel, then AMD (the Python app's detected_gpu_vendors); the
-// chosen GPU's maker (gpu_choice.h) before them, so that automatic decoding
-// tries its decoder first.
+// The makers of the GPUs DirectX lists (none on other systems so far): NVIDIA first, then Intel, then AMD; the chosen
+// GPU's maker (gpu_choice.h) before them, so that automatic decoding tries its decoder first.
 std::vector<GpuVendor> detected_gpu_vendors();
 // DirectX's number for the GPU FFmpeg's D3D11VA decoding (the app's decoding
 // on AMD's GPUs, and Intel's reads from a seek: seek_safe_decoder) is to use:

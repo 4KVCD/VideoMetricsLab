@@ -40,8 +40,7 @@ QStringList tool_problems(const ToolsStatus& status) {
     return problems;
 }
 
-// FFmpeg's version and the GPUs found, for this session's log, from the
-// checks made at the start (the Python app's log_tools).
+// FFmpeg's version and the GPUs found, for this session's log, from the checks made at the start.
 void log_tools(const ToolsStatus& status, const std::vector<GpuVendor>& gpus) {
     const app_log::Logger main_logger("vml.main");
     if (status.ok()) {

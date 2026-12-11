@@ -15,9 +15,8 @@
 namespace vml {
 namespace {
 
-// ffprobe's output is read as the Python app reads it, field for field: on
-// the golden clips' real output, and on written output for Matroska's tags,
-// soundtracks, cover art, odd and missing values, no video and no JSON.
+// ffprobe's output is read field for field as probe.json has it: on the golden clips' real output, and on written
+// output for Matroska's tags, soundtracks, cover art, odd and missing values, no video and no JSON.
 TEST(Ffprobe, ReadsTheVideosDetailsAsThePythonAppDoes) {
     const nlohmann::json reference = test::load_reference("probe.json");
     ASSERT_FALSE(reference["cases"].empty());

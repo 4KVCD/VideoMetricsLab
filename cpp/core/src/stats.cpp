@@ -99,9 +99,8 @@ double error_mean_db(std::span<const double> decibels, double scale) {
     return mean <= 0.0 ? infinity : -scale * std::log10(mean);
 }
 
-// aggregate_scores of scores that have no NaN, at least one of them. XPSNR's
-// is FFmpeg's own average written in the per-frame values (stats.py explains
-// the derivation); PSNR-HVS-M's averages its error as Daala's tool does.
+// aggregate_scores of scores that have no NaN, at least one of them. XPSNR's is FFmpeg's own average written in the
+// per-frame values (MetricAggregation, metrics.h); PSNR-HVS-M's averages its error as Daala's tool does.
 double aggregate(std::span<const double> data, MetricAggregation aggregation) {
     switch (aggregation) {
     case MetricAggregation::square_mean_root_db:

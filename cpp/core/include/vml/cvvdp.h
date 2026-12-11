@@ -1,5 +1,4 @@
-// ColorVideoVDP (CVVDP) settings: the display it models, the presets, and
-// how a display is described to Vship. A port of vmaf_app/core/cvvdp.py.
+// ColorVideoVDP (CVVDP) settings: the display it models, the presets, and how a display is described to Vship.
 //
 // CVVDP predicts how visible the differences between two videos are to a
 // person watching a particular display from a particular distance in a
@@ -24,9 +23,8 @@
 
 namespace vml {
 
-// A display as CVVDP models it. The resolution is kept as a number, as the
-// Python app's settings could hold a hand-edited one ("width": 3840.5),
-// and made whole where it is used.
+// A display as CVVDP models it. The resolution is kept with its fraction, as settings.json can hold a hand-edited one
+// ("width": 3840.5), and made whole where it is used.
 struct CvvdpDisplay {
     double width = 3840;
     double height = 2160;
@@ -52,9 +50,8 @@ struct CvvdpDisplay {
     // diagonal and the aspect ratio give.
     double distance_in_heights() const;
 
-    // The display in one line, for tooltips and the log (the Python app's
-    // CvvdpDisplay.describe): '30" 3840x2160 SDR, 200 nits, 250 lux, 0.75 m
-    // (2.0 x screen height)'.
+    // The display in one line, for tooltips and the log: '30" 3840x2160 SDR, 200 nits, 250 lux, 0.75 m (2.0 x screen
+    // height)'.
     std::string describe() const;
 };
 
@@ -67,8 +64,7 @@ struct CvvdpSettings {
     // of a 4K display.
     bool resize_to_display = false;
 
-    // The settings as a request holds them (the Python app's
-    // spec_parameters): the display's identity, and whether frames fill it.
+    // The settings as a request holds them: the display's identity, and whether frames fill it.
     nlohmann::ordered_json parameters() const;
 
     // The settings a request's parameters say (from_spec_parameters): the
@@ -88,11 +84,8 @@ struct CvvdpSettings {
 // a comparison list does: every value as it is, not rounded as parameters()
 // rounds them, so that what is read back models exactly the display written.
 nlohmann::ordered_json cvvdp_settings_json(const CvvdpSettings& settings);
-// The settings cvvdp_settings_json wrote (the Python app's
-// CvvdpSettings.from_dict): the display properties it names, the defaults
-// for the rest. Throws std::invalid_argument for a display CVVDP cannot
-// model, or one written in a form the app does not write (the Python app
-// also takes a display written as a list of pairs).
+// The settings cvvdp_settings_json wrote: the display properties it names, the defaults for the rest. Throws
+// std::invalid_argument for a display CVVDP cannot model, or one written in a form the app does not write.
 CvvdpSettings cvvdp_settings_from(const nlohmann::json& data);
 
 // The display as Vship 5.1 reads it: the JSON text of a display_models.json
@@ -136,23 +129,19 @@ std::vector<CvvdpPreset> cvvdp_presets(const std::string& user_presets_json);
 // The preset with this name, built-in or the user's, or nothing.
 std::optional<CvvdpPreset> cvvdp_preset_named(const std::string& name, const std::string& user_presets_json);
 
-// The user's presets (Settings' cvvdp_presets, the JSON text of its list)
-// with `name` added, or put in place of the preset so named (the Python
-// app's with_user_preset); the name without the spaces around it. Only the
-// display is saved: whether videos fill it is each video's own setting.
-// Throws std::invalid_argument for no name, a built-in preset's name, or a
-// display CVVDP cannot model.
+// The user's presets (Settings' cvvdp_presets, the JSON text of its list) with `name` added, or put in place of the
+// preset so named; the name without the spaces around it. Only the display is saved: whether videos fill it is each
+// video's own setting. Throws std::invalid_argument for no name, a built-in preset's name, or a display CVVDP cannot
+// model.
 std::string with_user_preset(const std::string& user_presets_json, const std::string& name,
                              const CvvdpDisplay& display);
 
 // The user's presets without the one called `name` (without_user_preset).
 std::string without_user_preset(const std::string& user_presets_json, const std::string& name);
 
-// The preset whose display `settings` model, or nothing (the Python app's
-// matching_preset): `preferred`, the preset the video was given, while its
-// display still matches, so that of two presets with the same display the
-// one chosen is named; else the last with that display, so that a user's
-// preset saved from a built-in one is named as the user named it.
+// The preset whose display `settings` model, or nothing: `preferred`, the preset the video was given, while its display
+// still matches, so that of two presets with the same display the one chosen is named; else the last with that display,
+// so that a user's preset saved from a built-in one is named as the user named it.
 std::optional<CvvdpPreset> matching_cvvdp_preset(const CvvdpSettings& settings, const std::string& user_presets_json,
                                                  const std::string& preferred = "");
 
@@ -171,11 +160,9 @@ struct CvvdpWindow {
     double jod = 0.0;
 };
 
-// The whole video's JOD from its seconds' (the Python app's
-// pool_cvvdp_windows). Vship pools a second's per-frame quality q as
-// ColorVideoVDP does, JOD(sqrt(sum of q^2 / n)), except that a single frame
-// is JOD(q * IMAGE_INT); turning each second's JOD back into its sum
-// rebuilds the whole video's.
+// The whole video's JOD from its seconds'. Vship pools a second's per-frame quality q as ColorVideoVDP does,
+// JOD(sqrt(sum of q^2 / n)), except that a single frame is JOD(q * IMAGE_INT); turning each second's JOD back into its
+// sum rebuilds the whole video's.
 double pool_cvvdp_windows(const std::vector<CvvdpWindow>& windows);
 
 }  // namespace vml

@@ -109,15 +109,12 @@ struct PlanInputs {
     bool share_vship = false;  // feeds_vship (metric_places.h)
 };
 
-// The tasks a video's metrics (`metric_keys`) are calculated in (the Python
-// app's JobRun._by_place), each in one place: FFmpeg's metrics in one task
-// on the CPU, less VMAF, NEG and VMAF v1 where the GPU scores them
-// (scores_on_gpu), which make a task of their own on the GPU (in the same
-// FFmpeg as PSNR, SSIM and XPSNR they would go at those metrics' pace); and
-// SSIMULACRA2, Butteraugli and CVVDP in Vship's task on the GPU, less
-// SSIMULACRA2 and Butteraugli set to the CPU (`perceptual_backends`), which
-// make a task of their own on the CPU. `options.model` is the run's model=
-// value; `options.model_v1` is empty while VMAF v1's Auto is not resolved.
+// The tasks a video's metrics (`metric_keys`) are calculated in, each in one place: FFmpeg's metrics in one task on the
+// CPU, less VMAF, NEG and VMAF v1 where the GPU scores them (scores_on_gpu), which make a task of their own on the GPU
+// (in the same FFmpeg as PSNR, SSIM and XPSNR they would go at those metrics' pace); and SSIMULACRA2, Butteraugli and
+// CVVDP in Vship's task on the GPU, less SSIMULACRA2 and Butteraugli set to the CPU (`perceptual_backends`), which make
+// a task of their own on the CPU. `options.model` is the run's model= value; `options.model_v1` is empty while VMAF
+// v1's Auto is not resolved.
 //
 // Each metric with a saved score the run keeps (`saved`) is left out, and
 // the others are calculated where they would be with it: a missing VMAF, NEG

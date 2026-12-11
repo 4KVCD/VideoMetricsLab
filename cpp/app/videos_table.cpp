@@ -33,9 +33,8 @@ namespace vml::app {
 
 namespace {
 
-// A file name split into its runs of digits and of other text, for sorting
-// "clip 9" before "clip 10" (the Python app's re.split(r"(\d+)", name)): the
-// text casefolded, the digits compared as numbers.
+// A file name split into its runs of digits and of other text, for sorting "clip 9" before "clip 10": the text
+// casefolded, the digits compared as numbers.
 std::vector<QString> natural_parts(const QString& name) {
     std::vector<QString> parts{QString()};
     bool digits = false;
@@ -52,8 +51,7 @@ std::vector<QString> natural_parts(const QString& name) {
     return parts;
 }
 
-// A run of digits as the number Python's int() reads in it, of any length
-// and in any script's digits: its digits' values, without leading zeros.
+// The number a run of digits is, of any length and in any script's digits: its digits' values, without leading zeros.
 std::vector<int> digit_values(const QString& digits) {
     std::vector<int> values;
     for (const QChar c : digits) {
@@ -64,8 +62,7 @@ std::vector<int> digit_values(const QString& digits) {
     return values;
 }
 
-// Python's comparison of the parts' lists: the text parts (even places) as
-// text, the digit parts (odd places) as whole numbers.
+// Compares the parts in turn: the text parts (even places) as text, the digit parts (odd places) as whole numbers.
 bool natural_less(const std::vector<QString>& a, const std::vector<QString>& b) {
     for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
         if (i % 2 == 0) {

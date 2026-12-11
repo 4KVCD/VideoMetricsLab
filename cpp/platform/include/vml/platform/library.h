@@ -1,7 +1,5 @@
-// Loading a shared library (a DLL on Windows) while the app runs, and
-// finding its functions: how the app uses the libraries it ships beside
-// itself (libvmaf-fast, its Vulkan engine, Vship, the GPU decoders), as the
-// Python app did through ctypes.
+// Loading a shared library (a DLL on Windows) while the app runs, and finding its functions: how the app uses the
+// libraries it ships beside itself (libvmaf-fast, its Vulkan engine, Vship, the GPU decoders).
 #pragma once
 
 #include <filesystem>
@@ -21,11 +19,9 @@ public:
     // Any function's address, before it is given its own type.
     using Function = void (*)();
 
-    // Loads the library at `path`. On Windows the libraries it needs are
-    // looked for in its own folder, then in the system's, as Python's ctypes
-    // looks for them; on Linux and macOS, the system's loader finds them by
-    // its usual rules. Throws LibraryError when it cannot be loaded, saying
-    // why.
+    // Loads the library at `path`. On Windows the libraries it needs are looked for in its own folder, then in the
+    // system's; on Linux and macOS, the system's loader finds them by its usual rules. Throws LibraryError when it
+    // cannot be loaded, saying why.
     explicit DynamicLibrary(const std::filesystem::path& path);
 
     // Loads a library the system has, by its file name: from Windows' system

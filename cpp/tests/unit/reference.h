@@ -1,5 +1,5 @@
-// Reading the Python app's answers (tests/reference, made by its own code
-// when the app was ported) and comparing numbers with them.
+// Reading the tests' expected values (tests/reference: cpp/README.md says how they were made) and comparing numbers
+// with them.
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -19,9 +19,8 @@ nlohmann::json load_reference(std::string_view file_name);
 std::optional<double> reference_number(const nlohmann::json& text);
 std::vector<double> reference_numbers(const nlohmann::json& list);
 
-// Whether `actual` is the Python app's `expected`: the same number, NaN for
-// NaN. On Windows, where the Python app runs, that means exactly; elsewhere,
-// to 12 significant digits.
+// Whether `actual` is `expected`: the same number, NaN for NaN. On Windows, where the expected values were made, that
+// means exactly; elsewhere, to 12 significant digits.
 bool same_number(double expected, double actual);
 
 // A result as the reference files describe it, its numbers written by

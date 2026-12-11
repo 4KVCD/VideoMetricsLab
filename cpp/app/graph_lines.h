@@ -81,7 +81,7 @@ std::pair<long long, long long> identical_in_run(const ComparisonResult& result,
 
 ScoreStats stats_of(std::span<const float> values, const MetricDefinition& metric);
 
-// The median of `values`, as numpy's: the middle one, or the mean of the two.
+// The median of `values`: the middle one, or the mean of the two.
 double median(std::vector<double> values);
 
 bool worst_is_high(const MetricDefinition& metric);

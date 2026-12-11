@@ -62,10 +62,9 @@ PairScores score_decoded_cuda(const PairRequest& request, const GpuPlan& plan) {
         }
     }
     std::vector<DecodePlan> plans = pair_plans(request, true);
-    // Declared before the decoders, so that they close first and their
-    // threads stop before libvmaf closes; made after them. Both are the
-    // Python app's order: NVIDIA's decoder sets the GPU's CUDA context, in
-    // which libvmaf works too, to sleep while it waits rather than spin.
+    // Declared before the decoders, so that they close first and their threads stop before libvmaf closes; made after
+    // them, as NVIDIA's decoder sets the GPU's CUDA context, in which libvmaf works too, to sleep while it waits rather
+    // than spin.
     std::optional<CudaScorer> scorer;
     // Four slots each, no vvdec-vulkan (libvmaf's CUDA code takes none of its pictures), no hand-over asked.
     const StreamChoice choice = plain_streams(plans, false, false);

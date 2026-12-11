@@ -1,14 +1,9 @@
-// SSIMULACRA2, Butteraugli and CVVDP scored on the GPU by Vship (vship.h),
-// as the Python app scores them (the rest of
-// vmaf_app/core/perceptual_vship.py): each video's frames are decoded,
-// cropped, sampled and scaled into a ring of Vship's pinned memory, by a
-// decoder of the app's in the pass's process where one takes the video
-// (gpu_frames.h), else by FFmpeg; each frame pair is handed to every
-// metric's handlers, two per metric on threads of their own, and CVVDP's
-// one, which takes the pairs in order; a pass scores one or more metrics
-// over both videos, in a process of its own; and a task's metrics are
-// scored in one pass or several. Frames are paired frame N with frame N
-// (frame_sync.h).
+// SSIMULACRA2, Butteraugli and CVVDP scored on the GPU by Vship (vship.h): each video's frames are decoded, cropped,
+// sampled and scaled into a ring of Vship's pinned memory, by a decoder of the app's in the pass's process where one
+// takes the video (gpu_frames.h), else by FFmpeg; each frame pair is handed to every metric's handlers, two per metric
+// on threads of their own, and CVVDP's one, which takes the pairs in order; a pass scores one or more metrics over both
+// videos, in a process of its own; and a task's metrics are scored in one pass or several. Frames are paired frame N
+// with frame N (frame_sync.h).
 //
 // A task's metrics go where each is set to run, and to the CPU's tools
 // (perceptual_cpu.h) where the GPU cannot calculate them
@@ -71,14 +66,11 @@ struct VshipRanges {
 VshipRanges vship_ranges(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted, int step,
                          const std::vector<std::string>& keys);
 
-// The steps run_perceptual_task takes a task's metrics through, each a
-// function, so that the tests can stand in for them (the Python app's tests
-// replace the same functions): finding the GPU a Vship build uses, and
-// whether its GPU check failed where none was found (none: it did not),
-// finding the black bars, Vship's passes on that GPU (Vship-fast's, or
-// 5.1.2's on a device of that build), the same passes on stock Vship 5.1.2
-// after Vship-fast failed (none where it is not bundled), and the CPU's tools
-// with the black bars already found, if they were.
+// The steps run_perceptual_task takes a task's metrics through, each a function, so that the tests can stand in for
+// them: finding the GPU a Vship build uses, and whether its GPU check failed where none was found (none: it did not),
+// finding the black bars, Vship's passes on that GPU (Vship-fast's, or 5.1.2's on a device of that build), the same
+// passes on stock Vship 5.1.2 after Vship-fast failed (none where it is not bundled), and the CPU's tools with the
+// black bars already found, if they were.
 struct PerceptualRoutes {
     using GpuRoute = std::function<PerceptualTaskOutput(const PerceptualRequest&, const std::vector<std::string>& keys,
                                                         const VshipDevice&, const CropPair&, bool together,
@@ -101,17 +93,12 @@ struct PerceptualRoutes {
 // run_cpu_perceptual_task.
 PerceptualRoutes app_perceptual_routes();
 
-// Calculates `keys` (SSIMULACRA2, Butteraugli, CVVDP) where each is set to
-// run (the Python app's apply_vship_cpu_fallback): on the GPU through the
-// request's Vship build, each in a pass of its own, or with `together` in
-// one pass; or on the CPU. What Vship-fast fails on the GPU is calculated
-// again with stock Vship 5.1.2 where it is bundled, but a metric refused for
-// the size compared at (size_refusal); with stock Vship 5.1.2 chosen, or on
-// a GPU only 5.1.2 found (VshipDevice::build), every metric runs on 5.1.2,
-// and never on Vship-fast. A metric moves from
-// the GPU to the CPU where the GPU cannot calculate it, whatever the
-// video's length: without a GPU Vship can use, and after it failed on the
-// GPU with both builds.
+// Calculates `keys` (SSIMULACRA2, Butteraugli, CVVDP) where each is set to run: on the GPU through the request's Vship
+// build, each in a pass of its own, or with `together` in one pass; or on the CPU. What Vship-fast fails on the GPU is
+// calculated again with stock Vship 5.1.2 where it is bundled, but a metric refused for the size compared at
+// (size_refusal); with stock Vship 5.1.2 chosen, or on a GPU only 5.1.2 found (VshipDevice::build), every metric runs
+// on 5.1.2, and never on Vship-fast. A metric moves from the GPU to the CPU where the GPU cannot calculate it, whatever
+// the video's length: without a GPU Vship can use, and after it failed on the GPU with both builds.
 // CVVDP runs on the GPU only, and fails with its own reason. A metric that
 // fails while others finish is in the output's failures. `hooks.on_cpu`
 // gets the metrics the CPU is about to calculate, just before it starts;

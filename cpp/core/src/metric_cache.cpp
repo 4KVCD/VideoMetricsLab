@@ -78,17 +78,15 @@ std::vector<FoundScore> auto_perceptual_candidates(const std::filesystem::path& 
     });
 }
 
-// An object's member, or {} when it is missing, null or not an object (the
-// Python app's `x.get(name) or {}`).
+// An object's member, or {} when it is missing, null or not an object.
 nlohmann::json member_object(const nlohmann::json& object, const char* name) {
     const nlohmann::json value = object.is_object() ? object.value(name, nlohmann::json()) : nlohmann::json();
     return value.is_object() ? value : nlohmann::json::object();
 }
 
-// The model a saved VMAF score was calculated with, or nothing when that is
-// not certain (_vmaf_model_ran): an explicitly chosen (or bundled) model is
-// the model; for Auto, the model the score's provenance records, or the one
-// a score migrated from the first cache format was saved under.
+// The model a saved VMAF score was calculated with, or nothing when that is not certain: an explicitly chosen (or
+// bundled) model is the model; for Auto, the model the score's provenance records, or the one a score migrated from the
+// first cache format was saved under.
 std::optional<std::string> vmaf_model_ran(const nlohmann::json& request, const nlohmann::json& provenance) {
     const nlohmann::json parameters = member_object(request, "parameters");
     const nlohmann::json choice = parameters.value("model_choice", nlohmann::json());

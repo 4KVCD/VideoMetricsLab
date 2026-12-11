@@ -986,7 +986,7 @@ void FrameComparePanel::cycle_distorted(int direction) {
     if (entries_.size() < 2) {
         return;
     }
-    // Around the ends either way, as Python's % wraps a negative number.
+    // Around the ends either way (the % of a negative number is negative).
     const auto count = static_cast<long long>(entries_.size());
     const long long next = (static_cast<long long>(current_index_) + direction) % count;
     current_index_ = static_cast<std::size_t>((next + count) % count);
@@ -1750,8 +1750,7 @@ void FrameComparePanel::on_timestamp_committed() {
         return;
     }
     clear_timestamp_error();
-    // As Python's round(): a half to the even frame. Past the last frame is
-    // the last frame (and, cast, would not be a number at all).
+    // A half goes to the even frame. Past the last frame is the last frame (and, cast, would not be a number at all).
     const double frame = std::nearbyint(seconds * entry->comparison.fps);
     set_frame(static_cast<long long>(std::min(frame, static_cast<double>(frame_spin->maximum()))));
 }

@@ -392,8 +392,7 @@ TEST_F(Isolated, AGpuCheckUnderACancelledTokenThrowsAndKeepsNoAnswer) {
     EXPECT_FALSE(v1_probe_ready());
 }
 
-// A real crash of the child: the app's log says where it happened, from the
-// child's own report, as the Python app logs its threads at the crash.
+// A real crash of the child: the app's log says where it happened, from the child's own report.
 TEST_F(Isolated, ACrashIsReportedInTheLogWithWhereItHappened) {
     const test::Folder folder;
     const std::filesystem::path logs = folder / "logs";

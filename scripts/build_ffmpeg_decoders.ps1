@@ -13,17 +13,12 @@
 # runs on, is committed there; this script does not write it.)
 # and the headers software_frames.cpp is compiled against into native/ffmpeg.
 #
-# FFmpeg's release source is pinned (pins.json) by its version and the
-# SHA-256 of its archive, which is kept, once downloaded, in
-# %LOCALAPPDATA%\VideoMetricsLab-build\downloads: a rebuild does not
-# download it again (VVdeC is still cloned from GitHub). It is configured LGPL (no --enable-gpl, no
-# --enable-nonfree), with no external library, program, filter or network:
-# only the decoders, parsers
-# and demuxers listed below (the videos and soundtracks the Python app's
-# GStreamer played), Direct3D 11's video decoding for H.264, HEVC, VP9, AV1 and
-# MPEG-2, NASM's assembly, Windows' threads, and the C runtime's support
-# linked in, so the DLLs need only Windows. libavcodec imports libswresample
-# (the Opus decoder resamples).
+# FFmpeg's release source is pinned (pins.json) by its version and the SHA-256 of its archive, which is kept, once
+# downloaded, in %LOCALAPPDATA%\VideoMetricsLab-build\downloads: a rebuild does not download it again (VVdeC is still
+# cloned from GitHub). It is configured LGPL (no --enable-gpl, no --enable-nonfree), with no external library, program,
+# filter or network: only the decoders, parsers and demuxers listed below, Direct3D 11's video decoding for H.264, HEVC,
+# VP9, AV1 and MPEG-2, NASM's assembly, Windows' threads, and the C runtime's support linked in, so the DLLs need only
+# Windows. libavcodec imports libswresample (the Opus decoder resamples).
 #
 # One external library: Fraunhofer HHI's VVC decoder VVdeC, its master
 # pinned by commit (pins.json), with 4KVCD's fixes that VVdeC

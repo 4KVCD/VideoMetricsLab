@@ -34,8 +34,7 @@ namespace {
 
 using Json = nlohmann::json;
 
-// Each setting by its key in settings.json, as JSON, to hold to the Python
-// app's loaded settings.
+// Each setting by its key in settings.json, as JSON, to hold to what reference/settings.json says is loaded.
 const std::map<std::string, std::function<Json(const Settings&)>>& settings_by_key() {
     static const std::map<std::string, std::function<Json(const Settings&)>> by_key{
         {"ffmpeg_dir", [](const Settings& s) { return Json(s.ffmpeg_dir); }},
@@ -116,9 +115,8 @@ const std::map<std::string, std::function<Json(const Settings&)>>& settings_by_k
     return by_key;
 }
 
-// settings.json is read as the Python app reads it: every setting it has
-// (none missing here), each value of the wrong type left at its default
-// while the others load, unknown keys ignored, and defaults for a file that
+// settings.json is read as it always was (reference/settings.json): every setting it has (none missing here), each
+// value of the wrong type left at its default while the others load, unknown keys ignored, and defaults for a file that
 // is missing, not JSON or not an object.
 TEST(Settings, LoadsSettingsJsonAsThePythonAppDoes) {
     const nlohmann::json reference = test::load_reference("settings.json");
@@ -292,9 +290,8 @@ TEST(Settings, TheGraphReadoutsSettingsAreReadBack) {
     EXPECT_FALSE(defaults.graph_readout_flip);
 }
 
-// The settings read are saved as the Python app saves them, to the byte:
-// every setting in its order, indented as json.dumps(indent=2) indents,
-// text past ASCII escaped, and the CVVDP presets' keys in their order.
+// The settings read are saved to the byte as reference/settings.json has them: every setting in its order, indented as
+// json.dumps(indent=2) indents, text past ASCII escaped, and the CVVDP presets' keys in their order.
 TEST(Settings, SavesSettingsJsonAsThePythonAppDoes) {
     const nlohmann::json reference = test::load_reference("settings.json");
     const test::Folder folder;

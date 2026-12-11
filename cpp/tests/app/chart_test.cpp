@@ -1,6 +1,4 @@
-// The graph's chart, held to the Python app's own (reference/chart.json,
-// from its ChartWidget at 800x400; the time steps under a second and their
-// labels were added since), and to what drawing must keep: a narrow dip in a
+// The graph's chart, held to reference/chart.json (charts of 800x400), and to what drawing must keep: a narrow dip in a
 // long line, and one drawing per size the window settles on.
 #include "chart.h"
 #include "key_bindings.h"

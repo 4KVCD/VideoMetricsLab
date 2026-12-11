@@ -1,5 +1,4 @@
-// Runs the metrics of a list of videos, as the Python app's job queue runs
-// them (vmaf_app/core/job_runner.py). Terms used here, as there:
+// Runs the metrics of a list of videos. Terms used here:
 // - a job is one video to compare with its source (VmafJob);
 // - a task is the part of a video's metrics that one program calculates in
 //   one place: FFmpeg's metrics on the CPU (PSNR, SSIM and XPSNR in the app
@@ -85,9 +84,8 @@ void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const T
 void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
               const CancelToken& cancel);
 
-// A run of run_jobs (the Python app's JobScheduler) that owns its jobs, so
-// that their saved scores can be checked against the run's black bars
-// before it starts.
+// A run of run_jobs that owns its jobs, so that their saved scores can be checked against the run's black bars before
+// it starts.
 class JobScheduler {
 public:
     JobScheduler(std::vector<VmafJob> jobs, RunEvents events, TaskRunner runner, PerceptualRunner perceptual,

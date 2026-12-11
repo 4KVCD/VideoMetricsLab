@@ -1,29 +1,18 @@
 # VideoMetricsLab in C++
 
-VideoMetricsLab is a C++ app from v2.1 on. It was ported from the Python
-app (v2.0 and before; its last code is the `release/v2.1` branch) to
-run faster and in less memory, and to come to macOS and Linux after
-Windows. A comment that names a `vmaf_app/...` file or a Python test
-(`tests/test_...py`) means the Python app's code the C++ code was ported
-from, on that branch.
+The app's own code, but for the libraries in `native`: the engine, the command
+line, the window and their tests.
 
 ## How it is checked
 
-When it was ported, the C++ code was held to the Python app's answers:
-
-- **Scores from the libraries** (libvmaf, Vship, libjxl's tools) identical,
-  Python against C++ on the same PC: the same libraries, fed the same
-  frames, give the same numbers.
-- **Numbers the app calculates itself** (the mean, median, standard
-  deviation, percentiles, XPSNR's average) to 12 significant digits. On
-  Windows the tests ask for them exactly, and they are: sums are made in
-  numpy's order (`numpy_sum` in `core/src/stats.cpp`).
-
-The tests' expected values in `tests/reference` are those answers, made by
-the Python app's own code at the port, numbers as `float.hex()` text
-(`0x1.7a00000000000p+6`, `inf`, `nan`) so that they reach the tests
-exactly. The Python app is no longer run: the files are fixed data, and a
-change that means to give another answer edits them, in the same commit.
+The tests' expected values in `tests/reference` are fixed data: a change that
+means to give another answer edits them, in the same commit. Most were made by
+the app as it was before v2.1, written in Python, with their numbers as
+`float.hex()` text (`0x1.7a00000000000p+6`, `inf`, `nan`), which reaches the
+tests exactly. On Windows the statistics (the mean, median, standard
+deviation, percentiles, XPSNR's average) are held to the last digit, elsewhere
+to 12 significant digits: sums are made in numpy's order (`numpy_sum` in
+`core/src/stats.cpp`), as another order gives other last digits.
 
 On real videos, `tests/golden/golden.py` holds the command line to an earlier
 run of it: it runs the cases in `cases.json` (each says what it alone covers)
@@ -96,7 +85,7 @@ integrated GPU, which it can reset.
 | `app` | `VideoMetricsLab`, the window (Qt 6), and its code (`vml_app`), which its tests use too. Its icon, in `app/icons`, is drawn by `scripts/make_icons.py`, which writes the Windows `.ico`, the macOS `.icns` and the SVGs. |
 | `tests/unit` | The tests (GoogleTest). |
 | `tests/app` | The window's tests, run with no screen (Qt's offscreen platform), each in a profile of its own. |
-| `tests/reference` | The tests' expected values: the Python app's answers at the port, edited only on purpose since. |
+| `tests/reference` | The tests' expected values, edited only on purpose. |
 | `tests/golden` | The command line's runs on real videos, held to an earlier run's. |
 | `third_party` | Vendored libraries: see its README. |
 | `packaging` | What the Windows package adds to the build (Qt's licence texts). |
@@ -109,14 +98,14 @@ the bundled tools).
 
 ## The command line
 
-`vml-cli` takes the Python app's commands and options (`vml-cli compare
---help`), and reads them as its argparse parser does. So far it compares on
+`vml-cli` reads its commands and options (`vml-cli compare --help`) as Python's
+argparse does. It compares on
 the CPU path, VMAF v0.6.1, NEG and v1 calculated by the app's libvmaf-fast
 with PSNR, SSIM and XPSNR, or by FFmpeg's libvmaf where that fails
 (`--vmaf-on cpu` or `--cpu`); scores VMAF,
 NEG and v1 on the GPU, the app's default, with Vulkan or, where Vulkan
 cannot, with libvmaf's CUDA code on an NVIDIA GPU; scores PSNR, SSIM and XPSNR in the app, with its libvmaf's own
-extractors, as the Python app did; scores SSIMULACRA2, Butteraugli and
+extractors; scores SSIMULACRA2, Butteraugli and
 CVVDP on the GPU with the app's own Vship (Vship-fast's Vulkan build; the
 window's "GPU") or, with `--vship vship` or Settings > Metrics > GPU metrics' choice,
 stock Vship's ("Vship Vulkan", "Vship HIP", "Vship CUDA"), in a pass each or (Settings > Metrics > GPU metrics) in
@@ -129,7 +118,7 @@ their GPU pass failed in a comparison up to ten minutes long. Two FFmpegs
 write each video's frames into pipes as 16-bit RGB, and the engines score
 several pairs at once, each pair's work split between threads.
 With VMAF on the GPU, PSNR, SSIM and XPSNR are a task of their own on the
-CPU, and the two run at once, as the Python app ran a video's tasks; so
+CPU, and the two run at once; so
 are Vship's metrics, in the GPU's queue after VMAF, and SSIMULACRA2 and
 Butteraugli on the CPU, in the CPU's queue. Where the app decodes a video
 on the CPU (a VVC video, say), or both on a GPU whose pictures reach them as
@@ -141,7 +130,7 @@ only one of Vship's metrics there and Vship scores VMAF's frames as its own
 after all, or has too little GPU memory for, is scored in a pass of Vship's own after
 it, and the log says why. For VMAF and Vship's
 metrics on the GPU, and PSNR, SSIM and XPSNR in the app, it decodes the
-videos itself, as the Python app did: with the GPU's own decoder (NVIDIA's,
+videos itself: with the GPU's own decoder (NVIDIA's,
 Intel's or AMD's, through the app's libraries in `resources/native`; for VMAF
 v1 on an AMD GPU, Windows' own decoder where it opens, its pictures read by
 Vulkan where the decoder left them), or with
@@ -156,11 +145,10 @@ own (the
 program again, with `--vml-isolated`), so that a crash in libvmaf, Vship
 or the GPU's driver ends that process and not the run: FFmpeg's filters
 then calculate VMAF and the others on the CPU, and the app's engines
-SSIMULACRA2 and Butteraugli. It reads and saves the app's saved scores, in
-the same files as the Python app (v2.0 and before): a score either saved is not calculated
-again (unless `--recalculate`), by the same rules. `vml-cli devices` says FFmpeg's
-version and where each metric is calculated on the PC, as the Python app's
-did.
+SSIMULACRA2 and Butteraugli. It reads and saves the same saved scores as the
+window, those of v2.0 and before too: a saved score is not calculated
+again (unless `--recalculate`). `vml-cli devices` says FFmpeg's
+version and where each metric is calculated on the PC.
 
     build\windows\cli\Release\vml-cli.exe compare reference.mkv encode.mkv -m vmaf,vmaf_neg
     build\windows\cli\Release\vml-cli.exe compare reference.mkv encode.mkv -m vmaf,psnr --vmaf-on cpu
@@ -168,7 +156,7 @@ did.
 
 ## The window
 
-`VideoMetricsLab` is the Python app's window, all its tabs. In the Videos
+`VideoMetricsLab` is the window. In the Videos
 tab the reference and the test videos are picked, dropped, pasted or
 reopened from the last session, read off the window's thread, and dragged
 or sorted into order; each row's metrics are ticked in its cells or for
@@ -181,9 +169,9 @@ runs the ticked videos as the command line does, with each video's progress on a
 and shows their scores in the
 table, each metric's best and worst in green and red if asked (Highlight
 best/worst results). Scores are saved as a run goes, and a video added
-again shows them; the saved scores are the Python app's and the command
-line's too, and Recalculate (right-click) forgets a video's. Analysis
-results are saved and loaded as the Python app's are. Metric Graphs draws
+again shows them; the command line has the same saved scores, and Recalculate
+(right-click) forgets a video's. Analysis
+results are saved to files and loaded again. Metric Graphs draws
 each metric's scores frame by frame, with each video's statistics, and
 exports them (PNG, CSV). Video Compare shows a pair of frames, or plays the
 videos locked together: decoded with FFmpeg's libraries, on the GPU where
@@ -193,8 +181,7 @@ app's presenter (HDR too) and timed
 by the source's soundtrack when it plays, or, where that cannot play them,
 through ffmpeg.exe.
 The Bitrate Viewer plots each video's bitrate by frame, second or GOP. The
-Settings tab and the log are the Python app's too. It reads and writes the
-Python app's settings.json, and shows its text in the user's language from
+window keeps its settings in settings.json, and shows its text in the user's language from
 the catalogs in `resources/translations`, with Qt's own dialogs
 and buttons in Qt's translations of them, in the light or dark theme. Like
 the command line, the program is also the process of its own that GPU code
@@ -203,8 +190,8 @@ runs in.
 ## The package
 
 `scripts/build_release.ps1` builds the app's Windows package: the
-window and the command line (`VideoMetricsLab-cli.exe`, named as the Python
-app's), Qt and Microsoft's C++ runtime beside them, and the app's own files
+window and the command line (`VideoMetricsLab-cli.exe`), Qt and Microsoft's
+C++ runtime beside them, and the app's own files
 in `resources` (the VMAF models, the translations, the bundled tools and the
 native libraries, from the repository's `resources`), where the programs
 find them. It builds

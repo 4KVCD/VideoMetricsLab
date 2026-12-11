@@ -1,7 +1,5 @@
-// What a comparison asks for, as the saved scores know it: the recipe that
-// prepares the two videos' pictures, and each metric's request with the
-// identity a saved score is filed under. A port of the Python app's
-// comparison_recipe.py, analysis_request.py and ffmpeg_request.py.
+// What a comparison asks for, as the saved scores know it: the recipe that prepares the two videos' pictures, and each
+// metric's request with the identity a saved score is filed under.
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -125,13 +123,10 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
                                  const PerceptualBackends& perceptual_backends, const CvvdpSettings& cvvdp,
                                  const VideoInfo& source, const VideoInfo& distorted);
 
-// The request of every saved score a row of the window can show for its
-// comparison, its metric ticked or not (the Python app's
-// displayable_metric_specs): FFmpeg's metrics as a run of all of them saves
-// them, XPSNR as a run of XPSNR alone saves it (every frame, even when
-// libvmaf's are subsampled), SSIMULACRA2 and Butteraugli at the row's frame
-// coverage, and CVVDP for its display. Only for finding scores: a run still
-// calculates the ticked metrics, and Recalculate clears those.
+// The request of every saved score a row of the window can show for its comparison, its metric ticked or not: FFmpeg's
+// metrics as a run of all of them saves them, XPSNR as a run of XPSNR alone saves it (every frame, even when libvmaf's
+// are subsampled), SSIMULACRA2 and Butteraugli at the row's frame coverage, and CVVDP for its display. Only for finding
+// scores: a run still calculates the ticked metrics, and Recalculate clears those.
 std::vector<MetricRequestSpec> displayable_metric_specs(const VmafOptions& options, const CvvdpSettings& cvvdp);
 
 // The full path file_identity names a file by: absolute, with the links of

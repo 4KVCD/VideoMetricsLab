@@ -1,6 +1,5 @@
-// The window's saved runs: rows' results saved to files of their own, and a
-// saved run loaded into the table (the Python app's _on_save_selected and
-// _on_load_saved_run); and Export results, the scores of every run shown.
+// The window's saved runs: rows' results saved to files of their own, and a saved run loaded into the table; and Export
+// results, the scores of every run shown.
 #include "main_window.h"
 #include "result_tabs.h"
 

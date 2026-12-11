@@ -1,12 +1,8 @@
-// The window's reads off its thread (the Python app's
-// vmaf_app/ui/probe_worker.py): newly added videos, read on the process's
-// VideoReader (video_reader.h), and their saved scores, looked up as a task
-// (background_tasks.h). Both are slow enough to be felt: ffprobe is a process
-// to start, about 70 ms for a small file and more for a large one on a slow
-// disk, then for an H.264, HEVC, VVC or AV1 video FFmpeg reads its first
-// frames for film grain (50-400 ms), and a feature-length video's saved
-// scores are several MB to read. Eight videos done on the window's thread
-// would freeze it for a second or more.
+// The window's reads off its thread: newly added videos, read on the process's VideoReader (video_reader.h), and their
+// saved scores, looked up as a task (background_tasks.h). Both are slow enough to be felt: ffprobe is a process to
+// start, about 70 ms for a small file and more for a large one on a slow disk, then for an H.264, HEVC, VVC or AV1
+// video FFmpeg reads its first frames for film grain (50-400 ms), and a feature-length video's saved scores are several
+// MB to read. Eight videos done on the window's thread would freeze it for a second or more.
 #pragma once
 
 #include <QString>

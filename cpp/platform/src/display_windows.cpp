@@ -49,9 +49,8 @@ DisplayHdrInfo query_display_hdr(void* window) {
         return info;
     }
 
-    // The active display paths; asked again if they change in between. As
-    // in the Python app, nothing is known, not even the monitor's name, if
-    // they cannot be listed.
+    // The active display paths; asked again if they change in between. Nothing is known, not even the monitor's name,
+    // if they cannot be listed.
     std::vector<DISPLAYCONFIG_PATH_INFO> paths;
     std::vector<DISPLAYCONFIG_MODE_INFO> modes;
     bool listed = false;

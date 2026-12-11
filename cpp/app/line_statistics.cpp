@@ -62,7 +62,7 @@ ExportTable export_table(const std::vector<LineStatistics>& lines, const MetricD
     if (lines.empty()) {
         return {};
     }
-    // The statistics' own names, in English as in the Python app's image.
+    // The statistics' own names, in English whatever the language.
     std::vector<QString> headers{app::tr("Series"), "Mean", "Median", "StDev", "Min", "Max"};
     for (const char* share : tail_shares) {
         headers.push_back(QString::fromLatin1(share) + (worst_is_high(metric) ? " High" : " Low"));

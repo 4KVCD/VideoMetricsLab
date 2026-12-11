@@ -1,8 +1,5 @@
-# The window, ported from vmaf_app/ui, vmaf_app/main.py and vmaf_app/i18n.py:
-# its code (vml_app, which the tests use too) and the program,
-# VideoMetricsLab. Built where Qt 6.5 or newer is found (CMAKE_PREFIX_PATH
-# names Qt's folder: README.md); without Qt, the rest is built and the window
-# is left out.
+# The window: its code (vml_app, which the tests use too) and the program, VideoMetricsLab. Built where Qt 6.5 or newer
+# is found (CMAKE_PREFIX_PATH names Qt's folder: README.md); without Qt, the rest is built and the window is left out.
 find_package(Qt6 6.5 QUIET COMPONENTS Concurrent Network Widgets)
 if(NOT Qt6_FOUND)
     message(STATUS "Qt 6 not found: the window is not built (CMAKE_PREFIX_PATH names Qt's folder)")

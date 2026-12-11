@@ -1,13 +1,10 @@
 // The app names files by two rules, both safe on every system:
-// - output_stem: the files a script finds by name (the command line's
-//   outputs, the window's per-frame scores and run files): letters, digits
-//   and "-_." only, as the Python app named them.
+// - output_stem: the files a script finds by name (the command line's outputs, the window's per-frame scores and run
+//   files): letters, digits and "-_." only.
 // - file_name_of: the files a person reads by name (the window's exports and
 //   the names its save dialogs suggest): the name as it is, but for what
 //   Windows refuses or changes in one. Applied on every system, as an archive
 //   made on one is opened on another.
-//
-// Ported from the file-name helpers of vmaf_app/core/run_io.py.
 #pragma once
 
 #include <filesystem>

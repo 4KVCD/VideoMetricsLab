@@ -159,9 +159,9 @@ its text in all 20 catalogs (`scripts/i18n_catalog.py check`).
 
 ## Persistence contracts
 
-The C++ app reads and writes the Python app's files, so a user's saved
-scores, saved runs and settings carry over from earlier versions, and either
-app opens the other's. (SSIMULACRA2, Butteraugli and CVVDP scores saved on
+A user's saved scores, saved runs and settings carry over from earlier
+versions: files of v2.0 and before are read too, and the format is still
+theirs. (SSIMULACRA2, Butteraugli and CVVDP scores saved on
 the GPU by earlier versions, with Vship 5.1, are kept for videos set to stock
 Vship (the window's "Vship Vulkan", "Vship HIP" and "Vship CUDA", which share their scores), as its own; videos set to the
 app's own Vship ("GPU"), whose scores differ a little, calculate theirs. Those of a pair a later colour fix reads

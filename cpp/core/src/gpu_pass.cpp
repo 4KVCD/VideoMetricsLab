@@ -53,11 +53,9 @@ const app_log::Logger logger("vml.vmaf_runner");
 
 namespace run_parts {
 
-// The GPU's scores as the run's (the Python app's _gpu_frame_scores): each
-// kept as a float, as the Python app kept FFmpeg's, the frames timed at
-// `fps`, with a ranged run's frames numbered as in the whole videos and only
-// those in `range` kept (keep_range). Throws when no frame was scored or a
-// requested metric has none.
+// The GPU's scores as the run's: each kept as a 32-bit float, as FFmpeg's are, the frames timed at `fps`, with a ranged
+// run's frames numbered as in the whole videos and only those in `range` kept (keep_range). Throws when no frame was
+// scored or a requested metric has none.
 ParsedScores gpu_scores(const PairScores& scored, double fps, const VmafOptions& options, const FrameRange& range) {
     if (scored.frames.empty()) {
         throw LibvmafError("GPU VMAF scored no frames");
@@ -252,13 +250,10 @@ std::function<void()> on_vvdec_opening(const StatusCallback& on_status) {
     };
 }
 
-// The plan's metrics with both videos decoded in this process (the Python
-// app's _score_decoded_on_gpu), by the pass of its kind (pass_kind): VMAF
-// and NEG on the GPU (score_decoded, or score_decoded_cuda with libvmaf's
-// CUDA code), with VMAF v1 from whole frames (score_decoded_v1), HDR VMAF
-// (score_decoded_hdr), or PSNR, SSIM and XPSNR (with VMAF on the CPU) in the
-// app (score_decoded_cpu), over the same frames execute_gpu_run's FFmpegs
-// would give the scorer.
+// The plan's metrics with both videos decoded in this process, by the pass of its kind (pass_kind): VMAF and NEG on the
+// GPU (score_decoded, or score_decoded_cuda with libvmaf's CUDA code), with VMAF v1 from whole frames
+// (score_decoded_v1), HDR VMAF (score_decoded_hdr), or PSNR, SSIM and XPSNR (with VMAF on the CPU) in the app
+// (score_decoded_cpu), over the same frames execute_gpu_run's FFmpegs would give the scorer.
 ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options, const GpuPlan& planned,
                                 const std::pair<std::string, std::string>& decoders,
                                 const ProgressCallback& on_progress, const StatusCallback& on_status) {
@@ -314,17 +309,12 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
     return gpu_scores(scored, distorted.fps, options, range);
 }
 
-// The plan's metrics outside FFmpeg's filters (the Python app's
-// _score_on_gpu and _score_cpu_metrics, which choose alike for the Vulkan
-// backend): where this process has a decoder for each video
-// (decoders_here), the videos are decoded here, by the decoder FFmpeg would
-// have used, or by the software decoder for a video FFmpeg would decode in
-// software. The frames are the same, without FFmpeg's decoding and the CPU
-// copies and pipes behind it. Otherwise, or when that decoding fails after
-// it has started, FFmpeg decodes them. libvmaf's CUDA code takes only
-// NVIDIA's decoder's pictures and the software decoder's, so with it VMAF
-// and NEG without VMAF v1 are decoded here only by those. score_plan watches
-// it for memory.
+// The plan's metrics outside FFmpeg's filters: where this process has a decoder for each video (decoders_here), the
+// videos are decoded here, by the decoder FFmpeg would have used, or by the software decoder for a video FFmpeg would
+// decode in software. The frames are the same, without FFmpeg's decoding and the CPU copies and pipes behind it.
+// Otherwise, or when that decoding fails after it has started, FFmpeg decodes them. libvmaf's CUDA code takes only
+// NVIDIA's decoder's pictures and the software decoder's, so with it VMAF and NEG without VMAF v1 are decoded here only
+// by those. score_plan watches it for memory.
 ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                                   const ProgressCallback& on_progress, const StatusCallback& on_status) {
     std::optional<std::pair<std::string, std::string>> decoders =
@@ -620,10 +610,9 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
     if (metrics == std::vector<std::string>{"xpsnr"} && ffmpeg_may_score &&
         !decoded_in_app(source, distorted, source_crop, distorted_crop, size, options.scale_algorithm, decoding,
                         ffmpeg)) {
-        // XPSNR alone, with its frames from FFmpeg's pipes: FFmpeg's own
-        // filter keeps up with FFmpeg's decoding and uses far less (the
-        // Python app measured twice the CPU and 825 MB against 453 for a 4K
-        // film against a 1080p encode).
+        // XPSNR alone, with its frames from FFmpeg's pipes: FFmpeg's own filter keeps up with FFmpeg's decoding and
+        // uses far less than scoring it in the app (measured before v2.1, for a 4K film against a 1080p encode: half
+        // the CPU, and 453 MB against 825).
         return std::nullopt;
     }
     GpuPlan plan;
@@ -703,14 +692,11 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
     return scores;
 }
 
-// The plan's metrics scored in a process of its own (score_plan in the
-// child, `task` "gpu-run" or "cpu-metrics", HDR VMAF's too), so that a crash in libvmaf, the
-// GPU's code or its driver ends that process and not the run (the Python
-// app's run_isolated(..., what="libvmaf")). A child that opened vvdec-vulkan
-// and then failed or crashed, where it did not turn vvdec-vulkan off itself,
-// is run once more with it off (the app's VVdeC on the CPU), still in the
-// caller's GPU turn; not for the GPU's metrics beside VMAF that failed
-// (GpuMetricsFailed), which no decoder mends. Throws what run_isolated throws.
+// The plan's metrics scored in a process of its own (score_plan in the child, `task` "gpu-run" or "cpu-metrics", HDR
+// VMAF's too), so that a crash in libvmaf, the GPU's code or its driver ends that process and not the run. A child that
+// opened vvdec-vulkan and then failed or crashed, where it did not turn vvdec-vulkan off itself, is run once more with
+// it off (the app's VVdeC on the CPU), still in the caller's GPU turn; not for the GPU's metrics beside VMAF that
+// failed (GpuMetricsFailed), which no decoder mends. Throws what run_isolated throws.
 ParsedScores score_plan_apart(std::string_view task, const RunFrames& run, const VmafOptions& options,
                               const GpuPlan& plan, const ProgressCallback& on_progress,
                               const StatusCallback& on_status) {

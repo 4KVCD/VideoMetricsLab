@@ -1,8 +1,5 @@
-// The soundtrack's clock (soundtrack_clock.h): the Python app's test of the
-// same behaviour (tests/test_locked_presentation.py, its soundtrack part).
-// The sound device's clock moves in steps of 10 ms while a frame of 120 fps
-// video lasts 8.3 ms: one frame in five was skipped until it was carried on
-// between its steps.
+// The soundtrack's clock (soundtrack_clock.h). The sound device's clock moves in steps of 10 ms while a frame of 120
+// fps video lasts 8.3 ms: one frame in five was skipped until it was carried on between its steps.
 #include "vml/soundtrack_clock.h"
 
 #include <gtest/gtest.h>

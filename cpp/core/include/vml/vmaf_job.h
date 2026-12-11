@@ -26,15 +26,12 @@ struct VmafJob {
     std::vector<MetricTask> tasks;         // which calculate them (plan_tasks)
     PerceptualBackends perceptual_backends;
     CvvdpSettings cvvdp;  // the display CVVDP models
-    // The saved result, where the run keeps some of its scores, and those
-    // scores (the Python app's cached_result and cached_metrics): they fill
-    // in what the run does not calculate, and a new score replaces a saved
-    // one. With every metric FFmpeg or the GPU's VMAF would calculate saved,
-    // the saved result is the base.
+    // The saved result, where the run keeps some of its scores, and those scores: they fill in what the run does not
+    // calculate, and a new score replaces a saved one. With every metric FFmpeg or the GPU's VMAF would calculate
+    // saved, the saved result is the base.
     std::optional<ComparisonResult> cached_result;
     MetricResultSet cached_metrics;
-    // The video's name in the log: its file's name without the extension
-    // (the Python app's VmafJob.label).
+    // The video's name in the log: its file's name without the extension.
     std::string label;
     // Whether its tasks share one decode of each video (plan_tasks's
     // share_decode), for a plan made anew (calculate_saved_scores_of_other_bars).

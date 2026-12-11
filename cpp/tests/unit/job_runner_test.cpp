@@ -1618,7 +1618,7 @@ TEST(JobRunner, PerceptualMetricsAloneMakeAResult) {
     const ComparisonResult& result = reported.finished.at(0);
     EXPECT_EQ(result.source, std::filesystem::path("reference.mkv"));
     EXPECT_EQ(result.distorted, std::filesystem::path("named encode.mkv"));
-    EXPECT_EQ(result.fps, 25.0);  // the source's, as the Python app has it
+    EXPECT_EQ(result.fps, 25.0);  // the source's
     EXPECT_EQ(result.compared_frame_count, 9);
     EXPECT_EQ(result.source_crop, (CropBox{3840, 1608, 0, 276}));
     ASSERT_NE(result.metric_results.frame("ssimulacra2"), nullptr);

@@ -82,10 +82,8 @@ std::optional<ToolsStatus> usable_tools(const Settings& settings);
 // all be written there.
 bool print_results(const std::string& text);
 
-// Writes `document` to `path` (write_file_whole: its folder made first), as
-// the Python app writes it, its lines ended LF as the window's. Why it could
-// not be written, as the Python app's OSError says it (the path alone left a
-// user guessing), or nothing.
+// Writes `document` to `path` (write_file_whole: its folder made first), its lines ended LF as the window's. Why it
+// could not be written, as the system says it (the path alone left a user guessing), or nothing.
 std::optional<std::string> write_json_file(const std::filesystem::path& path, const nlohmann::ordered_json& document);
 // write_json_file for any file: `bytes` as they are.
 std::optional<std::string> write_bytes_file(const std::filesystem::path& path, const std::string& bytes);
@@ -117,8 +115,7 @@ std::optional<std::string> output_files_refusal(const std::vector<OutputFile>& o
 // that file as it is asked to.
 void add_settings_input(std::vector<InputFile>& inputs, const ProfileArguments& profile);
 
-// A file's bytes. Throws std::runtime_error saying why it could not be read,
-// as the Python app's OSError says it.
+// A file's bytes. Throws std::runtime_error saying why it could not be read, as the system says it.
 std::string read_whole_file(const std::filesystem::path& path);
 
 // Why a raw stream (VideoInfo::is_raw_stream: a .266, .265, .264 or .obu file) that stores no frame rate cannot be

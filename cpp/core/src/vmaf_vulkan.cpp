@@ -63,9 +63,8 @@ constexpr const char* device_variable = "VML_VMAF_VULKAN_DEVICE";
 // (4 x 3) and its numerators (2 limits x 4 scales x 3). VMAF v1's CAMBI
 // sums follow them.
 constexpr std::size_t probe_slots = 1 + 4 * 9 + 4 * 3 + 2 * 4 * 3;
-// The SHA-256 of the sums the probe's frames give, at 8 and then 10 bits:
-// sums whose features are identical to libvmaf's CUDA code's (the Python
-// app's tests/test_vmaf_vulkan.py compares them where CUDA runs).
+// The SHA-256 of the sums the probe's frames give, at 8 and then 10 bits: sums whose features are identical to
+// libvmaf's CUDA code's.
 constexpr std::array<const char*, 2> probe_digests{
     "33668b74708340de30734d996e3b60ea025c4c55a5d977707ea6482467f85dee",
     "76f6f75034298e831c97642952e3682d896b85713efddf8e32d65a19c09bc3b1",
@@ -560,7 +559,8 @@ VulkanProbeFrames vulkan_probe_frames(int bits, int count, int width, int height
     for (int index = 0; index < count; ++index) {
         for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {
-                // numpy's 64-bit product wraps around, and its >> keeps the sign.
+                // Multiplied as unsigned numbers, whose overflow is defined (it wraps around), and shifted as a signed
+                // one, so that the frames are the same bytes on every PC.
                 const auto mixed = static_cast<std::uint64_t>(std::int64_t{x} * 2654435761LL +
                                                               std::int64_t{y} * 40503LL + std::int64_t{index} * 69069LL);
                 const auto product = static_cast<std::int64_t>(mixed * 1103515245ULL);
@@ -619,7 +619,7 @@ std::string vulkan_probe_sums(int device, int bits) {
         for (std::size_t i = 0; i < std::min(sums.size(), probe_slots); ++i) {
             std::uint8_t bytes[8];
             for (int b = 0; b < 8; ++b) {
-                bytes[b] = static_cast<std::uint8_t>(sums[i] >> (8 * b));  // little-endian, as numpy's "<u8"
+                bytes[b] = static_cast<std::uint8_t>(sums[i] >> (8 * b));  // little-endian
             }
             digest.update(bytes, sizeof bytes);
         }

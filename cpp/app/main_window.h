@@ -1,6 +1,5 @@
-// The main window (the Python app's vmaf_app/ui/main_window.py): the user
-// picks a reference video and one or more test videos, sets the options for
-// each, runs the metrics, and browses and compares the results.
+// The main window: the user picks a reference video and one or more test videos, sets the options for each, runs the
+// metrics, and browses and compares the results.
 //
 // The test videos are a table: each row shows the file, its media
 // information and its scores. Each row has its own VmafOptions (crop

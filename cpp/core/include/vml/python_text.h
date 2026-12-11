@@ -1,5 +1,5 @@
-// Reading text as the Python app (v2.0 and before) read it, so that what
-// ffprobe, FFmpeg's logs and settings.json say is taken as it was then.
+// Reading text by Python's rules, so that every version of the app takes what ffprobe, FFmpeg's logs and settings.json
+// say the same way.
 #pragma once
 
 #include <cstddef>

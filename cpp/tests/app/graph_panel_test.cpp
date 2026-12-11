@@ -1,12 +1,6 @@
-// Metric Graphs, held to the Python app's own panel (reference/graph.json):
-// the table and the readouts for runs of every kind of score (but for the
-// readouts' Δ lines, cut from graph.json where the Python app paired
-// different frames or three lines were shown, and for a hover readout's
-// "Time:", the first row's frame's here where the Python app gave the
-// pointer's); and what the
-// graph must keep: XPSNR's infinity in the scores while it is drawn at a
-// stand-in, CVVDP's seconds at their middles, one line per run, a removed
-// line kept away, an image to export.
+// Metric Graphs, held to reference/graph.json: the table and the readouts for runs of every kind of score; and what the
+// graph must keep: XPSNR's infinity in the scores while it is drawn at a stand-in, CVVDP's seconds at their middles,
+// one line per run, a removed line kept away, an image to export.
 #include "dev_tools.h"
 #include "graph_fixtures.h"
 #include "graph_panel.h"
@@ -643,10 +637,8 @@ TEST_F(GraphPanelTest, OnlyALineOfNoRowHasARemoveMark) {
 }
 
 TEST_F(GraphPanelTest, AnUpdatedLineKeepsItsPlace) {
-    // The table lists the lines in the order they were added, and a line set
-    // again (a video's run going on) keeps its place on the page too: in the
-    // readout, the difference's sign and the exported table. (The Python
-    // app's page moved it to the end until release/v2.1 1408056.)
+    // The table lists the lines in the order they were added, and a line set again (a video's run going on) keeps its
+    // place on the page too: in the readout, the difference's sign and the exported table.
     GraphRig rig;
     GraphPanel& panel = rig.panel;
     panel.add_run({shared(vmaf_result("a.mkv", {90, 90, 90, 90})), "a", "row a"});
@@ -764,11 +756,9 @@ TEST_F(GraphPanelTest, TheExportedPngIsTheGraphWithItsKeyedTable) {
 }
 
 TEST_F(GraphPanelTest, ALineWithNoScoresForTheMetricShowsDashesAndExports) {
-    // b's VMAF scored no frame (every score NaN): no value in any of its
-    // statistics, rather than zeros or the PSNR page's shares, and the graph
-    // still exports. b comes first, as the exported table took its bands
-    // from the first line and read past the end of b's. (The Python app's
-    // table and export went wrong too until release/v2.1 c4ac19c.)
+    // b's VMAF scored no frame (every score NaN): no value in any of its statistics, rather than zeros or the PSNR
+    // page's shares, and the graph still exports. b comes first, as the exported table took its bands from the first
+    // line and read past the end of b's.
     GraphRig rig;
     GraphPanel& panel = rig.panel;
     const auto run = [](const std::string& name, float vmaf, float psnr) {

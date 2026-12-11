@@ -1,6 +1,4 @@
-// The window's text in the user's language, as the Python app's
-// vmaf_app/i18n.py gives it, from the same catalogs
-// (resources/translations/<code>.json).
+// The window's text in the user's language, from the catalogs (resources/translations/<code>.json).
 //
 // The app opens in Windows' display language when it has a translation for
 // it, and in English otherwise; Settings > Window > Language can choose
@@ -121,19 +119,15 @@ QString set_language(const QString& code);
 // The code of the language the window is shown in, such as "en" or "de".
 QString language();
 
-// Shows Qt's own dialogs and buttons (Yes, No, Cancel, the file dialogs) in
-// `code` too, from Qt's translation of them, qtbase_<code>.qm, in Qt's
-// translations folder, as the Python app did. On Windows that is the
-// translations folder beside the program, where the build and the package
-// put them, as for any program with Qt's libraries beside it. Returns the
-// translator installed, which the application owns, or nullptr where there
-// is none: for English, and for the languages Qt has not translated
-// (Indonesian, Thai and Vietnamese), whose Qt dialogs stay in English.
+// Shows Qt's own dialogs and buttons (Yes, No, Cancel, the file dialogs) in `code` too, from Qt's translation of them,
+// qtbase_<code>.qm, in Qt's translations folder. On Windows that is the translations folder beside the program, where
+// the build and the package put them, as for any program with Qt's libraries beside it. Returns the translator
+// installed, which the application owns, or nullptr where there is none: for English, and for the languages Qt has not
+// translated (Indonesian, Thai and Vietnamese), whose Qt dialogs stay in English.
 QTranslator* install_qt_translations(const QString& code);
 
-// tr() and the rest give English on this thread while one lives: for text
-// the window shows that also goes to the log, which is always in English
-// (the Python app's in_english).
+// tr() and the rest give English on this thread while one lives: for text the window shows that also goes to the log,
+// which is always in English.
 class InEnglish {
 public:
     InEnglish();
@@ -145,8 +139,7 @@ private:
     bool before_;
 };
 
-// The engine's message shapes the window translates (the Python app's
-// MESSAGE_TEMPLATES).
+// The engine's message shapes the window translates.
 const std::vector<QString>& message_templates();
 
 }  // namespace vml::app

@@ -35,8 +35,7 @@ inline std::vector<CancelToken> job_tokens(const CancelToken& cancel, std::size_
     return tokens;
 }
 
-// Runs a list of videos' tasks in the CPU's and the GPU's queues (the
-// Python app's JobScheduler).
+// Runs a list of videos' tasks in the CPU's and the GPU's queues.
 class Scheduler {
 public:
     Scheduler(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,

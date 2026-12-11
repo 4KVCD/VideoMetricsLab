@@ -68,7 +68,7 @@ std::optional<double> float_of(const Json* value) {
     return std::nullopt;
 }
 
-// A number read as a whole number, or 0 (_whole: int(float(value))).
+// A number read as a whole number, or 0.
 long long whole(const Json* value) {
     const std::optional<double> number = float_of(value);
     if (!number || !std::isfinite(*number)) {
@@ -396,7 +396,7 @@ const Json* member(const Json& object, const char* key) {
     return found == object.end() ? nullptr : &*found;
 }
 
-// A string member, or `fallback` when it is missing (Python's dict.get).
+// A string member, or `fallback` when it is missing.
 std::string string_member(const Json& object, const char* key, const std::string& fallback) {
     const Json* value = member(object, key);
     return value != nullptr && value->is_string() ? value->get<std::string>() : fallback;

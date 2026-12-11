@@ -52,11 +52,9 @@ struct GpuVmafBackend {
     bool check_failed = false;
 };
 
-// The GPU's answer, found once and kept. Each backend is checked in a
-// process of its own where a program to run it is set (isolated.h), as the
-// Python app checks it, under `cancel`: a run's own token inside a run,
-// gpu_probes_token() elsewhere. A check cancelled throws Cancelled and keeps
-// no answer.
+// The GPU's answer, found once and kept. Each backend is checked in a process of its own where a program to run it is
+// set (isolated.h), under `cancel`: a run's own token inside a run, gpu_probes_token() elsewhere. A check cancelled
+// throws Cancelled and keeps no answer.
 GpuVmafBackend gpu_vmaf_backend(const CancelToken& cancel);
 // Whether gpu_vmaf_backend would answer now, without probing or waiting for a
 // probe in progress, with an answer a run keeps: not a failure the window

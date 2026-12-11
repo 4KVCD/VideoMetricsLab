@@ -30,11 +30,9 @@ VmafOptions options_from(const nlohmann::json& fields);
 CvvdpSettings cvvdp_from(const nlohmann::json& item);
 AnalysisRequest request_from(const nlohmann::json& item);
 
-// A temporary folder with a cache in it, and the comparison the Python app
-// saved (metric_cache.json's "stored") to save there, for as many files as a
-// test needs. With VMAF alone, as each score saved is a file written (a few ms
-// on Windows): a test that needs another metric, or several, names them (it
-// has vmaf, psnr, ssimulacra2 and cvvdp).
+// A temporary folder with a cache in it, and a comparison (metric_cache.json's "stored") to save there, for as many
+// files as a test needs. With VMAF alone, as each score saved is a file written (a few ms on Windows): a test that
+// needs another metric, or several, names them (it has vmaf, psnr, ssimulacra2 and cvvdp).
 struct SavedScores {
     explicit SavedScores(const std::vector<std::string>& metrics = {"vmaf"});
 

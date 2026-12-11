@@ -1,5 +1,4 @@
-// A comparison's settings: which of FFmpeg's metrics to calculate, and how
-// (the Python app's VmafOptions, a row's settings in the window).
+// A comparison's settings: which of FFmpeg's metrics to calculate, and how (a row's settings in the window).
 #pragma once
 
 #include <array>
@@ -53,11 +52,8 @@ const std::vector<ResampleTarget>& resample_target_choices();
 // bars found in the run ("1002w").
 ResampleTarget resample_target_of_width(int width);
 
-// A made-up path that stands for a second run of the same test video with
-// the other scale direction (the Python app's
-// synthetic_scale_direction_variant_path). Both directions can then be rows
-// of their own, side by side, without one taking the other's saved scores or
-// graph line.
+// A made-up path that stands for a second run of the same test video with the other scale direction. Both directions
+// can then be rows of their own, side by side, without one taking the other's saved scores or graph line.
 std::filesystem::path synthetic_scale_direction_variant_path(const std::filesystem::path& distorted,
                                                              ScaleDirection direction);
 

@@ -14,9 +14,8 @@
 
 namespace vml::run_parts {
 
-// Reports the progress of runs side by side, a run's parts, as one: that of
-// whichever is behind (the Python app's _Progress), of those still going. And
-// each part's own, as a status (StatusKind::part_counts), where it has one.
+// Reports the progress of runs side by side, a run's parts, as one: that of whichever is behind, of those still going.
+// And each part's own, as a status (StatusKind::part_counts), where it has one.
 class SlowerProgress {
 public:
     SlowerProgress(ProgressCallback on_progress, std::size_t parts)

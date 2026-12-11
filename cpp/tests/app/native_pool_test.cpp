@@ -1,6 +1,4 @@
-// Video Compare's native playback pool: the Python app's tests of the same
-// behaviour (tests/test_locked_native_pool.py), for what is ported
-// (native_pool.h), with stand-ins for the decoders, the presenter and the
+// Video Compare's native playback pool (native_pool.h), with stand-ins for the decoders, the presenter and the
 // soundtrack.
 #include "native_pool.h"
 
@@ -503,12 +501,10 @@ TEST_F(NativePoolTest, AnotherChangeThanCropsStartsTheDecodersAgain) {
     EXPECT_EQ(videos_.size(), made + 2) << "the source and the test video, again";
 }
 
-// Zoomed, the part of the frame in view is drawn where the zoom puts it, in
-// the frame's own pixels (a test video of half the size, scaled up to the
-// source to be compared, gives half the pixels); fitted, the whole frame
-// fills the view's width or height on whole pixels. A test video keeps its
-// shading after its decoder went (the Python app's showed HDR as SDR when the
-// encode was chosen again before its decoder was back).
+// Zoomed, the part of the frame in view is drawn where the zoom puts it, in the frame's own pixels (a test video of
+// half the size, scaled up to the source to be compared, gives half the pixels); fitted, the whole frame fills the
+// view's width or height on whole pixels. A test video keeps its shading after its decoder went (else HDR shows as SDR
+// when the encode is chosen again before its decoder is back).
 TEST_F(NativePoolTest, AZoomedFrameIsPresentedWithThePartInView) {
     distorted_shading_ = std::array<float, 16>{1.0f, 1.0f};
     smaller_second_ = true;

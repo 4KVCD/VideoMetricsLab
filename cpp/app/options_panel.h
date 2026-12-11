@@ -1,6 +1,4 @@
-// The Options panel of the Videos tab (the Python app's
-// vmaf_app/ui/options_panel.py): the settings of the videos selected in the
-// table.
+// The Options panel of the Videos tab: the settings of the videos selected in the table.
 //
 // The panel shows a video's options (show_options, show_cvvdp) and reads
 // them back (read_options). It decides nothing about the rows itself: each
@@ -111,8 +109,7 @@ public:
     // to the rows.
     std::string custom_model_path;
 
-    // The controls. Public, as the Python app's are: the window reads them,
-    // and the tests use them as a user would.
+    // The controls. Public: the window reads them, and the tests use them as a user would.
     QLabel* target_label = nullptr;
     QComboBox* crop_combo = nullptr;
     // Manual's crops, shown with it: the lines cut from the top, bottom, left

@@ -1,6 +1,5 @@
-// Video Compare's zoom (the Python app's vmaf_app/ui/zoom.py): the frame
-// fitted to the view, or at a size of its own, and which part of it is in
-// view, moved by dragging it.
+// Video Compare's zoom: the frame fitted to the view, or at a size of its own, and which part of it is in view, moved
+// by dragging it.
 //
 // One Zoom serves all of the tab's views (the still frames now, playback
 // later), so that switching between the source and an encode keeps the same

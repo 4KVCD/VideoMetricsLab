@@ -1,8 +1,6 @@
-// The window's self-test (the Python app's main.self_test): checks the tools
-// and libraries the app finds at run time, not at build time, and reports
-// what it found. It exists for the packaged build, which has no console:
-// when the build fails to start, or quietly falls back to something slower,
-// the report is the only thing to look at; and the release script runs it
+// The window's self-test: checks the tools and libraries the app finds at run time, not at build time, and reports what
+// it found. It exists for the packaged build, which has no console: when the build fails to start, or quietly falls
+// back to something slower, the report is the only thing to look at; and the release script runs it
 // (VideoMetricsLab.exe --self-test --quiet).
 #pragma once
 

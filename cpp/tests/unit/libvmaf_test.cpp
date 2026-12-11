@@ -23,10 +23,8 @@
 namespace vml {
 namespace {
 
-// The bundled libvmaf predicts the Python app's scores from the same
-// features (reference/predict.json, from vmaf_vulkan.predict), to the
-// last digit: they are the same library's numbers, kept to 6 decimals the
-// same way.
+// The bundled libvmaf predicts the scores of reference/predict.json from its features, to the last digit: they are the
+// same library's numbers, kept to 6 decimals.
 TEST(Libvmaf, PredictsVmafFromFeaturesAsThePythonApp) {
     if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
         GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";

@@ -64,8 +64,7 @@ bool Zoom::drag(double dx, double dy, Extent view, Extent frame, double ratio) {
 }
 
 QString percent_text(double factor) {
-    // As Python's f"{round(factor * 100, 1):g}%": round() gives the double
-    // nearest the correctly rounded tenth, as reading that tenth back does.
+    // To a tenth of a percent, and a whole number without its ".0".
     return QString::fromStdString(format_general(python_round(factor * 100, 1)) + "%");
 }
 

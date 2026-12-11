@@ -50,10 +50,9 @@ std::string reasons_of(const PerceptualFailures& failures, const std::vector<std
     return join(reasons, "; ");
 }
 
-// Calculates a task's SSIMULACRA2, Butteraugli and CVVDP each where it is
-// set to run (the Python app's _MetricRouting). What Vship-fast fails on the
-// GPU is calculated again with stock Vship 5.1.2 where it is bundled, and
-// what that fails too moves to the CPU, whatever the video's length.
+// Calculates a task's SSIMULACRA2, Butteraugli and CVVDP each where it is set to run. What Vship-fast fails on the GPU
+// is calculated again with stock Vship 5.1.2 where it is bundled, and what that fails too moves to the CPU, whatever
+// the video's length.
 class MetricRouting {
 public:
     MetricRouting(const PerceptualRequest& request, const std::vector<std::string>& keys, bool together,

@@ -67,11 +67,9 @@ if(MSVC)
     endif()
 else()
     target_compile_options(vml_compile_options INTERFACE -Wall -Wextra -Wpedantic -Werror
-        # A multiply and an add fused into one instruction round once instead
-        # of twice. Some compilers fuse them on their own (Clang on Apple's
-        # chips), which would change the last digits of the statistics. MSVC
-        # does not, and on Windows the tests ask for the Python app's numbers to
-        # the last digit.
+        # A multiply and an add fused into one instruction round once instead of twice. Some compilers fuse them on
+        # their own (Clang on Apple's chips), which would change the last digits of the statistics. MSVC does not, and
+        # on Windows the tests hold them to the last digit.
         -ffp-contract=off)
 endif()
 

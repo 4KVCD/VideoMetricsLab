@@ -25,7 +25,7 @@ std::string format_hms(double seconds, int decimals) {
     long long fraction = 0;
     if (decimals > 0) {
         const auto scale = static_cast<long long>(std::pow(10, decimals));
-        // Python's round(): halves to the even neighbour.
+        // Halves to the even neighbour.
         const auto units = static_cast<long long>(std::nearbyint(seconds * static_cast<double>(scale)));
         whole = units / scale;
         fraction = units % scale;

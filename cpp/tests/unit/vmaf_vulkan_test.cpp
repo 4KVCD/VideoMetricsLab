@@ -1,6 +1,5 @@
-// The Vulkan engine's binding held to the Python app's (vulkan.json, from
-// vmaf_vulkan.py): the probe's frames on every system, and, on a PC with a
-// GPU Vulkan lists, the features, the scores and the probe.
+// The Vulkan engine's binding held to vulkan.json: the probe's frames on every system, and, on a PC with a GPU Vulkan
+// lists, the features, the scores and the probe.
 #include "vml/vmaf_vulkan.h"
 
 #include <gtest/gtest.h>
@@ -23,8 +22,7 @@ std::string sha256_of(const std::vector<std::uint8_t>& bytes) {
     return digest.hexdigest();
 }
 
-// The probe's frames are the Python app's, byte for byte, at each size and
-// depth.
+// The probe's frames are vulkan.json's, byte for byte, at each size and depth.
 TEST(VmafVulkan, ProbeFramesAreThePythonApps) {
     const Json reference = test::load_reference("vulkan.json");
     ASSERT_FALSE(reference["cases"].empty());

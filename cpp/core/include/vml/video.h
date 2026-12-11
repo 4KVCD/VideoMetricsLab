@@ -1,6 +1,4 @@
-// A video's details (VideoInfo), black-bar crops (CropBox), and the choices
-// that say how two videos are lined up. A port of the parts of
-// vmaf_app/core/models.py they come from.
+// A video's details (VideoInfo), black-bar crops (CropBox), and the choices that say how two videos are lined up.
 #pragma once
 
 #include <filesystem>
@@ -262,7 +260,7 @@ struct VideoInfo {
     // Whether the nominal and the average frame rate differ by more than
     // rounding (soft pulldown's differ by design: not variable).
     bool is_variable_frame_rate() const;
-    // Every field the same, as the Python app's dataclass compares them.
+    // Every field the same.
     bool operator==(const VideoInfo&) const = default;
 };
 

@@ -1,9 +1,6 @@
-// The saved scores, held to the Python app's (reference/metric_cache.json,
-// and the comparison folder reference/metric_cache it saved): the names
-// requests and recipes are filed under, the files a stored result writes
-// (with each score's version, which the Python app left blank but for VMAF's),
-// which scores answer a request, what requests load from the Python app's
-// files, and the VMAF model a loaded result has.
+// The saved scores, held to reference/metric_cache.json and to the comparison folder reference/metric_cache, which a
+// version before v2.1 saved: the names requests and recipes are filed under, the files a stored result writes, which
+// scores answer a request, what requests load from that folder's files, and the VMAF model a loaded result has.
 #include "vml/metric_cache.h"
 #include "vml/colour.h"
 #include "vml/cvvdp.h"
@@ -115,8 +112,8 @@ std::filesystem::file_time_type on_fat(std::filesystem::file_time_type time) {
            std::chrono::seconds(2);
 }
 
-// The Python app's comparison folder (reference/metric_cache), laid where
-// this app files the comparison of `folder`'s s.mp4 and t.mp4 under `base`.
+// The comparison folder reference/metric_cache, laid where this app files the comparison of `folder`'s s.mp4 and t.mp4
+// under `base`.
 void lay_saved_scores(const test::Folder& folder, const std::filesystem::path& base,
                       const ComparisonRecipe& recipe) {
     touch(folder / "s.mp4", "s");
@@ -129,10 +126,9 @@ void lay_saved_scores(const test::Folder& folder, const std::filesystem::path& b
     }
 }
 
-// A loaded result holds the scores `expected` lists (as metric_cache.json
-// lists them), with their frames and provenance, and the label saved; and,
-// where asked, a YUV metric's Y as the plain metric's score it is filed as
-// (saved_as), which the Python app saved apart.
+// A loaded result holds the scores `expected` lists (as metric_cache.json lists them), with their frames and
+// provenance, and the label saved; and, where asked, a YUV metric's Y as the plain metric's score it is filed as
+// (saved_as), which the folder's files hold apart.
 void expect_loaded(const std::optional<std::pair<ComparisonResult, std::string>>& loaded,
                    const nlohmann::json& expected, const std::string& label) {
     if (expected.empty()) {
@@ -179,8 +175,7 @@ void expect_loaded(const std::optional<std::pair<ComparisonResult, std::string>>
     }
 }
 
-// Every request's identity and hash, and the recipe's, are the Python app's
-// to the byte: a saved score is found by them.
+// Every request's identity and hash, and the recipe's, stay the same to the byte: a saved score is found by them.
 TEST(MetricCache, FilesRequestsAndRecipesAsThePythonApp) {
     const nlohmann::json reference = test::load_reference("metric_cache.json");
     for (const nlohmann::json& item : reference.at("requests")) {
@@ -202,9 +197,8 @@ TEST(MetricCache, FilesRequestsAndRecipesAsThePythonApp) {
 }
 
 // What each choice and each fact of the videos adds to the identity its comparison's folder is named by: one byte
-// changed, and every score saved that way is found no more. The requests above are of the Python app's time, before
-// most of these; the ranges' are FrameRange.EachUnitKeepsItsSavedIdentity's. A new field adds a row, and changes no
-// other.
+// changed, and every score saved that way is found no more. The requests above are older than most of these; the
+// ranges' are FrameRange.EachUnitKeepsItsSavedIdentity's. A new field adds a row, and changes no other.
 TEST(MetricCache, EachChoiceNamesItsFolderAsItWasSaved) {
     struct Row {
         const char* what;
@@ -1398,11 +1392,9 @@ TEST_F(SourceOnlyReuse, AutosScoresRankAndListAsOneFolders) {
     EXPECT_NE(from_auto->first.metric_results.frame("psnr")->values.front(), 1.0F);
 }
 
-// Storing a result writes the Python app's context.json and score files:
-// the same names, the same metadata to the byte but for each score's
-// version, which is kept (the Python app saved it blank but for VMAF's) and
-// comes back with the score. A resolution test's keeps its target, and comes
-// back with it.
+// Storing a result writes the context.json and score files of metric_cache.json: the same names, the same metadata to
+// the byte but for each score's version, which is kept (metric_cache.json has it blank but for VMAF's) and comes back
+// with the score. A resolution test's keeps its target, and comes back with it.
 TEST(MetricCache, StoresAResultAsThePythonApp) {
     const auto version_of = [](const MetricResultSet& set, const std::string& key) -> std::optional<std::string> {
         if (const FrameMetricResult* frame = set.frame(key)) {
@@ -1423,8 +1415,7 @@ TEST(MetricCache, StoresAResultAsThePythonApp) {
         const ComparisonResult result = test::result_from(stored.at("result"));
         const std::filesystem::path directory = store_result(folder / "cache", folder / "s.mp4", folder / "t.mp4",
                                                              request.recipe, result, stored.at("label"), request.metrics);
-        // As the Python app's but for the build that saved it and the black-bar
-        // rule, which it did not say
+        // As in metric_cache.json but for the build that saved it and the black-bar rule, which it does not say
         nlohmann::json context = test::read_json(directory / "context.json");
         EXPECT_EQ(context.value("saved_by", ""), build_stamp());
         EXPECT_EQ(context.value("black_bars_rule", 0), black_bars_rule_version);
@@ -4040,9 +4031,8 @@ TEST_F(Av1GrainMark, OnlyMarkedOnesCountOutsideWindows) {
     test::edit_json(directory / "context.json",
                     [](nlohmann::json& context) { context["distorted_info"]["codec_name"] = "av1"; });
     EXPECT_EQ(loaded(), marks_count ? 0 : all);
-    // An AV1 video's grain in another shape: not known either. A video with no
-    // codec named makes the context unreadable on every system
-    // (video_info_from_dict, as the Python app's): nothing loads.
+    // An AV1 video's grain in another shape: not known either. A video with no codec named makes the context unreadable
+    // on every system (video_info_from_dict): nothing loads.
     for (const auto& [change, expected] :
          std::vector<std::pair<std::function<void(nlohmann::json&)>, std::size_t>>{
              {[](nlohmann::json& info) { info["film_grain"] = "av1"; }, marks_count ? 0 : all},
@@ -4096,7 +4086,7 @@ TEST(MetricCache, ALosslessH264PairsScoresSavedBeforeExactDecodingAreCalculatedA
     EXPECT_EQ(all, scores.request.metrics.size());
     EXPECT_EQ(loaded_after("High", "High 4:4:4 Predictive"), 0U);  // saved as by a build without the mark
     EXPECT_EQ(loaded_after("High", std::nullopt), 0U);
-    EXPECT_EQ(loaded_after("High", std::nullopt, "High 10"), all);  // the Python app's context
+    EXPECT_EQ(loaded_after("High", std::nullopt, "High 10"), all);  // a context of before v2.1
     EXPECT_EQ(loaded_after("High", std::nullopt, "High 4:4:4 Predictive"), 0U);
     EXPECT_EQ(loaded_after("High 4:4:4 Predictive", "High 4:4:4 Predictive"), all);
 }
@@ -4286,8 +4276,8 @@ TEST(MetricCache, AnUntaggedVideoIsReadWithTheOthersColours) {
     EXPECT_TRUE(answers(spec, saved, colour_tags(hlg, hlg), false));
 }
 
-// What each request loads from a comparison folder the Python app saved:
-// the same scores, frames and provenance, and nothing where it finds none.
+// What each request loads from a comparison folder that a version before v2.1 saved: the same scores, frames and
+// provenance, and nothing where it finds none.
 TEST(MetricCache, LoadsThePythonAppsSavedScores) {
     const nlohmann::json saved = test::load_reference("metric_cache.json").at("saved");
     const test::Folder folder;
@@ -4302,9 +4292,8 @@ TEST(MetricCache, LoadsThePythonAppsSavedScores) {
     }
 }
 
-// What the window finds for a row in the Python app's saved scores: the
-// scores its ticked metrics ask for, every other score it can show
-// (displayable_metric_specs), and CVVDP's scores for other displays.
+// What the window finds for a row in saved scores of before v2.1: the scores its ticked metrics ask for, every other
+// score it can show (displayable_metric_specs), and CVVDP's scores for other displays.
 TEST(MetricCache, FindsWhatTheWindowShowsAsThePythonApp) {
     const nlohmann::json saved = test::load_reference("metric_cache.json").at("saved");
     const test::Folder folder;
@@ -4339,9 +4328,8 @@ TEST(MetricCache, FindsWhatTheWindowShowsAsThePythonApp) {
     }
 }
 
-// What Recalculate leaves of the Python app's saved scores: each request's
-// scores go, with those that would answer it, and the folder with its last
-// score.
+// What Recalculate leaves of saved scores of before v2.1: each request's scores go, with those that would answer it,
+// and the folder with its last score.
 TEST(MetricCache, ClearsAsThePythonApp) {
     const nlohmann::json clears = test::load_reference("metric_cache.json").at("saved").at("clears");
     for (const nlohmann::json& item : clears) {

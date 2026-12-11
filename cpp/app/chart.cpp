@@ -815,7 +815,7 @@ void ChartWidget::draw_axes(QPainter& painter, const theme::ChartColours& colour
         painter.save();
         painter.translate(14, lines.center().y());
         painter.rotate(-90);
-        // Centred as Python's (-width) // 2 centres it: rounded down.
+        // Centred; the half pixel of an odd width goes to the left.
         painter.drawText(-(metrics.horizontalAdvance(y_axis_label_) + 1) / 2, 0, y_axis_label_);
         painter.restore();
     }

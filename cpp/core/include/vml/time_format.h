@@ -1,5 +1,4 @@
-// Durations as H:MM:SS (a port of vmaf_app/core/time_format.py), and
-// moments in UTC.
+// Durations as H:MM:SS, and moments in UTC.
 #pragma once
 
 #include <chrono>

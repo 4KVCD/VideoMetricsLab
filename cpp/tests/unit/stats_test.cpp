@@ -45,8 +45,7 @@ TEST(Stats, PsnrHvsAveragesTheFramesError) {
               infinity);
 }
 
-// Every statistic the app shows, over the shapes of data it meets (as
-// stats.json lists them), is the Python app's.
+// Every statistic the app shows, over the shapes of data it meets, is stats.json's.
 TEST(Stats, ComputeStatsGivesThePythonAppsStatistics) {
     const nlohmann::json reference = test::load_reference("stats.json");
     ASSERT_FALSE(reference["cases"].empty());

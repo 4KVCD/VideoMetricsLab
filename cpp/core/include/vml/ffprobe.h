@@ -1,4 +1,4 @@
-// Reading a video's details with ffprobe. A port of vmaf_app/core/ffprobe.py.
+// Reading a video's details with ffprobe.
 #pragma once
 
 #include <filesystem>
@@ -15,8 +15,7 @@
 
 namespace vml {
 
-// ffprobe could not read a file; the message says why, as the Python app's
-// does.
+// ffprobe could not read a file; the message says why.
 class ProbeError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;

@@ -19,11 +19,9 @@ std::filesystem::path executable_path();
 // parent reports.
 void crash_quietly();
 
-// From now on, a crash of this process (an access violation, an abort) is
-// written to the end of `file` before the process ends: what happened, where
-// (module and offset), the thread, and the calling stack, as modules and
-// offsets (the Python app's faulthandler). False when the file cannot be
-// opened.
+// From now on, a crash of this process (an access violation, an abort) is written to the end of `file` before the
+// process ends: what happened, where (module and offset), the thread, and the calling stack, as modules and offsets.
+// False when the file cannot be opened.
 bool report_crashes_to(const std::filesystem::path& file);
 
 // Ends this process at once with `exit_code`, without unloading its

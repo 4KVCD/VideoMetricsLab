@@ -1,9 +1,7 @@
-// Native playback's frames, presented: a waitable flip-model swapchain on the
-// decoders' D3D11 device, in a child window of the view, two frames deep. Its
-// shader turns each frame into the display's colours as it draws it at the
-// view's size: NV12/P010 into RGB, and HDR video mapped to SDR or, for an HDR
-// display, converted to PQ in BT.2020. No GStreamer ABI dependencies, pixel
-// readback, or CPU frame allocation.
+// Native playback's frames, presented: a waitable flip-model swapchain on the decoders' D3D11 device, in a child window
+// of the view, two frames deep. Its shader turns each frame into the display's colours as it draws it at the view's
+// size: NV12/P010 into RGB, and HDR video mapped to SDR or, for an HDR display, converted to PQ in BT.2020. No pixel
+// readback or CPU frame allocation.
 //
 // The caller waits for the swapchain (vmaf_present_wait) holding nothing, then
 // draws and presents with the device lock held (vmaf_present_frame): Present

@@ -1,8 +1,6 @@
-// Video Compare's still frames held to the Python app's (reference/
-// frame_extract.json, from its frame_extract.py): each side's filter chain
-// and FFmpeg command in every colour mode, the seek times, the compared size,
-// the HDR family of a video and the SDR white level; and, with FFmpeg, a
-// real frame of a clip.
+// Video Compare's still frames held to reference/frame_extract.json: each side's filter chain and FFmpeg command in
+// every colour mode, the seek times, the compared size, the HDR family of a video and the SDR white level; and, with
+// FFmpeg, a real frame of a clip.
 #include "vml/frame_extract.h"
 
 #include <gtest/gtest.h>
@@ -99,8 +97,8 @@ TEST(FrameExtract, PreparesFramesAsThePythonAppDoes) {
                 const std::vector<std::string> command =
                     build_frame_command("<ffmpeg>", comparison, side, std::stoll(frame), colours.at("display-aware, unknown"));
 #ifndef _WIN32
-                // The Python app's paths are Windows paths, which are no
-                // absolute paths here: compared as this system completes them.
+                // The reference's paths are Windows paths, which are no absolute paths here: compared as this system
+                // completes them.
                 const auto input = std::find(wanted.begin(), wanted.end(), "-i") + 1;
                 *input = platform::path_text(std::filesystem::weakly_canonical(frame_input_path(comparison, side)));
 #endif

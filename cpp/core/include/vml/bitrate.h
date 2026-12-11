@@ -1,6 +1,4 @@
-// A video stream's packets read with ffprobe, and its bitrate graphs: per
-// frame, per second and per group of pictures. A port of
-// vmaf_app/core/bitrate.py.
+// A video stream's packets read with ffprobe, and its bitrate graphs: per frame, per second and per group of pictures.
 //
 // Only the first video stream is read. Audio, subtitles and the container's
 // own bytes are left out on purpose: the Bitrate tab shows how the encoded

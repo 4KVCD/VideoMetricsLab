@@ -1,5 +1,4 @@
-// How every metric pairs the two videos' frames. A port of
-// vmaf_app/core/frame_sync.py.
+// How every metric pairs the two videos' frames.
 //
 // The test video's frame N is compared with the source's frame N, counting
 // from each video's first frame, until either video ends. FFmpeg's

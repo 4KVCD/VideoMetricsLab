@@ -1,7 +1,5 @@
-// What SSIMULACRA2, Butteraugli and CVVDP share wherever they are
-// calculated: what a task is given, their errors, a task's output, and the
-// checks made before a run. A port of the shared parts of
-// vmaf_app/core/perceptual_cpu.py.
+// What SSIMULACRA2, Butteraugli and CVVDP share wherever they are calculated: what a task is given, their errors, a
+// task's output, and the checks made before a run.
 #pragma once
 
 #include <optional>
@@ -70,8 +68,7 @@ public:
     using PerceptualRunError::PerceptualRunError;
 };
 
-// Each metric that could not be scored, with the reason, in the order they
-// failed; a key appears once (the Python app's dict).
+// Each metric that could not be scored, with the reason, in the order they failed; a key appears once.
 using PerceptualFailures = std::vector<std::pair<std::string, std::string>>;
 
 // Sets `key`'s reason, in its place if it is there, else at the end.
@@ -115,9 +112,8 @@ struct LongCpuRun {
 std::optional<LongCpuRun> long_cpu_run(const std::vector<std::string>& keys, const VideoInfo& source,
                                        const VideoInfo& test, const VmafOptions& options);
 
-// A time to give roughly: {3, "day"}, {5, "hour"} or {40, "minute"} (days
-// from 2 days, hours from 2 hours, at least 1 minute), rounded as Python's
-// round() rounds (halves to even, as nearbyint does).
+// A time to give roughly: {3, "day"}, {5, "hour"} or {40, "minute"} (days from 2 days, hours from 2 hours, at least 1
+// minute), a half rounded to the even number.
 std::pair<long long, std::string_view> rough_time(double seconds);
 
 // Throws PerceptualRunError if the two videos cannot be compared by the

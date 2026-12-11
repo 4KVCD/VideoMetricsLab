@@ -1,5 +1,5 @@
-// JSON written as the Python app's json.dumps(value, indent=2) writes it,
-// and as its saved scores write it (reference/python_json.json).
+// JSON written as Python's json.dumps(value, indent=2) writes it, and in the saved scores' form
+// (reference/python_json.json).
 #include "vml/python_json.h"
 
 #include <gtest/gtest.h>

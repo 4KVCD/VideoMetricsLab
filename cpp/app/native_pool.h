@@ -1,10 +1,7 @@
-// Video Compare's native playback (the Python app's LockedNativePool): one
-// decoder per video (the source, and the selected test video with its
-// neighbours), each test frame paired with the source frame of the same
-// number before the one presenter draws either, in time with the source's
-// soundtrack (with the wall clock where it cannot play). The frames are
-// always paired here, never shown by separate sinks, so the two videos
-// cannot drift apart.
+// Video Compare's native playback: one decoder per video (the source, and the selected test video with its neighbours),
+// each test frame paired with the source frame of the same number before the one presenter draws either, in time with
+// the source's soundtrack (with the wall clock where it cannot play). The frames are always paired here, never shown by
+// separate sinks, so the two videos cannot drift apart.
 #pragma once
 
 #include <QFuture>

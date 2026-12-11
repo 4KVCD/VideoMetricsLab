@@ -1,5 +1,4 @@
-// Is there a newer release? Asked once, when the app starts (the Python app's
-// core/update_check.py).
+// Is there a newer release? Asked once, when the app starts.
 //
 // The releases are published on GitHub, and GitHub's public API names the
 // latest one (drafts and pre-releases left out), so no server of our own is

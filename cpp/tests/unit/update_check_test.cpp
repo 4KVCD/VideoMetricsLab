@@ -1,6 +1,5 @@
-// The update check held to the Python app's (reference/update_check.json,
-// from its update_check.py): versions compared as numbers, and GitHub's
-// answers read into the same release, or refused where it refuses them.
+// The update check held to reference/update_check.json: versions compared as numbers, and GitHub's answers read into a
+// release, or refused.
 #include "vml/update_check.h"
 
 #include <gtest/gtest.h>

@@ -1,12 +1,7 @@
-// Saved runs: a comparison's result in a file of its own, to look at again
-// later or on another PC, and read back (the Python app's run_io.save_run
-// and load_run). It and this app open each other's files. They are its
-// files byte for byte, but for two orders: the keys in a score's provenance
-// parameters, which this app keeps sorted (MetricProvenance), and the
-// metrics, which it saves in the registry's order (metrics.h) rather than
-// the order they came in, so that the same scores give the same file after
-// a run and from saved scores. The Python app kept both in the order they
-// were made. Neither order means anything to a reader.
+// Saved runs: a comparison's result in a file of its own, to look at again later or on another PC, and read back. The
+// same scores give the same file after a run and from saved scores: the keys in a score's provenance parameters are
+// sorted (MetricProvenance), and the metrics are in the registry's order (metrics.h). The files of v2.0 and before have
+// both in the order they were made; neither order means anything to a reader.
 #pragma once
 
 #include <filesystem>
@@ -25,16 +20,14 @@ namespace vml {
 // keeps the app's file dialogs away from unrelated JSON files.
 inline constexpr std::string_view result_suffix = ".metrics.json";
 
-// A saved run that cannot be read, saying why as the Python app did.
+// A saved run that cannot be read, saying why.
 class RunFileError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
 
-// What save_run writes: the result under `label` (its test video's name
-// when empty). Throws std::invalid_argument for a NaN or an infinity where
-// a score's cannot be written (the frame rate, say), as Python refuses
-// them.
+// What save_run writes: the result under `label` (its test video's name when empty). Throws std::invalid_argument for a
+// NaN or an infinity where a score's cannot be written (the frame rate, say).
 std::string run_file_text(const ComparisonResult& result, const std::string& label);
 
 // Writes the result to `path`. Throws std::runtime_error when the file

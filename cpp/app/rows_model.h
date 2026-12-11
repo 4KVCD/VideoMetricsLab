@@ -29,14 +29,13 @@
 
 namespace vml::app {
 
-// A run's own line on Metric Graphs: a name no other run has (the Python
-// app's graph_identity, an object of its own).
+// A run's own line on Metric Graphs: a name no other run has.
 std::string new_graph_identity();
 
-// A row's own entry in Video Compare (the Python app's frame_identity).
+// A row's own entry in Video Compare.
 std::string new_frame_identity();
 
-// A run's result on a row (the Python app's CompletedRun).
+// A run's result on a row.
 struct CompletedRun {
     ComparisonResult result;
     // A video's result so far, during its run; its line is updated in place

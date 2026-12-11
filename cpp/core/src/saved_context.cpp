@@ -101,9 +101,8 @@ nlohmann::json frames_short_json(const std::optional<FramesShort>& short_of) {
 
 }  // namespace
 
-// The comparison's context.json: its files, crops, frame rate and recipe.
-// With frames_short (frame_pairing.h) only where the result has one, which
-// the Python app did not write.
+// The comparison's context.json: its files, crops, frame rate and recipe. With frames_short (frame_pairing.h) only
+// where the result has one, so that every other comparison's stays as it was.
 nlohmann::json context_json(const ComparisonResult& result, const std::string& label, const ComparisonRecipe& recipe) {
     nlohmann::json context = {{"format_version", metric_cache_format_version},
             {"label", label},

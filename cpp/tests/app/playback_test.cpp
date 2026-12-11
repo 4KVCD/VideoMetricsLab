@@ -1,6 +1,4 @@
-// Video Compare's playback with FFmpeg: the Python app's tests of the same
-// behaviour (tests/test_playback_recovery.py, test_playback_pool.py), for
-// what is ported (playback_worker.h, video_compare_view.h).
+// Video Compare's playback with FFmpeg (playback_worker.h, video_compare_view.h).
 #include "video_compare_view.h"
 
 #include <QApplication>
@@ -469,9 +467,7 @@ TEST_F(PlaybackTest, AFasterVideosFramesWaitForItsPartner) {
     EXPECT_EQ(presented(*view), 25);
 }
 
-// A failed decoder's message names a test video by its number in the list,
-// and a failed source as the pair shown's (the Python app gave its own key
-// for the decoder: "Video ('distorted', 0) could not play").
+// A failed decoder's message names a test video by its number in the list, and a failed source as the pair shown's.
 TEST_F(PlaybackTest, AVideoThatCannotPlayIsNamedAsTheUserKnowsIt) {
     const auto view = make_view(2);
     std::vector<PlaybackStatus> said;
@@ -485,10 +481,9 @@ TEST_F(PlaybackTest, AVideoThatCannotPlayIsNamedAsTheUserKnowsIt) {
     EXPECT_EQ(playback_line(said[1], true).toStdString(), "Selected video failed: no such file");
 }
 
-// A decoder that has finished (at the end of a short clip, or failed) is
-// deleted once the test video shown no longer needs it. It was kept until
-// the window closed, with the frames it had queued: one more decoder at
-// every switch of test video (in the Python app too).
+// A decoder that has finished (at the end of a short clip, or failed) is deleted once the test video shown no longer
+// needs it. It was kept until the window closed, with the frames it had queued: one more decoder at every switch of
+// test video.
 TEST_F(PlaybackTest, AFinishedDecoderNoLongerWantedIsLetGo) {
     const auto view = make_view(3);
     view->set_decoded_videos(1);

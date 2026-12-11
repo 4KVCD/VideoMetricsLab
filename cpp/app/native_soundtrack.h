@@ -1,8 +1,6 @@
-// The soundtrack Video Compare's native playback is timed by (the Python
-// app's SingleSoundtrack): the source video's, across switches between test
-// videos, played by the app itself (FfmpegSoundtrack: FFmpeg's libraries
-// decode it and WASAPI plays it). Its clock, the samples the sound device
-// has played, times the frames.
+// The soundtrack Video Compare's native playback is timed by: the source video's, across switches between test videos,
+// played by the app itself (FfmpegSoundtrack: FFmpeg's libraries decode it and WASAPI plays it). Its clock, the samples
+// the sound device has played, times the frames.
 #pragma once
 
 #include <QString>

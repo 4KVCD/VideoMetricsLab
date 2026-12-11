@@ -195,8 +195,7 @@ std::map<pid_t, bool>& running_programs() {
     return *running;
 }
 
-// An exit status as Python's subprocess gives it: the exit code, or minus
-// the signal that ended the program.
+// An exit status as one number: the exit code, or minus the signal that ended the program.
 int exit_code_of(int status) {
     if (WIFEXITED(status)) {
         return WEXITSTATUS(status);

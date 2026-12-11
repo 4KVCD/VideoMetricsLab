@@ -73,8 +73,7 @@ struct VshipPart {
     VshipDevice device;
 };
 
-// What a run scores outside FFmpeg, and how (the Python app's _GpuPlan):
-// VMAF, NEG and VMAF v1 on the GPU, or PSNR, SSIM and XPSNR with libvmaf's
+// What a run scores outside FFmpeg, and how: VMAF, NEG and VMAF v1 on the GPU, or PSNR, SSIM and XPSNR with libvmaf's
 // CPU extractors, or HDR VMAF in the app (vmaf_hdr.h).
 struct GpuPlan {
     // With PlanRoute::cpu: each metric's key with itself; with hdr:

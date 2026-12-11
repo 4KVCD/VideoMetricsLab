@@ -10,7 +10,7 @@
 namespace vml {
 
 std::optional<std::vector<long long>> version_tuple(std::string_view text) {
-    // As Python's re.fullmatch(r"v?(\d+(?:\.\d+)*)", text.strip()).
+    // "v2.1" or "2.1", with nothing else but spaces around it.
     text = python_strip(text);
     if (text.starts_with('v')) {
         text.remove_prefix(1);
@@ -41,7 +41,7 @@ std::optional<std::vector<long long>> version_tuple(std::string_view text) {
 bool is_newer(std::string_view candidate, std::string_view current) {
     const std::optional<std::vector<long long>> newer = version_tuple(candidate);
     const std::optional<std::vector<long long>> older = version_tuple(current);
-    return newer && older && *newer > *older;  // as Python compares tuples
+    return newer && older && *newer > *older;  // part by part
 }
 
 Release release_from_answer(std::string_view body) {
@@ -49,7 +49,7 @@ Release release_from_answer(std::string_view body) {
     if (data.is_discarded()) {
         throw UpdateCheckError("GitHub's answer is not JSON");
     }
-    // Each field as Python reads it: str(data.get(name) or default).
+    // Each field as text, or `otherwise` where it is missing or empty.
     const auto field = [&data](const char* name, const std::string& otherwise) {
         if (!data.is_object() || !data.contains(name) || !python_truthy(data.at(name))) {
             return otherwise;

@@ -38,8 +38,7 @@ struct TaskWaits {
     std::vector<std::optional<TaskWait>> tasks;
 };
 
-// One video: its tasks, which the scheduler's CPU and GPU lanes run, their
-// progress, and the result they make together (the Python app's JobRun).
+// One video: its tasks, which the scheduler's CPU and GPU lanes run, their progress, and the result they make together.
 class JobRun {
 public:
     JobRun(Scheduler& scheduler, std::size_t index, const VmafJob& job);

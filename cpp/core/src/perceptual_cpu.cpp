@@ -70,8 +70,7 @@ constexpr std::chrono::milliseconds progress_interval{250};
 // copy of the pair, two 16-bit RGB pictures.
 constexpr std::size_t in_app_picture_bytes_per_pixel = 12;
 
-// A program's output as Python reads it in text mode: its line endings
-// (CR LF, or a lone CR) as LF, and bytes that are not UTF-8 replaced.
+// A program's output as text: its line endings (CR LF, or a lone CR) as LF, and bytes that are not UTF-8 replaced.
 std::string as_text(std::string_view output) {
     std::string text;
     text.reserve(output.size());
@@ -90,9 +89,8 @@ std::string as_text(std::string_view output) {
 
 bool is_digit(char c) { return c >= '0' && c <= '9'; }
 
-// Whether `c` counts as a word character before a score (Python's \w): an
-// ASCII letter, digit or underscore, or a byte of a character past ASCII,
-// most of which are letters.
+// Whether `c` counts as a word character before a score: an ASCII letter, digit or underscore, or a byte of a character
+// past ASCII, most of which are letters.
 bool is_word_character(char c) {
     const auto byte = static_cast<unsigned char>(c);
     return is_digit(c) || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || c == '_' || byte >= 0x80;
@@ -397,10 +395,9 @@ double parse_score(std::string_view metric, std::string_view output) {
 double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, std::size_t width,
                                        Butteraugli* engine) {
     const std::size_t rows = width == 0 ? 0 : distortion_map.size() / width;
-    // The file's Ith value is in its row I / width counted from the bottom.
-    // Each cube is pow's, as numpy's ** makes it: x * x * x differs from it
-    // in the last bits. Its place takes a 32-bit division: many CPUs take
-    // several times as long for a 64-bit one, for every pixel.
+    // The file's Ith value is in its row I / width counted from the bottom. Each cube is pow's, not x * x * x, which
+    // differs in the last bits, and the score must stay the one saved files and the tests have (first made with numpy).
+    // Its place takes a 32-bit division: many CPUs take several times as long for a 64-bit one, for every pixel.
     const auto cube = [distortion_map, width, columns = static_cast<std::uint32_t>(width), rows](std::size_t i) {
         const auto at = static_cast<std::uint32_t>(i);
         const float value = distortion_map[(rows - 1 - at / columns) * width + at % columns];

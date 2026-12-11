@@ -1,8 +1,6 @@
-// SSIMULACRA2, Butteraugli and CVVDP on the GPU, through Vship's C API
-// (Vship 5.1: Vship_InitHandler and Vship_ComputeHandler): the library, the
-// GPU it runs on, and how a video's frames are laid out and described for
-// it. A port of the first parts of vmaf_app/core/perceptual_vship.py; the
-// passes that score are vship_run.h's.
+// SSIMULACRA2, Butteraugli and CVVDP on the GPU, through Vship's C API (Vship 5.1: Vship_InitHandler and
+// Vship_ComputeHandler): the library, the GPU it runs on, and how a video's frames are laid out and described for it.
+// The passes that score are vship_run.h's.
 //
 // One build is bundled, in tools/vship/vulkan, on Windows and macOS: the
 // Vulkan build of Vship-fast (github.com/4KVCD/Vship-fast), a faster fork of
@@ -63,8 +61,7 @@ private:
     PerceptualFailures failures_;
 };
 
-// Vship 5.1's C API's structures, as its VshipAPI.h lays them out (and the
-// Python app's binding declares them).
+// Vship 5.1's C API's structures, as its VshipAPI.h lays them out.
 namespace vship_api {
 
 struct Subsampling {

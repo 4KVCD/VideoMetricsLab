@@ -18,9 +18,8 @@ namespace vml {
 
 namespace {
 
-// A custom VMAF model file's identity, as the Python app files a request
-// under it: its resolved path, size and modification time, or the path
-// alone when the file cannot be read.
+// A custom VMAF model file's identity, which its requests are filed under: its resolved path, size and modification
+// time, or the path alone when the file cannot be read.
 std::string custom_model_identity(const std::string& path) {
     const std::filesystem::path resolved = identity_path(platform::path_from_text(path));
     const std::optional<platform::FileStamp> stamp = platform::file_stamp(resolved);

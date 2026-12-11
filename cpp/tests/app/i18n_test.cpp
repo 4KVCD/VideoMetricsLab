@@ -1,6 +1,4 @@
-// The window's text in each language, held to reference/i18n.json: made by
-// the Python app's vmaf_app/i18n.py from the same catalogs, and kept since
-// as fixed data, changed by hand with a text (the Python app is gone).
+// The window's text in each language, held to reference/i18n.json: fixed data, changed by hand with a text.
 #include "i18n.h"
 
 #include <QCoreApplication>
@@ -47,8 +45,8 @@ private:
     std::vector<NamedValue> list_;
 };
 
-// What differs from the Python app's text, at most the first few, so that a
-// broken rule says what it broke without a thousand lines.
+// What differs from the expected text, at most the first few, so that a broken rule says what it broke without a
+// thousand lines.
 class Differences {
 public:
     void check(const std::string& expected, const QString& actual, const std::string& what) {

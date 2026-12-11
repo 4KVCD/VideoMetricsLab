@@ -398,7 +398,7 @@ std::optional<std::map<std::string, NpyArray>> read_npz(const std::filesystem::p
         }
         const std::string name = stat.m_filename;
         if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".npy") != 0) {
-            continue;  // np.load would keep it as bytes, which no saved score has
+            continue;  // not an array: no saved score has one
         }
         std::size_t size = 0;
         void* bytes = mz_zip_reader_extract_to_heap(&zip, index, &size, 0);

@@ -1,10 +1,8 @@
-// Statistics of a metric's per-frame scores (compute_stats), and the one
-// number for a whole run by the metric's own way of averaging
-// (aggregate_scores). A port of vmaf_app/core/stats.py.
+// Statistics of a metric's per-frame scores (compute_stats), and the one number for a whole run by the metric's own way
+// of averaging (aggregate_scores).
 //
-// Sums are made as numpy makes them (numpy_sum), so on Windows the results
-// are the Python app's to the last digit; elsewhere the tests ask for 12
-// significant digits.
+// Sums are made in numpy's order (numpy_sum): another order gives other last digits, and on Windows the tests hold the
+// results to the last one (elsewhere to 12 significant digits).
 #pragma once
 
 #include <cstddef>

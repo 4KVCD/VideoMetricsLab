@@ -139,7 +139,8 @@ VulkanProbeFrames v1_probe_frames(int bits, int count) {
     for (int index = 0; index < count; ++index) {
         for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {
-                // numpy's 64-bit product wraps around, and its >> keeps the sign.
+                // Multiplied as unsigned numbers, whose overflow is defined (it wraps around), and shifted as a signed
+                // one, so that the frames are the same bytes on every PC.
                 const auto mixed = static_cast<std::uint64_t>(std::int64_t{x} * 2654435761LL +
                                                               std::int64_t{y} * 40503LL + std::int64_t{index} * 69069LL);
                 const auto product = static_cast<std::int64_t>(mixed * 1103515245ULL);

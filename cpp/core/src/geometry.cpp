@@ -17,7 +17,9 @@ bool durations_match(const VideoInfo& source, const VideoInfo& distorted) {
 
 namespace {
 
-// The even number nearest, a half to even, as Python's round() rounds a half.
+// The nearest even number; an odd whole number lies between two, and nearbyint's half-to-even picks the multiple of 4
+// (5 -> 4, 7 -> 8). A saved resolution test records its width alone: its height is worked out with this
+// (resample_down_height), and must stay the one it was scored at.
 int nearest_even(double value) { return static_cast<int>(std::nearbyint(value / 2)) * 2; }
 
 // Why the two videos' frames cannot be paired by number at one frame rate:
@@ -246,7 +248,7 @@ double display_aspect_ratio(const VideoInfo& info, const std::optional<CropBox>&
         return 0.0;
     }
     const auto [numerator, denominator] = sar_fraction(info.sar);
-    // As Python computes it: whole products, then one division.
+    // Whole products, then one division: rounded once.
     return static_cast<double>(static_cast<long long>(width) * numerator) /
            static_cast<double>(static_cast<long long>(height) * denominator);
 }

@@ -1,8 +1,6 @@
-// CVVDP's displays and scores, held to the Python app's (cvvdp.json, from
-// cvvdp.py and perceptual_vship.py): the presets, built-in and saved (a
-// malformed one skipped), each display's identity and JSON for Vship, a
-// request's settings read back, the size CVVDP is calculated at, and the
-// whole video's JOD pooled from its seconds.
+// CVVDP's displays and scores, held to cvvdp.json: the presets, built-in and saved (a malformed one skipped), each
+// display's identity and JSON for Vship, a request's settings read back, the size CVVDP is calculated at, and the whole
+// video's JOD pooled from its seconds.
 #include "vml/cvvdp.h"
 
 #include <gtest/gtest.h>
@@ -60,9 +58,8 @@ TEST(Cvvdp, DescribesDisplaysAsThePythonApp) {
     }
 }
 
-// The user's presets saved and deleted as the Python app saves and deletes
-// them: the list it keeps in Settings, written as it writes it (key for key,
-// a whole resolution as a whole number), or why it refuses.
+// The user's presets saved and deleted: the list kept in Settings (key for key, a whole resolution as a whole number),
+// or why one is refused.
 TEST(Cvvdp, SavesAndDeletesTheUsersPresetsAsThePythonApp) {
     const Json& cases = cvvdp_reference()["user_presets"];
     ASSERT_FALSE(cases.empty());

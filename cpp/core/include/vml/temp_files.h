@@ -1,15 +1,11 @@
-// The app's temporary files and folders, and the removal of those that runs
-// left behind (the Python app's temp_files).
+// The app's temporary files and folders, and the removal of those that runs left behind.
 //
-// A run removes its temporary files as it ends, however it ends. A program
-// that is itself ended outright (End task, a crash, a power cut) cannot, and
-// the pictures of SSIMULACRA2 and Butteraugli on the CPU alone can take more
-// than a gigabyte. So each name is one of the app's prefixes, then the id of
-// the process that made it (temp_prefix), and the next run removes those
-// whose process no longer runs (remove_leftovers). The Python app (v2.0 and
-// before) named them the same way, so either removes what the other left. Names without a process
-// id were made by earlier versions: they are removed once nothing has
-// changed them for a week, as Windows' Disk Cleanup removes temporary files.
+// A run removes its temporary files as it ends, however it ends. A program that is itself ended outright (End task, a
+// crash, a power cut) cannot, and the pictures of SSIMULACRA2 and Butteraugli on the CPU alone can take more than a
+// gigabyte. So each name is one of the app's prefixes, then the id of the process that made it (temp_prefix), and the
+// next run removes those whose process no longer runs (remove_leftovers). Names without a process id were made by
+// earlier versions: they are removed once nothing has changed them for a week, as Windows' Disk Cleanup removes
+// temporary files.
 #pragma once
 
 #include <array>
@@ -37,10 +33,8 @@ inline constexpr std::array<std::string_view, 10> temp_prefixes{
     "vml-keyframes-",  // FFmpeg's listing of a video's first keyframes (vml-cli inspect)
 };
 
-// Writes the file `path` through a temporary file beside it, renamed over it
-// once whole: a full disk or a crash leaves what was there. `write` writes to
-// the temporary file. Throws std::runtime_error saying why, as Python's OSError
-// does.
+// Writes the file `path` through a temporary file beside it, renamed over it once whole: a full disk or a crash leaves
+// what was there. `write` writes to the temporary file. Throws std::runtime_error saying why.
 // A file open for reading elsewhere is replaced once it is closed: the rename
 // is tried again for about 3 seconds (Windows refuses it until then). One
 // refused for another reason (read-only, or no leave to change it) fails at

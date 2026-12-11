@@ -1,10 +1,7 @@
-// How Video Compare's native playback shows its frames (the Python app's
-// LockedPresentation): the app's own Direct3D 11 presenter
-// (resources/native/d3d11_tonemap.dll, native/d3d11_tonemap.cpp) draws them
-// into a swapchain in a window of its own over the view, on the decoders'
-// device, taking one frame per display refresh. On macOS, Metal draws them
-// into a CAMetalLayer in a view of its own over the view
-// (native_presentation_mac.mm), with the same shading.
+// How Video Compare's native playback shows its frames: the app's own Direct3D 11 presenter
+// (resources/native/d3d11_tonemap.dll, native/d3d11_tonemap.cpp) draws them into a swapchain in a window of its own
+// over the view, on the decoders' device, taking one frame per display refresh. On macOS, Metal draws them into a
+// CAMetalLayer in a view of its own over the view (native_presentation_mac.mm), with the same shading.
 //
 // A thread waits, holding no lock, until the swapchain can take a frame, and
 // only then takes the device's lock to draw the frame that is due. The

@@ -57,8 +57,7 @@ PerceptualFailures size_refusals(const PerceptualRequest& request, const std::ve
 
 namespace {
 
-// Scores one task's Vship metrics, in one pass or several (the Python app's
-// _VshipTask).
+// Scores one task's Vship metrics, in one pass or several.
 class VshipTask {
 public:
     VshipTask(const PerceptualRequest& request, const std::vector<std::string>& keys, const VshipDevice& device,

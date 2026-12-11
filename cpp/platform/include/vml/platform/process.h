@@ -1,6 +1,4 @@
-// Starting programs (FFmpeg, ffprobe, the metric tools) and reading what they
-// write. A port of vmaf_app/core/proc.py and the parts of
-// process_control.py the command line needs.
+// Starting programs (FFmpeg, ffprobe, the metric tools) and reading what they write.
 //
 // Every program is started without a console window. terminate() ends it
 // and every program it started. On Windows they also end with the app,
@@ -48,9 +46,8 @@ void keep_error_tail(std::string& kept, std::string_view written);
 // line (cut mid-line only when one line is longer than that).
 std::string error_tail(const std::string& kept);
 
-// `text` with every line ending made "\n" ("\r\n", and a lone "\r"), as
-// Python reads a program's output in text mode: Windows programs end their
-// lines with "\r\n", which would otherwise stay inside the app's messages.
+// `text` with every line ending made "\n" ("\r\n", and a lone "\r"): Windows programs end their lines with "\r\n",
+// which would otherwise stay inside the app's messages.
 std::string universal_newlines(std::string_view text);
 
 struct ProcessOptions {
@@ -93,10 +90,9 @@ struct ProcessOutput {
     bool stopped = false;    // it was ended because the caller's `stop` said so
 };
 
-// An exit code as text, as Python's returncode shows it: on Windows the
-// unsigned code the process ended with (3221225477 for an access violation,
-// the number people search for, not -1073741819); elsewhere as wait() gives
-// it, minus the signal for a program a signal ended.
+// An exit code as text: on Windows the unsigned code the process ended with (3221225477 for an access violation, the
+// number people search for, not -1073741819); elsewhere as wait() gives it, minus the signal for a program a signal
+// ended.
 std::string exit_code_text(int exit_code);
 
 // A running program, its standard output read line by line here and its
@@ -157,17 +153,12 @@ public:
     // When ask_to_stop first asked it; nothing before.
     std::optional<std::chrono::steady_clock::time_point> asked_at() const;
 
-    // Stops the program and every program it started from running, as the
-    // Python app suspends a process tree (proc.py), until a resume() of this
-    // call's own. Each call is a hold of its own, and the program runs again
-    // only once every hold is let go: the CPU metrics' flow control and the
-    // user's Pause each hold it, from their own threads, and neither lets go
-    // of the other's. A call while held stops what was started since: a
-    // launcher's program found after the first call would otherwise run on.
-    // On Windows each process of its job is suspended once, less the console
-    // host Windows gives a console program; Windows counts suspends, so these
-    // nest with any made elsewhere. Elsewhere its process group is sent
-    // SIGSTOP.
+    // Stops the program and every program it started from running, until a resume() of this call's own. Each call is a
+    // hold of its own, and the program runs again only once every hold is let go: the CPU metrics' flow control and the
+    // user's Pause each hold it, from their own threads, and neither lets go of the other's. A call while held stops
+    // what was started since: a launcher's program found after the first call would otherwise run on. On Windows each
+    // process of its job is suspended once, less the console host Windows gives a console program; Windows counts
+    // suspends, so these nest with any made elsewhere. Elsewhere its process group is sent SIGSTOP.
     void suspend();
 
     // Lets go of one hold of suspend(). The last lets every process

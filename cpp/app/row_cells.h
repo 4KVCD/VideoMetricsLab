@@ -19,10 +19,9 @@ namespace vml::app {
 
 class RowMetrics;
 
-// The test-video table's columns, by their stable physical index (the
-// Python app's COL_* numbers): a new column goes last, so that every other
-// keeps its index. The order they are shown in comes from metric_columns(),
-// the order every list of metrics is in (shown_metrics, metric_order.h).
+// The test-video table's columns, by their stable physical index: a new column goes last, so that every other keeps its
+// index. The order they are shown in comes from metric_columns(), the order every list of metrics is in (shown_metrics,
+// metric_order.h).
 enum Column : int {
     col_check,
     col_path,

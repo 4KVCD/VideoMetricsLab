@@ -608,9 +608,8 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
             std::filesystem::remove(folder->path() / crash_report_name, ignored);
         }
     }
-    // In this process's working folder, as the Python app's child is: a
-    // video named by a relative path is found there (the child finds its own
-    // files by the request's path).
+    // In this process's working folder: a video named by a relative path is found there (the child finds its own files
+    // by the request's path).
     platform::ChildProcess child = platform::ChildProcess::start(
         {platform::path_text(*program()), std::string(isolated_argument), std::string(task),
          platform::path_text(request_file)},

@@ -1,6 +1,5 @@
-// SHA-256, the digest Python's hashlib.sha256 gives. The Vulkan engine's
-// self-test compares what a GPU calculates with digests the Python app
-// keeps (vmaf_vulkan._PROBE_SUMS).
+// SHA-256. Among its uses: the names of the saved scores' folders and files (metric_cache.h), and the Vulkan engine's
+// check, which holds what a GPU calculates to digests kept in the code (probe_digests, vmaf_vulkan.cpp).
 #pragma once
 
 #include <array>

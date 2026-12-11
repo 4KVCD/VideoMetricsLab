@@ -1,8 +1,6 @@
-// Windows' own decoders (Media Foundation's, on the GPU through Direct3D 11
-// video) behind gpu_frames.h's C API, for AMD's GPUs: the hand-over only
-// (Params.handover, amd/slots.h, as amf_frames.cpp's), pictures not
-// scaled. gpu_frames.py opens this one first and AMF's (amf_frames.cpp) where
-// it cannot.
+// Windows' own decoders (Media Foundation's, on the GPU through Direct3D 11 video) behind gpu_frames.h's C API, for
+// AMD's GPUs: the hand-over only (Params.handover, amd/slots.h, as amf_frames.cpp's), pictures not scaled. The app
+// (cpp/core/src/gpu_frames.cpp) opens this one first and AMF's (amf_frames.cpp) where it cannot.
 //
 // The same decoder hardware as AMF's, with less in the way: on a Radeon 780M
 // it decoded two 4K HEVC streams at 128 and 149 frames a second together

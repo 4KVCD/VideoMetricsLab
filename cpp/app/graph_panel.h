@@ -1,5 +1,4 @@
-// The Metric Graphs tab (the Python app's vmaf_app/ui/graph_panel.py): each
-// metric's score over time, for several runs at once.
+// The Metric Graphs tab: each metric's score over time, for several runs at once.
 //
 // Several runs (encodes compared with the same or different references) are
 // drawn as lines of their own colours, with one readout for the same frame

@@ -24,13 +24,10 @@ public:
     Cancelled() : std::runtime_error("Canceled by user") {}
 };
 
-// A run's Cancel and Pause, as the Python app's cancel event and process
-// handles hold them; copies share them. The run's code checks cancelled(),
-// and attaches the programs it starts, which Cancel ends at once and Pause
-// holds until resume(): a program held writes nothing, so the code reading
-// it could not look at the flag meanwhile. A program attached after a
-// Cancel is ended at once, and one attached while paused is held at once.
-// Work in a process of its own (isolated.h) is held with that process.
+// A run's Cancel and Pause; copies share them. The run's code checks cancelled(), and attaches the programs it starts,
+// which Cancel ends at once and Pause holds until resume(): a program held writes nothing, so the code reading it could
+// not look at the flag meanwhile. A program attached after a Cancel is ended at once, and one attached while paused is
+// held at once. Work in a process of its own (isolated.h) is held with that process.
 class CancelToken {
     struct State;
 

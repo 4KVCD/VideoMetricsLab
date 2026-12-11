@@ -1,8 +1,5 @@
-// Video Compare's native playback, as the Python app's GStreamer playback
-// decides it (vmaf_app/core/gstreamer_playback.py, locked_presentation.py,
-// d3d11_tonemap.py): which comparisons play natively, and how the
-// presenter's shader shows each video's colours. The decoding and the
-// presenting themselves are the window's (cpp/app/native_*).
+// Video Compare's native playback: which comparisons play natively, and how the presenter's shader shows each video's
+// colours. The decoding and the presenting themselves are the window's (cpp/app/native_*).
 #pragma once
 
 #include <array>
@@ -14,9 +11,8 @@
 
 namespace vml {
 
-// Why a comparison cannot play natively, in the Python app's words, or
-// nothing when it can: unmanaged colours, HDR forced onto untagged video,
-// and HDR primaries the shader does not convert play through FFmpeg.
+// Why a comparison cannot play natively, or nothing when it can: unmanaged colours, HDR forced onto untagged video, and
+// HDR primaries the shader does not convert play through FFmpeg.
 std::optional<std::string> native_playback_problem(const FrameComparison& comparison,
                                                    const PreviewColorSettings& colors);
 
@@ -44,16 +40,13 @@ NativeShading native_shading_mode(const VideoInfo& info, const PreviewColorSetti
 // (9); 1000 nits mapped to SDR white (HLG's display peak too); SDR white, 100.
 std::array<float, 16> shading_parameters(std::string_view kind, std::string_view primaries, bool hdr);
 
-// The presenter's YUV-to-RGB conversion for a frame's planes as its shader
-// samples them (NV12's 8-bit codes / 255, P010's 10-bit codes in the top of
-// 16 bits / 65535): three rows of Y, U and V coefficients and an offset.
-// `matrix` is GStreamer's name for the YUV matrix (bt709, bt601, bt2020,
-// smpte240m, fcc; BT.709 for any other).
+// The presenter's YUV-to-RGB conversion for a frame's planes as its shader samples them (NV12's 8-bit codes / 255,
+// P010's 10-bit codes in the top of 16 bits / 65535): three rows of Y, U and V coefficients and an offset. `matrix`
+// names the YUV matrix (bt709, bt601, bt2020, smpte240m, fcc; BT.709 for any other).
 std::array<float, 12> yuv_to_rgb(std::string_view matrix, bool full_range, bool ten_bit);
 
-// GStreamer's name for a frame's YUV matrix, from FFmpeg's name for it
-// (AVFrame's colorspace); an unknown one taken as GStreamer takes it for a
-// frame `height` rows high: BT.601 up to 576 rows, BT.709 above.
+// The name yuv_to_rgb has for a frame's YUV matrix, from FFmpeg's name for it (AVFrame's colorspace); an unknown one by
+// the frame's `height` in rows: BT.601 up to 576 rows, BT.709 above.
 std::string_view yuv_matrix_name(std::string_view ffmpeg_space, int height);
 
 }  // namespace vml

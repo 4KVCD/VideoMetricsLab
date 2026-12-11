@@ -62,8 +62,7 @@ namespace {
 constexpr double infinity = std::numeric_limits<double>::infinity();
 constexpr float nan = std::numeric_limits<float>::quiet_NaN();
 
-// Every line at the frame the pointer picked, as the Difference band pairs
-// them (the Python app paired by time), or at the one asked for.
+// Every line at the frame the pointer picked, as the Difference band pairs them, or at the one asked for.
 TEST_F(MetricPageTest, TheReadoutSaysEachLinesScoresAtTheFrameRead) {
     struct Point {  // the pointer's, or (y infinite) the graph's key cursor's
         double time;

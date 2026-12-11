@@ -208,10 +208,8 @@ void StatisticsTable::show_rows(const Columns& columns, const std::vector<Row>& 
         }
         // A plain item, handled by cellClicked: a button in the cell would be
         // drawn over the first column before the widths settled.
-        // Its text as the Python app's table had it; drawn by remove_marks_.
-        // A line of a Videos row has none: it is hidden with its tick box,
-        // and goes with its row. Its cell is there all the same, empty, so
-        // the column keeps its width.
+        // Its cross is drawn by remove_marks_. A line of a Videos row has none: it is hidden with its tick box, and
+        // goes with its row. Its cell is there all the same, empty, so the column keeps its width.
         auto* remove = new QTableWidgetItem;
         remove->setFlags(Qt::ItemIsEnabled);
         if (row.removable) {

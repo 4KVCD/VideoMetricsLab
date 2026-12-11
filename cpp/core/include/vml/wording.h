@@ -15,7 +15,7 @@ namespace vml {
 using WordingValue = std::variant<std::string, long long, double>;
 using WordingValues = std::vector<std::pair<std::string, WordingValue>>;
 
-// `text` gives an English text, with its {fields} as the Python app's tr() takes it, in the reader's language with the
+// `text` gives an English text, with its {fields} as the window's tr() takes them, in the reader's language with the
 // fields filled from `values`.
 struct Wording {
     std::function<std::string(std::string_view english, const WordingValues& values)> text;

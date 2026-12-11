@@ -133,8 +133,7 @@ New-Item -ItemType Directory -Path $output -Force | Out-Null
 $exe = Join-Path $output 'VideoMetricsLab.exe'
 $cli = Join-Path $output 'VideoMetricsLab-cli.exe'
 Copy-Item $window $exe
-# Named as the Python app's command line is, so that scripts calling it
-# keep working.
+# The command line has had this name since v2.0: scripts that call it keep working.
 Copy-Item $commandLine $cli
 
 # Qt's libraries and plugins, less what windeployqt would add unasked: the

@@ -33,8 +33,8 @@ using namespace v1_parts;
 
 namespace v1_parts {
 
-// An option's value as libvmaf's option parser reads it (the Python app's
-// _text): Python's str() of it, with true and false as libvmaf takes them.
+// An option's value as libvmaf's option parser reads it: Python's str() of it, with true and false as libvmaf takes
+// them.
 std::string option_text(const Options& value) {
     if (value.is_boolean()) {
         return value.get<bool>() ? "true" : "false";

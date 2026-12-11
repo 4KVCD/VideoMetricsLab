@@ -60,8 +60,7 @@ inline QString file_safe(const QString& text) { return QString::fromStdString(fi
 // A file name for a Save dialog to suggest: `stem` file_safe, then `suffix`.
 inline QString suggested_file_name(const QString& stem, const QString& suffix) { return file_safe(stem) + suffix; }
 
-// A path as the window takes it from a dialog, a drop or the reference box:
-// with the system's separators, as Python's Path gives it.
+// A path as the window takes it from a dialog, a drop or the reference box: with the system's separators.
 inline std::filesystem::path path_of(const QString& text) {
     return platform::path_from_text(text.toStdString()).make_preferred();
 }
@@ -116,8 +115,7 @@ inline QString typed_folder(const QString& typed, const std::filesystem::path& b
 // relative folder stays relative.
 inline QString typed_folder(const QString& typed) { return detail::typed_folder_in(typed, nullptr); }
 
-// Whether two paths name the same file as Python's Path compares them: on
-// Windows, whatever the case of their letters.
+// Whether two paths are the same: on Windows, whatever the case of their letters.
 inline bool same_path(const std::filesystem::path& a, const std::filesystem::path& b) {
 #ifdef _WIN32
     return QString::compare(text_of(std::filesystem::path(a).make_preferred()),
@@ -137,9 +135,8 @@ inline QString same_path_key(const std::filesystem::path& path) {
 #endif
 }
 
-// Whether two paths name the same file once resolved (the Python app's
-// Path.resolve() ==): a saved result records a path as it was given,
-// relative or absolute, with either slash, in any case on Windows.
+// Whether two paths name the same file once resolved: a saved result records a path as it was given, relative or
+// absolute, with either slash, in any case on Windows.
 inline bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
     const auto resolved = [](const std::filesystem::path& path) {
         std::error_code error;

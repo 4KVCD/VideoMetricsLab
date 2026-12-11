@@ -1,6 +1,4 @@
-// The CVVDP display editor (the Python app's CvvdpDisplayDialog): edits the
-// display CVVDP models, and saves it as a preset. Every value changes the
-// score.
+// The CVVDP display editor: edits the display CVVDP models, and saves it as a preset. Every value changes the score.
 #pragma once
 
 #include <QString>

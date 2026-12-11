@@ -1,7 +1,5 @@
-// The window's saved scores (the Python app's MainWindow, its "persistent
-// result cache" part): each row's scores looked up off the window's thread
-// when it is added or the reference changes, a run's saved as it finishes,
-// and the table's right-click menu: Recalculate, which forgets a row's, and
+// The window's saved scores: each row's scores looked up off the window's thread when it is added or the reference
+// changes, a run's saved as it finishes, and the table's right-click menu: Recalculate, which forgets a row's, and
 // Export results.
 #include <QMenu>
 
@@ -204,10 +202,8 @@ void MainWindow::end_stream_status() {
 }
 
 void MainWindow::reload_saved_scores(const std::vector<int>& rows) {
-    // Looks the rows' saved scores up again after a change to what they ask
-    // for (the Python app's _reload_cached_for_rows): scores saved since the
-    // last lookup come back, and the rows of a lookup whose answers the
-    // change made the window refuse are asked about again.
+    // Looks the rows' saved scores up again after a change to what they ask for: scores saved since the last lookup
+    // come back, and the rows of a lookup whose answers the change made the window refuse are asked about again.
     std::vector<std::filesystem::path> paths;
     for (const int row : rows) {
         paths.push_back(rows_[static_cast<std::size_t>(row)]->path);

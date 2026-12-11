@@ -1,7 +1,5 @@
-// The window's runs (the Python app's MainWindow, from _on_run_clicked to
-// _on_all_finished): the ticked videos' metrics calculated on a ComparisonRun,
-// the status line saying how much is done and for how long, a line for each
-// video in progress, and each video's scores in its row as they arrive.
+// The window's runs: the ticked videos' metrics calculated on a ComparisonRun, the status line saying how much is done
+// and for how long, a line for each video in progress, and each video's scores in its row as they arrive.
 #include <QDateTime>
 #include <QFileInfo>
 #include <QLineEdit>

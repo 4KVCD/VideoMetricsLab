@@ -52,9 +52,8 @@ nlohmann::ordered_json video_info_to_dict(const VideoInfo& info) {
             {"color_transfer", info.color_transfer},
             {"color_primaries", info.color_primaries},
             {"chroma_location", info.chroma_location}};
-    // Each only where set, so that a dict without them stays as the Python
-    // app wrote it. Without the profile, pick_decode takes H.264 as one that
-    // Intel's and AMD's GPUs may decode wrongly.
+    // Each only where set, so that a video without them gives the same bytes as in files saved before these fields
+    // existed. Without the profile, pick_decode takes H.264 as one that Intel's and AMD's GPUs may decode wrongly.
     if (!info.profile.empty()) {
         dict["profile"] = info.profile;
     }

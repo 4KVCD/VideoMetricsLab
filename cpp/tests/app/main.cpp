@@ -1,9 +1,7 @@
-// The window's tests run with no screen (Qt's offscreen platform), as the
-// Python app's do; with VML_TEST_ON_SCREEN=1, on the display, for the tests
-// of what only shows there (native playback, which is off offscreen). A dialog that opens would wait for a click that never
-// comes: it fails the test instead, and is closed so the tests go on. No
-// test keeps the PC awake: a run's request to is a stand-in's. The program
-// runs in a home folder of its own (private_home.h).
+// The window's tests run with no screen (Qt's offscreen platform); with VML_TEST_ON_SCREEN=1, on the display, for the
+// tests of what only shows there (native playback, which is off offscreen). A dialog that opens would wait for a click
+// that never comes: it fails the test instead, and is closed so the tests go on. No test keeps the PC awake: a run's
+// request to is a stand-in's. The program runs in a home folder of its own (private_home.h).
 #include <QApplication>
 #include <QTimer>
 #include <QWidget>

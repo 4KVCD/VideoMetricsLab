@@ -1,5 +1,4 @@
-// The window's tab change: the tab opened brought up to date (the result
-// tabs by ResultTabs, the Python app's _sync_graph).
+// The window's tab change: the tab opened brought up to date (the result tabs by ResultTabs).
 #include "main_window.h"
 
 #include "quick_save.h"

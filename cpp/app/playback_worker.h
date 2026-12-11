@@ -1,6 +1,5 @@
-// Video Compare's videos decoded by FFmpeg for playback (the Python app's
-// vmaf_app/ui/playback_worker.py): one worker per video, the source, the
-// test video shown and its neighbours, each a few frames ahead.
+// Video Compare's videos decoded by FFmpeg for playback: one worker per video, the source, the test video shown and its
+// neighbours, each a few frames ahead.
 //
 // The workers have no clocks of their own: the view keeps the one playback
 // clock, and takes the frames due from each (drain_through). Picture bytes

@@ -4,8 +4,7 @@ namespace vml::cli::argument_texts {
 
 // ------------------------------------------------------------------ the texts
 //
-// As Python's argparse prints them where its output is not a terminal (80
-// columns wide). The reference test holds them to the Python app's.
+// As Python's argparse prints them where its output is not a terminal (80 columns wide).
 
 const char* const top_usage = "usage: VideoMetricsLab-cli [-h] [--version] COMMAND ...\n";
 

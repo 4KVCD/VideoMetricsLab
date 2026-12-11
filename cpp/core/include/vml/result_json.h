@@ -1,9 +1,6 @@
-// A result's parts as JSON, in the one form the Python app's saved runs
-// (run_io) and saved scores' context.json (metric_cache) both write: a field
-// added to VideoInfo is saved by both or by neither. Written in Python's key
-// order (ordered_json); the saved scores sort them. Ports of models.py's
-// crop_to_dict, crop_from_dict, video_info_to_dict and video_info_from_dict,
-// and metric_results.py's provenance_to_dict and provenance_from_dict.
+// A result's parts as JSON, in the one form that saved runs (run_file.h) and the saved scores' context.json
+// (metric_cache.h) both have: a field added to VideoInfo is saved by both or by neither. The keys keep the order they
+// are written in (ordered_json); the saved scores sort them.
 #pragma once
 
 #include <nlohmann/json.hpp>

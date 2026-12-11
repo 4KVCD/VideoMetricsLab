@@ -1,9 +1,6 @@
-// dav1d's structures, as mirrored: the few of its public API that the app's
-// AV1 decoding uses, laid out as dav1d's headers lay them out, so that the
-// app needs neither those headers nor an import library and loads dav1d.dll
-// by its path (the Python app's from its GStreamer wheel; the C++ app's
-// package carries the same file). Used by software_frames.cpp (the GPU
-// metrics' software decoder) and by the C++ app's Video Compare playback
+// dav1d's structures, as mirrored: the few of its public API that the app's AV1 decoding uses, laid out as dav1d's
+// headers lay them out, so that the app needs neither those headers nor an import library and loads dav1d.dll by its
+// path. Used by software_frames.cpp (the GPU metrics' software decoder) and by Video Compare's playback
 // (cpp/app/native_dav1d.cpp); each checks dav1d's API version before use.
 #pragma once
 
@@ -11,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// dav1d's API 7 (dav1d 1.x from 1.3 on; GStreamer 1.28 ships 1.5).
+// dav1d's API 7 (dav1d 1.x from 1.3 on).
 struct Dav1dUserData {
     const uint8_t *data;
     void *ref;

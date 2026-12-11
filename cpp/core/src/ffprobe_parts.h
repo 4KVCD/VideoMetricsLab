@@ -21,8 +21,7 @@ namespace vml::ffprobe_parts {
 // The log of all its files (its name a constant: no state).
 inline const app_log::Logger logger("vml.ffprobe");
 
-// Keys in the order ffprobe wrote them, as Python's dicts keep them: a tag
-// is found by the first key that matches.
+// Keys in the order ffprobe wrote them: a tag is found by the first key that matches.
 using Json = nlohmann::ordered_json;
 
 inline std::string text(const std::filesystem::path& path) { return platform::path_text(path); }

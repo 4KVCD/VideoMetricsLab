@@ -16,11 +16,10 @@ namespace {
 // (SSIMULACRA2 below -99.99): its line alone then goes on further right.
 constexpr double widest_sample = -88.88;
 
-// How long a text is as Python counts it: in characters, not UTF-16 units.
+// How long a text is in characters, not UTF-16 units.
 int length_of(const QString& text) { return static_cast<int>(text.toUcs4().size()); }
 
-// `text` filled with spaces on the right to `width` characters, as Python's
-// f"{text:<{width}}".
+// `text` filled with spaces on the right to `width` characters.
 QString pad_right(const QString& text, int width) {
     const int missing = width - length_of(text);
     return missing > 0 ? text + QString(missing, ' ') : text;

@@ -1,5 +1,5 @@
-// Numbers as text, written as the Python app (v2.0 and before) wrote them,
-// so that the app's CSV and JSON files and its tables read as they did.
+// Numbers as text in the forms Python writes them. The app's CSV and JSON files and its tables have those forms:
+// scripts read them, and a file saved again must hold the same text.
 #pragma once
 
 #include <cstdint>

@@ -1,8 +1,5 @@
-// Video Compare's native playback decisions held to the Python app's
-// (reference/native.json, from its gstreamer_playback.py,
-// locked_presentation.py and d3d11_tonemap.py): which comparisons play
-// natively and why not, what the presenter's shader does to each video's
-// colours and with which parameters, and the YUV-to-RGB rows.
+// Video Compare's native playback decisions held to reference/native.json: which comparisons play natively and why not,
+// what the presenter's shader does to each video's colours and with which parameters, and the YUV-to-RGB rows.
 #include "vml/native_playback.h"
 #include "vml/platform/system.h"
 

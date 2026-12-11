@@ -47,13 +47,12 @@ std::optional<std::filesystem::path> v1_model_file(const VmafOptions& options);
 
 // ---- score_logs.cpp
 
-// One run's per-frame scores, as the Python app's FrameScores keeps them
-// (32-bit floats; NaN where a frame has none), by metric key.
+// One run's per-frame scores by metric key: 32-bit floats, NaN where a frame has none.
 struct ParsedScores {
     std::vector<int> frame;
     std::vector<double> time;
     std::map<std::string, std::vector<float>> metrics;
-    std::vector<std::string> order;  // the keys in the Python app's order
+    std::vector<std::string> order;  // the keys, in column_keys' order
     // Metrics asked for that the run did not score, with why (the others stand).
     std::map<std::string, std::string> failed;
     // PairScores::features_on_gpu: HDR VMAF where the GPU calculated its features.
@@ -76,8 +75,8 @@ std::vector<double> times_of(const std::vector<int>& frames, double fps);
 void keep_range(ParsedScores& scores, const FrameRange& range, double fps);
 
 // The metrics a run gives scores of, in the order a result has them (ParsedScores::order), which its saved run and its
-// tables keep: the Python app's first, then those only the app scores, then the planes. Not VMAF YUV and its Y, made
-// of others' scores (JobRun::merged).
+// tables keep: the oldest metrics first, then those added since, then the planes. Not VMAF YUV and its Y, made of
+// others' scores (JobRun::merged).
 inline constexpr std::array column_keys{
     "vmaf",       "psnr",          "ssim",          "xpsnr",         "vmaf_neg",      "vmaf_v1",
     "vmaf_hdr",   "psnr_yuv",      "psnr_yuv_mse",  "ssim_yuv",      "ms_ssim",       "ms_ssim_yuv",

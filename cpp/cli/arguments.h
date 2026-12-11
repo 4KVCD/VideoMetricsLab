@@ -1,5 +1,4 @@
-// The command line's arguments, read as the Python app's argparse parser
-// reads them: the same commands and options, unambiguous abbreviations of
+// The command line's arguments, read as Python's argparse reads them (argument_parser.h): unambiguous abbreviations of
 // long options, --option=value, and exit code 2 for a wrong command.
 #pragma once
 

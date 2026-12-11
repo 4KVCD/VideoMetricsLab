@@ -1,8 +1,6 @@
-// Vship's view of a video, held to the Python app's (vship.json, from
-// perceptual_vship.py and colour.py): the layouts FFmpeg sends frames in and
-// their sizes, the colour spaces Vship is given, the filter chains and
-// outputs, the sizes compared at, and the GPUs and sizes a metric is refused
-// at. On a PC with a GPU Vship can use, the probe finds it.
+// Vship's view of a video, held to vship.json: the layouts FFmpeg sends frames in and their sizes, the colour spaces
+// Vship is given, the filter chains and outputs, the sizes compared at, and the GPUs and sizes a metric is refused at.
+// On a PC with a GPU Vship can use, the probe finds it.
 #include "vml/vship.h"
 
 #include <gtest/gtest.h>
@@ -64,8 +62,7 @@ void expect_image(const Json& expected, const VshipImageFormat& image) {
               expected["plane_order"].get<std::vector<int>>());
 }
 
-// Each decoded pixel format becomes the Python app's layout, with its
-// frames' sizes, or the same refusal.
+// Each decoded pixel format becomes vship.json's layout, with its frames' sizes, or its refusal.
 TEST(Vship, LaysFramesOutAsThePythonApp) {
     for (const Json& expected : vship_reference()["formats"]) {
         SCOPED_TRACE(expected["pix_fmt"].get<std::string>());

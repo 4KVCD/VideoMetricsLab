@@ -93,9 +93,8 @@ std::pair<std::vector<std::string>, std::string> software_codecs();
 // codecs the app asks it for.
 std::pair<std::vector<std::string>, std::string> decoder_codecs(std::string_view backend);
 
-// dav1d.dll, which decodes AV1 in software, for the software decoder and
-// for Video Compare's playback: beside FFmpeg's libraries, where a packaged
-// build has the Python app's and a development build has none.
+// dav1d.dll, which decodes AV1 in software, for the software decoder and for Video Compare's playback: beside FFmpeg's
+// libraries (scripts/build_dav1d.ps1).
 std::filesystem::path dav1d_library_path();
 
 // splot's library, which decodes AV2 (scripts/build_splot.ps1,

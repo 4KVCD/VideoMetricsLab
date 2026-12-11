@@ -1,5 +1,5 @@
-// Tables as text: the command line's tables (its results, target's, the
-// quality gates'), its columns lined up as Python's str.ljust / rjust do.
+// Tables as text: the command line's tables (its results, target's, the quality gates'), its columns lined up with
+// spaces.
 #pragma once
 
 #include <string>

@@ -137,8 +137,7 @@ std::filesystem::path builtin_model_path(std::string_view model_id) {
     if (file == nullptr) {
         throw std::invalid_argument("Unknown built-in VMAF model: " + std::string(model_id));
     }
-    // Separators as the system writes them (backslashes on Windows), as the
-    // Python app's resolved path has them.
+    // Separators as the system writes them (backslashes on Windows).
     const std::filesystem::path path = (resource_folder() / "models" / platform::path_from_text(*file)).make_preferred();
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error)) {

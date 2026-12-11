@@ -125,8 +125,8 @@ DetectionOutput run_ffmpeg(const std::vector<std::string>& command, const Cancel
     }
 }
 
-// The last line of FFmpeg's error output (the output as a whole stripped of
-// spaces at both ends first, as Python strips it); empty if it wrote none.
+// The last line of FFmpeg's error output (the output as a whole stripped of spaces at both ends first); empty if it
+// wrote none.
 std::string last_error_line(const std::string& errors) {
     const std::size_t first = errors.find_first_not_of(" \t\r\n\f\v");
     if (first == std::string::npos) {

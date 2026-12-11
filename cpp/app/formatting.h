@@ -1,6 +1,5 @@
-// How probe results and scores are rendered as text and colour in the table
-// (the Python app's vmaf_app/ui/formatting.py): data in, something to show
-// out, so the wording and thresholds are in one place.
+// How probe results and scores are rendered as text and colour in the table: data in, something to show out, so the
+// wording and thresholds are in one place.
 #pragma once
 
 #include <QString>
@@ -49,10 +48,8 @@ QString preset_label(const CvvdpPreset& preset);
 // as the Settings and Options lists show it.
 QString automatic_cvvdp_label();
 
-// A display in one line, for tooltips, in the window's language (the Python
-// app's display_description): '30" 3840x2160 SDR, 200 nits, 250 lux, 0.75 m
-// (2.0 x screen height)'. CvvdpDisplay::describe() gives it in English, for
-// the log.
+// A display in one line, for tooltips, in the window's language: '30" 3840x2160 SDR, 200 nits, 250 lux, 0.75 m (2.0 x
+// screen height)'. CvvdpDisplay::describe() gives it in English, for the log.
 QString display_description(const CvvdpDisplay& display);
 
 // A mean's tooltip where `infinite` of its `count` frames scored infinity

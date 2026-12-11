@@ -1,6 +1,5 @@
-// The window's reference video (the Python app's MainWindow, its source
-// part): choosing it, reading it with ffprobe, and what a new one changes
-// in the rows already listed.
+// The window's reference video: choosing it, reading it with ffprobe, and what a new one changes in the rows already
+// listed.
 #include "main_window.h"
 #include "run_waits.h"
 #include "result_tabs.h"

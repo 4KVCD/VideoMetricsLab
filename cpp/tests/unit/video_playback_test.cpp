@@ -1,9 +1,7 @@
-// Video Compare's playback commands held to the Python app's (reference/
-// playback.json, from its video_playback.py): each video's decoding command
-// as a decoder worker runs it, for pairs with HDR, crops, black bars still to
-// detect and untagged video, both sides and the source as it is played, in
-// every processing and colour mode, fitted and at full size; the sizes
-// decoded at; the test videos decoded beside the one shown; the soundtrack.
+// Video Compare's playback commands held to reference/playback.json: each video's decoding command as a decoder worker
+// runs it, for pairs with HDR, crops, black bars still to detect and untagged video, both sides and the source as it is
+// played, in every processing and colour mode, fitted and at full size; the sizes decoded at; the test videos decoded
+// beside the one shown; the soundtrack.
 #include "vml/video_playback.h"
 
 #include <gtest/gtest.h>
@@ -59,9 +57,8 @@ std::optional<std::string> accel_from(const Json& data) {
     return data.is_null() ? std::nullopt : std::optional(data.get<std::string>());
 }
 
-// The Python app's command, its input as this system completes it: the
-// Python app's paths are Windows paths, which are no absolute paths
-// elsewhere (and which each standard library completes its own way).
+// The reference's command, its input as this system completes it: the reference's paths are Windows paths, which are no
+// absolute paths elsewhere (and which each standard library completes its own way).
 std::vector<std::string> wanted_command(const Json& expected, [[maybe_unused]] const std::filesystem::path& input) {
     std::vector<std::string> wanted = expected.get<std::vector<std::string>>();
 #ifndef _WIN32

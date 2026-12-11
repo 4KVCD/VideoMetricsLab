@@ -1,7 +1,5 @@
-# The engine's and the command line's tests. Their expected values
-# (reference/) are the Python app's answers, made by its own code when the
-# app was ported, so a test that passes says the C++ code gives them, but
-# where a change since has edited one on purpose.
+# The engine's and the command line's tests. Their expected values (reference/) are fixed data, edited only on purpose
+# (README.md).
 add_executable(vml_tests
     unit/main.cpp
     unit/adding_a_metric_test.cpp

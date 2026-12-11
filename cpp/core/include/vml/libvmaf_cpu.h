@@ -2,7 +2,6 @@
 // libvmaf's CPU feature extractors (libvmaf.h): the same extractors FFmpeg's
 // libvmaf filter runs, and libvmaf-fast's port of FFmpeg's xpsnr filter. The
 // run (ffmpeg_run.h) decides when to use them instead of FFmpeg's filters.
-// A port of vmaf_app/core/libvmaf_cpu.py.
 #pragma once
 
 #include <cstddef>

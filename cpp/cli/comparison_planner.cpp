@@ -104,11 +104,9 @@ std::string long_cpu_run_note(const LongCpuRun& run) {
            " of scoring on a 24-core CPU. Not recommended for over 10 minutes; --range scores a part.";
 }
 
-// Adds the job that calculates what `video` asks for, less what is saved
-// under `cache_folder` (when `use_saved`; a saved comparison's files are
-// recorded there when `save`), looked for with `stream_reads`; with everything saved, takes the
-// saved result and adds none (the Python app's cli._queue). `setup` is
-// pair_setup's (pair_job.h).
+// Adds the job that calculates what `video` asks for, less what is saved under `cache_folder` (when `use_saved`; a
+// saved comparison's files are recorded there when `save`), looked for with `stream_reads`; with everything saved,
+// takes the saved result and adds none. `setup` is pair_setup's (pair_job.h).
 void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const PerceptualBackends& backends,
            const CvvdpSettings& cvvdp, bool use_saved, bool save, const std::filesystem::path& cache_folder,
            StreamReads& stream_reads, std::vector<VmafJob>& jobs) {

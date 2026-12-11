@@ -205,8 +205,7 @@ int devices(const DevicesArguments& arguments, const Settings& settings) {
         print_error(*wrong);
         return exit_usage;
     }
-    // Ctrl+C ends the command at once with exit code 130, as the Python
-    // app's KeyboardInterrupt ends it; a check under way ends with it.
+    // Ctrl+C ends the command at once with exit code 130; a check under way ends with it.
     platform::on_interrupt([] { platform::end_process_now(exit_cancelled); });
     // Checked anew, not answered by an earlier start: a user asks to know
     // how the GPU does now. What passes is saved again.

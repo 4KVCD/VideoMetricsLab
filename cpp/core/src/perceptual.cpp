@@ -108,10 +108,8 @@ CropPair resolve_crops(const std::string& ffmpeg, const VideoInfo& source, const
                                       : "Detecting black bars in source and distorted\xE2\x80\xA6",
                           source_only ? std::vector{source.path} : std::vector{source.path, distorted.path});
     }
-    // Black bars are detected from samples across the whole file, not
-    // only the part compared: a short range may fall entirely in
-    // a dark intro, which must not decide the crop. Decoded in software,
-    // as the Python app's perceptual metrics detect them.
+    // Black bars are detected from samples across the whole file, not only the part compared, decoded in software (no
+    // -hwaccel given): a short range may fall entirely in a dark intro, which must not decide the crop.
     CropPair crops{std::nullopt, std::nullopt};
     try {
         crops = crops_for(crop, ffmpeg, source, distorted, cancel, std::nullopt, std::nullopt, scale_algorithm);

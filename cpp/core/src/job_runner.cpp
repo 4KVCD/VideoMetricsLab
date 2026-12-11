@@ -83,7 +83,7 @@ void Scheduler::run() {
     }
     std::vector<std::thread> threads;
     for (std::size_t lane = 0; lane + 1 < lanes.size(); ++lane) {
-        // Named in the log as the Python app named them.
+        // The lanes' names in the log.
         std::string thread_name = lanes[lane] == Device::gpu ? "vmaf-gpu" : "vmaf-cpu-0";
         threads.emplace_back([this, pool = lanes[lane], thread_name = std::move(thread_name)]() mutable {
             app_log::set_thread_name(std::move(thread_name));

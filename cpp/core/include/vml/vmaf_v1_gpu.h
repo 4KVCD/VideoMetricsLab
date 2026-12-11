@@ -1,6 +1,5 @@
-// VMAF v1 with the GPU: the score FFmpeg's libvmaf gives for a VMAF v1 model
-// (vmaf_v1.0.16 and its variants), several times faster. A port of
-// vmaf_app/core/vmaf_v1_gpu.py.
+// VMAF v1 with the GPU: the score FFmpeg's libvmaf gives for a VMAF v1 model (vmaf_v1.0.16 and its variants), several
+// times faster.
 //
 // VMAF v1 is predicted from four features:
 // - ADM3 and motion3, about two thirds of the CPU's work, are calculated on

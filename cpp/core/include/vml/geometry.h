@@ -1,7 +1,5 @@
-// The geometry of a comparison: the picture each video gives once its crop
-// is applied, the size the two are compared at, their shapes on screen, and
-// whether two videos can be compared at all. A port of
-// vmaf_app/core/geometry.py.
+// The geometry of a comparison: the picture each video gives once its crop is applied, the size the two are compared
+// at, their shapes on screen, and whether two videos can be compared at all.
 #pragma once
 
 #include <optional>

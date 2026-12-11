@@ -1,6 +1,4 @@
-// Video Compare's playback view (the Python app's
-// vmaf_app/ui/video_compare_view.py): the source against the test video
-// shown, frame by frame in step.
+// Video Compare's playback view: the source against the test video shown, frame by frame in step.
 //
 // Natively where it can (NativePool, Windows): FFmpeg's libraries decode on
 // the GPU and the app's presenter draws the pair, HDR included. Otherwise

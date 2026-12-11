@@ -54,11 +54,11 @@ StreamChoice vulkan_streams(const StreamFacts& facts, const std::vector<DecodePl
 
 // VMAF v1. When the engine reads pictures where the decoder left them (V1Scorer's pictures mode), they stay the
 // decoder's until the GPU is done with them: two pairs being matched up, the frames in flight (3), and the previous
-// source picture for motion. That takes six of a decoder's slots, and is faster (the Python app's, 4K HEVC:
-// 98.2 -> 106.1 fps). It is used for two H.264 videos too. Windows' H.264 decoder gives layers of a texture array,
-// which are copied into textures of their own anyway (native/mf_frames.cpp), so the speed is the same (1080p:
-// 251.0 -> 251.3 fps), but it uses less GPU memory, because the engine's buffers for the planes are not made
-// (1080p: 342 -> 291 MB committed).
+// source picture for motion. That takes six of a decoder's slots, and is faster (measured before v2.1, 4K HEVC: 98.2 ->
+// 106.1 fps). It is used for two H.264 videos too. Windows' H.264 decoder gives layers of a texture array, which are
+// copied into textures of their own anyway (native/mf_frames.cpp), so the speed is the same (1080p: 251.0 -> 251.3
+// fps), but it uses less GPU memory, because the engine's buffers for the planes are not made (1080p: 342 -> 291 MB
+// committed).
 StreamChoice v1_streams(const StreamFacts& facts, const std::vector<DecodePlan>& plans,
                         const std::pair<std::string, std::string>& decoders) {
     const auto& [source_backend, test_backend] = decoders;

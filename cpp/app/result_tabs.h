@@ -1,8 +1,6 @@
-// The result tabs kept in step with the Videos list (the Python app's
-// _sync_graph): Metric Graphs' lines, Worst Frames' videos and Video
-// Compare's pairs, in the table's order, the videos' looks, and the metric
-// shown on the three, kept the same where Settings ask (Synchronize metric
-// focus across tabs).
+// The result tabs kept in step with the Videos list: Metric Graphs' lines, Worst Frames' videos and Video Compare's
+// pairs, in the table's order, the videos' looks, and the metric shown on the three, kept the same where Settings ask
+// (Synchronize metric focus across tabs).
 #pragma once
 
 #include <QObject>

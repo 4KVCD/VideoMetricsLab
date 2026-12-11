@@ -318,9 +318,8 @@ std::vector<bool> run(Session& session, RunRequest request, const std::vector<Te
     return printer.timed_out();
 }
 
-// Ctrl+C: outside the run, the command ends at once with exit code 130 and
-// nothing more, as the Python app's KeyboardInterrupt ends it. An FFmpeg
-// check or ffprobe under way ends with it, as this process's job ends.
+// Ctrl+C: outside the run, the command ends at once with exit code 130 and nothing more. An FFmpeg check or ffprobe
+// under way ends with it, as this process's job ends.
 // During the run (RunStage::running), the run is cancelled and what finished is
 // reported, and the GPU checks started with the command are ended (a task
 // of the run may be waiting for one: nothing after the run asks for one);

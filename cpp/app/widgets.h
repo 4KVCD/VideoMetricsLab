@@ -1,8 +1,6 @@
-// Reusable Qt widgets that know nothing of the app's data or columns (the
-// Python app's vmaf_app/ui/widgets.py). Each exists because Qt's own widget
-// is slightly wrong for how the app uses it. Tables, labels, tabs and
-// layouts are in files of their own (table_widgets.h, label_widgets.h,
-// tab_widgets.h, layout_widgets.h), each included where it is used.
+// Reusable Qt widgets that know nothing of the app's data or columns. Each exists because Qt's own widget is slightly
+// wrong for how the app uses it. Tables, labels, tabs and layouts are in files of their own (table_widgets.h,
+// label_widgets.h, tab_widgets.h, layout_widgets.h), each included where it is used.
 #pragma once
 
 #include <QAccessible>

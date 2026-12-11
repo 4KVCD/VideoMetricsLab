@@ -1,10 +1,7 @@
-// VMAF and VMAF NEG with libvmaf's own CUDA code, on an NVIDIA GPU: what the
-// GPU backend setting "CUDA" asks for, and what scores VMAF on an NVIDIA GPU
-// where Vulkan cannot (gpu_vmaf_backend.h chooses). The CUDA feature extractors
-// (VIF, ADM and motion) are the bundled libvmaf's, libvmaf-fast, a fork of
-// libvmaf with the fixes to its CUDA code merged; the Vulkan engine
-// (vmaf_vulkan.h) is their port and gives the same scores. A port of the
-// CUDA parts of vmaf_app/core/vmaf_gpu.py.
+// VMAF and VMAF NEG with libvmaf's own CUDA code, on an NVIDIA GPU: what the GPU backend setting "CUDA" asks for, and
+// what scores VMAF on an NVIDIA GPU where Vulkan cannot (gpu_vmaf_backend.h chooses). The CUDA feature extractors (VIF,
+// ADM and motion) are the bundled libvmaf's, libvmaf-fast, a fork of libvmaf with the fixes to its CUDA code merged;
+// the Vulkan engine (vmaf_vulkan.h) is their port and gives the same scores.
 //
 // libvmaf works in the primary CUDA context of the GPU chosen
 // (chosen_cuda_device: CUDA's first, the fastest, unless another NVIDIA GPU
@@ -39,12 +36,10 @@ std::optional<int> chosen_cuda_device();
 
 class CudaUpload;  // vmaf_cuda.cpp: the copies of frames from system memory to the GPU
 
-// One libvmaf context on the GPU, scoring frame pairs given in order (the
-// Python app's vmaf_gpu.GpuScorer). add takes 4:2:0 frames in system memory,
-// packed as FFmpeg's rawvideo writes them, at `bit_depth` bits (16-bit
-// little-endian samples above 8 bits), and add_planes their planes wherever
-// they are; only their luma is uploaded, because VMAF reads nothing else.
-// add_decoded takes the pictures of the app's own decoders.
+// One libvmaf context on the GPU, scoring frame pairs given in order. add takes 4:2:0 frames in system memory, packed
+// as FFmpeg's rawvideo writes them, at `bit_depth` bits (16-bit little-endian samples above 8 bits), and add_planes
+// their planes wherever they are; only their luma is uploaded, because VMAF reads nothing else. add_decoded takes the
+// pictures of the app's own decoders.
 class CudaScorer : public PairScorer {
 public:
     // `models` are libvmaf models to score, each a name and the version of a
@@ -111,10 +106,8 @@ struct CudaProbe {
     std::string text;
 };
 
-// Starts CUDA and scores three small frame pairs, because the CUDA kernels
-// load only then (a GPU older than the build supports fails here). Run it
-// in a process of its own, where a driver that crashes ends only that
-// process (the Python app's vmaf_gpu.probe).
+// Starts CUDA and scores three small frame pairs, because the CUDA kernels load only then (a GPU older than the build
+// supports fails here). Run it in a process of its own, where a driver that crashes ends only that process.
 CudaProbe probe_cuda();
 
 }  // namespace vml

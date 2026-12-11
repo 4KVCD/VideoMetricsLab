@@ -68,7 +68,7 @@ long long VideoInfo::estimated_frame_count() const {
     if (nb_frames > 0) {
         return nb_frames;
     }
-    // Python's round(): halves go to the even neighbour.
+    // Halves go to the even neighbour.
     return std::max(1LL, static_cast<long long>(std::nearbyint(length_seconds() * fps)));
 }
 

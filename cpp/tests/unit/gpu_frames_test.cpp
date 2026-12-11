@@ -1,8 +1,6 @@
-// The app's own decoding of videos (gpu_frames.h) held to the Python app's
-// (decoding.json, from gpu_frames.py and vmaf_runner.py): the plans, FFmpeg's
-// command and the choice of decoders on every system; and, where the PC has
-// a decoder, its pictures against FFmpeg's decoding, and VMAF on the GPU
-// from them against VMAF from FFmpeg's frames.
+// The app's own decoding of videos (gpu_frames.h) held to decoding.json: the plans, FFmpeg's command and the choice of
+// decoders on every system; and, where the PC has a decoder, its pictures against FFmpeg's decoding, and VMAF on the
+// GPU from them against VMAF from FFmpeg's frames.
 #include "vml/gpu_frames.h"
 
 #include <gtest/gtest.h>
@@ -614,9 +612,8 @@ TEST(GpuFrames, TellsFfmpegsTimestampWarningsFromItsNoteOfNone) {
         "[in#0 @ 000001] st: 0 edit list 1 Cannot find an index entry before timestamp: 2560."));
 }
 
-// Each video by its GPU's decoder or the software decoder, as the Python app
-// chooses. With the software decoder not bundled (or VML_SOFTWARE_DECODE
-// set to ffmpeg) everywhere, and bundled where it is.
+// Each video by its GPU's decoder or the software decoder (decoding.json). With the software decoder not bundled (or
+// VML_SOFTWARE_DECODE set to ffmpeg) everywhere, and bundled where it is.
 TEST(GpuFrames, DecodesTheVideosThePythonAppDecodesItself) {
     const Json reference = test::load_reference("decoding.json");
     int checked = 0;

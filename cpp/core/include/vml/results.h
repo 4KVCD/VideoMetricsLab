@@ -1,10 +1,7 @@
-// A comparison's result: every metric's scores, each with its provenance
-// (what calculated it). A port of vmaf_app/core/metric_results.py and the
-// result parts of models.py.
+// A comparison's result: every metric's scores, each with its provenance (what calculated it).
 //
-// Scores are kept as 32-bit floats, as the Python app kept them (and as
-// libvmaf and FFmpeg give them), so that they are written out digit for
-// digit as the Python app wrote them.
+// Scores are kept as 32-bit floats, as the saved files hold them, so that a score read back is written out digit for
+// digit as when it was calculated.
 #pragma once
 
 #include <filesystem>
@@ -144,9 +141,8 @@ void drop_planes_not_in(MetricResultSet& scores, const std::vector<std::string>&
 // (Settings' show_yuv_planes off).
 void drop_planes_of_scored_metrics(MetricResultSet& scores);
 
-// The frame metrics that share one frame axis: the first one present, in
-// the registry's order, sets the frames, and the others with the same frame
-// numbers come with it (the Python app's FrameScores view).
+// The frame metrics that share one frame axis: the first one present, in the registry's order, sets the frames, and the
+// others with the same frame numbers come with it.
 struct FrameScores {
     std::vector<int> frame;
     std::vector<double> time;

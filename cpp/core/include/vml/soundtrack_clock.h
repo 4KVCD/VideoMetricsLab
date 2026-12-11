@@ -1,7 +1,5 @@
-// The clock native playback times its frames by (the Python app's
-// SingleSoundtrack.poll): the soundtrack's position, read from the sound
-// device's clock, which moves in steps of its period (10 ms), carried on
-// between steps so that 120 fps video skips no frame.
+// The clock native playback times its frames by: the soundtrack's position, read from the sound device's clock, which
+// moves in steps of its period (10 ms), carried on between steps so that 120 fps video skips no frame.
 #pragma once
 
 #include <optional>

@@ -16,8 +16,7 @@
 namespace vml {
 namespace {
 
-// FFmpeg's version is read from what its builds print as the Python app
-// reads it, development builds giving none.
+// FFmpeg's version is read from what its builds print (versions.json), development builds giving none.
 TEST(FfmpegTools, ReadsTheVersionAsThePythonAppDoes) {
     const nlohmann::json reference = test::load_reference("versions.json");
     ASSERT_FALSE(reference["cases"].empty());

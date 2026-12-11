@@ -60,13 +60,10 @@ std::string hash_of(const std::string& source_identity, const std::string& disto
 // so the two differ for the default alone, and for a resolution test.
 nlohmann::json older_identity(const ComparisonRecipe& recipe);
 
-// The model and model choice of VMAF, VMAF v1 or HDR VMAF (`key`) in a result of saved
-// scores (the Python app's _loaded_model). When it was loaded: the model its
-// score was made with, as its file records it, and the choice of the request
-// it answers, as calculating that request would give them. Otherwise `model`
-// and `choice` stay as they are, context.json's: those of the result saved
-// last, which can be another display's CVVDP alone (model "") or VMAF with
-// another model chosen.
+// The model and model choice of VMAF, VMAF v1 or HDR VMAF (`key`) in a result of saved scores. When it was loaded: the
+// model its score was made with, as its file records it, and the choice of the request it answers, as calculating that
+// request would give them. Otherwise `model` and `choice` stay as they are, context.json's: those of the result saved
+// last, which can be another display's CVVDP alone (model "") or VMAF with another model chosen.
 void loaded_model(const MetricResultSet& results, const std::vector<MetricRequestSpec>& specs, const std::string& key,
                   std::string& model, std::optional<std::string>& choice);
 

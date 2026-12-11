@@ -1,6 +1,5 @@
-// The app's preferences, saved in settings.json between sessions: the
-// file the Python app (v2.0 and before) kept, read the same way, so a
-// profile it left keeps working.
+// The app's preferences, saved in settings.json between sessions. A file of any earlier version is read too, so its
+// profile keeps working.
 #pragma once
 
 #include <array>
@@ -372,13 +371,10 @@ struct Settings {
     // metric and its score, in saved_details_column_keys()'s order.
     std::vector<std::string> saved_details_columns{"min", "max", "worst_1", "saved", "device", "made", "model"};
 
-    // The saved settings: defaults for a missing or damaged file (`damaged`,
-    // a copy kept), and for each value of the wrong type (that setting
-    // alone); unknown keys are ignored. Reading makes the settings folder if
-    // it is missing, as the Python app did. A file there that can't be read
-    // (held by another program without sharing, no access, a share gone on
-    // the way) is tried again for `patience`, then the defaults are used with
-    // `unopened` set: never saved over.
+    // The saved settings: defaults for a missing or damaged file (`damaged`, a copy kept), and for each value of the
+    // wrong type (that setting alone); unknown keys are ignored. Reading makes the settings folder if it is missing. A
+    // file there that can't be read (held by another program without sharing, no access, a share gone on the way) is
+    // tried again for `patience`, then the defaults are used with `unopened` set: never saved over.
     static Settings load();
     // load() from a given file, for tests.
     static Settings load_from(const std::filesystem::path& file,
@@ -409,11 +405,9 @@ struct Settings {
     // to 4 s where another program holds the file. Returns as save_to does.
     std::optional<std::string> save_changes(const Settings& before, const std::filesystem::path& file,
                                             const std::set<std::string>& imported = {}) const;
-    // Saves the settings as the Python app did (json.dumps(asdict(self),
-    // indent=2)): every setting, in its order, through
-    // replace_private_file: a crash, a full disk or a power cut leaves the old
-    // file or the new one, and one held open elsewhere is waited for, about 3 s at most. Returns
-    // nothing on success, or a message to show the user.
+    // Saves every setting, in the file's order and form (python_json_dumps), through replace_private_file: a crash, a
+    // full disk or a power cut leaves the old file or the new one, and one held open elsewhere is waited for, about 3 s
+    // at most. Returns nothing on success, or a message to show the user.
     std::optional<std::string> save_to(const std::filesystem::path& file) const;
     // The text save_to() writes.
     std::string text() const;

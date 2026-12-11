@@ -101,7 +101,8 @@ Rational limit_denominator(double value, long long max_denominator) {
     if (denominator <= limit) {
         return Rational{static_cast<long long>(numerator), static_cast<long long>(denominator)};
     }
-    // Python's continued-fraction search, step for step.
+    // The continued-fraction search of Python's limit_denominator, step for step: each step's fraction is nearer to the
+    // value, until a denominator is over the limit.
     Whole p0 = 0, q0 = 1, p1 = 1, q1 = 0;
     Whole n = numerator, d = denominator;
     while (true) {

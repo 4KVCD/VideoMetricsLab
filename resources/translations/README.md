@@ -19,5 +19,5 @@ One file per language, `<code>.json`, named by the codes in `cpp/app/i18n.cpp`'s
 
 `python scripts/i18n_catalog.py check` lists what each catalog lacks after the English text changes; building the
 window's tests runs the same check, and `I18n.EveryCatalogHasTheWindowsTextsAndNoOthers` fails until it is clean.
-The window's tests also hold its text in each language to `cpp/tests/reference/i18n.json`, made by the Python app at
-the port: a change to a text it lists, or to that text's translation, edits it too.
+The window's tests also hold its text in each language to `cpp/tests/reference/i18n.json`: a change to a text it lists,
+or to that text's translation, edits it too.

@@ -1,7 +1,5 @@
-// The command line reads its arguments and finds its test videos as the Python
-// app's did (reference/cli.json, made by its argparse parser and its
-// expand_tests), and says where each metric is calculated as that app's
-// devices command did (devices.json). What --help says is describe_test's.
+// The command line reads its arguments and finds its test videos (reference/cli.json), and says where each metric is
+// calculated (devices.json). What --help says is describe_test's.
 #include "arguments.h"
 
 #include <gtest/gtest.h>
@@ -60,8 +58,7 @@ std::string error_of(const std::vector<std::string>& arguments) {
     return "no error";
 }
 
-// What a command line read, as the Python app's argparse namespace holds
-// it.
+// What a command line read, by the names reference/cli.json has.
 Json values_of(const Arguments& parsed) {
     if (parsed.command == Command::devices) {
         return Json{{"command", "devices"}};
@@ -111,10 +108,10 @@ Json values_of(const Arguments& parsed) {
         {"quiet", a.quiet},
         {"verbose", a.verbose},
     };
-    if (!a.resolution_tests.empty()) {  // the command line's own: the Python app had none
+    if (!a.resolution_tests.empty()) {  // younger than cli.json, which has none
         values["resolution_tests"] = a.resolution_tests;
     }
-    // The command line's own too, so only where given.
+    // Younger too, so only where given.
     for (const auto& [name, value] : {std::pair{"cambi_on", &a.cambi_on}, std::pair{"ciede2000_on", &a.ciede2000_on},
                                       std::pair{"ms_ssim_on", &a.ms_ssim_on}}) {
         if (*value) {
@@ -271,9 +268,8 @@ TEST(CommandLine, TakesTheValuesTheWindowTakes) {
     EXPECT_THROW(compare({"--resolution-test", "640:nearest"}), UsageError);
 }
 
-// --worst and --segments (issue #24, which the Python app never had): the
-// conditions read, each named metric checked, and the segments' options
-// refused without --segments.
+// --worst and --segments (issue #24): the conditions read, each named metric checked, and the segments' options refused
+// without --segments.
 TEST(CommandLine, ReadsWorstFramesAndSegments) {
     const CompareArguments read =
         parse_arguments({"compare", "ref.mkv", "a.mkv", "--worst", "5", "--segments", " VMAF<90, butteraugli>2.5",
@@ -645,10 +641,9 @@ TEST(CommandLine, CsvFilesKeepWhatIsThereAndSayWhereTheyWent) {
     EXPECT_EQ(further["cvvdp"]["per_second"]["seconds"], 1);
 }
 
-// The devices command says where each metric is calculated as the Python
-// app's says it (devices.json, made by its devices command with stand-ins
-// for what it checks), after the app's name and version, each app's own, and
-// before the metrics that came after it (DevicesSaysWhatTheVulkanEngineTakes).
+// The devices command says where each metric is calculated (devices.json, whose cases stand in for what it checks),
+// after the app's name and version and before the metrics that are younger than devices.json
+// (DevicesSaysWhatTheVulkanEngineTakes).
 TEST(CommandLine, SaysWhereEachMetricIsCalculatedAsThePythonApp) {
     const auto tool = [](const Json& status) {
         ToolStatus found;

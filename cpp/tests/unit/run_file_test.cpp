@@ -1,6 +1,5 @@
-// Saved runs, held to the Python app's (reference/run_files.json, made by
-// its own save_run and load_run): the text a result is saved as, and what
-// a file loads as, or why it does not.
+// Saved runs, held to reference/run_files.json: the text a result is saved as, and what a file loads as, or why it does
+// not.
 #include "vml/run_file.h"
 
 #include <gtest/gtest.h>
@@ -16,14 +15,13 @@
 namespace vml {
 namespace {
 
-// The Python app's file `text` as this app saves it: with the build that
-// saved it last, which the Python app did not say.
+// A reference file's `text` as the app saves it now: with the build that saved it last, which the file does not say.
 std::string with_saved_by(const std::string& text) {
     return text.substr(0, text.size() - 1) + ", \"saved_by\": \"" + build_stamp() + "\"}";
 }
 
-// Every kind of score, crops, VMAF v1's model, a resolution test, and no
-// label: the file is the Python app's to the byte, but for saved_by.
+// Every kind of score, crops, VMAF v1's model, a resolution test, and no label: the file is the reference's to the
+// byte, but for saved_by.
 TEST(RunFile, SavesAResultAsThePythonApp) {
     // Held here: a loop over load_reference(...).at(...) would read the
     // list after the file's JSON is gone.
@@ -36,9 +34,8 @@ TEST(RunFile, SavesAResultAsThePythonApp) {
     }
 }
 
-// A file loads as the result the Python app loads from it, which both save
-// alike (the text it saves again); or it is refused with the Python app's
-// reason, which the window shows.
+// A file loads as the result it was saved from (it is saved again as the reference's text); or it is refused with the
+// reference's reason, which the window shows.
 TEST(RunFile, LoadsFilesAsThePythonApp) {
     const nlohmann::json reference = test::load_reference("run_files.json");
     ASSERT_FALSE(reference.at("loads").empty());

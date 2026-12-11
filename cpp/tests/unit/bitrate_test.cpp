@@ -1,7 +1,5 @@
-// The Bitrate tab's numbers held to the Python app's (reference/bitrate.json,
-// from its bitrate.py): ffprobe's lines of packets read, and each stream's
-// graphs, one-second bins and summary; and, with FFmpeg, a real clip's
-// packets read with ffprobe.
+// The Bitrate tab's numbers held to reference/bitrate.json: ffprobe's lines of packets read, and each stream's graphs,
+// one-second bins and summary; and, with FFmpeg, a real clip's packets read with ffprobe.
 #include "vml/bitrate.h"
 
 #include <gtest/gtest.h>
@@ -20,7 +18,7 @@ namespace {
 
 using Json = nlohmann::json;
 
-// Whether `actual` holds the Python app's numbers, `expected`.
+// Whether `actual` holds the numbers of `expected`.
 template <typename Number>
 void expect_numbers(const Json& expected, const std::vector<Number>& actual, const std::string& what) {
     const std::vector<double> numbers = test::reference_numbers(expected);

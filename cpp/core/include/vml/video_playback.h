@@ -1,7 +1,5 @@
-// Video Compare's playback with FFmpeg: the commands that decode one video
-// of a pair into frames for the window, the sizes they are decoded at, the
-// test videos decoded beside the one shown, and the source's soundtrack. A
-// port of vmaf_app/core/video_playback.py.
+// Video Compare's playback with FFmpeg: the commands that decode one video of a pair into frames for the window, the
+// sizes they are decoded at, the test videos decoded beside the one shown, and the source's soundtrack.
 //
 // FFmpeg decodes each video on its own (one process each), on the GPU's
 // decoder where it can, and processes the pictures on the GPU (libplacebo:

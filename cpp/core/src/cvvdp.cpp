@@ -16,7 +16,7 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// Python's int() of a resolution: the whole part.
+// The whole part of a resolution.
 long long whole(double value) { return static_cast<long long>(value); }
 
 // A built-in preset made from an official display model.
@@ -100,8 +100,8 @@ CvvdpSettings cvvdp_settings_from(const nlohmann::json& data) {
 
 nlohmann::ordered_json cvvdp_settings_json(const CvvdpSettings& settings) {
     const CvvdpDisplay& display = settings.display;
-    // As the Python app saved a display (asdict): the resolution as the
-    // whole numbers its editor gives, the rest as numbers with a fraction.
+    // The resolution as the whole numbers that the display's editor gives (a hand-edited fraction as it is), the rest
+    // as numbers with a fraction.
     const auto resolution = [](double value) {
         return value == std::floor(value) ? Json(static_cast<long long>(value)) : Json(value);
     };
@@ -187,8 +187,7 @@ double CvvdpDisplay::distance_in_heights() const {
 }
 
 std::string CvvdpDisplay::describe() const {
-    // The resolution as Python writes the whole numbers it holds, and a
-    // hand-edited fraction ("3840.5") as it is.
+    // A whole resolution without a point, and a hand-edited fraction ("3840.5") as it is.
     const auto resolution = [](double value) {
         return value == std::floor(value) ? std::to_string(static_cast<long long>(value)) : python_repr(value);
     };
@@ -277,7 +276,7 @@ std::vector<CvvdpPreset> cvvdp_presets(const std::string& user_presets_json) {
         try {
             found.push_back({*name, cvvdp_settings_from(data.at("settings")), false, {}});
         } catch (const std::invalid_argument&) {
-            continue;  // skipped, as the Python app skips it
+            continue;  // malformed settings, or a display CVVDP cannot model: skipped
         }
     }
     return found;
@@ -364,7 +363,7 @@ std::pair<int, int> cvvdp_computed_size(std::pair<int, int> size, const CvvdpSet
         return size;
     }
     const double scale = std::min(settings.display.width / size.first, settings.display.height / size.second);
-    // Python's round(): halves to even, as nearbyint rounds by default.
+    // Halves to even, as nearbyint rounds by default.
     const std::pair<int, int> fitted{static_cast<int>(std::nearbyint(size.first * scale)),
                                      static_cast<int>(std::nearbyint(size.second * scale))};
     return static_cast<long long>(fitted.first) * fitted.second > static_cast<long long>(size.first) * size.second

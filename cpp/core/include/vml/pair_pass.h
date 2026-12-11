@@ -77,16 +77,11 @@ struct SlotReleases {
     std::function<void(int)> reference;  // nothing: the source's decoder's release()
 };
 
-// Scores two videos decoded in the app pair by pair, as the Python app's
-// frame_sync.decoded_frame_pairs pairs them: frame N of the test video with
-// frame N of the source, until either video ends, those `range` decodes
-// (the frames before them, and each video's lead, passed over in both videos
-// at once; `score`
-// counts its pairs from 0 at range.decode_start). `score` is called with each
-// pair's slots (the test video's, then the source's), which are given back
-// (`releases`) once it returns. Progress, of `total_frames` pairs and the
-// frames passed over before them, goes to `on_progress` every quarter of a
-// second.
+// Scores two videos decoded in the app pair by pair: frame N of the test video with frame N of the source, until either
+// video ends, those `range` decodes (the frames before them, and each video's lead, passed over in both videos at once;
+// `score` counts its pairs from 0 at range.decode_start). `score` is called with each pair's slots (the test video's,
+// then the source's), which are given back (`releases`) once it returns. Progress, of `total_frames` pairs and the
+// frames passed over before them, goes to `on_progress` every quarter of a second.
 void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const FrameRange& range,
                        long long total_frames, const std::function<void(int, int)>& score,
                        const std::function<void(long long, long long, double)>& on_progress,

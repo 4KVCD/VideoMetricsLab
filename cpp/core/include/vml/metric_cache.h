@@ -1,8 +1,5 @@
-// The saved scores: scores kept on disk so that a run can reuse those
-// calculated before instead of calculating them again. A port of the Python
-// app's metric_cache.py (and the parts of result_cache.py the command line
-// uses), on the same files, so that this app and the Python app (v2.0 and
-// before) find what the other saved.
+// The saved scores: scores kept on disk so that a run can reuse those calculated before instead of calculating them
+// again. The files have the form that v2.0 and before wrote, whose scores are still found.
 //
 // Each comparison has a folder of its own, <base>/v2/<hash>, named by a hash
 // of the two files' identities (file_identity) and the comparison recipe. It
@@ -273,11 +270,9 @@ void record_saved_files(const std::filesystem::path& base, const std::filesystem
 // long ago to the top of the list and into a date range it was not saved in.
 inline bool dates_saved_comparison(std::string_view file_name) { return file_name != "identity.json"; }
 
-// CVVDP's scores saved for a comparison with other displays than the one
-// its request in `specs` or `supplemental` models, each with the CVVDP
-// parameters it was made with (the Python app's other_cvvdp_scores), and
-// that request's parameters; nothing when neither asks for CVVDP. Never an
-// answer for the request: a CVVDP score holds for its own display only.
+// CVVDP's scores saved for a comparison with other displays than the one its request in `specs` or `supplemental`
+// models, each with the CVVDP parameters it was made with, and that request's parameters; nothing when neither asks for
+// CVVDP. Never an answer for the request: a CVVDP score holds for its own display only.
 // With black bars set to Source only, Auto's come too where load_result
 // would take them, and so do another scaling algorithm's or direction's
 // (not with "cvvdp" in `not_from_other_recipes`). `reads`: as load_result's.

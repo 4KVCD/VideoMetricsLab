@@ -1,5 +1,4 @@
-// FFmpeg's filter graph and command, and the reading of its logs, held to
-// the Python app's own (runs.json, from vmaf_runner.py).
+// FFmpeg's filter graph and command, and the reading of its logs, held to runs.json.
 #include "vml/ffmpeg_run.h"
 
 #include <gtest/gtest.h>
@@ -127,7 +126,7 @@ TEST(FfmpegRun, BuildsThePythonAppsResolutionTestCommands) {
         const std::optional<std::string> hwaccel = plan_named(item["plan"].get<std::string>()).source;
         VmafOptions options = options_named(item["choice"].get<std::string>(), item["setting"].get<std::string>());
         options.resample_test = targets.at(item["target"].get<std::string>());
-        // The Python app scaled a test with the Options' algorithm, a test's own now.
+        // runs.json's tests have no algorithm of their own: they are scaled with the Options'.
         options.resample_test->scaler = options.scale_algorithm;
         const std::optional<std::string> xpsnr_log =
             options.switches.on("xpsnr") ? std::optional<std::string>("xpsnr_log.txt") : std::nullopt;

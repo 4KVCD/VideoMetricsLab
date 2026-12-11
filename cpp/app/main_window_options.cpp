@@ -1,6 +1,5 @@
-// The window's Options panel part (the Python app's MainWindow, its
-// "per-video settings panel"): the selected rows' settings shown in the
-// panel, and each control the user edits applied to them.
+// The window's Options panel part: the selected rows' settings shown in the panel, and each control the user edits
+// applied to them.
 #include <QComboBox>
 #include <QLabel>
 #include <QMenu>

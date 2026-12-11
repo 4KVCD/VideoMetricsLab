@@ -1,6 +1,4 @@
-// The Bitrate Viewer tab: the Python app's tests of the same behaviour
-// (tests/test_bitrate_panel.py, test_series_colors.py), for what is ported
-// (bitrate_panel.h).
+// The Bitrate Viewer tab (bitrate_panel.h).
 #include "bitrate_panel.h"
 
 #include <QApplication>
@@ -474,9 +472,7 @@ TEST_F(BitratePanelTest, TheExportedImageNamesItsGraphAndLines) {
     EXPECT_EQ(std::get<2>(rows[0])[2].toStdString(), "20 kb/s");  // 2,500 bytes from 0.5 to 1.5 s
 }
 
-// Why a file failed is on its own row: once a row above it is removed, the
-// row that takes its place does not show it. (The Python app left the
-// reason on the row.)
+// Why a file failed is on its own row: once a row above it is removed, the row that takes its place does not show it.
 TEST_F(BitratePanelTest, AFailedFilesReasonStaysWithIt) {
     VideoColors colors;
     const auto panel = make_panel(colors);

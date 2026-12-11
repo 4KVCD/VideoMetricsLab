@@ -133,14 +133,11 @@ std::string cpu_run_text(const GpuPlan& plan) {
     return "In the app: " + cpu_metrics_text(keys, maybe_gpu) + "; " + library + ", for any the GPU does not take";
 }
 
-// VMAF on the CPU, PSNR, SSIM and XPSNR with the bundled libvmaf's CPU
-// extractors (the Python app's _run_cpu_metrics), in a process of its own where a program to run it
-// is set (score_plan_apart), on the frames that would reach FFmpeg's
-// filters, paired as those filters pair them. XPSNR that the plan leaves to
-// FFmpeg is scored by an FFmpeg of its own alongside, and its scores are
-// taken for the frames PSNR and SSIM were scored for; above 8 bits, where
-// FFmpeg would score it wrongly, it fails instead. XPSNR alone is scored
-// for every frame, as FFmpeg's filter scores it whatever n_subsample is.
+// VMAF on the CPU, PSNR, SSIM and XPSNR with the bundled libvmaf's CPU extractors, in a process of its own where a
+// program to run it is set (score_plan_apart), on the frames that would reach FFmpeg's filters, paired as those filters
+// pair them. XPSNR that the plan leaves to FFmpeg is scored by an FFmpeg of its own alongside, and its scores are taken
+// for the frames PSNR and SSIM were scored for; above 8 bits, where FFmpeg would score it wrongly, it fails instead.
+// XPSNR alone is scored for every frame, as FFmpeg's filter scores it whatever n_subsample is.
 // Nothing when it fails for any reason but Cancel: FFmpeg's filters then
 // calculate the metrics.
 std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
@@ -263,12 +260,10 @@ std::optional<VshipPart> vship_part(VshipWish& wish, const GpuPlan& plan, const 
     return std::nullopt;
 }
 
-// The plan for the run's VMAF, NEG and VMAF v1 on the GPU, or nothing when the
-// CPU calculates them (models_on_gpu). VMAF v0.6.1 and NEG are scored by what
-// the GPU's check found: the Vulkan engine on its GPU, or libvmaf's CUDA code.
-// VMAF v1 runs on Vulkan, on the best GPU unless the engine scores VMAF v0.6.1
-// here; alone, where neither scores it, it goes as with CUDA (the Python
-// app's default backend).
+// The plan for the run's VMAF, NEG and VMAF v1 on the GPU, or nothing when the CPU calculates them (models_on_gpu).
+// VMAF v0.6.1 and NEG are scored by what the GPU's check found: the Vulkan engine on its GPU, or libvmaf's CUDA code.
+// VMAF v1 runs on Vulkan, on the best GPU unless the engine scores VMAF v0.6.1 here; alone, where neither scores it, it
+// goes as with CUDA.
 std::optional<GpuPlan> gpu_plan(const RunFrames& run, const VmafOptions& options, const std::string& model) {
     const GpuModels gpu = models_on_gpu(options, model, run.depth, run.width, run.height, run.cancel);
     if (gpu.empty()) {

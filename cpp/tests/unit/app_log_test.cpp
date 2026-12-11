@@ -1,6 +1,4 @@
-// The app's log: rotated as the Python app's is, and Copy log's text held to
-// the Python app's own (reference/app_log.json, made by its
-// log_text_to_share on the same files).
+// The app's log: its rotation, and Copy log's text held to reference/app_log.json.
 #include "vml/app_log.h"
 
 #include <gtest/gtest.h>
@@ -47,9 +45,7 @@ TEST(AppLog, CopyLogSharesWhatThePythonAppShares) {
     }
 }
 
-// Export log: the log files with anything in them, in one zip to attach to
-// a report, as the Python app's export_logs writes it; with no log yet,
-// nothing.
+// Export log: the log files with anything in them, in one zip to attach to a report; with no log yet, nothing.
 TEST(AppLog, TheLogsAreExportedAsOneZip) {
     const test::Folder folder;
     const std::filesystem::path logs = folder / "logs";

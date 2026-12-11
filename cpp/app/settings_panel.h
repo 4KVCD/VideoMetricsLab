@@ -1,5 +1,4 @@
-// The Settings tab (the Python app's vmaf_app/ui/settings_panel.py): the
-// app-wide settings, saved as soon as they are edited.
+// The Settings tab: the app-wide settings, saved as soon as they are edited.
 //
 // The panel applies what is global itself: the theme.
 // It tells the window, with signals, about the changes that concern the

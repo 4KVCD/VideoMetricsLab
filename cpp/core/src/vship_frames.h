@@ -370,13 +370,10 @@ protected:
     std::thread thread_;
 };
 
-// One video decoded by FFmpeg, feeding a ring (the Python app's
-// _FrameStream): a thread reads FFmpeg's frames into free slots. If hardware
-// decoding fails before giving a frame, the same pictures are decoded in
-// software instead (the next command), and `on_software` is called first.
-// `video` is the file it decodes, which a VideoSizeChanged names. With a
-// `feed`, FFmpeg reads the video's pictures from the app (grain_feed.h; its
-// one command has the feed's input): the feeding's failure, or its end
+// One video decoded by FFmpeg, feeding a ring: a thread reads FFmpeg's frames into free slots. If hardware decoding
+// fails before giving a frame, the same pictures are decoded in software instead (the next command), and `on_software`
+// is called first. `video` is the file it decodes, which a VideoSizeChanged names. With a `feed`, FFmpeg reads the
+// video's pictures from the app (grain_feed.h; its one command has the feed's input): the feeding's failure, or its end
 // before the video's, fails the pass for good, whatever FFmpeg did.
 class FrameStream : public FrameRing {
 public:
@@ -541,7 +538,7 @@ private:
             process.terminate();
         }
         const int code = process.wait();
-        // The end of FFmpeg's error output, as the Python app kept it.
+        // The end of FFmpeg's error output.
         std::string errors = error_lines_of(process.standard_error());
         if (errors.size() > 2000) {
             errors.erase(0, errors.size() - 2000);
@@ -664,17 +661,13 @@ private:
     std::unique_ptr<PictureFeed> feed_;          // the feeding of FFmpeg's input, if any
 };
 
-// One video decoded in this process by the GPU's decoder or the software
-// decoder (gpu_frames.h), feeding a ring as FrameStream does (the Python
-// app's _NativeFrameStream): each picture FFmpeg's chain would send goes
-// straight into a free slot, copied there by the GPU from NVIDIA's decoder,
-// vvdec-vulkan and AMD's handing over (into Vship's GPU memory where it can
-// take them, DeviceSlots, else into pinned memory), or by the CPU from the
-// others. FFmpeg's chain numbers
-// the frames, keeps every `step`-th, and its trim those `range` decodes
-// (the pictures before them passed over undownloaded). A decoding failure
-// after the start is thrown from next() as GpuDecodeFailedError, and the
-// pass is then made again without decoding here (remade_vship_pass).
+// One video decoded in this process by the GPU's decoder or the software decoder (gpu_frames.h), feeding a ring as
+// FrameStream does: each picture FFmpeg's chain would send goes straight into a free slot, copied there by the GPU from
+// NVIDIA's decoder, vvdec-vulkan and AMD's handing over (into Vship's GPU memory where it can take them, DeviceSlots,
+// else into pinned memory), or by the CPU from the others. FFmpeg's chain numbers the frames, keeps every `step`-th,
+// and its trim those `range` decodes (the pictures before them passed over undownloaded). A decoding failure after the
+// start is thrown from next() as GpuDecodeFailedError, and the pass is then made again without decoding here
+// (remade_vship_pass).
 class NativeFrameStream : public FrameRing {
 public:
     // `range`: this video's own frames (video_frames: moved by `lead`, how far

@@ -174,9 +174,7 @@ SecondBins second_bins(const BitrateData& data, bool adjust_start) {
         bins.starts.push_back(static_cast<double>(bin));
         bins.ends.push_back(static_cast<double>(bin) + 1.0);
     }
-    // Packets that all start and end at one whole second have no bin: the
-    // Python app fails there (an index into nothing), and no ffprobe output
-    // seen gives such packets.
+    // Packets that all start and end at one whole second have no bin; no ffprobe output seen gives such packets.
     if (bins.starts.empty()) {
         return bins;
     }

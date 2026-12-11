@@ -19,9 +19,8 @@ namespace vml {
 class V1Scorer;      // vmaf_v1_gpu.h
 struct PairRequest;  // pair_pass.h
 
-// Feeds the same frames to a run's GPU scorers: the Vulkan engine's or
-// libvmaf's CUDA code for VMAF v0.6.1 and NEG, and V1Scorer for VMAF v1
-// (the Python app's MultiScorer).
+// Feeds the same frames to a run's GPU scorers: the Vulkan engine's or libvmaf's CUDA code for VMAF v0.6.1 and NEG, and
+// V1Scorer for VMAF v1.
 class MultiScorer : public PairScorer {
 public:
     // Scores `plan`'s models (not its metrics beside): VMAF v0.6.1 and NEG

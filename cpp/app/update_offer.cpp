@@ -37,8 +37,7 @@ void UpdateOffer::check() {
     if (!window_.settings.check_for_updates) {
         return;
     }
-    // Through the system's proxy, if it names one, as the Python app's
-    // urllib asked.
+    // Through the system's proxy, if it names one.
     QNetworkProxyFactory::setUseSystemConfiguration(true);
     auto* network = new QNetworkAccessManager(this);
     QNetworkRequest request(QUrl(QString::fromUtf8(releases_url.data(), static_cast<qsizetype>(releases_url.size()))));
@@ -122,8 +121,7 @@ QString UpdateOffer::keeps_text() const {
 }
 
 void UpdateOffer::download(const Release& release) const {
-    // This system's package itself, where the release names it (the Python
-    // app opened the page).
+    // This system's package itself, where the release names it.
     QDesktopServices::openUrl(QUrl(QString::fromStdString(release.download_url.value_or(release.page_url))));
 }
 

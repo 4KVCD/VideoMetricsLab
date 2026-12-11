@@ -1,8 +1,6 @@
-// The app's log file (the Python app's core/app_log.py): what ran, how it
-// went, and every failure in full, so that a failure during an overnight run
-// can still be understood after the app is restarted (the window's tooltips
-// are gone by then). It is written to <user data>/logs/VideoMetricsLab.log,
-// in the Python app's form, and rotated at 5 MB with four older files kept.
+// The app's log file: what ran, how it went, and every failure in full, so that a failure during an overnight run can
+// still be understood after the app is restarted (the window's tooltips are gone by then). It is written to
+// <user data>/logs/VideoMetricsLab.log, rotated at 5 MB with four older files kept.
 //
 // The app turns it on (start_logging); the command line writes its lines to
 // standard error (log_to_console), and to a file of its own only when asked
@@ -35,8 +33,7 @@ inline constexpr std::string_view run_start = "Run started:";
 // four films is about 30 KB), so only an unusually long one is cut.
 inline constexpr std::size_t share_limit = 60'000;
 
-// A line's level, numbered as Python's logging numbers them. Lines below
-// INFO are not written, as in the Python app.
+// A line's level, numbered as Python's logging numbers them. Lines below INFO are not written.
 enum class Level { debug = 10, info = 20, warning = 30, error = 40, critical = 50 };
 
 // The folder the log files are in: logs in app_data_folder() (settings.h).
@@ -58,10 +55,8 @@ void stop_logging();
 using Forward = std::function<void(int level, std::string_view name, std::string_view text)>;
 void forward_lines(Forward forward);
 
-// Writes each line at `level` or above to standard error as well, in the
-// command line's form ("<date> <time>,<ms> <LEVEL> <name>: <text>", the
-// Python app's logging.basicConfig): its failures always, everything with
-// --verbose.
+// Writes each line at `level` or above to standard error as well, in the command line's form ("<date> <time>,<ms>
+// <LEVEL> <name>: <text>"): its failures always, everything with --verbose.
 void log_to_console(Level level);
 
 // Hands each line log_to_console writes to standard error to `console`
@@ -75,17 +70,15 @@ void console_lines_to(ConsoleLine console);
 // together a line no one keeps.
 bool enabled(Level level);
 
-// A line from the part of the app called `name` (Python's logger names, with
-// vml for vmaf_app: "vml.job_runner"). `text` may run over several lines.
+// A line from the part of the app called `name` ("vml.job_runner"). `text` may run over several lines.
 void write(Level level, std::string_view name, std::string_view text);
-// The same with Python's level number (a line from the scoring process).
+// The same with the level's number (a line from the scoring process).
 void write(int level, std::string_view name, std::string_view text);
 
-// Names the calling thread in the lines it writes, as Python names its
-// threads ("vmaf-cpu-0"). A thread not named is "Thread-" and a number.
+// Names the calling thread in the lines it writes ("vmaf-cpu-0"). A thread not named is "Thread-" and a number.
 void set_thread_name(std::string name);
 
-// One part of the app's log (Python's logging.getLogger(__name__)).
+// One part of the app's log.
 class Logger {
 public:
     explicit constexpr Logger(std::string_view name) : name_(name) {}

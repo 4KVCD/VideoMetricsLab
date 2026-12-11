@@ -1,7 +1,5 @@
-// How a video's colours are read for the perceptual metrics: its matrix,
-// transfer, primaries and range, as H.273 numbers taken from its tags.
-// Values the video does not tag are guessed as FFVship (Vship's own tool)
-// guesses them. A port of vmaf_app/core/colour.py.
+// How a video's colours are read for the perceptual metrics: its matrix, transfer, primaries and range, as H.273
+// numbers taken from its tags. Values the video does not tag are guessed as FFVship (Vship's own tool) guesses them.
 //
 // Both implementations of the perceptual metrics read colours this way:
 // Vship is given these numbers on the GPU (vship.h), and the CPU tools are
@@ -40,9 +38,8 @@ private:
     std::string value_;
 };
 
-// Whether a colour tag's value says nothing about the colours: empty,
-// "unknown", "unspecified" or "reserved", in any case (Python's
-// colour.UNTAGGED).
+// Whether a colour tag's value says nothing about the colours: empty, "unknown", "unspecified" or "reserved", in any
+// case.
 bool is_untagged_tag(std::string_view value);
 
 // A video's colours as H.273 numbers, and whether it is full range.

@@ -57,10 +57,8 @@ Probe& probe_state() {
 // and libvmaf's CUDA code for an NVIDIA GPU whose Vulkan cannot score VMAF.
 constexpr GpuApi backend_order[] = {GpuApi::vulkan, GpuApi::cuda};
 
-// The Vulkan probe, in a process of its own where a program to run it is
-// set (the Python app's run_isolated(vmaf_vulkan.probe)): a driver that
-// crashes on the probe ends that process, and the GPU is taken as unable,
-// with `crashed` set.
+// The Vulkan probe, in a process of its own where a program to run it is set: a driver that crashes on the probe ends
+// that process, and the GPU is taken as unable, with `crashed` set.
 VulkanProbe probe_vulkan_apart(bool& crashed, const CancelToken& cancel) {
     if (!isolation_program()) {
         return probe_vulkan();
@@ -82,8 +80,7 @@ VulkanProbe probe_vulkan_apart(bool& crashed, const CancelToken& cancel) {
     }
 }
 
-// libvmaf's CUDA probe, in a process of its own where a program to run it is
-// set (the Python app's run_isolated(probe)); `crashed` as for Vulkan's.
+// libvmaf's CUDA probe, in a process of its own where a program to run it is set; `crashed` as for Vulkan's.
 CudaProbe probe_cuda_apart(bool& crashed, const CancelToken& cancel) {
     if (!isolation_program()) {
         return probe_cuda();
@@ -229,8 +226,9 @@ GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::str
                         bool compute_vmaf_v1, const std::string& model_v1,
                         std::vector<std::pair<std::string, std::string>>* check_failures,
                         const GpuVmafBackend* backend) {
-    // Deeper than 10 bits, or at an odd size, the frame pairs could not
-    // cross FFmpeg's overlay, which the Python app can pair them with.
+    // Nothing deeper than 10 bits or at an odd size: FFmpeg's overlay filter, which once paired the frames, takes
+    // neither, and the limit has stayed. Lifting it needs the GPU's check at those depths and sizes too (probe_digests
+    // has 8 and 10 bits only).
     if (!enabled || bit_depth > 10 || (size && is_odd_size(size->first, size->second))) {
         return {};
     }

@@ -1,5 +1,4 @@
-// A line chart made for per-frame metric scores (the Python app's
-// vmaf_app/ui/chart.py). It is drawn by hand, as there:
+// A line chart made for per-frame metric scores. It is drawn by hand:
 // - each line is reduced to one min/max pair per column of about a pixel of
 //   the mouse (a whole number of screen pixels) before it is drawn, so the
 //   cost of drawing depends on the window's width, not the video's length,

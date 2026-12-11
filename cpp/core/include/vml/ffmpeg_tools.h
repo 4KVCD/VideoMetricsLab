@@ -1,5 +1,4 @@
 // Finding FFmpeg and ffprobe, and checking that they run and are new enough.
-// A port of vmaf_app/core/ffmpeg_locate.py.
 #pragma once
 
 #include <filesystem>
@@ -18,9 +17,8 @@ namespace vml {
 // could be the cover); "V" leaves pictures out.
 inline constexpr std::string_view video_stream = "V:0";
 
-// A video's path for FFmpeg's -i: absolute, as Python's Path.resolve()
-// makes it, because FFmpeg may run in a folder of its own (a plain
-// argument, so a Windows path with its drive works).
+// A video's path for FFmpeg's -i: absolute, because FFmpeg may run in a folder of its own (a plain argument, so a
+// Windows path with its drive works).
 std::string input_path(const std::filesystem::path& path);
 
 // The input option every FFmpeg that decodes a video for comparing takes: it

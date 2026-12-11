@@ -250,7 +250,6 @@ private:
             }
             boxes.push_back(std::move(item));
         }
-        // The keys in the Python app's order (crop_detect._write_store).
         const nlohmann::ordered_json data{{"version", store_version}, {"boxes", boxes}};
         try {
             // replace: Linux's file names need not be UTF-8.
@@ -389,7 +388,7 @@ std::pair<CropBox, CropBox> detect_pair(const std::string& ffmpeg, const VideoIn
         }
     };
     std::thread reference([&] {
-        app_log::set_thread_name("crop-reference");  // in the log, as the Python app named it
+        app_log::set_thread_name("crop-reference");  // the thread's name in the log
         detect(0, source, source_hwaccel);
     });
     detect(1, distorted, distorted_hwaccel);

@@ -6,11 +6,9 @@
 // handle is the app's alone, so the program and whatever it starts end with
 // the app, however the app ends, and terminate() ends them together.
 //
-// Only the program's own pipe ends are handed down to it
-// (PROC_THREAD_ATTRIBUTE_HANDLE_LIST), as Python's subprocess does. Handed
-// down by plain inheritance, two programs started at the same moment could
-// each take a copy of the other's pipe, and a reader would then wait for an
-// end of output that never comes.
+// Only the program's own pipe ends are handed down to it (PROC_THREAD_ATTRIBUTE_HANDLE_LIST). Handed down by plain
+// inheritance, two programs started at the same moment could each take a copy of the other's pipe, and a reader would
+// then wait for an end of output that never comes.
 #include "vml/platform/process.h"
 
 #include <algorithm>
@@ -166,8 +164,7 @@ bool is_console_host(HANDLE process) {
     return CompareStringOrdinal(name.data(), static_cast<int>(name.size()), L"conhost.exe", -1, TRUE) == CSTR_EQUAL;
 }
 
-// ntdll's NtSuspendProcess or NtResumeProcess, which suspend or resume every
-// thread of a process at once, as psutil does it for the Python app (Windows
+// ntdll's NtSuspendProcess or NtResumeProcess, which suspend or resume every thread of a process at once (Windows
 // documents no call that does); nullptr if ntdll lacks it.
 using ProcessCall = LONG(WINAPI*)(HANDLE);
 ProcessCall ntdll_call(const char* name) {
