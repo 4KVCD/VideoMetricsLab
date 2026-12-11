@@ -60,7 +60,7 @@ NotifiedRun notified_run(const WindowRun& book, const std::function<bool(const R
         video.failed = state == RowState::failed;
         video.scored = completed != nullptr && state != RowState::failed && state != RowState::cancelled;
         if (video.scored) {
-            video.frames = completed->result.compared_frame_count;
+            video.frames = scored_frame_count(completed->result);
             video.metrics = notified_metrics(completed->result, metric_order);
         }
         run.videos.push_back(std::move(video));

@@ -22,7 +22,7 @@ NotifiedVideo notified_video(const TestVideo& video, bool cancelled, const std::
     notified.scored = video.result && (status == "ok" || status == "partial");
     notified.failed = status == "failed";
     if (notified.scored) {
-        notified.frames = video.result->compared_frame_count;
+        notified.frames = scored_frame_count(*video.result);
         notified.metrics = notified_metrics(*video.result, order);
     }
     return notified;

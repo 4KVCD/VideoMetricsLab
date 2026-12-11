@@ -221,6 +221,19 @@ long long first_compared_frame(const ComparisonResult& result, const ComparedRan
         .start;
 }
 
+// The last frame a run compared, the reference's: the latest any frame
+// metric scored (a subsampled run's last n-th frame, not the span's end past
+// it). With no frame scores (CVVDP alone), the span from `first`.
+long long last_scored_frame(const ComparisonResult& result, long long first) {
+    std::optional<long long> last;
+    for (const std::string& key : result.metric_results.keys()) {
+        if (const FrameMetricResult* scored = result.metric_results.frame(key); scored && !scored->frame.empty()) {
+            last = std::max(last.value_or(scored->frame.back()), static_cast<long long>(scored->frame.back()));
+        }
+    }
+    return last.value_or(first + result.compared_frame_count - 1);
+}
+
 Json settings_json(const VideoSettings& settings, const ComparisonResult* result, const std::string& cvvdp_display) {
     const VmafOptions& options = settings.options;
     Json json{{"metrics", settings.metrics}};
@@ -272,8 +285,9 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
     }
     if (result && result->compared_frame_count > 0) {
         const long long first = first_compared_frame(*result, range, settings.source.fps, options.n_subsample);
-        json["compared_frames"] = Json{
-            {"first", first}, {"last", first + result->compared_frame_count - 1}, {"count", result->compared_frame_count}};
+        json["compared_frames"] = Json{{"first", first},
+                                       {"last", last_scored_frame(*result, first)},
+                                       {"count", scored_frame_count(*result)}};
     } else {
         json["compared_frames"] = nullptr;
     }
