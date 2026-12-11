@@ -87,8 +87,9 @@ public:
           shorter_(std::max(test_lo_ + 1, std::min(test_frames, reference_frames + center))),
           reads_(progress, 6),
           whole_(read_frames, cancel, reads_, w_, h_,
-                 {std::min(reference_frames, std::max(1LL, shorter_ - center + reach_)),
-                  std::min(test_frames, shorter_ + reach_)},  // `shorter_` counts the test's frames
+                 // `test_lo_` and `shorter_` count the test's frames
+                 {stretch(test_lo_ - center - reach_, shorter_ - center + reach_, reference_frames),
+                  stretch(test_lo_, shorter_ + reach_, test_frames)},
                  options.whole_read_seconds > 0 ? frames_of(options.whole_read_seconds) : 0) {
         alignment_.fps = fps;
     }
@@ -144,6 +145,11 @@ private:
     };
 
     long long frames_of(double seconds) const { return std::max(1LL, std::llround(seconds * fps_)); }
+    // A video's frames [first, end), as far as it has them.
+    static FrameSpan stretch(long long first, long long end, long long frames) {
+        first = std::max(0LL, first);
+        return {first, std::max(1LL, std::min(end, frames) - first)};
+    }
     void tell(const std::string& text) const;
     std::string describe(const WindowMatch& match) const;
     std::vector<Fingerprints> read_spans(const CancelToken& token, AlignSide side, std::vector<FrameSpan> spans,

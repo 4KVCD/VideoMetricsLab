@@ -1,5 +1,5 @@
 // An alignment's reads (aligner.cpp): the progress of them all, and the short
-// videos read once, whole, whose windows are cut from that read. Private to vml_core.
+// stretches read once, whose windows are cut from that read. Private to vml_core.
 #pragma once
 
 #include <algorithm>
@@ -89,25 +89,27 @@ private:
 
 inline std::size_t side_index(AlignSide side) { return side == AlignSide::reference ? 0 : 1; }
 
-// A short video is read once, whole, the two side by side, and the windows' fingerprints are cut from it:
-// their own reads decode much of it again and again (a 60 s 4K reference was decoded from its start twice
-// on the Mac, 2026-12-07). Only as far as the windows reach: each video `reach` past the frames the two
-// have in common (the look at the ending goes that far). A window beyond is read as before; so is a longer
-// video. The frames are the same either way.
+// The stretch of each video that the windows reach is read once where it is short, the two side by side, and the
+// windows' fingerprints are cut from it: their own reads decode much of it again and again (a 60 s 4K reference
+// was decoded from its start twice on the Mac, 2026-12-07; the minute and a half of a film around a clip of it,
+// half of it twice). The frames the two have in common, and `reach` more on either side: all of a short video,
+// the part of a film that a clip of it is looked for in. A window beyond is read as before; so is a longer
+// stretch. The frames are the same either way.
 class WholeReads {
 public:
-    // Starts the read of each video whose `frames` (the reference's, the test's) are at most `limit`, each a slot
+    // Starts the read of each of `stretches` (the reference's, the test's) of at most `limit` frames, each a slot
     // of `reads`.
     WholeReads(const FingerprintSpansReader& read_frames, const CancelToken& cancel, ReadProgress& reads, int width,
-               int height, const std::array<long long, 2>& frames, long long limit)
+               int height, const std::array<FrameSpan, 2>& stretches, long long limit)
         : read_frames_(read_frames), cancel_(cancel.child()), reads_(reads), width_(width), height_(height) {
         for (const AlignSide side : {AlignSide::reference, AlignSide::test}) {
             const std::size_t i = side_index(side);
-            if (frames[i] <= limit) {
+            if (stretches[i].max_frames <= limit) {
                 reads_.plan_more(1);
                 slots_[i] = reads_.begin();
                 whole_[i] =
-                    std::async(std::launch::async, &WholeReads::read_whole, this, side, frames[i], slots_[i]).share();
+                    std::async(std::launch::async, &WholeReads::read_whole, this, side, stretches[i], slots_[i])
+                        .share();
             }
         }
     }
@@ -146,12 +148,12 @@ public:
     }
 
 private:
-    std::optional<Fingerprints> read_whole(AlignSide side, long long frames, int progress_slot) {
+    std::optional<Fingerprints> read_whole(AlignSide side, const FrameSpan& stretch, int progress_slot) {
         try {
             // A frame more than the length: a video of just that length is then seen to end there, and a
             // window going on past its end is cut from the read as well.
             std::vector<Fingerprints> got = read_frames_(
-                side, {{0, frames + 1}}, width_, height_, nullptr,
+                side, {{stretch.first, stretch.max_frames + 1}}, width_, height_, nullptr,
                 [this, progress_slot](double share) { reads_.at(progress_slot, share); }, cancel_);
             reads_.at(progress_slot, 1.0);
             return std::move(got.front());
@@ -159,7 +161,8 @@ private:
             reads_.at(progress_slot, 1.0);
             if (!cancel_.cancelled()) {
                 logger.info(std::string("Alignment: the ") + (side == AlignSide::reference ? "reference" : "test") +
-                            " video could not be read whole (" + error.what() + "); its windows are read one by one");
+                            " video could not be read in one go (" + error.what() +
+                            "); its windows are read one by one");
             }
             return std::nullopt;  // its windows' own reads say why, or that it was cancelled
         }

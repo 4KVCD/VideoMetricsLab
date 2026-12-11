@@ -130,9 +130,9 @@ FingerprintReader reader_of(const Video& reference, const Video& test, const Cha
 }
 
 Alignment align(const Video& reference, const Video& test, const AlignmentOptions& options = small_options(),
-                const std::function<void(double)>& progress = {}, const Change& change = {}) {
+                const std::function<void(double)>& progress = {}, const Change& change = {}, long long center = 0) {
     return align_with(read_each(reader_of(reference, test, change)), fps, static_cast<long long>(reference.size()),
-                      static_cast<long long>(test.size()), 32, 18, options, CancelToken(), {}, progress);
+                      static_cast<long long>(test.size()), 32, 18, options, CancelToken(), {}, progress, center);
 }
 
 VideoInfo video_of(double seconds, long long frames = 0) {
@@ -567,24 +567,31 @@ TEST(ContentAlignment, AStartThatFailsEndsTheEndsReadsRatherThanWaitingForThem) 
     EXPECT_TRUE(end_cancelled);
 }
 
-// A short video is read once, whole, and the windows are cut from that read: the alignment is the one its
-// windows' own reads give, on every kind of pair.
+// A short video, or the short stretch of a film that a clip is looked for in, is read once, and the windows are cut
+// from that read: the alignment is the one its windows' own reads give, on every kind of pair.
 TEST(ContentAlignment, WholeReadsGiveTheSameAlignmentAsTheWindowsOwnReads) {
-    const std::vector<std::pair<Video, Video>> pairs = {
+    struct Pair {
+        Video reference;
+        Video test;
+        long long center = 0;
+    };
+    const std::vector<Pair> pairs = {
         {film(0, 400), with(repeat(-1, 7), film(0, 400))},   // an offset, the test longer
         {film(0, 400), with(film(0, 200), film(205, 195))},  // a drift
+        {film(0, 1000), film(600, 300), -593},               // a clip of a film, its place known roughly
     };
-    for (const auto& [reference, test] : pairs) {
+    for (const auto& [reference, test, center] : pairs) {
         std::array<int, 2> fingerprint_reads{};  // the reference's, the test's
         const auto count = [&](AlignSide side, const Video&, long long, const Fingerprints& prints) {
             if (prints.width == small_options().fingerprint_width) {
                 ++fingerprint_reads[side == AlignSide::reference ? 0 : 1];
+                EXPECT_LE(prints.count(), 410);  // the stretch, not the film
             }
         };
         const auto aligned = [&](double whole_read_seconds) {
             AlignmentOptions options = small_options();
             options.whole_read_seconds = whole_read_seconds;
-            Alignment alignment = align(reference, test, options, {}, count);
+            Alignment alignment = align(reference, test, options, {}, count, center);
             alignment.seconds = 0.0;
             return alignment_json(alignment).dump();
         };
