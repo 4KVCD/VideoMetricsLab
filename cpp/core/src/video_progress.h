@@ -50,6 +50,8 @@ private:
         int attempt = 0;
         std::vector<Device> places;  // of its metrics
         long long told = 0;          // its last count
+        double first_told_at = 0.0;  // when its very first came
+        bool waited = false;         // for the next, as the GPU's programs were made: seconds in a first run
         Count first{};               // of those after its very first, which its decoders' start is in
         std::deque<Count> counts;
         std::optional<double> pace_before;  // seconds a frame, of the attempt before
@@ -63,7 +65,10 @@ private:
     void note_counts(const VideoState& state, double now);
     // The pass's seconds a frame over its last seconds, or before it started over; none: it has not played long enough.
     std::optional<double> own_pace(const PassState& pass) const;
-    // The same over all it has played: what it says of the other passes, as a moment's stall says nothing of them.
+    // Its fps: by that pace, else over the moments since its second count. Before that its scorer's own, but 0, none, where
+    // it waited after its first frame: the scorer's has that wait in it.
+    double fps_to_show(const PassState& pass) const;
+    // Its pace over all it has played: what it says of the other passes, as a moment's stall says nothing of them.
     std::optional<double> average_pace(const PassState& pass) const;
     std::optional<double> recorded_pace(const PassState& pass) const;
     // Whether each pass that plays has a speed, its own or a recorded one.

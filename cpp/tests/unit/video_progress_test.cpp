@@ -268,6 +268,36 @@ TEST(VideoProgress, ASlowStartIsNoPace) {
     EXPECT_NEAR(run.seconds_left(), 8.0, 1.0);
 }
 
+// The GPU's programs are made after a pass's first frame: 6 s in a first run's Butteraugli, half a second in
+// SSIMULACRA2's. The scorer's own fps has that wait in it, which made a pass of 10 s "0.34 fps, 0:23:10 remaining": none
+// is shown until what follows tells one.
+TEST(VideoProgress, TheWaitForTheGpusProgramsIsInNoFps) {
+    for (const double wait : {6.0, 0.5}) {
+        Played run(480);
+        run.takes(cpu_task);
+        run.plays(cpu_task, 0, 480, 480, 480.0);
+        run.ends(cpu_task);
+        run.takes(gpu_task);
+        run.plays(gpu_task, 0, 1, 480, 4.0);
+        run.plays(gpu_task, 1, 2, 480, 1.0 / wait);
+        EXPECT_EQ(run.state().passes[1].fps, 0.0);
+        run.plays(gpu_task, 2, 46, 480, 44.0);
+        EXPECT_NEAR(run.state().passes[1].fps, 44.0, 0.5);
+        run.plays(gpu_task, 46, 310, 480, 44.0);
+        EXPECT_NEAR(run.state().passes[1].fps, 44.0, 0.5);
+    }
+}
+
+// A slow metric on the CPU makes no programs: its scorer's fps is shown from its first frame on, 4 s apart.
+TEST(VideoProgress, ASlowMetricOnTheCpuAlwaysHasAnFps) {
+    Played run(480);
+    run.takes(cpu_task);
+    for (long long frame = 0; frame < 4; ++frame) {
+        run.plays(cpu_task, frame, frame + 1, 480, 0.25);
+        EXPECT_NEAR(run.state().passes[0].fps, 0.25, 0.01);
+    }
+}
+
 // The GPU fails at 90 %, and the pass begins again: the percent keeps what it had and goes on from there, more slowly, the
 // time left grows at once.
 TEST(VideoProgress, AStartOverKeepsThePercent) {

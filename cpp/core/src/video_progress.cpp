@@ -12,9 +12,11 @@ namespace vml::job_parts {
 
 namespace {
 
-constexpr double pace_seconds = 10.0;     // a pass's speed is that of its last so many
-constexpr double settled_seconds = 2.0;   // and is its own once it has played so long
-constexpr double most_until_done = 99.9;  // percent
+constexpr double pace_seconds = 10.0;      // a pass's speed is that of its last so many
+constexpr double settled_seconds = 2.0;    // and is its own once it has played so long
+constexpr double first_fps_seconds = 0.5;  // but its fps is shown after so many
+constexpr double gpu_wait_seconds = 0.25;  // between its first frames on the GPU: its scorer's fps is not its speed
+constexpr double most_until_done = 99.9;   // percent
 
 std::vector<Device> places_of(const PassState& pass) {
     std::vector<Device> places;
@@ -37,6 +39,8 @@ void VideoProgress::note_counts(const VideoState& state, double now) {
             played = {.attempt = pass.attempt,
                       .places = places,
                       .told = 0,
+                      .first_told_at = now,
+                      .waited = false,
                       .first = {},
                       .counts = {},
                       .pace_before = places == played.places ? own_pace(pass) : std::nullopt};
@@ -46,9 +50,11 @@ void VideoProgress::note_counts(const VideoState& state, double now) {
         }
         scored_ = true;
         if (std::exchange(played.told, pass.frames) == 0) {
+            played.first_told_at = now;
             continue;
         }
         if (played.counts.empty()) {
+            played.waited = pass.queue == Device::gpu && now - played.first_told_at > gpu_wait_seconds;
             played.first = {now, pass.frames};
         }
         played.counts.push_back({now, pass.frames});
@@ -70,6 +76,22 @@ std::optional<double> VideoProgress::own_pace(const PassState& pass) const {
         return found->second.pace_before;
     }
     return (last.at - first.at) / static_cast<double>(last.frames - first.frames);
+}
+
+double VideoProgress::fps_to_show(const PassState& pass) const {
+    if (const std::optional<double> pace = own_pace(pass)) {
+        return 1.0 / *pace;
+    }
+    const auto found = played_.find(pass.id);
+    if (found == played_.end() || found->second.counts.empty()) {
+        return pass.fps;
+    }
+    const Count& first = found->second.counts.front();
+    const Count& last = found->second.counts.back();
+    if (const double seconds = last.at - first.at; seconds >= first_fps_seconds) {
+        return static_cast<double>(last.frames - first.frames) / seconds;
+    }
+    return found->second.waited ? 0.0 : pass.fps;
 }
 
 std::optional<long long> VideoProgress::length_of(const VideoState& state, const PassState& pass) const {
@@ -205,8 +227,8 @@ void VideoProgress::work_out(VideoState& state, double now) {
                              [](const PassState& pass) { return pass.under_way(); });
     note_counts(state, now);
     for (PassState& pass : state.passes) {
-        if (const std::optional<double> pace = own_pace(pass); pace && pass.under_way()) {
-            pass.fps = 1.0 / *pace;
+        if (pass.under_way()) {
+            pass.fps = fps_to_show(pass);
         }
     }
     const std::optional<Rest> rest = longest_chain(state);
