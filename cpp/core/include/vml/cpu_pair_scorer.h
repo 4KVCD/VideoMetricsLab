@@ -27,15 +27,14 @@ float butteraugli_intensity_of(const VideoColour& source, const VideoColour& tes
 
 // One worker's scorer of frame pairs of `width` x `height`, the source's
 // pictures read with `source_colour` and the test's with `test_colour`: each
-// pair by `keys`' metrics ("ssimulacra2", "butteraugli"). Butteraugli splits
-// each pair's work between `butteraugli_threads` threads and SSIMULACRA2
-// between `ssimulacra2_threads`; with both metrics they run at the same time.
+// pair by `keys`' metrics ("ssimulacra2", "butteraugli"), one after the other,
+// each on `threads` threads. Both at once, the threads split between them, took
+// longer: they need the same last-level cache, and a pair waits for the slower.
 // Throws PerceptualRunError when there is no memory for its engines.
 class CpuPairScorer {
 public:
     CpuPairScorer(const std::vector<std::string>& keys, const VideoColour& source_colour,
-                  const VideoColour& test_colour, int width, int height, std::size_t butteraugli_threads,
-                  std::size_t ssimulacra2_threads = 1);
+                  const VideoColour& test_colour, int width, int height, std::size_t threads);
     ~CpuPairScorer();
     CpuPairScorer(const CpuPairScorer&) = delete;
     CpuPairScorer& operator=(const CpuPairScorer&) = delete;

@@ -260,9 +260,9 @@ Schedule make_schedule(std::size_t ysize, std::size_t half_ysize, bool has_half,
 // band is faster and keeps the rings small: 4K Butteraugli alone, 2 pairs at
 // a time on 12 threads each, took 21.1 s and 652 MB at peak with 4 rows,
 // 24.0 s and 1,130 MB with 64 (Core Ultra 9 285K, 120 frames). With few threads each step
-// ends when its slowest row does and the threads wait more often: with both
-// metrics, 4 pairs at a time and Butteraugli on 5 threads each, 4 rows took
-// 33.0 s against 30.9 s with 64. Apple's chips take 64 for any number of
+// ends when its slowest row does and the threads wait more often: 4 pairs at
+// a time on 5 threads each, SSIMULACRA2 beside them, took 33.0 s with 4 rows,
+// 30.9 s with 64. Apple's chips take 64 for any number of
 // threads: there the waiting at a step's end, while its last rows are made,
 // costs more than small rings win (M1 Pro, a 4K pair on 8 threads: 43 ms of
 // waiting a thread with 4 rows, 1.4 with 64; 170 ms a pair against 125). A

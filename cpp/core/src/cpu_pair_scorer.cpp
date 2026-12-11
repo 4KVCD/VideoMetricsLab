@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cstdio>
-#include <future>
 #include <new>
 #include <optional>
 #include <span>
@@ -91,8 +90,7 @@ struct CpuPairScorer::State {
 };
 
 CpuPairScorer::CpuPairScorer(const std::vector<std::string>& keys, const VideoColour& source_colour,
-                             const VideoColour& test_colour, int width, int height, std::size_t butteraugli_threads,
-                             std::size_t ssimulacra2_threads)
+                             const VideoColour& test_colour, int width, int height, std::size_t threads)
     : state_(std::make_unique<State>()) {
     State& s = *state_;
     s.keys = keys;
@@ -106,11 +104,10 @@ CpuPairScorer::CpuPairScorer(const std::vector<std::string>& keys, const VideoCo
         s.test.resize(s.width * rows * 3);
         for (const std::string& key : keys) {
             if (key == "ssimulacra2") {
-                s.ssimulacra2.emplace(source_reading, test_reading, s.width, rows, Ssimulacra2::Terms::weighted,
-                                      ssimulacra2_threads);
+                s.ssimulacra2.emplace(source_reading, test_reading, s.width, rows, Ssimulacra2::Terms::weighted, threads);
             } else if (key == "butteraugli") {
                 s.butteraugli.emplace(source_reading, test_reading, s.width, rows,
-                                      butteraugli_intensity_of(source_colour, test_colour), butteraugli_threads);
+                                      butteraugli_intensity_of(source_colour, test_colour), threads);
             } else {
                 throw std::invalid_argument("the in-app engines do not score " + key);
             }
@@ -130,36 +127,13 @@ std::uint16_t* CpuPairScorer::test_samples() { return state_->test.data(); }
 
 std::vector<double> CpuPairScorer::score() {
     State& s = *state_;
-    double ssimulacra2 = 0.0;
-    double butteraugli = 0.0;
+    std::vector<double> values;
     try {
-        if (s.ssimulacra2 && s.butteraugli) {
-            // SSIMULACRA2 (its pool's threads) beside Butteraugli (its own):
-            // both only read the pictures. The future's destructor waits for
-            // it, also when Butteraugli throws.
-            std::future<double> ssimulacra2_done =
-                std::async(std::launch::async, [&s] { return s.ssimulacra2_score(); });
-            butteraugli = s.butteraugli_score();
-            ssimulacra2 = ssimulacra2_done.get();
-        } else if (s.ssimulacra2) {
-            ssimulacra2 = s.ssimulacra2_score();
-        } else if (s.butteraugli) {
-            butteraugli = s.butteraugli_score();
+        for (const std::string& key : s.keys) {
+            values.push_back(key == "ssimulacra2" ? s.ssimulacra2_score() : s.butteraugli_score());
         }
     } catch (const std::bad_alloc&) {
         throw out_of_memory(s.width, s.height);  // a thread's scratch rows could not grow
-    } catch (const std::system_error& error) {
-        throw no_thread(error);  // SSIMULACRA2's thread beside Butteraugli
-    }
-    std::vector<double> values;
-    for (const std::string& key : s.keys) {
-        if (key == "ssimulacra2") {
-            values.push_back(ssimulacra2);
-        } else if (key == "butteraugli") {
-            values.push_back(butteraugli);
-        } else {
-            throw std::logic_error("the in-app engines have no score for " + key);
-        }
     }
     return values;
 }

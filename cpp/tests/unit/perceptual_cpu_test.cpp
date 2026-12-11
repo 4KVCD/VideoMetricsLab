@@ -270,26 +270,21 @@ TEST(PerceptualCpu, TakesButteraugli3NormTheSameOnAnEnginesThreads) {
     }
 }
 
-// The memory cap counts each worker's engines at the threads they get: with
-// both metrics on 24 cores, 4 pairs at a time give Butteraugli 5 threads and
-// SSIMULACRA2 1, whose rings differ from those on all 24 threads.
+// A twelfth of the cores pairs at a time, whatever the metrics, and no more than 60% of the free memory holds with
+// each metric's engine at the threads it gets.
 TEST(PerceptualCpu, CapsWorkersByTheirEnginesRealMemory) {
     const std::vector<std::string> both{"ssimulacra2", "butteraugli"};
-    const auto worker = [](std::size_t butteraugli_threads, std::size_t ssimulacra2_threads) {
-        return 3840ULL * 2160 * 12 + Butteraugli::memory_bytes(3840, 2160, butteraugli_threads) +
-               Ssimulacra2::memory_bytes(3840, 2160, ssimulacra2_threads);
-    };
     const InAppSchedule uncapped = in_app_schedule(3840, 2160, both, 24, std::nullopt);
-    EXPECT_EQ(uncapped.workers, 4);
-    EXPECT_EQ(uncapped.butteraugli_threads, 5u);
-    EXPECT_EQ(uncapped.ssimulacra2_threads, 1u);
-    // 60% of the free memory holds 4 workers; a little less, 3 pairs on 8
-    // threads (7 + 1) each.
-    const auto free_for = [](unsigned long long bytes) { return static_cast<unsigned long long>(bytes / 0.6) + 2; };
-    EXPECT_EQ(in_app_schedule(3840, 2160, both, 24, free_for(4 * worker(5, 1))).workers, 4);
-    const InAppSchedule capped = in_app_schedule(3840, 2160, both, 24, free_for(4 * worker(5, 1) - 600));
-    EXPECT_EQ(capped.workers, 3);
-    EXPECT_EQ(capped.butteraugli_threads, 7u);
+    EXPECT_EQ(uncapped.workers, 2u);
+    EXPECT_EQ(uncapped.threads, 12u);
+    const std::size_t worker = 3840ULL * 2160 * 12 + Butteraugli::memory_bytes(3840, 2160, 12) +
+                               Ssimulacra2::memory_bytes(3840, 2160, 12);
+    const auto free_for = [](std::size_t bytes) { return static_cast<unsigned long long>(bytes / 0.6) + 2; };
+    EXPECT_EQ(in_app_schedule(3840, 2160, both, 24, free_for(2 * worker)).workers, 2u);
+    const InAppSchedule capped = in_app_schedule(3840, 2160, both, 24, free_for(2 * worker - 600));
+    EXPECT_EQ(capped.workers, 1u);
+    EXPECT_EQ(capped.threads, 24u);
+    EXPECT_EQ(in_app_schedule(3840, 2160, {"butteraugli"}, 24, free_for(2 * worker - 600)).workers, 2u);  // one engine
 }
 
 // ---------------------------------------------------------------- with FFmpeg

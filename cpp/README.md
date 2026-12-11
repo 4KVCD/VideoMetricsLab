@@ -127,7 +127,7 @@ with the app's own engines (libjxl 0.12.0's tools' scores to the last bit),
 with `--cpu`, or where the GPU cannot: without a GPU Vship can use, or after
 their GPU pass failed in a comparison up to ten minutes long. Two FFmpegs
 write each video's frames into pipes as 16-bit RGB, and the engines score
-several pairs at once, Butteraugli's work split between threads.
+several pairs at once, each pair's work split between threads.
 With VMAF on the GPU, PSNR, SSIM and XPSNR are a task of their own on the
 CPU, and the two run at once, as the Python app ran a video's tasks; so
 are Vship's metrics, in the GPU's queue after VMAF, and SSIMULACRA2 and

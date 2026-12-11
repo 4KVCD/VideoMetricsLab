@@ -68,7 +68,7 @@ constexpr std::chrono::milliseconds progress_interval{250};
 // The memory of one worker of the app's engines (in_app_schedule) besides
 // its engines' (Butteraugli::memory_bytes, Ssimulacra2::memory_bytes): its
 // copy of the pair, two 16-bit RGB pictures.
-constexpr long long in_app_picture_bytes_per_pixel = 12;
+constexpr std::size_t in_app_picture_bytes_per_pixel = 12;
 
 // A program's output as Python reads it in text mode: its line endings
 // (CR LF, or a lone CR) as LF, and bytes that are not UTF-8 replaced.
@@ -336,46 +336,31 @@ private:
     std::chrono::steady_clock::time_point reported_{};
 };
 
-// The engines' threads when `workers` pairs at a time share `task_cores`:
-// with both metrics, each pair's SSIMULACRA2 runs on a thread of its own
-// beside its Butteraugli (CpuPairScorer::score); alone, an engine takes the
-// worker's share.
-InAppSchedule schedule_for_workers(long long workers, long long task_cores, bool both_metrics) {
-    const long long share = std::max(1LL, task_cores / workers);
-    InAppSchedule schedule{static_cast<int>(workers), static_cast<std::size_t>(share), static_cast<std::size_t>(share)};
-    if (both_metrics) {
-        schedule.butteraugli_threads = static_cast<std::size_t>(std::max(1LL, share - 1));
-        schedule.ssimulacra2_threads = 1;
-    }
-    return schedule;
-}
-
 }  // namespace
 
 // ----------------------------------------------------------------- public
 
 InAppSchedule in_app_schedule(int width, int height, const std::vector<std::string>& metrics, unsigned cores,
                               std::optional<unsigned long long> free_memory) {
-    const auto task_cores = static_cast<long long>(std::max(1u, cores));
-    const bool butteraugli = std::find(metrics.begin(), metrics.end(), "butteraugli") != metrics.end();
-    const bool ssimulacra2 = std::find(metrics.begin(), metrics.end(), "ssimulacra2") != metrics.end();
-    const bool both = butteraugli && ssimulacra2;
-    InAppSchedule schedule = schedule_for_workers(std::max(1LL, task_cores / (both ? 6 : 12)), task_cores, both);
+    const std::size_t task_cores = std::max(1u, cores);
+    const auto sharing = [task_cores](std::size_t workers) { return InAppSchedule{workers, task_cores / workers}; };
+    InAppSchedule schedule = sharing(std::max<std::size_t>(1, task_cores / 12));
     if (free_memory) {
         const auto columns = static_cast<std::size_t>(std::max(1, width));
         const auto rows = static_cast<std::size_t>(std::max(1, height));
-        const auto budget = static_cast<long long>(static_cast<double>(*free_memory) * memory_share);
-        // A worker's engines take memory by their thread counts (their bands
-        // of rows and scratch rows), which change as workers are taken away.
-        const auto worker_bytes = [&](const InAppSchedule& s) {
-            return static_cast<long long>(columns * rows) * in_app_picture_bytes_per_pixel +
-                   (butteraugli ? static_cast<long long>(Butteraugli::memory_bytes(columns, rows, s.butteraugli_threads))
-                                : 0) +
-                   (ssimulacra2 ? static_cast<long long>(Ssimulacra2::memory_bytes(columns, rows, s.ssimulacra2_threads))
-                                : 0);
+        const auto budget = static_cast<std::size_t>(static_cast<double>(*free_memory) * memory_share);
+        // A worker's engines take memory by their threads (their scratch rows),
+        // which change as workers are taken away.
+        const auto worker_bytes = [&](std::size_t threads) {
+            std::size_t bytes = columns * rows * in_app_picture_bytes_per_pixel;
+            for (const std::string& metric : metrics) {
+                bytes += (metric == "butteraugli" ? Butteraugli::memory_bytes : Ssimulacra2::memory_bytes)(columns, rows,
+                                                                                                       threads);
+            }
+            return bytes;
         };
-        while (schedule.workers > 1 && schedule.workers * worker_bytes(schedule) > budget) {
-            schedule = schedule_for_workers(schedule.workers - 1, task_cores, both);
+        while (schedule.workers > 1 && schedule.workers * worker_bytes(schedule.threads) > budget) {
+            schedule = sharing(schedule.workers - 1);
         }
     }
     return schedule;
@@ -596,7 +581,7 @@ public:
         test_.start();
         source_.start();
         try {
-            for (int worker = 0; worker < std::max(1, scoring.schedule.workers); ++worker) {
+            for (std::size_t worker = 0; worker < scoring.schedule.workers; ++worker) {
                 workers_.emplace_back([this] { work(); });
             }
         } catch (...) {
@@ -660,8 +645,7 @@ private:
         std::optional<CpuPairScorer> scorer;
         try {
             scorer.emplace(scoring_.keys, scoring_.source_colour, scoring_.distorted_colour, scoring_.width,
-                           scoring_.height, scoring_.schedule.butteraugli_threads,
-                           scoring_.schedule.ssimulacra2_threads);
+                           scoring_.height, scoring_.schedule.threads);
         } catch (...) {
             fail(std::current_exception());
             return;
@@ -933,16 +917,9 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     }
     const InAppSchedule schedule =
         in_app_schedule(width, height, keys, platform::logical_cores(), free_memory);
-    const bool with_butteraugli = std::find(keys.begin(), keys.end(), "butteraugli") != keys.end();
-    const bool with_ssimulacra2 = std::find(keys.begin(), keys.end(), "ssimulacra2") != keys.end();
     logger.info(join(keys, " and ") + ": " + std::to_string(schedule.workers) + " frame pair" +
-                (schedule.workers == 1 ? "" : "s") + " at a time" +
-                (with_ssimulacra2
-                     ? ", SSIMULACRA2 on " + std::to_string(schedule.ssimulacra2_threads) + " threads each"
-                     : std::string()) +
-                (with_butteraugli
-                     ? ", Butteraugli on " + std::to_string(schedule.butteraugli_threads) + " threads each"
-                     : std::string()));
+                (schedule.workers == 1 ? "" : "s") + " at a time, on " + std::to_string(schedule.threads) +
+                " threads each");
     const auto [source_colour, distorted_colour] = scored_colours(source, distorted);
     const InAppScoring scoring{keys, source_colour, distorted_colour, width, height, schedule};
     const bool hdr = scoring.source_colour.hdr() || scoring.distorted_colour.hdr();
