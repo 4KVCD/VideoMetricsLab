@@ -5,6 +5,7 @@
 #include <bitset>
 #include <filesystem>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
@@ -238,6 +239,8 @@ struct VmafOptions {
     // Turns one of FFmpeg's metrics on or off. Throws std::invalid_argument
     // for a metric that is not FFmpeg's.
     void set_metric_enabled(std::string_view key, bool enabled);
+    // These options asking, of the metrics they ask for, only for those `wanted`.
+    VmafOptions with_only(const std::function<bool(const std::string& key)>& wanted) const;
     // Whether metric `key` is set to the GPU: CAMBI, CIEDE2000 and MS-SSIM (with MS-SSIM YUV and its planes) by
     // their own choice, every other one by VMAF's (vmaf_on_gpu), which VMAF YUV and HDR VMAF follow.
     bool on_gpu_chosen(std::string_view key) const;

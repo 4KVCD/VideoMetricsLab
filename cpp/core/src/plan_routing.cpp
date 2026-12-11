@@ -151,10 +151,8 @@ std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOpti
     SlowerProgress progress(on_progress, beside ? 2 : 1);
     std::optional<ScoresBeside> xpsnr;
     if (beside) {
-        VmafOptions xpsnr_options = options;  // only XPSNR: the others would be scored there again
-        for (const std::string& key : options.requested_metrics()) {
-            xpsnr_options.set_metric_enabled(key, key == "xpsnr");
-        }
+        // Only XPSNR: the others would be scored there again
+        const VmafOptions xpsnr_options = options.with_only([](const std::string& key) { return key == "xpsnr"; });
         xpsnr.emplace(
             progress.ending(1,
                             [&, xpsnr_options, xpsnr_progress = progress.part(1),
@@ -329,11 +327,7 @@ std::optional<GpuPlan> cpu_plan(const RunFrames& run, const VmafOptions& options
 // `options` asking for its CPU metrics only (is_cpu_metric), or for its
 // others only.
 VmafOptions part_of(const VmafOptions& options, bool cpu_metrics) {
-    VmafOptions part = options;
-    for (const std::string& key : options.requested_metrics()) {
-        part.set_metric_enabled(key, is_cpu_metric(key) == cpu_metrics);
-    }
-    return part;
+    return options.with_only([cpu_metrics](const std::string& key) { return is_cpu_metric(key) == cpu_metrics; });
 }
 
 // The scores of a run with metrics FFmpeg cannot score (app_only_metrics:
@@ -350,10 +344,8 @@ std::optional<RunScores> score_app_only_beside(const RunFrames& run, const VmafO
         return std::nullopt;
     }
     const VmafOptions others = without_metrics(options, refused);
-    VmafOptions app_only = options;
-    for (const std::string& key : options.requested_metrics()) {
-        app_only.set_metric_enabled(key, refused.contains(key));
-    }
+    const VmafOptions app_only =
+        options.with_only([&refused](const std::string& key) { return refused.contains(key); });
     const std::optional<GpuPlan> plan = cpu_plan(run, app_only);
     if (others.requested_metrics().empty() || !plan) {
         return std::nullopt;
@@ -878,10 +870,7 @@ RunScores score_run_metrics(const RunFrames& run, const VmafOptions& options, co
         scores.emplace();
     }
     if (hdr_apart) {
-        VmafOptions hdr_only = scored;
-        for (const std::string& key : others.requested_metrics()) {
-            hdr_only.set_metric_enabled(key, false);
-        }
+        const VmafOptions hdr_only = scored.with_only([](const std::string& key) { return key == "vmaf_hdr"; });
         ParsedScores hdr_part = score_hdr(run, hdr_only, *hdr, passes.next(), on_status);
         if (hdr_part.has("vmaf_hdr")) {
             insert_hdr_key(*scores, hdr_part);
@@ -898,11 +887,8 @@ RunScores score_run_metrics(const RunFrames& run, const VmafOptions& options, co
 
 // `options` with only `keys` of its metrics asked for.
 VmafOptions with_metrics_only(const VmafOptions& options, const std::vector<std::string>& keys) {
-    VmafOptions only = options;
-    for (const std::string& key : options.requested_metrics()) {
-        only.set_metric_enabled(key, std::find(keys.begin(), keys.end(), key) != keys.end());
-    }
-    return only;
+    return options.with_only(
+        [&keys](const std::string& key) { return std::find(keys.begin(), keys.end(), key) != keys.end(); });
 }
 
 }  // namespace

@@ -199,11 +199,7 @@ std::map<std::string, std::string> app_only_metrics(const VmafOptions& options, 
 
 // `options` without the metrics of `keys` (a map's).
 VmafOptions without_metrics(const VmafOptions& options, const std::map<std::string, std::string>& keys) {
-    VmafOptions others = options;
-    for (const auto& [key, reason] : keys) {
-        others.set_metric_enabled(key, false);
-    }
-    return others;
+    return options.with_only([&keys](const std::string& key) { return !keys.contains(key); });
 }
 
 // `run`'s scores of `options`, the FFmpeg run of a comparison at `bit_depth`,

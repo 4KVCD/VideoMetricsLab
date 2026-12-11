@@ -202,6 +202,14 @@ void VmafOptions::set_metric_enabled(std::string_view key, bool enabled) {
     }
 }
 
+VmafOptions VmafOptions::with_only(const std::function<bool(const std::string& key)>& wanted) const {
+    VmafOptions only = *this;
+    for (const std::string& key : requested_metrics()) {
+        only.set_metric_enabled(key, wanted(key));
+    }
+    return only;
+}
+
 const std::vector<std::string_view>& switched_metrics() {
     static const std::vector<std::string_view> keys = [] {
         std::vector<std::string_view> found;

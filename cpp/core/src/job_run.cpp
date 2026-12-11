@@ -333,10 +333,8 @@ bool JobRun::has_results() const {
 }
 
 ComparisonResult JobRun::execute_task(std::size_t task) {
-    VmafOptions options = options_;
-    for (const std::string& key : options_.requested_metrics()) {
-        options.set_metric_enabled(key, contains(plan_[task].metric_keys, key));
-    }
+    VmafOptions options =
+        options_.with_only([this, task](const std::string& key) { return contains(plan_[task].metric_keys, key); });
     for (const std::string& key : plan_[task].metric_keys) {
         if (metric_definition(key).is_plane()) {
             options.set_metric_enabled(key, true);  // calculated with its metric, asked for or not (plan_tasks)

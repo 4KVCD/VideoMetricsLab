@@ -6,7 +6,6 @@
 #include "vml/vship_run.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
@@ -27,6 +26,7 @@
 #include "vml/python_text.h"
 #include "vml/run_errors.h"
 #include "vml/run_again.h"
+#include "vml/run_status.h"
 #include "vml/size_changes.h"
 
 namespace vml {
@@ -48,6 +48,20 @@ std::string reasons_of(const PerceptualFailures& failures, const std::vector<std
         }
     }
     return join(reasons, "; ");
+}
+
+// Takes into `output` what `again`, a second run of its failed metrics `keys`, gave: each one's scores or new reason.
+void take_second_run(PerceptualTaskOutput& output, const PerceptualTaskOutput& again,
+                     const std::vector<std::string>& keys) {
+    for (const std::string& key : keys) {
+        if (again.metrics.has(key)) {
+            output.metrics.copy_from(again.metrics, key);
+            std::erase_if(output.failures, [&key](const auto& failure) { return failure.first == key; });
+        } else if (const std::string* reason = failure_of(again.failures, key)) {
+            set_failure(output.failures, key, *reason);
+        }
+    }
+    output.compared_frame_count = std::max(output.compared_frame_count, again.compared_frame_count);
 }
 
 // Calculates a task's SSIMULACRA2, Butteraugli and CVVDP each where it is set to run. What Vship-fast fails on the GPU
@@ -165,15 +179,7 @@ private:
             }
             return output;  // the first failures stand, for the fallbacks (after_gpu)
         }
-        for (const std::string& key : failed) {
-            if (again.metrics.has(key)) {
-                output.metrics.copy_from(again.metrics, key);
-                std::erase_if(output.failures, [&key](const auto& failure) { return failure.first == key; });
-            } else if (const std::string* reason = failure_of(again.failures, key)) {
-                set_failure(output.failures, key, *reason);
-            }
-        }
-        output.compared_frame_count = std::max(output.compared_frame_count, again.compared_frame_count);
+        take_second_run(output, again, failed);
         return output;
     }
 
@@ -188,11 +194,15 @@ private:
     PerceptualTaskOutput run_on_cpu(const std::vector<std::string>& keys, const std::optional<CropPair>& crops) {
         PerceptualTaskOutput all;
         std::exception_ptr first_error;
-        std::atomic<long long> done{0};  // the passes' progress units so far, also of those that failed
+        PartsInSequence passes(hooks_.on_progress, static_cast<int>(keys.size()));
         for (std::size_t number = 0; number < keys.size(); ++number) {
             PerceptualTaskOutput output;
             try {
-                output = run_cpu_pass(keys, number, crops, done);
+                const std::vector<std::string> pass{keys[number]};
+                if (hooks_.on_pass) {
+                    hooks_.on_pass(static_cast<int>(number) + 1, static_cast<int>(keys.size()), pass);
+                }
+                output = routes_.run_cpu(request_, pass, crops, passes.next(), hooks_.on_status, cancel_);
             } catch (const VideoSizeChanged&) {
                 throw;  // the whole task is made again, the video scaled first
             } catch (const std::exception& error) {
@@ -226,25 +236,6 @@ private:
             std::rethrow_exception(first_error);
         }
         return all;
-    }
-
-    // The pass of keys[number]: its progress units go on from the `done` of those before it, and are added to them.
-    PerceptualTaskOutput run_cpu_pass(const std::vector<std::string>& keys, std::size_t number,
-                                      const std::optional<CropPair>& crops, std::atomic<long long>& done) {
-        const std::vector<std::string> pass{keys[number]};
-        if (hooks_.on_pass) {
-            hooks_.on_pass(static_cast<int>(number) + 1, static_cast<int>(keys.size()), pass);
-        }
-        ProgressCallback progress;
-        if (hooks_.on_progress) {
-            // The passes left, this one included, score as many frames as it does.
-            progress = [this, before = done.load(), left = static_cast<long long>(keys.size() - number), &done](
-                           long long current, long long total, double fps) {
-                done = before + current;
-                hooks_.on_progress(before + current, total > 0 ? before + left * total : 0, fps);
-            };
-        }
-        return routes_.run_cpu(request_, pass, crops, progress, hooks_.on_status, cancel_);
     }
 
     // Reports the metrics the CPU is about to calculate (on_cpu).
@@ -456,15 +447,7 @@ private:
             }
             return;
         }
-        for (const std::string& key : keys) {
-            if (again.metrics.has(key)) {
-                gpu_output.metrics.copy_from(again.metrics, key);
-                std::erase_if(gpu_output.failures, [&key](const auto& failure) { return failure.first == key; });
-            } else if (const std::string* reason = failure_of(again.failures, key)) {
-                set_failure(gpu_output.failures, key, *reason);
-            }
-        }
-        gpu_output.compared_frame_count = std::max(gpu_output.compared_frame_count, again.compared_frame_count);
+        take_second_run(gpu_output, again, keys);
     }
 
     // Calculates the CPU's metrics once the GPU task is done, with any metric
