@@ -74,7 +74,8 @@ try {
     # Every line that says "warning": the compiler's are errors already
     # (/WX), but not the linker's (lld-link: warning: ...).
     $log = Join-Path $buildFolder 'check_clang.log'
-    $built = Invoke-CMake $log @('--build', '--preset', 'windows-clang-release', '--parallel')
+    # -k 0: all the files with problems in one run, not only the first.
+    $built = Invoke-CMake $log @('--build', '--preset', 'windows-clang-release', '--parallel', '--', '-k', '0')
     $problems = @(Select-String -Path $log -Pattern '\b(error|warning)\b' | ForEach-Object { $_.Line })
     if ($built -ne 0 -or $problems) {
         $problems | Select-Object -First 40
