@@ -117,6 +117,11 @@ protected:
         panel.on_video_status_changed(status);
         return panel.concise_playback_status();
     }
+    // Playback come to `frame` of a pair at 24 frames a second, shown in the seek widgets.
+    static void played_to(FrameComparePanel& panel, long long frame) {
+        panel.on_video_position_changed(static_cast<int>(frame * 1000 / 24));
+        panel.show_video_position();
+    }
     // Space, or a click on the video, which play a pair that can play.
     static void press_play(FrameComparePanel& panel) { panel.on_play_clicked(); }
     // The status line's playback part now.
@@ -369,6 +374,62 @@ TEST_F(FramePanelTest, ThePairsAreListedOnTheirCommonFramesAndStepTogether) {
     EXPECT_EQ(panel->frame_spin->maximum(), 119);
     EXPECT_TRUE(panel->detail_label->full_text().contains("No scores loaded"));
     EXPECT_FALSE(panel->detail_label->full_text().contains("VMAF"));
+}
+
+// A frame or time being typed is not written over by playback, which moved the seek boxes every tenth of a
+// second: Enter could not go to it while playing. Enter goes there, also to the number the box held when the
+// typing began; then the boxes follow playback again.
+TEST_F(FramePanelTest, AFrameBeingTypedIsNotWrittenOverByPlayback) {
+    const auto panel = make_panel("ffmpeg", PreviewColorMode::unmanaged);
+    idle_view(*panel);
+    const test::Folder folder;
+    panel->set_runs({playable(folder, "first")});
+    panel->resize(1400, 900);
+    panel->show();
+    panel->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(panel.get()));
+    QSpinBox* frame_box = panel->frame_spin;
+    played_to(*panel, 10);
+    ASSERT_EQ(frame_box->value(), 10);
+
+    frame_box->setFocus(Qt::TabFocusReason);
+    ASSERT_EQ(QApplication::focusWidget(), frame_box);
+    QTest::keyClick(frame_box, Qt::Key_A, Qt::ControlModifier);
+    played_to(*panel, 11);  // a frame played between the selection and the digits: the selection stays
+    QTest::keyClicks(frame_box, "70");
+    played_to(*panel, 12);
+    EXPECT_EQ(frame_box->text().toStdString(), "70");
+    EXPECT_EQ(panel->timeline->value(), 12);
+    QTest::keyClick(frame_box, Qt::Key_Return);
+    EXPECT_EQ(frame_box->value(), 70);
+    EXPECT_EQ(panel->timeline->value(), 70);
+    // A modifier or lock key alone changes nothing in the box: it still
+    // follows (Windows' SendKeys presses Num Lock around what it types).
+    QTest::keyClick(frame_box, Qt::Key_NumLock);
+    QTest::keyClick(frame_box, Qt::Key_Shift);
+    played_to(*panel, 72);
+    EXPECT_EQ(frame_box->text().toStdString(), "72");
+    QTest::keyClick(frame_box, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClicks(frame_box, "72");
+    played_to(*panel, 80);
+    QTest::keyClick(frame_box, Qt::Key_Return);
+    EXPECT_EQ(panel->timeline->value(), 72);
+
+    QLineEdit* time_box = panel->timestamp_edit;
+    time_box->setFocus(Qt::TabFocusReason);
+    ASSERT_EQ(QApplication::focusWidget(), time_box);
+    QTest::keyClick(time_box, Qt::Key_A, Qt::ControlModifier);
+    played_to(*panel, 85);
+    QTest::keyClicks(time_box, "0:03");
+    played_to(*panel, 90);
+    EXPECT_EQ(time_box->text().toStdString(), "0:03");
+    QTest::keyClick(time_box, Qt::Key_Return);
+    EXPECT_EQ(frame_box->value(), 72);
+    EXPECT_EQ(time_box->text().toStdString(), "0:00:03.000");
+    QTest::keyClick(time_box, Qt::Key_NumLock);
+    played_to(*panel, 96);
+    EXPECT_EQ(time_box->text().toStdString(), "0:00:04.000");
+    panel->cancel();
 }
 
 // Issue #200: the Test video drop-down lists the whole names, and the title

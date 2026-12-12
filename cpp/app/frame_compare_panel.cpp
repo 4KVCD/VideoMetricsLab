@@ -334,6 +334,18 @@ bool takes_typing(const QWidget* focus) {
            qobject_cast<const QComboBox*>(focus) != nullptr;
 }
 
+// Whether a key pressed in a seek box starts editing it: not one that steps
+// the frame box's value (it seeks at once), nor a modifier or lock key alone
+// (Shift to Scroll Lock, AltGr), which changes nothing in the box. Windows'
+// SendKeys presses Num Lock around what it types, after Enter too.
+bool edits_box(const QKeyEvent& key) {
+    const int pressed = key.key();
+    const bool steps = pressed == Qt::Key_Up || pressed == Qt::Key_Down || pressed == Qt::Key_PageUp ||
+                       pressed == Qt::Key_PageDown;
+    const bool alone = (pressed >= Qt::Key_Shift && pressed <= Qt::Key_ScrollLock) || pressed == Qt::Key_AltGr;
+    return !steps && !alone;
+}
+
 // What an entry is known by while its scores come and go: its row, or its
 // identity where it has none.
 const std::string& row_key(const FrameComparisonEntry& entry) { return entry.row.empty() ? entry.identity : entry.row; }
@@ -634,6 +646,15 @@ void FrameComparePanel::add_seek_rows(QBoxLayout* root) {
     frame_spin->setRange(0, 0);
     frame_spin->setKeyboardTracking(false);
     connect(frame_spin, &QSpinBox::valueChanged, this, [this](int value) { set_frame(value); });
+    frame_spin_edit_ = frame_spin->findChild<QLineEdit*>();
+    // Enter goes to the frame typed. The box gives no valueChanged for the
+    // number it held when the typing began, which playback has since left.
+    connect(frame_spin_edit_, &QLineEdit::returnPressed, this, [this] {
+        frame_typing_ = false;
+        if (frame_spin->value() != frame_) {
+            set_frame(frame_spin->value());
+        }
+    });
     timestamp_edit = new QLineEdit("0:00:00.000");
     timestamp_edit->setMaximumWidth(120);
     timestamp_edit->setToolTip(app::tr("Enter seconds, M:SS, or H:MM:SS.sss"));
@@ -1129,6 +1150,19 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
     }
     if (!isVisible()) {
         return QWidget::eventFilter(watched, event);
+    }
+    // The Frame and Timestamp boxes are being edited from the first key or
+    // click in their text (a selection or a deletion too, before anything is
+    // typed) until Enter or the focus leaves; a step of the frame box's value
+    // or a modifier key alone is not editing (edits_box).
+    if (watched == frame_spin || watched == frame_spin_edit_ || watched == timestamp_edit) {
+        bool& typing = watched == timestamp_edit ? time_typing_ : frame_typing_;
+        if ((type == QEvent::KeyPress && edits_box(*static_cast<QKeyEvent*>(event))) ||
+            (type == QEvent::MouseButtonPress && watched != frame_spin)) {
+            typing = true;
+        } else if (type == QEvent::FocusOut) {
+            typing = false;
+        }
     }
     if (watched == window() && (type == QEvent::Move || type == QEvent::ScreenChangeInternal)) {
         // Asked once the system has finished the move.
@@ -1736,6 +1770,7 @@ void FrameComparePanel::on_timestamp_committed() {
         return;
     }
     clear_timestamp_error();
+    time_typing_ = false;  // entered: the box shows the frame again
     // A half goes to the even frame. Past the last frame is the last frame (and, cast, would not be a number at all).
     const double frame = std::nearbyint(seconds * entry->comparison.fps);
     set_frame(static_cast<long long>(std::min(frame, static_cast<double>(frame_spin->maximum()))));
@@ -1754,8 +1789,13 @@ void FrameComparePanel::sync_seek_widgets() {
     {
         const QSignalBlocker spin_blocker(frame_spin);
         const QSignalBlocker slider_blocker(timeline);
-        frame_spin->setValue(static_cast<int>(frame_));
+        if (!(frame_typing_ && frame_spin->hasFocus())) {
+            frame_spin->setValue(static_cast<int>(frame_));
+        }
         timeline->setValue(static_cast<int>(frame_));
+    }
+    if (time_typing_ && timestamp_edit->hasFocus()) {
+        return;
     }
     const FrameComparisonEntry* entry = current_entry();
     const double seconds =

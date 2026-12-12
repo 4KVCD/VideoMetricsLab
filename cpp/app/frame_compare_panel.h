@@ -589,6 +589,12 @@ private:
     QTimer* seek_timer_ = nullptr;
     QTimer* display_timer_ = nullptr;
     QTimer* position_timer_ = nullptr;
+    QLineEdit* frame_spin_edit_ = nullptr;  // the frame box's text
+    // Whether the Frame box and the Timestamp box are being edited: from a
+    // key or a click in their text until Enter or the focus leaves
+    // (eventFilter). The frame played is not written over them meanwhile.
+    bool frame_typing_ = false;
+    bool time_typing_ = false;
     // Off screen for a while, everything the tab holds is let go of
     // (hideEvent); the GPU's device again later if it was being made for a
     // start meanwhile.
