@@ -1632,6 +1632,7 @@
   "Import settings": "Імпорт налаштувань",
   "This file can't be imported.": "Цей файл не можна імпортувати.",
   "Settings can't be imported now.": "Зараз імпортувати налаштування не можна.",
+  "Profiles can't be imported now.": "Зараз імпортувати профілі не можна.",
   "Replace these settings with the file's?": "Замінити ці налаштування налаштуваннями з файлу?",
   "A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.": "Повний експорт: його теки, тека FFmpeg, GPU і вікно замінять і ті, що на цьому комп’ютері.",
   "A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they are.": "Очищений експорт: теки цього комп’ютера, тека FFmpeg, GPU і вікно залишаться як є.",
