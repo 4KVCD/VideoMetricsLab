@@ -446,13 +446,11 @@ FrameComparePanel::FrameComparePanel(PreviewColorMode color_mode, int decoded_vi
     // A choice made with the mouse in a drop-down gives the focus back to the tab's controls, as a click on the
     // timeline does: left on the drop-down, S (hold to see the source) picked the next entry starting with "s"
     // (another test video), Space opened the list, and the arrows switched nothing. A keyboard user who tabbed
-    // there keeps it (the ring shows). After the list has closed and given the focus back.
-    for (QComboBox* combo : {video_combo, zoom_combo, color_mode_combo, source_resolution_combo}) {
-        connect(combo, &QComboBox::activated, this, [this] {
-            if (!keyboard::focus_visible()) {
-                QTimer::singleShot(0, this, [this] { focus_controls(); });
-            }
-        });
+    // there keeps it (the ring shows). After the list has closed and given the focus back. A list closed with Esc
+    // or a click elsewhere gives it back too (eventFilter: its Hide).
+    const std::array<QComboBox*, 4> combos{video_combo, zoom_combo, color_mode_combo, source_resolution_combo};
+    for (QComboBox* combo : combos) {
+        connect(combo, &QComboBox::activated, this, [this] { give_back_focus_after_choice(); });
     }
 
     // This panel's own widgets' keys, rather than the whole application's:
@@ -460,6 +458,9 @@ FrameComparePanel::FrameComparePanel(PreviewColorMode color_mode, int decoded_vi
     installEventFilter(this);
     for (QWidget* child : findChildren<QWidget*>()) {
         child->installEventFilter(this);
+    }
+    for (QComboBox* combo : combos) {
+        combo->view()->window()->installEventFilter(this);  // the list's popup, made now
     }
     update_enabled_state();
 }
@@ -1094,6 +1095,13 @@ void FrameComparePanel::focus_controls() {
     }
 }
 
+void FrameComparePanel::give_back_focus_after_choice() {
+    // Once the list has closed and given the focus back to its drop-down.
+    if (!keyboard::focus_visible()) {
+        QTimer::singleShot(0, this, [this] { focus_controls(); });
+    }
+}
+
 void FrameComparePanel::hideEvent(QHideEvent* event) {
     // Stops the workers and pauses playback; everything the tab holds is let
     // go of if it stays off screen.
@@ -1162,6 +1170,13 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
             typing = true;
         } else if (type == QEvent::FocusOut) {
             typing = false;
+        }
+    }
+    if (type == QEvent::Hide) {
+        // A drop-down's list closed, with a choice or none (Esc, a click elsewhere).
+        if (const auto* list = qobject_cast<QWidget*>(watched);
+            list != nullptr && list->isWindow() && qobject_cast<QComboBox*>(list->parentWidget()) != nullptr) {
+            give_back_focus_after_choice();
         }
     }
     if (watched == window() && (type == QEvent::Move || type == QEvent::ScreenChangeInternal)) {
