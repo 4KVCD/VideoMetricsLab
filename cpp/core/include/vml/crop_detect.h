@@ -18,6 +18,7 @@
 
 #include "vml/black_bars_rule.h"
 #include "vml/cancel.h"
+#include "vml/picture_placement.h"
 #include "vml/video.h"
 
 namespace vml {
@@ -182,11 +183,12 @@ bool placed_by_content(CropMode mode, const VideoInfo& source, const VideoInfo& 
                        const std::optional<CropBox>& test_box);
 
 // crops_from_detected's crops (not for a resolution test), but where the test video's frame is the source's cut
-// smaller when it was made (it kept a thin dark edge the source's box cut, or was cut into the picture) or scaled
-// with such an edge or bars thinner than a sample: there the test's picture is placed in the source's frame, by
-// pictures of both videos where the boxes leave several places (placed_by_content; decided once per pair in a
-// process), and the two compared where they meet. Where the pictures cannot say, crops_from_detected's crops, with
-// a warning in the log. Throws Cancelled.
+// smaller when it was made (it kept a thin dark edge the source's box cut, was cut into the picture, or was cut to
+// the box's size a few lines off it: shifted_places) or scaled with such an edge or bars thinner than a sample:
+// there the test's picture is placed in the source's frame, by pictures of both videos where the boxes leave
+// several places (placed_by_content; decided once per pair in a process), and the two compared where they meet.
+// Where the pictures cannot say, crops_from_detected's crops, with a warning in the log (none for the shifts of a
+// box the test's picture fits, which stays the box unless the pictures clearly show another). Throws Cancelled.
 std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_placed(
     CropMode mode, const std::string& ffmpeg, const VideoInfo& source, const VideoInfo& test,
     const CropBox& source_box, const std::optional<CropBox>& test_box, const CancelToken& cancel,
@@ -202,6 +204,13 @@ std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_placed(
 std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_of_files(
     CropMode mode, const VideoInfo& source, const VideoInfo& test, const std::optional<CropBox>& source_box,
     const std::optional<CropBox>& test_box, const std::string* ffmpeg = nullptr, const CancelToken* cancel = nullptr);
+
+// How a compared pair's test picture sits off the source's picture (picture_shift): from the crops compared
+// (`test_crop` none: the test's whole frame) and the source's box as detected (kept_crop_answer), for black bars
+// Auto and Source only. Nothing for other modes, a source not cut, or a source whose box is not kept.
+std::optional<PictureShift> compared_picture_shift(CropMode mode, const VideoInfo& source, const VideoInfo& test,
+                                                   const std::optional<CropBox>& source_crop,
+                                                   const std::optional<CropBox>& test_crop);
 
 // Whether crops_of_files decodes pictures of the two videos for these boxes (placed_by_content): a caller that
 // must not wait for them asks for them on a thread of its own.

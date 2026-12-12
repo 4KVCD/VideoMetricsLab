@@ -192,6 +192,60 @@ std::vector<CropBox> unscaled_places(int source_width, int source_height, int te
     return places;
 }
 
+std::vector<CropBox> shifted_places(int source_width, int source_height, int test_width, int test_height,
+                                    const CropBox& source_box, const CropBox& test_picture) {
+    const bool smaller = test_width <= source_width && test_height <= source_height &&
+                         (test_width < source_width || test_height < source_height);
+    if (!smaller || source_box.w <= 0 || source_box.h <= 0 || test_picture.w != source_box.w ||
+        test_picture.h != source_box.h) {
+        return {};
+    }
+    // One axis: the starts other than the box's, the lines cut from the
+    // source even (as picture_starts), the test's frame within the source's.
+    const auto others = [](int source_frame, int test_frame, int box_start, int test_start) {
+        const int first = std::max(box_start - deepest_cut, test_start);
+        const int last = std::min(box_start + deepest_cut, source_frame - test_frame + test_start);
+        std::vector<int> starts;
+        for (int start = first + ((first - test_start) & 1); start <= last; start += 2) {
+            if (start != box_start) {
+                starts.push_back(start);
+            }
+        }
+        return starts;
+    };
+    std::vector<CropBox> places{source_box};
+    for (const int x : others(source_width, test_width, source_box.x, test_picture.x)) {
+        places.push_back(CropBox{source_box.w, source_box.h, x, source_box.y});
+    }
+    for (const int y : others(source_height, test_height, source_box.y, test_picture.y)) {
+        places.push_back(CropBox{source_box.w, source_box.h, source_box.x, y});
+    }
+    return places.size() > 1 ? places : std::vector<CropBox>{};
+}
+
+std::optional<PictureShift> picture_shift(const CropBox& source_box, const CropBox& source_crop,
+                                          const CropBox& test_crop, int test_width, int test_height) {
+    if (source_crop.w != test_crop.w || source_crop.h != test_crop.h || source_box.w <= 0 || source_box.h <= 0) {
+        return std::nullopt;
+    }
+    // The test's frame in the source's lines
+    const int left = source_crop.x - test_crop.x;
+    const int top = source_crop.y - test_crop.y;
+    PictureShift shift;
+    shift.kept.top = std::max(0, source_box.y - top);
+    shift.kept.left = std::max(0, source_box.x - left);
+    shift.kept.bottom = std::max(0, top + test_height - (source_box.y + source_box.h));
+    shift.kept.right = std::max(0, left + test_width - (source_box.x + source_box.w));
+    shift.lacked.top = std::max(0, top - source_box.y);
+    shift.lacked.left = std::max(0, left - source_box.x);
+    shift.lacked.bottom = std::max(0, source_box.y + source_box.h - (top + test_height));
+    shift.lacked.right = std::max(0, source_box.x + source_box.w - (left + test_width));
+    const auto off = [](int kept, int lacked) { return kept > thin_edge && lacked > thin_edge; };
+    const bool shifted = off(shift.kept.top, shift.lacked.bottom) || off(shift.kept.bottom, shift.lacked.top) ||
+                         off(shift.kept.left, shift.lacked.right) || off(shift.kept.right, shift.lacked.left);
+    return shifted ? std::optional(shift) : std::nullopt;
+}
+
 std::vector<CropBox> scaled_places(int source_width, int source_height, int test_width, int test_height,
                                    const CropBox& source_box) {
     if (source_box.is_noop(source_width, source_height) || source_box.w <= 0 || source_box.h <= 0 ||
@@ -238,24 +292,29 @@ std::vector<CropBox> scaled_places(int source_width, int source_height, int test
 }
 
 std::optional<std::size_t> place_shown(const std::vector<LumaPicture>& source, const std::vector<LumaPicture>& test,
-                                       const CropBox& test_crop, const std::vector<CropBox>& places) {
+                                       const CropBox& test_crop, const std::vector<CropBox>& places,
+                                       bool box_unless_each_shows) {
     constexpr double clearly_least = 0.75;  // the least a quarter below the next
     constexpr double clear_of_most = 0.5;   // and half the median, among more than two
     if (places.empty() || source.size() != test.size()) {
         return std::nullopt;
     }
     std::vector<double> differences(places.size(), 0.0);
+    std::vector<std::size_t> each_least;  // each picture's own least, in order
     int pictures = 0;
     for (std::size_t index = 0; index < test.size(); ++index) {
         if (!inside(test_crop, test[index]) || !has_detail(test[index], test_crop)) {
             continue;
         }
+        std::vector<double> its(places.size(), 0.0);
         for (std::size_t place = 0; place < places.size(); ++place) {
             if (!inside(places[place], source[index])) {
                 return std::nullopt;
             }
-            differences[place] += difference(source[index], places[place], test[index], test_crop);
+            its[place] = difference(source[index], places[place], test[index], test_crop);
+            differences[place] += its[place];
         }
+        each_least.push_back(static_cast<std::size_t>(std::min_element(its.begin(), its.end()) - its.begin()));
         ++pictures;
     }
     if (pictures == 0) {
@@ -269,7 +328,13 @@ std::optional<std::size_t> place_shown(const std::vector<LumaPicture>& source, c
     std::sort(sorted.begin(), sorted.end());
     const bool clear = sorted[0] <= clearly_least * sorted[1] &&
                        (sorted.size() <= 2 || sorted[0] <= clear_of_most * sorted[sorted.size() / 2]);
-    return clear ? std::optional(static_cast<std::size_t>(least - differences.begin())) : std::nullopt;
+    const auto chosen = static_cast<std::size_t>(least - differences.begin());
+    if (clear && box_unless_each_shows && chosen != 0 &&
+        (pictures < 2 || std::any_of(each_least.begin(), each_least.end(),
+                                     [chosen](std::size_t its) { return its != chosen; }))) {
+        return std::nullopt;  // not shown by each: the box
+    }
+    return clear ? std::optional(chosen) : std::nullopt;
 }
 
 }  // namespace vml

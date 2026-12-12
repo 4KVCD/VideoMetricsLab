@@ -1224,6 +1224,8 @@
   "Manual": "手動",
   "The crops entered are cut when this row runs (top:bottom:left:right): reference {source}, test video {test}.": "執行此列時裁掉輸入的裁切（上:下:左:右）：參考影片 {source}，測試影片 {test}。",
   "The two pictures differ by only a few lines: the same picture cropped a little differently, and the scaling lowers every score. If the test video was cropped otherwise than its black bars were found, set Black-bar handling to \"Manual (enter the crops)\" and enter both crops.": "兩個畫面只差幾行：同一畫面的裁切略有不同，縮放會降低每項分數。如果測試影片的裁切與偵測到的黑邊不同，將黑邊處理設為「手動（輸入裁切）」，並輸入兩者的裁切。",
+  "Crop shifted": "裁切偏移",
+  "The test video was cut a few lines off the reference's picture when it was encoded: it keeps lines of the reference's black bars ({kept}) and lacks lines of its picture ({lacked}). Only the picture both show was compared ({size}); the lines it lacks are not scored.": "測試影片在編碼時裁切的位置偏離了參考影片的畫面幾行：它保留了參考影片黑邊的幾行（{kept}），並缺少其畫面的幾行（{lacked}）。只比較了兩者都有的畫面（{size}）；缺少的行不計分。",
   "Also score CVVDP on": "另在其他顯示器上評分 CVVDP",
   "Adds a row for each selected video that scores CVVDP alone on another display, beside the display of its own row. The other metrics are not calculated again. Export results lists every display in the video's entry.": "為每部選取的影片新增一列，只在另一台顯示器上評分 CVVDP，與該影片本列的顯示器並列。其他指標不會重新計算。匯出結果會在影片的項目中列出所有顯示器。",
   "to frame:": "至影格：",

@@ -43,6 +43,32 @@ double shape_error(double width, double height, int test_width, int test_height)
 std::vector<CropBox> unscaled_places(int source_width, int source_height, int test_width, int test_height,
                                      const CropBox& source_box, const CropBox& test_picture);
 
+// The places a test video's picture the size of the source's box (on both
+// axes) may show where the encode was cut that size a few lines off the box,
+// as by a crop's offset mistyped (1920x804 cut from row 130 of a picture at
+// row 138): it keeps lines of the source's bars on one side and lacks as many
+// of its picture on the other. The box itself first, then on one axis at a
+// time every even start within deepest_cut of the box's, the test's whole
+// frame within the source's. Nothing where the picture is not the box's size,
+// or the test's frame leaves the box no other place.
+std::vector<CropBox> shifted_places(int source_width, int source_height, int test_width, int test_height,
+                                    const CropBox& source_box, const CropBox& test_picture);
+
+// What a test video compared unscaled kept of the source's bars and lacks of
+// its picture, each side in the source's lines, where its encode was cut a
+// few lines off the source's picture (shifted_places): bars kept on one side
+// of an axis and picture lacking on the other, each more than thin_edge (a
+// soft edge's line or two is detection's). `source_box` is the source's
+// picture as detected; `source_crop` and `test_crop` what was compared, one
+// size. Nothing for any other pair.
+struct PictureShift {
+    BarEdges kept;    // lines of the source's bars inside the test's frame
+    BarEdges lacked;  // lines of the source's picture outside it
+    bool operator==(const PictureShift&) const = default;
+};
+std::optional<PictureShift> picture_shift(const CropBox& source_box, const CropBox& source_crop,
+                                          const CropBox& test_crop, int test_width, int test_height);
+
 // The parts of the source a scaled test frame (its whole frame its picture)
 // may show, where the source has bars (`source_box`): the box grown by a thin
 // edge to one side on an axis or both, where that grown box's shape is nearer
@@ -61,7 +87,12 @@ std::vector<CropBox> scaled_places(int source_width, int source_height, int test
 // the pictures whose crop has detail. Nothing where no picture has detail, a
 // box falls outside its picture, or the least is not clearly below the next
 // (a quarter less, and half the median where there are more than two).
+// With `box_unless_each_shows`, a place other than the first (the source's
+// box, among its shifts: shifted_places) is taken only where at least two
+// pictures have detail and each of them alone shows it least: one picture's
+// detail (scrolling credits in a pair a frame out of step) never moves it.
 std::optional<std::size_t> place_shown(const std::vector<LumaPicture>& source, const std::vector<LumaPicture>& test,
-                                       const CropBox& test_crop, const std::vector<CropBox>& places);
+                                       const CropBox& test_crop, const std::vector<CropBox>& places,
+                                       bool box_unless_each_shows = false);
 
 }  // namespace vml
