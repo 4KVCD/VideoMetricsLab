@@ -69,7 +69,8 @@ public:
     // longer those listed (a row added or removed, another reference). Says
     // so, where one waited.
     void drop();
-    // The window closes: every wait dropped, no run started.
+    // The window closes, or the reference a run waited for could not be
+    // read: every wait dropped, no run started, nothing said.
     void stop_all();
 
 private:

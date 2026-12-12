@@ -9,6 +9,7 @@
 #include <QComboBox>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTest>
@@ -17,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -274,6 +276,7 @@ protected:
         window_->settings_.use_cache = false;
     }
     static bool run_started() { return window_->run_ != nullptr; }
+    static bool reading_videos() { return window_->reading_videos(); }
     // Row `row` shows PSNR from before and SSIMULACRA2 of the run under way, which is withdrawn.
     static void withdraw_the_runs_score(int row) {
         auto shown = std::make_shared<CompletedRun>();
@@ -991,6 +994,34 @@ TEST_F(CantStartTest, F5ReadsAReferencePathStillBeingTyped) {
     QTest::keyClick(reference, Qt::Key_F5);
     EXPECT_FALSE(run_started());
     EXPECT_EQ(reference->text(), "C:/clips/reference.mkv");  // the reference's again, as for Enter
+}
+
+// F5 with a reference path typed that is a file but no video: the run waited for its read, and when the read
+// failed it started with the reference before it. It is dropped; the failed read says why.
+TEST_F(CantStartTest, F5WithAReferenceThatCannotBeReadStartsNothing) {
+    fake_the_run();
+    set_reference(640, 360);
+    const int row = add_psnr_row("C:/clips/crf20.mkv");
+    check(row, true);
+    const test::Folder folder;
+    const std::filesystem::path text = folder / "notes.txt";
+    std::ofstream(text) << "not a video\n";
+    // Read by empty tools, which fail at once: a test of milliseconds, with FFmpeg or without.
+    const auto restore = qScopeGuard([dir = settings().ffmpeg_dir] { settings().ffmpeg_dir = dir; });
+    settings().ffmpeg_dir = platform::path_text(empty_tools("unreadable reference"));
+    QLineEdit* reference = reference_edit();
+    reference->setFocus(Qt::TabFocusReason);
+    ASSERT_EQ(QApplication::focusWidget(), reference);
+    reference->selectAll();
+    QTest::keyClicks(reference, QString::fromStdString(platform::path_text(text)));
+    QTest::keyClick(reference, Qt::Key_F5);
+    ASSERT_FALSE(run_started());
+    ASSERT_TRUE(QTest::qWaitFor([] { return !reading_videos(); }));
+    settle();
+    EXPECT_FALSE(run_started());
+    EXPECT_FALSE(reads_note()->isVisible());
+    EXPECT_TRUE(run_button()->isEnabled());
+    EXPECT_EQ(reference->text(), "C:/clips/reference.mkv");
 }
 
 // A path begun in the reference box while the run waits for reads: the run
