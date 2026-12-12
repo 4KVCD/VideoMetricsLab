@@ -1,5 +1,6 @@
 #include "vml/pair_job.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "vml/ffmpeg_run.h"
@@ -36,7 +37,8 @@ MetricResultSet kept_scores(const ComparisonResult& saved, const std::vector<Met
     return kept;
 }
 
-PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions options, const std::string& ffmpeg) {
+PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions options,
+                     const std::vector<std::string>& metric_keys, const std::string& ffmpeg) {
     // Leads given by hand, no range, and what each has left differs (a sample of the reference): the frames
     // both have after them are scored, as a lead found by lining up already does.
     if (const std::optional<ComparedRange> common =
@@ -46,9 +48,13 @@ PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions
     if (!options.resample_test) {  // a resolution test compares the source with itself
         validate_video_pair(source, test, options);
     }
-    // A range with none of the frames subsampling scores: refused now, not after a run that scores none.
-    // (CVVDP, which scores every frame, is not asked for with a step.) One to the end ends at the pair's last
-    // frame, as far as their lengths say (a frame more: a duration's rounding).
+    // A range with none of the frames subsampling scores: refused now, not after a run that scores none. Only
+    // where a metric asked follows the subsampling: XPSNR alone and CVVDP score every frame. One to the end ends
+    // at the pair's last frame, as far as their lengths say (a frame more: a duration's rounding).
+    int step = 1;
+    for (const std::string& key : metric_keys) {
+        step = std::max(step, frame_coverage(key, metric_keys, options.n_subsample).step);
+    }
     FrameRange range = run_range(options, source);
     if (!range.end) {
         if (const long long pairs = estimate_total_frames(source, options, options.resample_test ? nullptr : &test);
@@ -56,7 +62,7 @@ PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions
             range.end = range.start + pairs + 1;
         }
     }
-    if (const std::optional<std::string> problem = subsampled_range_problem(range, options.n_subsample)) {
+    if (const std::optional<std::string> problem = subsampled_range_problem(range, step)) {
         throw VmafRunError(*problem);
     }
     // Sized by what the run will compare, not by the test video's own

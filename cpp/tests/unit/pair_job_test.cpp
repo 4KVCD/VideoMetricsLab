@@ -44,12 +44,37 @@ TEST(PairJob, ARangeWithNoSubsampledFrameIsRefusedBeforeTheRun) {
     const auto setup = [&](ComparedRange range) {
         VmafOptions ranged = options;
         ranged.set_compared_range(range);
-        return pair_setup(video, video, ranged, "ffmpeg");
+        return pair_setup(video, video, ranged, {"psnr"}, "ffmpeg");
     };
     EXPECT_THROW(setup(ComparedRange{101, 111, RangeUnit::frames}), std::exception);
     EXPECT_THROW(setup(ComparedRange{201, 0, RangeUnit::frames}), std::exception);
     EXPECT_NO_THROW(setup(ComparedRange{100, 111, RangeUnit::frames}));
     EXPECT_NO_THROW(setup(ComparedRange{}));
+}
+
+// A range off the subsampling's grid is scored where no metric asked follows the subsampling: XPSNR alone and CVVDP
+// score every frame (both were refused, saved scores too). XPSNR beside a libvmaf metric follows it, and is refused.
+TEST(PairJob, ARangeOffTheGridIsScoredByMetricsThatScoreEveryFrame) {
+    VideoInfo video;
+    video.path = "video.mp4";
+    video.codec_name = "h264";
+    video.pix_fmt = "yuv420p";
+    video.width = 320;
+    video.height = 180;
+    video.fps = 24.0;
+    video.duration = 10.0;
+    const auto setup = [&video](const std::vector<std::string>& keys) {
+        VmafOptions options = options_for_metrics(VmafOptions(), keys);
+        options.gpu_decode = false;
+        options.n_subsample = 7;
+        options.set_compared_range(ComparedRange{101, 104, RangeUnit::frames});
+        return pair_setup(video, video, options, keys, "ffmpeg");
+    };
+    EXPECT_NO_THROW(setup({"xpsnr"}));
+    EXPECT_NO_THROW(setup({"cvvdp"}));
+    EXPECT_NO_THROW(setup({"xpsnr", "cvvdp"}));
+    EXPECT_THROW(setup({"xpsnr", "psnr"}), std::exception);
+    EXPECT_THROW(setup({"ssimulacra2"}), std::exception);
 }
 
 }  // namespace

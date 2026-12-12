@@ -81,6 +81,11 @@ struct FrameCoverage {
     int step = 1;
 };
 
+// The frames `key`'s scores stand for in a run of `metric_keys` that scores every `n_subsample`-th frame: libvmaf's
+// metrics and SSIMULACRA2 and Butteraugli follow the subsampling; CVVDP, and XPSNR without a libvmaf metric beside it,
+// score every frame.
+FrameCoverage frame_coverage(const std::string& key, const std::vector<std::string>& metric_keys, int n_subsample);
+
 // One metric's request: what its scores mean, and so which saved scores can
 // stand for them.
 struct MetricRequestSpec {
