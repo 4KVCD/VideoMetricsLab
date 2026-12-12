@@ -1604,6 +1604,10 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     const std::vector<InputFile> videos{{folder / "a.mkv", "one of the videos"}};
     EXPECT_EQ(output_files_refusal({{"--json", other_spelling}}, videos),
               "--json names one of the videos: " + other_spelling);
+    // A hard link to it, which no spelling tells, as the video's other name (inspect --json wrote over the video).
+    std::filesystem::create_hard_link(folder / "a.mkv", folder / "linked.json");
+    const std::string linked = platform::path_text(folder / "linked.json");
+    EXPECT_EQ(output_files_refusal({{"--json", linked}}, videos), "--json names one of the videos: " + linked);
     EXPECT_EQ(output_files_refusal({{"--json", "-"}, {"--log-file", std::nullopt}}, videos), std::nullopt);
     EXPECT_EQ(output_files_refusal({{"--json", platform::path_text(folder / "a.json")}}, videos), std::nullopt);
     // Nor another output, which the later of the two would replace.
