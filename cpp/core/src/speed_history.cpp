@@ -3,9 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <filesystem>
 #include <limits>
+#include <system_error>
 
 #include "vml/analysis_request.h"
+#include "vml/app_log.h"
 #include "vml/job_runner.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
@@ -240,7 +243,29 @@ bool record_run_speeds(const RunFacts& facts, const MachineFacts& machine, const
     if (added.empty()) {
         return false;
     }
-    SpeedHistory history = load_speed_history(file);
+    // Only a history read, or a file not there, is written over: not one there that couldn't be read (held by
+    // antivirus or a backup), which would lose every sample, nor one of a later format than this version's, which it
+    // would cut down to its own. (One of an earlier format or damaged reads as none, and starts again.)
+    const std::optional<std::string> text = platform::read_file(file);
+    std::error_code unknown;
+    if (!text && (std::filesystem::exists(file, unknown) || unknown)) {
+        app_log::write(app_log::Level::warning, "vml.speeds", "speeds.json could not be read: this run's speeds "
+                                                              "are not kept, so as not to write over it");
+        return false;
+    }
+    const nlohmann::json read = text ? nlohmann::json::parse(*text, nullptr, false) : nlohmann::json();
+    if (read.is_object() && read.contains("format") && read["format"].is_number_integer() &&
+        read["format"].get<long long>() > speeds_format) {
+        app_log::write(app_log::Level::warning, "vml.speeds", "speeds.json is of a later version's format (" +
+                                                              std::to_string(read["format"].get<long long>()) +
+                                                              "): this run's speeds are not kept in it");
+        return false;
+    }
+    SpeedHistory history;
+    try {
+        history = SpeedHistory::from_json(read);
+    } catch (const std::exception&) {
+    }
     history.add_run(facts, machine);
     try {
         write_file_whole(file, python_json_compact(history.to_json()));

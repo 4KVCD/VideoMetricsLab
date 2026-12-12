@@ -100,7 +100,8 @@ std::filesystem::path speed_history_file();
 SpeedHistory load_speed_history(const std::filesystem::path& file);
 // Adds the run's `facts` on `machine` (SpeedHistory::add_run) to the history
 // in `file`, written whole (temp_files.h). Whether it was written; nothing is
-// written where the run adds no sample.
+// written where the run adds no sample, nor over a `file` that is there but
+// can't be read or is of a later format than this version's (logged).
 bool record_run_speeds(const RunFacts& facts, const MachineFacts& machine, const std::filesystem::path& file);
 
 // Where `settings` have a new video calculate `key`, as a
