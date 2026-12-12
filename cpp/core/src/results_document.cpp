@@ -85,7 +85,7 @@ void add_failures(Json& entry, const std::vector<ResultsFailure>& failures) {
 void add_scores(Json& entry, const ResultsEntry& video) {
     const ComparisonResult& result = *video.result;
     entry["from_saved_scores"] = video.from_saved_scores ? Json(*video.from_saved_scores) : Json(nullptr);
-    entry["compared_frames"] = result.compared_frame_count;
+    entry["compared_frames"] = scored_frame_count(result);
     entry["frame_sync"] = frame_pairing_json(result);
     entry["vmaf_model"] = result.model;
     entry["reference_crop"] = summary_crop_json(result.source_crop);

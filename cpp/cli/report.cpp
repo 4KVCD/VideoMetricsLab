@@ -363,7 +363,8 @@ std::string results_table(const VideoInfo& source, const std::vector<TestVideo>&
         if (!rows.empty()) {
             rows.insert(rows.begin(), {"Metric", "Mean", "Median", "Min", "Max", "1% worst", "On"});
             add_table(lines, rows, true);
-            lines.push_back("  " + with_thousands(video.result->compared_frame_count) + " frames compared");
+            const long long compared = scored_frame_count(*video.result);
+            lines.push_back("  " + with_thousands(compared) + (compared == 1 ? " frame compared" : " frames compared"));
         }
     }
     add_summary(lines, videos, summaries);

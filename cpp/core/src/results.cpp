@@ -158,6 +158,16 @@ std::optional<MetricResultSet> with_v1_in_its_column(const ComparisonResult& res
     return moved;
 }
 
+long long scored_frame_count(const ComparisonResult& result) {
+    long long most = 0;
+    for (const std::string& key : result.metric_results.keys()) {
+        if (const FrameMetricResult* scored = result.metric_results.frame(key)) {
+            most = std::max(most, static_cast<long long>(scored->frame.size()));
+        }
+    }
+    return most > 0 ? most : result.compared_frame_count;
+}
+
 FrameScores frame_scores_from_results(const MetricResultSet& results) {
     // Frames are matched by frame number alone, which identifies the frame;
     // the view takes the first metric's times (others' can differ by

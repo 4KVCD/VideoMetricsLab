@@ -248,4 +248,9 @@ struct ComparisonResult {
 // "vmaf_v1", the rest as they are. Nothing for any other result.
 std::optional<MetricResultSet> with_v1_in_its_column(const ComparisonResult& result);
 
+// The frames a result's scores are of, as "frames compared" says: the most any per-frame metric scored (a subsampled
+// run's every n-th frame), not the span compared_frame_count is, which runs to the step after its last. That span
+// where no metric has frame scores (CVVDP alone).
+long long scored_frame_count(const ComparisonResult& result);
+
 }  // namespace vml

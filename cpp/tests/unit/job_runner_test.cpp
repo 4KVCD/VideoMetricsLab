@@ -988,6 +988,30 @@ TEST(JobRunner, TheComparedFramesStartAtTheLead) {
     EXPECT_EQ(compared(options, whole_score)["first"], 10);
 }
 
+// A subsampled run's compared frames are those it scored, not its span: frames 100 to the end of 240 at every 7th
+// scored 105 to 238, 20 frames (the span of 140 said 105 to 244, past the video's end). The CLI's "frames compared"
+// says the same count.
+TEST(JobRunner, TheComparedFramesOfASubsampledRunAreThoseScored) {
+    std::vector<int> seventh;
+    for (int frame = 105; frame < 240; frame += 7) {
+        seventh.push_back(frame);
+    }
+    ComparisonResult result = result_with({{"vmaf", seventh}, {"psnr", seventh}});
+    result.compared_frame_count = 140;
+    RunFacts facts;
+    facts.settings.source.fps = 24.0;
+    facts.settings.options.n_subsample = 7;
+    facts.settings.options.set_compared_range({100, 0, RangeUnit::frames});
+    nlohmann::ordered_json entry;
+    add_video_record(entry, &facts, &result, "");
+    EXPECT_EQ(entry["settings"]["compared_frames"],
+              (nlohmann::ordered_json{{"first", 105}, {"last", 238}, {"count", 20}}));
+    EXPECT_EQ(scored_frame_count(result), 20);
+    ComparisonResult no_frames;  // CVVDP alone: its span
+    no_frames.compared_frame_count = 140;
+    EXPECT_EQ(scored_frame_count(no_frames), 140);
+}
+
 // An FFmpeg pass whose metrics the GPU calculated all (MS-SSIM without VMAF)
 // is a GPU pass; one with a metric on the CPU beside them stays a CPU pass.
 TEST(JobRunner, AnFfmpegPassIsOnTheGpuWhereTheGpuCalculatedAllItsMetrics) {
