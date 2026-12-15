@@ -222,7 +222,7 @@ const TransportStep vk_shared{.transport = Transport::shared, .made = "", .faile
 const TransportStep v1_shared{.transport = Transport::shared, .made = "", .failed = v1 + "the frames go through system memory ("};
 const TransportStep vk_both_copy{
     .transport = Transport::both_copy,
-    .made = vk + "vvdec-vulkan's pictures and the other video's copied on the GPU into the engine's memory",
+    .made = vk + "the two videos' pictures copied on the GPU by their decoders into the engine's memory",
     .failed = vk + "the two videos' pictures are not both copied on the GPU ("};
 
 // The ways each pass tries, in order, and the way it falls back to (score_decoded: gpu_vmaf.cpp:1030-1124;

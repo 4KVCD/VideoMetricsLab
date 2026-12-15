@@ -5,7 +5,8 @@
 // a driver or the environment that steers them changes. Only passes are
 // saved: a GPU that failed a check is checked again at every start, and so is
 // one that calculates VMAF v1 but not its SpEED (a Mac's, V1Probe::speed).
-// (What NVIDIA's decoder decodes is saved either way: its no is no failure.)
+// (What NVIDIA's decoder and FFmpeg's Vulkan decoder decode is saved either
+// way: their no is no failure.)
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -24,7 +25,7 @@ namespace vml {
 std::filesystem::path gpu_checks_file();
 
 // Runs GPU check `task` ("vulkan-probe", "cuda-probe", "vmaf-v1-probe",
-// "vship-probe", "nvdec-probe" or "gpu-kind") with `request` in a process of its own, as run_isolated
+// "vship-probe", "nvdec-probe", "vulkan-prores-probe" or "gpu-kind") with `request` in a process of its own, as run_isolated
 // does, unless an answer saved at an earlier start on this PC as it is now
 // answers it; one that holds at later starts is saved (gpu_check_lasts). `on_message` is given what the check's process
 // sends as it goes (run_isolated's). Throws what run_isolated throws, and
@@ -54,7 +55,7 @@ bool vulkan_proven();
 void forget_gpu_checks();
 
 // Whether `answer` of check `task` holds until something this PC's key names changes: the answers saved. That the
-// GPU works; and what NVIDIA's decoder said it decodes, yes or no (a check that could not ask it throws).
+// GPU works; and what a GPU's decoder was found to decode, yes or no (a check that could not ask it throws).
 bool gpu_check_lasts(std::string_view task, const nlohmann::json& answer);
 
 // The answer saved in `file` under `key`, or nothing (also when the file is

@@ -334,19 +334,19 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
             turn_off_range_seek(error.what());
             return score_plan_unwatched(run, options, plan, on_progress, on_status);
         } catch (const GpuDecodeUnavailableError& error) {
-            if (error.backend() == vvdec_decoder) {
-                // vvdec-vulkan refused: off for the run, and the same pass with the app's VVdeC (vvdec_wanted is
-                // false now, so this runs once)
-                turn_off_vvdec(error.what(), on_status);
+            if (decodes_with_vulkan(error.backend())) {
+                // It refused: off for the run, and the same pass with the app's decoder on the CPU (vvdec_wanted is
+                // false now, or decoder_here gives the software decoder: this runs once for each)
+                turn_off_vulkan_decoder(error.backend(), error.what(), on_status);
                 return score_plan_unwatched(run, options, plan, on_progress, on_status);
             }
             // FFmpeg decodes the videos.
             logger.info(doing(plan) + ": the videos are decoded by FFmpeg (" + error.what() + ")");
         } catch (const GpuDecodeFailedError& error) {
-            if (error.backend() == vvdec_decoder) {
-                // vvdec-vulkan failed partway: the pass again from its first frame with the app's VVdeC, not FFmpeg's
-                // slower route
-                fall_back_to_vvdec_cpu(error, "vvdec-vulkan failed for " + doing(plan), logger, on_status);
+            if (decodes_with_vulkan(error.backend())) {
+                // It failed partway: the pass again from its first frame with the app's decoder on the CPU, not
+                // FFmpeg's slower route
+                fall_back_to_the_cpu(error, "the pass " + doing(plan), logger, on_status);
                 return score_plan_unwatched(run, options, plan, on_progress, on_status);
             }
             // FFmpeg decodes the videos; one whose packets repeat timestamps, in the pair's later passes too
@@ -694,22 +694,16 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
 
 // The plan's metrics scored in a process of its own (score_plan in the child, `task` "gpu-run" or "cpu-metrics", HDR
 // VMAF's too), so that a crash in libvmaf, the GPU's code or its driver ends that process and not the run. A child that
-// opened vvdec-vulkan and then failed or crashed, where it did not turn vvdec-vulkan off itself, is run once more with
-// it off (the app's VVdeC on the CPU), still in the caller's GPU turn; not for the GPU's metrics beside VMAF that
-// failed (GpuMetricsFailed), which no decoder mends. Throws what run_isolated throws.
+// decoded with a Vulkan decoder and then failed or crashed, where it did not turn that off itself, is run once more with
+// it off (the app's decoders on the CPU), still in the caller's GPU turn. Throws what run_isolated throws.
 ParsedScores score_plan_apart(std::string_view task, const RunFrames& run, const VmafOptions& options,
                               const GpuPlan& plan, const ProgressCallback& on_progress,
                               const StatusCallback& on_status) {
-    return again_without_vvdec(
+    return again_without_vulkan_decoders(
         [&](bool& vvdec_used) {
-            try {
-                return run_plan_child(task, run, options, plan, on_progress, on_status, vvdec_used);
-            } catch (const GpuMetricsFailed&) {
-                vvdec_used = false;
-                throw;
-            }
+            return run_plan_child(task, run, options, plan, on_progress, on_status, vvdec_used);
         },
-        on_status);
+        run.decoding, on_status);
 }
 
 // Whether the pass whose GPU metrics `failed` by `error` is made again as it was, on the GPU alone: where other GPU

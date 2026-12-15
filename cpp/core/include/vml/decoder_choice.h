@@ -108,7 +108,8 @@ std::filesystem::path splot_library_path();
 // codec.
 std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan, std::string_view backend);
 
-// The GPU `backend`'s library is given, for `device`: for AMD's decoders (AMF
+// The GPU `backend`'s library is given, for `device`: for FFmpeg's Vulkan
+// decoder, the one VMAF runs on (chosen_vulkan_device); for AMD's decoders (AMF
 // and Windows' own), DirectX's number of the adapter FFmpeg's D3D11VA decodes
 // on (d3d11va_adapter_used: the GPU chosen where it is an AMD or Intel one,
 // else the first AMD GPU), -1 for the first AMD GPU where none is named; `device` for
@@ -124,11 +125,21 @@ int decoder_device(std::string_view backend, int device);
 // DecodingCapabilities).
 bool nvidia_decodes_10bit_h264();
 
+// Whether FFmpeg's Vulkan decoder decodes ProRes 422 on the GPU VMAF runs on:
+// a graphics card whose Vulkan has what it needs. Not processor graphics,
+// where it was not measured to be faster than the CPU's decoder (a Core Ultra
+// 9 285K's fails at the first picture): VML_VULKAN_PRORES=1 takes those too,
+// 0 takes none. Throws GpuDecodeUnavailableError where the library cannot be
+// loaded. The isolated task "vulkan-prores-probe" (hardware_decoding.h's
+// DecodingCapabilities).
+bool vulkan_decodes_prores();
+
 // The decoders the app would decode the source and the test video with
 // itself, or nothing when FFmpeg must decode them: each video by the decoder
 // of the GPU FFmpeg would use (cuda: NVIDIA's, qsv: Intel's, d3d11va:
-// AMD's), or by the software decoder where FFmpeg would decode in software.
-// Two GPU makers' decoders are never used together.
+// AMD's), by FFmpeg's Vulkan decoder (vulkan: ProRes), or by the software
+// decoder where FFmpeg would decode in software. Two GPU makers' decoders are
+// never used together.
 std::optional<std::pair<std::string, std::string>> decoders_here(const HardwareDecoding& decoding);
 
 // decoders_here for this pair: nothing either where a video's size changes, as FFmpeg scales each of its frames
@@ -139,7 +150,8 @@ std::optional<std::pair<std::string, std::string>> app_decoders(const VideoInfo&
                                                                 const HardwareDecoding& decoding);
 
 // The app's decoder for a video FFmpeg would decode with `hwaccel`: the GPU's,
-// or the software decoder for one FFmpeg would decode in software; nothing
+// or the software decoder for one FFmpeg would decode in software, or whose
+// Vulkan decoder was turned off in this run (turn_off_vulkan_prores); nothing
 // where FFmpeg decodes it.
 std::optional<std::string> decoder_here(const std::optional<std::string>& hwaccel);
 

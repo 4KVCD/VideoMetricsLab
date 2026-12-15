@@ -170,6 +170,10 @@ constexpr IsolatedTask app_tasks[] = {
      [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
          return {{"h264_10bit", nvidia_decodes_10bit_h264()}};
      }},
+    {"vulkan-prores-probe",
+     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+         return {{"decodes", vulkan_decodes_prores()}};
+     }},
     {"vship-probe",
      [](const nlohmann::json& request, const std::filesystem::path&) {
          SkippedGpus skipped;

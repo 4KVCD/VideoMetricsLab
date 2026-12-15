@@ -327,10 +327,10 @@ VulkanScorer::VulkanScorer(int width, int height, int bit_depth,
             release();
             throw;
         }
-        // vvdec-vulkan's copies signal a timeline the engine waits for: one decoder's, the test video's where it
+        // The Vulkan decoders' copies signal a timeline the engine waits for: one decoder's, the test video's where one
         // decodes it (a frame waits for one timeline's value)
         for (GpuFrameStream* decoder : {shared, shared_reference}) {
-            if (decoder == nullptr || decoder->backend() != vvdec_decoder || engine_.import_timeline == nullptr ||
+            if (decoder == nullptr || !decodes_with_vulkan(decoder->backend()) || engine_.import_timeline == nullptr ||
                 engine_.commit_after == nullptr) {
                 continue;
             }

@@ -11,7 +11,7 @@
 # dav1d's and splot's libraries at run time. The headers
 # in native/ffnvcodec, native/onevpl, native/amf and native/vulkan are FFmpeg's
 # nv-codec-headers, Intel's oneVPL API, AMD's AMF SDK and Khronos' Vulkan
-# headers (all MIT; amf_frames hands its pictures over to Vulkan on the GPU).
+# headers (all MIT; amf_frames, mf_frames and software_frames hand pictures over to Vulkan on the GPU).
 #
 # The app's build runs it when it is needed (cpp/native_libraries.cmake).
 $ErrorActionPreference = 'Stop'
@@ -28,7 +28,7 @@ $builds = @(
         @{ Name = 'mf_frames'; Libraries = @('-ld3d11', '-ldxgi', '-luuid', '-lmfplat', '-lmfuuid', '-lole32')
             Includes = @('-I', (Join-Path $native 'vulkan')) },
         @{ Name = 'software_frames'; Libraries = @()
-            Includes = @('-I', (Join-Path $native 'ffmpeg/include')) })
+            Includes = @('-I', (Join-Path $native 'ffmpeg/include'), '-I', (Join-Path $native 'vulkan')) })
 # The five libraries compile at the same time, one g++ each (a job per library); each one's messages are
 # printed after all have finished, under its name.
 $work = New-BuildFolder

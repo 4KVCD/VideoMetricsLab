@@ -119,6 +119,9 @@ enum class StatusKind {
     // How far the metrics `counting` are, that are calculated beside others of their task (SlowerProgress), whose one
     // count is that of those behind: `progress`'s done and total. Sent within the run's process, and not logged.
     part_counts,
+    // FFmpeg's Vulkan decoder of ProRes refused, failed or crashed and is off for the rest of the run
+    // (turn_off_vulkan_prores; the text is why): logged, not shown as a step.
+    vulkan_prores_off,
 };
 
 // StatusKind::metrics_on_gpu's text, for a CPU scorer of `metrics` that
@@ -249,8 +252,11 @@ RunStatus decoding_why_status(const HardwareDecoding& plan, const VideoInfo& sou
 nlohmann::json status_json(const RunStatus& status);
 RunStatus status_from_json(const nlohmann::json& json);
 
-// Where each video is decoded, in a process's request or status (an hwaccel, null for none), and back.
+// Where each video is decoded, in a process's request or status (an hwaccel, null for none), and back: without
+// FFmpeg's Vulkan decoder once it is off here (decoding_now).
 nlohmann::json decoding_json(const HardwareDecoding& decoding);
+// `decoding` as it is now: ProRes on the CPU once its Vulkan decoder was turned off in this run.
+HardwareDecoding decoding_now(HardwareDecoding decoding);
 HardwareDecoding decoding_from(const nlohmann::json& text);
 
 // Where a GPU's decoder failed (error.gpu_decoder()): the GPU's video decoding
@@ -268,8 +274,11 @@ void note_ffmpeg_gpu_decoding(const HardwareDecoding& decoding, const StatusCall
 // runs in a process of its own. The other GPU decoders stay trusted.
 void turn_off_vvdec(const std::string& reason, const StatusCallback& on_status);
 
+// The same of FFmpeg's Vulkan decoder of ProRes (note_vulkan_prores_failed, a vulkan_prores_off status).
+void turn_off_vulkan_prores(const std::string& reason, const StatusCallback& on_status);
+
 // A status a process of its own sent, taken in by the run's process before it is passed on: a GPU decoder's failure
-// (gpu_decoder_failed) and vvdec-vulkan turned off (vvdec_off) hold here too, and `vvdec_used` is set where the
+// (gpu_decoder_failed) and a Vulkan decoder turned off (vvdec_off, vulkan_prores_off) hold here too, and `vvdec_used` is set where the
 // process opened vvdec-vulkan (vvdec_used), as a failure of its pass is then tried once more without it.
 void take_child_status(const RunStatus& status, const StatusCallback& on_status, bool& vvdec_used);
 

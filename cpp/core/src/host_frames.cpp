@@ -24,9 +24,9 @@ HostFrames::HostFrames(GpuFrameStream& stream, const DecodePlan& plan)
     }
     buffer_.resize(plan.frame_bytes());
     target_ = buffer_;
-    if (gpu_decoder(stream.backend()).cuda_copies) {
+    if (gpu_decoder(stream.backend()).cuda_copies || stream.backend() == vulkan_decoder) {
         pinned_ = stream.pin(buffer_.data(), buffer_.size());
-        if (!pinned_) {
+        if (!pinned_ && stream.backend() == nvidia_decoder) {
             logger.info("NVIDIA's decoder could not page-lock the memory it downloads the pictures to: the driver "
                         "copies each one again on the CPU");
         }

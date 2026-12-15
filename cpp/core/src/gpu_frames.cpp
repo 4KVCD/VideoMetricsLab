@@ -629,7 +629,7 @@ bool GpuFrameStream::handover() const { return state_->handover; }
 
 bool GpuFrameStream::shares_gpu_memory_with(const GpuFrameStream& other) const {
     return handover() && other.handover() && state_->library == other.state_->library &&
-           state_->backend != vvdec_decoder;
+           !decodes_with_vulkan(state_->backend);  // (each copies into memory it imported itself: both_copy_on_gpu)
 }
 
 bool GpuFrameStream::pin(void* host, std::uint64_t size) {
@@ -703,13 +703,14 @@ void GpuFrameStream::close() {
 GpuFrameStream open_pass_stream(const VideoInfo& info, const DecodePlan& plan, int pool, const std::string& backend,
                                 bool vvdec, int vvdec_device, const std::string& ffmpeg, const std::string& ffprobe,
                                 bool handover) {
-    if (!vvdec) {
-        return GpuFrameStream(info, plan, 0, pool, backend, ffmpeg, ffprobe, handover);
-    }
+    const std::string decoder = vvdec ? std::string(vvdec_decoder) : backend;
     try {
-        return GpuFrameStream(info, plan, vvdec_device, pool, vvdec_decoder, ffmpeg, ffprobe, handover);
+        return GpuFrameStream(info, plan, vvdec ? vvdec_device : 0, pool, decoder, ffmpeg, ffprobe, handover);
     } catch (const GpuDecodeUnavailableError& error) {
-        throw GpuDecodeUnavailableError(error.what(), std::string(vvdec_decoder));
+        if (!decodes_with_vulkan(decoder)) {
+            throw;
+        }
+        throw GpuDecodeUnavailableError(error.what(), decoder);  // for the caller to turn it off
     }
 }
 

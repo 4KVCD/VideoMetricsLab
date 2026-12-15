@@ -40,7 +40,7 @@ enum Codec {
 // A picture's chroma planes: half the luma's columns; half its rows (4:2:0), or as many (4:2:2).
 enum ChromaFormat { CHROMA_420 = 0, CHROMA_422 = 1 };
 
-// What Params does not say of a video that is not 4:2:0 (nvf_open_stream, nvf_open_videotoolbox_stream).
+// What Params does not say of a video that is not 4:2:0 (nvf_open_stream and the GPU's, nvf_open_..._stream).
 struct StreamFormat {
     int chroma;          // ChromaFormat: the stream's
     int out_chroma;      // ChromaFormat of the pictures handed back: the stream's, or 4:2:0, made as FFmpeg's
@@ -140,8 +140,8 @@ int nvf_failure_kind(void *decoder);
 int nvf_supports_or_unknown(int device, int codec, int bit_depth, int width, int height, char *error,
                             int error_size);
 
-// Those whose pictures can stay on the GPU (NVIDIA's, AMD's, vvdec-vulkan's): copied there into memory another
-// API allocated, and this process's memory pinned for their copies
+// Those whose pictures can stay on the GPU (NVIDIA's, AMD's, vvdec-vulkan's, FFmpeg's Vulkan decoder's): copied there
+// into memory another API allocated, and this process's memory pinned for their copies
 int nvf_copy_luma(void *decoder, int slot, unsigned long long address, long long pitch);
 int nvf_copy_planes(void *decoder, int slot, const unsigned long long *addresses, const long long *pitches);
 int nvf_pin(void *decoder, void *host, unsigned long long bytes);
@@ -152,9 +152,9 @@ int nvf_import(void *decoder, void *win32_handle, unsigned long long bytes, int 
                unsigned long long *address, void **memory);  // NVIDIA's
 int nvf_import_vulkan(void *decoder, void *win32_handle, unsigned long long bytes, unsigned memory_type,
                       const unsigned char *device_uuid, const unsigned char *driver_uuid,
-                      unsigned long long *address, void **memory);  // AMD's and vvdec-vulkan's
+                      unsigned long long *address, void **memory);  // all but NVIDIA's
 
-// AMD's and vvdec-vulkan's: copies not waited for (*value: what the timeline semaphore reaches once one is done)
+// All but NVIDIA's: copies not waited for (*value: what the timeline semaphore reaches once one is done)
 int nvf_timeline(void *decoder, void **win32_handle);
 int nvf_copy_luma_async(void *decoder, int slot, unsigned long long address, long long pitch,
                         unsigned long long *value);
@@ -188,5 +188,10 @@ void *nvf_open_videotoolbox(const Params *params, char *error, int error_size);
 void *nvf_open_videotoolbox_stream(const Params *params, const StreamFormat *format, char *error, int error_size);
 int nvf_supports_videotoolbox(int device, int codec, int bit_depth, int width, int height, char *error,
                               int error_size);
+
+// The same of FFmpeg's Vulkan decoder of 4:2:2 ProRes, on Windows (`device`, Params::device: Vulkan's number of the
+// GPU)
+void *nvf_open_vulkan_stream(const Params *params, const StreamFormat *format, char *error, int error_size);
+int nvf_supports_vulkan(int device, int codec, int bit_depth, int width, int height, char *error, int error_size);
 
 }  // extern "C"

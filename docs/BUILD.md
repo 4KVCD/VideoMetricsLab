@@ -85,7 +85,11 @@ The version or commit of each library the scripts build or fetch is in
   FFmpeg's decode's pictures, sample for sample, each video's film grain
   added or left out as it is scored -- and a VVC video scored with its
   H.274 grain with VVdeC (FFmpeg's `libvvdec`), the one decoder here that
-  adds that grain as it should. A video of another codec or format, one that
+  adds that grain as it should. ProRes 422 it decodes too, on the CPU or, on
+  a graphics card, with FFmpeg's Vulkan decoder (`native/software/vulkan_pictures.h`;
+  `VML_VULKAN_PRORES=0` keeps it on the CPU, `1` tries processor graphics
+  too), which, unlike the CPU's, does not notice a damaged slice and scores
+  it as it comes out. A video of another codec or format, one that
   must be scaled, or a damaged one goes through FFmpeg's pipes;
   `VML_SOFTWARE_DECODE=ffmpeg` sends them all that way. A VVC video with its
   H.274 grain never goes there (with `VML_SOFTWARE_DECODE=ffmpeg` its metrics
@@ -99,14 +103,15 @@ The version or commit of each library the scripts build or fetch is in
   `avformat-63.dll` and `swscale-10.dll`, with which Video Compare's
   playback also reads videos and soundtracks and converts pictures and
   sound), for the software frame decoder and Video Compare: FFmpeg 9.0.2's
-  libraries with only the decoders, parsers and demuxers the script lists
-  and Direct3D 11's video decoding, configured LGPL with one external
+  libraries with only the decoders, parsers and demuxers the script lists,
+  Direct3D 11's video decoding and FFmpeg's Vulkan decoder of ProRes (with
+  three of FFmpeg's later fixes to it), configured LGPL with one external
   library: Fraunhofer HHI's VVC decoder VVdeC (its master, pinned by commit,
   with 4KVCD's pull requests, `scripts/patches/vvdec`), linked in as the
   decoder `libvvdec` (`scripts/patches/ffmpeg`), which the app asks for by
   name (FFmpeg's own VVC decoder stays the default). Built from FFmpeg's
   release source by `scripts/build_ffmpeg_decoders.ps1` (MinGW-w64 GCC,
-  NASM and CMake; the source is pinned by its SHA-256, and its archive kept,
+  NASM, CMake and glslc, shaderc's shader compiler; the source is pinned by its SHA-256, and its archive kept,
   once downloaded, in `%LOCALAPPDATA%\VideoMetricsLab-build\downloads`, as
   dav1d's is), which also vendors
   the headers the decoders are compiled against. Beside them,

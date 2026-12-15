@@ -26,7 +26,9 @@
 // ProRes's are 4:2:2 (nvf_open_stream; on a Mac whose hardware decodes it,
 // nvf_open_videotoolbox_stream): handed back so (for Vship), as
 // their luma alone, or 4:2:0, their chroma's rows halved as FFmpeg's
-// format filter halves them (halve_chroma_rows).
+// format filter halves them (halve_chroma_rows). On Windows a graphics card
+// decodes them too, with FFmpeg's Vulkan decoder (nvf_open_vulkan_stream),
+// whose pictures can stay on the GPU (software/vulkan_pictures.h).
 //
 // The film grain a stream asks for is as the video is scored (Params::film_grain):
 // left out, its parameters exported; or added, VVC's H.274 by VVdeC (FFmpeg's
@@ -148,12 +150,10 @@ NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *sp
         } else {
             g_av_ready = true;
             a.av_log_set_callback(count_errors);
-#ifdef __APPLE__
-            std::string vt_missing;
-            g_vt_ready = bind(u, a.av_hwdevice_ctx_create, "av_hwdevice_ctx_create", vt_missing)
-                         && bind(u, a.av_buffer_ref, "av_buffer_ref", vt_missing)
-                         && bind(u, a.av_buffer_unref, "av_buffer_unref", vt_missing);
-#endif
+            std::string hardware_missing;
+            g_hardware_ready = bind(u, a.av_hwdevice_ctx_create, "av_hwdevice_ctx_create", hardware_missing)
+                               && bind(u, a.av_buffer_ref, "av_buffer_ref", hardware_missing)
+                               && bind(u, a.av_buffer_unref, "av_buffer_unref", hardware_missing);
         }
     } else {
         problems = "FFmpeg's libraries are not bundled";
@@ -356,11 +356,8 @@ namespace {
 
 // Which library decodes a video of `params`: libavcodec, dav1d or splot in
 // software, or libavcodec with VideoToolbox when asked.
-Engine engine_for(const Params &params, bool videotoolbox) {
-    return videotoolbox                ? Engine::videotoolbox
-           : params.codec == CODEC_AV1 ? Engine::dav1d
-           : params.codec == CODEC_AV2 ? Engine::splot
-                                       : Engine::libavcodec;
+Engine software_engine(int codec) {
+    return codec == CODEC_AV1 ? Engine::dav1d : codec == CODEC_AV2 ? Engine::splot : Engine::libavcodec;
 }
 
 // Whether `codec` is decoded here, or why not.
@@ -394,21 +391,22 @@ bool open_dav_or_splot(Decoder *d, bool apply_grain, std::string &why) {
 
 }  // namespace
 
-// nvf_open's and, on a Mac, nvf_open_videotoolbox's: the decoder of a
-// video, by libavcodec, dav1d or splot in software, or by libavcodec with
-// VideoToolbox.
-static void *open_decoder(const Params *params, const StreamFormat &format, char *error, int error_size,
-                          bool videotoolbox) {
+// nvf_open's and the GPU decoders': the decoder of a video by `engine`,
+// software_engine's, VideoToolbox's or Vulkan's.
+static void *open_decoder(const Params *params, const StreamFormat &format, Engine engine, char *error,
+                          int error_size) {
     if (const char *problem = params_problem(*params, true)) {
         copy_text(error, error_size, problem);
         return nullptr;
     }
     std::string why;
-    if (!(videotoolbox ? decodes_with_videotoolbox(*params, why) : decodes(params->codec, why))) {
+    if (!(engine == Engine::videotoolbox ? decodes_with_videotoolbox(*params, why)
+          : engine == Engine::vulkan     ? decodes_with_vulkan(*params, why)
+                                         : decodes(params->codec, why))) {
         copy_text(error, error_size, why);
         return nullptr;
     }
-    Decoder *d = allocate_decoder(*params, format, engine_for(*params, videotoolbox));
+    Decoder *d = allocate_decoder(*params, format, engine);
     const GrainDecoding grain = grain_decoding(params->codec == CODEC_VVC, params->film_grain);
     const bool dav_or_splot = d->engine == Engine::dav1d || d->engine == Engine::splot;
     const bool opened = prepare_scaling(d, why) && (dav_or_splot ? open_dav_or_splot(d, grain.apply_grain, why)
@@ -422,36 +420,44 @@ static void *open_decoder(const Params *params, const StreamFormat &format, char
 }
 
 NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
-    return open_decoder(params, StreamFormat{}, error, error_size, false);
+    return open_decoder(params, StreamFormat{}, software_engine(params->codec), error, error_size);
 }
 
 // open_decoder for a video whose chroma format `format` says: 4:2:2 ProRes,
 // at 10 bits, cropped on even rows as every other.
-static void *open_stream_decoder(const Params *params, const StreamFormat *format, char *error, int error_size,
-                                 bool videotoolbox) {
+static void *open_stream_decoder(const Params *params, const StreamFormat *format, Engine engine, char *error,
+                                 int error_size) {
     const bool known = format->chroma == CHROMA_420 || (params->codec == CODEC_PRORES && params->bit_depth == 10);
     const bool asked = format->out_chroma == CHROMA_420 || format->out_chroma == format->chroma;
     if (!known || !asked) {
         copy_text(error, error_size, "this chroma format is not decoded here");
         return nullptr;
     }
-    return open_decoder(params, *format, error, error_size, videotoolbox);
+    return open_decoder(params, *format, engine, error, error_size);
 }
 
 NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, char *error, int error_size) {
-    return open_stream_decoder(params, format, error, error_size, false);
+    return open_stream_decoder(params, format, software_engine(params->codec), error, error_size);
 }
+
+#ifdef _WIN32
+// The decoder of a 4:2:2 ProRes video by FFmpeg's Vulkan decoder, on Vulkan's GPU number Params::device: the app's
+// "vulkan" decoder (gpu_decoders.cpp), which shares this library with the software one.
+NVF_API void *nvf_open_vulkan_stream(const Params *params, const StreamFormat *format, char *error, int error_size) {
+    return open_stream_decoder(params, format, Engine::vulkan, error, error_size);
+}
+#endif
 
 #ifdef __APPLE__
 // The decoder of a video VideoToolbox decodes: the app's "apple" decoder
 // (gpu_decoders.cpp), which shares this library with the software one.
 NVF_API void *nvf_open_videotoolbox(const Params *params, char *error, int error_size) {
-    return open_decoder(params, StreamFormat{}, error, error_size, true);
+    return open_decoder(params, StreamFormat{}, Engine::videotoolbox, error, error_size);
 }
 
 NVF_API void *nvf_open_videotoolbox_stream(const Params *params, const StreamFormat *format, char *error,
                                            int error_size) {
-    return open_stream_decoder(params, format, error, error_size, true);
+    return open_stream_decoder(params, format, Engine::videotoolbox, error, error_size);
 }
 #endif
 
@@ -468,11 +474,18 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
     } else if (d->engine == Engine::splot) {
         push_splot(d, data, size, pts);
     } else {
-        if (g_av.av_new_packet(d->packet, size) < 0) {
+#ifdef _WIN32
+        const int spare = d->engine == Engine::vulkan ? VULKAN_PACKET_SPARE : 0;
+#else
+        const int spare = 0;
+#endif
+        if (g_av.av_new_packet(d->packet, size + spare) < 0) {
             d->fail("out of memory");
             return NVF_ERROR;
         }
         memcpy(d->packet->data, data, static_cast<size_t>(size));
+        memset(d->packet->data + size, 0, static_cast<size_t>(spare));
+        d->packet->size = size;
         d->packet->pts = pts;
         d->packet->dts = AV_NOPTS_VALUE;
         send_packet(d, d->packet);
@@ -503,6 +516,11 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
     return static_cast<Decoder *>(handle)->pop(timeout_ms, slot, pts);
 }
 
+// Whether nvf_download only copies the planes: neither scaled nor widened, 10-bit samples kept in the low bits.
+static bool copied_as_is(const Params &p) {
+    return !is_scaled(p) && !p.widen && (p.bit_depth == 8 || p.shift != 0);
+}
+
 // Copies the slot's picture, cropped (and scaled) and planes packed, into `host`.
 NVF_API int nvf_download(void *handle, int slot, void *host) {
     Decoder *d = static_cast<Decoder *>(handle);
@@ -517,7 +535,16 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
     if (d->engine == Engine::videotoolbox && d->format.chroma == CHROMA_420)
         return download_videotoolbox(d, *held, out);
 #endif
-    const bool read = read_crop(d, *held, [&](const CroppedPicture &crop) {
+#ifdef _WIN32
+    const bool chroma_kept = !d->params.luma_only && !d->makes_chroma();
+    if (d->engine == Engine::vulkan && copied_as_is(d->params) &&
+        d->vulkan->copy_to_pinned(held->frame, {true, chroma_kept}, out)) {
+        // (4:2:0 chroma was made as the picture was decoded: make_chroma)
+        if (d->makes_chroma()) memcpy(out + frame_bytes(d->params) - held->chroma.size(), held->chroma.data(), held->chroma.size());
+        return 0;
+    }
+#endif
+    const bool read = read_crop(d, *held, Reading::download, [&](const CroppedPicture &crop) {
         convert_planar(d->params, with_made_chroma(d, *held, crop), out);
     });
     return read ? 0 : NVF_ERROR;
@@ -526,14 +553,11 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
 // The crop of the slot's picture where the decoder holds it, for a caller
 // that reads it there rather than download it: each plane's first sample and
 // the bytes from one row to the next, valid until nvf_release. Only for a
-// picture nvf_download would only copy (convert_planar's memcpy: neither
-// scaled nor widened, 10-bit samples kept in the low bits); NVF_ERROR
+// picture nvf_download would only copy (copied_as_is); NVF_ERROR
 // otherwise. The app's decoder_choice.cpp can_lend_planes has the same rule.
 NVF_API int nvf_slot_planes(void *handle, int slot, const void **planes, long long *pitches) {
     Decoder *d = static_cast<Decoder *>(handle);
-    const Params &p = d->params;
-    const bool copied_as_is = !is_scaled(p) && !p.widen && (p.bit_depth == 8 || p.shift != 0);
-    const std::optional<CroppedPicture> picture = copied_as_is ? held_picture(d, slot) : std::nullopt;
+    const std::optional<CroppedPicture> picture = copied_as_is(d->params) ? held_picture(d, slot) : std::nullopt;
     if (!picture) return NVF_ERROR;
     for (int c = 0; c < 3; c++) {
         planes[c] = picture->plane[c];
@@ -542,9 +566,63 @@ NVF_API int nvf_slot_planes(void *handle, int slot, const void **planes, long lo
     return 0;
 }
 
+#ifdef _WIN32
+// The decoder where its pictures are on the GPU, for what only those do; null for the others.
+static Decoder *vulkan_decoder(void *handle) {
+    Decoder *d = static_cast<Decoder *>(handle);
+    return d->engine == Engine::vulkan ? d : nullptr;
+}
+
+// The held picture's luma into memory nvf_import_vulkan imported. `value`: not waited for (nvf_copy_luma_async), what
+// the timeline semaphore reaches once the copy is done.
+static int copy_luma(void *handle, int slot, unsigned long long address, long long pitch, uint64_t *value) {
+    Decoder *d = vulkan_decoder(handle);
+    Slot *held = d && copied_as_is(d->params) ? held_slot(d, slot) : nullptr;
+    if (!held) return NVF_ERROR;
+    if (d->vulkan->copy_luma(held->frame, address, pitch, value)) return 0;
+    d->fail("copying a picture on the GPU failed");
+    return NVF_ERROR;
+}
+
+NVF_API int nvf_copy_luma(void *handle, int slot, unsigned long long address, long long pitch) {
+    return copy_luma(handle, slot, address, pitch, nullptr);
+}
+
+NVF_API int nvf_copy_luma_async(void *handle, int slot, unsigned long long address, long long pitch,
+                                unsigned long long *value) {
+    uint64_t reached = 0;
+    const int result = copy_luma(handle, slot, address, pitch, &reached);
+    *value = reached;
+    return result;
+}
+
+NVF_API int nvf_timeline(void *handle, void **win32_handle) {
+    *win32_handle = nullptr;
+    return vulkan_decoder(handle) && handover::g_device.timeline ? handover::export_timeline(win32_handle) : -1;
+}
+
+NVF_API int nvf_import_vulkan(void *handle, void *win32_handle, unsigned long long bytes, unsigned memory_type,
+                              const unsigned char *device_uuid, const unsigned char *driver_uuid,
+                              unsigned long long *address, void **memory) {
+    if (!vulkan_decoder(handle)) return -1;
+    return handover::import_memory(win32_handle, bytes, memory_type, device_uuid, driver_uuid, address, memory);
+}
+
+NVF_API void nvf_unimport(void *handle, void *memory) {
+    if (vulkan_decoder(handle) && memory) handover::unimport(memory);
+}
+
+// System memory nvf_download then has the GPU write straight into (VulkanPictures::copy_to_pinned).
+NVF_API int nvf_pin(void *handle, void *host, unsigned long long bytes) {
+    return vulkan_decoder(handle) ? handover::pin(host, bytes) : -1;
+}
+
+NVF_API int nvf_unpin(void *handle, void *host) { return vulkan_decoder(handle) ? handover::unpin(host) : -1; }
+#else
 NVF_API int nvf_copy_luma(void *, int, unsigned long long, long long) {
     return NVF_ERROR;  // pictures in system memory: there is no GPU copy to make
 }
+#endif
 
 NVF_API void nvf_release(void *handle, int slot) {
     Decoder *d = static_cast<Decoder *>(handle);
@@ -591,6 +669,21 @@ NVF_API int nvf_supports_videotoolbox(int, int codec, int bit_depth, int width, 
         return 0;
     }
     return 1;
+}
+#endif
+
+#ifdef _WIN32
+// Whether FFmpeg's Vulkan decoder decodes `codec` at `bit_depth` on Vulkan's GPU number `device` (decodes_with_vulkan);
+// a size it does not take is found when it decodes, and the app's CPU decoder then decodes the video.
+NVF_API int nvf_supports_vulkan(int device, int codec, int bit_depth, int, int, char *error, int error_size) {
+    Params p{};
+    p.device = device;
+    p.codec = codec;
+    p.bit_depth = bit_depth;
+    std::string why;
+    if (decodes_with_vulkan(p, why)) return 1;
+    copy_text(error, error_size, why);
+    return 0;
 }
 #endif
 

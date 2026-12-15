@@ -622,6 +622,9 @@ TEST(GpuFrames, DecodesTheVideosThePythonAppDecodesItself) {
         if (software_decoder_bundled() != item["bundled"].get<bool>()) {
             continue;  // the software decoder is not bundled for this system
         }
+        if (item["source"] == "vulkan" || item["test"] == "vulkan") {
+            continue;  // no plan had it then; now ProRes's alone has (VulkansProResGoesWithAnyMakersDecoder)
+        }
         const auto accel = [](const Json& value) {
             return value.is_null() ? std::nullopt : std::optional(value.get<std::string>());
         };
@@ -637,7 +640,7 @@ TEST(GpuFrames, DecodesTheVideosThePythonAppDecodesItself) {
         }
         ++checked;
     }
-    EXPECT_GE(checked, 20);  // at least the cases without the software decoder
+    EXPECT_GE(checked, 16);  // at least the cases without the software decoder, but for Vulkan's
 }
 
 // The app decodes a pair itself (app_decoders) where it has decoders for it, but not one with a video whose size
@@ -680,6 +683,17 @@ TEST(GpuFrames, VideoToolboxPicturesComeThroughTheAppsAppleDecoder) {
     }
 }
 
+// ProRes on FFmpeg's Vulkan decoder, beside any maker's decoder of the other video.
+TEST(GpuFrames, VulkansProResGoesWithAnyMakersDecoder) {
+    for (const auto& [hwaccel, decoder] : {std::pair{"cuda", nvidia_decoder}, std::pair{"qsv", intel_decoder}}) {
+        EXPECT_EQ(decoders_here(HardwareDecoding{"vulkan", hwaccel}),
+                  std::optional(std::pair<std::string, std::string>(vulkan_decoder, decoder)));
+    }
+    EXPECT_EQ(decoders_here(HardwareDecoding{"cuda", "qsv"}), std::nullopt);  // two makers'
+    EXPECT_TRUE(decodes_codec("prores", vulkan_decoder));
+    EXPECT_FALSE(decodes_codec("hevc", vulkan_decoder));
+}
+
 // Every maker's decoder (a row with a -hwaccel) has each Capability or names
 // it in exactly one gap, with its reason: an ability given to one maker fails
 // here until every other maker's row says why it lacks it.
@@ -701,7 +715,7 @@ TEST(GpuDecoders, EveryMakerSaysWhyItLacksWhatItLacks) {
             EXPECT_FALSE(gap.why.empty()) << row.name;
         }
     }
-    EXPECT_EQ(makers, 4);  // NVIDIA, Intel, AMD, Apple
+    EXPECT_EQ(makers, 5);  // NVIDIA, Intel, AMD, Apple, and FFmpeg's Vulkan decoder for any
 }
 
 // A video scored with H.274's film grain, which only the software decoder

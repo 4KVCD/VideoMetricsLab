@@ -83,8 +83,9 @@ std::string fallback_note(const std::string& status_text) {
 
 RunStatus decoding_status(const std::string& doing, const HardwareDecoding& decoding, Restart restart,
                           std::string_view ending) {
-    return {doing + " (GPU decode: " + decoding.describe() + ")" + std::string(ending), StatusKind::step,
-            Activity::none, restart, decoding};
+    const HardwareDecoding now = decoding_now(decoding);
+    return {doing + " (GPU decode: " + now.describe() + ")" + std::string(ending), StatusKind::step, Activity::none,
+            restart, now};
 }
 
 RunStatus decoding_why_status(const HardwareDecoding& plan, const VideoInfo& source, const VideoInfo& distorted,
@@ -117,11 +118,20 @@ void turn_off_vvdec(const std::string& reason, const StatusCallback& on_status) 
     }
 }
 
+void turn_off_vulkan_prores(const std::string& reason, const StatusCallback& on_status) {
+    note_vulkan_prores_failed(reason);
+    if (on_status) {
+        on_status({reason, StatusKind::vulkan_prores_off});
+    }
+}
+
 void take_child_status(const RunStatus& status, const StatusCallback& on_status, bool& vvdec_used) {
     if (status.kind == StatusKind::gpu_decoder_failed) {
         distrust_gpu_decoding(status.text);
     } else if (status.kind == StatusKind::vvdec_off) {
         turn_off_vvdec_vulkan(status.text);
+    } else if (status.kind == StatusKind::vulkan_prores_off) {
+        note_vulkan_prores_failed(status.text);
     } else if (status.kind == StatusKind::app_decoding_refused) {
         const std::size_t line = status.text.find('\n');
         if (line != std::string::npos) {
@@ -176,11 +186,21 @@ void take_child_report(const nlohmann::json& message, const ProgressCallback& on
     }
 }
 
+HardwareDecoding decoding_now(HardwareDecoding decoding) {
+    for (std::optional<std::string>* hwaccel : {&decoding.source, &decoding.distorted}) {
+        if (*hwaccel == vulkan_prores_hwaccel && vulkan_prores_turned_off()) {
+            hwaccel->reset();
+        }
+    }
+    return decoding;
+}
+
 nlohmann::json decoding_json(const HardwareDecoding& decoding) {
     const auto hwaccel = [](const std::optional<std::string>& name) {
         return name ? nlohmann::json(*name) : nlohmann::json();
     };
-    return {{"source", hwaccel(decoding.source)}, {"distorted", hwaccel(decoding.distorted)}};
+    const HardwareDecoding now = decoding_now(decoding);
+    return {{"source", hwaccel(now.source)}, {"distorted", hwaccel(now.distorted)}};
 }
 
 HardwareDecoding decoding_from(const nlohmann::json& text) {

@@ -722,7 +722,7 @@ PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(
                                        const StatusCallback& on_status, const CancelToken& cancel, bool native_first) {
     bool native = native_first;
     bool input_retried = false;
-    bool vvdec_retried = false;
+    std::set<std::string> retried_without;  // the Vulkan decoders the pass was made again without
     while (true) {
         try {
             return attempt(native);
@@ -743,14 +743,14 @@ PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(
         } catch (const SeekRefused& error) {
             turn_off_range_seek(error.what());
         } catch (const GpuDecodeFailedError& error) {
-            if (!native || (error.backend() == vvdec_decoder && vvdec_retried)) {
+            if (!native || retried_without.contains(error.backend())) {
                 throw VshipUnavailableError(error.what());
             }
-            if (error.backend() == vvdec_decoder) {
-                // vvdec-vulkan failed: off for the run, and the pass made again with VVC decoded by the app's VVdeC
-                // on the CPU and the other video by the decoder it had (the other GPU decoders stay trusted)
-                fall_back_to_vvdec_cpu(error, "vvdec-vulkan failed in the Vship pass", logger, on_status);
-                vvdec_retried = true;
+            if (decodes_with_vulkan(error.backend())) {
+                // Off for the run, and the pass made again with its video decoded by the app's decoder on the CPU
+                // and the other video by the decoder it had (the other GPU decoders stay trusted)
+                fall_back_to_the_cpu(error, "the Vship pass", logger, on_status);
+                retried_without.insert(error.backend());
                 continue;
             }
             // The pass made again decodes the videos through FFmpeg (VVC with the app's VVdeC, open_stream). Unlike

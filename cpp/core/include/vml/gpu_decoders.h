@@ -25,9 +25,20 @@ inline constexpr std::string_view software_decoder = "software";
 // frame buffers (pinned, NativeFrameStream), and GpuFrameStream::importable_buffer for the CPU's metrics, the engines
 // reading host planes (HostFrames) and the pictures fed to FFmpeg (grain_feed.h).
 inline constexpr std::string_view vvdec_decoder = "vvdec";
+// ProRes 422 decoded on a graphics card by FFmpeg's Vulkan decoder (compute shaders, so on any maker's), in the software
+// decoder's library (native/software/vulkan_pictures.h), where the PC's can (DecodingCapabilities::vulkan_prores). Its
+// luma is copied on the GPU into Vulkan VMAF's memory; what else is read of it goes through system memory. Where it
+// fails, the software decoder takes its videos (turn_off_vulkan_prores).
+inline constexpr std::string_view vulkan_decoder = "vulkan";
+
+// Whether `decoder` decodes on a Vulkan device of its own, vvdec-vulkan's or FFmpeg's: it copies on the GPU into memory
+// Vulkan exports, and its copies signal a timeline semaphore.
+constexpr bool decodes_with_vulkan(std::string_view decoder) {
+    return decoder == vvdec_decoder || decoder == vulkan_decoder;
+}
 
 // When a decoder's pictures can stay on the GPU for the GPU's metrics
-// (can_hand_over): AMD's and vvdec-vulkan's only as they were decoded.
+// (can_hand_over): AMD's and the Vulkan decoders' only as they were decoded.
 enum class HandOver { never, when_unscaled, always };
 
 // What every maker's decoder should be able to do: the abilities of the table
@@ -64,7 +75,8 @@ struct GpuDecoder {
     std::string_view name;
 
     // How FFmpeg decodes with this maker's GPU. Empty for the app's own decoders
-    // (software, vvdec), which are only reached by name.
+    // (software, vvdec), which are only reached by name. The vulkan row's is the name a plan has for it alone:
+    // FFmpeg is never started with it (ffmpeg_hwaccel).
     GpuVendor vendor = GpuVendor::none;  // none for Apple's too: a Mac's route is chosen by its hwaccel (pick_hwaccel)
     std::string_view hwaccel = {};
     std::string_view output_format = {};                    // -hwaccel_output_format
@@ -91,8 +103,8 @@ struct GpuDecoder {
 // Whether a decoder has an ability (a field of its row).
 bool has_capability(const GpuDecoder& decoder, Capability capability);
 
-// Every row: the four makers' (those with a -hwaccel), the software decoder's
-// and vvdec's.
+// Every row: the four makers' and FFmpeg's Vulkan decoder's (those with a
+// -hwaccel), the software decoder's and vvdec's.
 std::span<const GpuDecoder> gpu_decoders();
 
 // The row of the decoder with this name: every answer no for a name not known.
@@ -107,7 +119,7 @@ std::optional<GpuVendor> gpu_vendor_named(std::string_view word);
 std::vector<std::string> gpu_maker_words();
 
 // Whether libvmaf's CUDA code takes this decoder's pictures: on the GPU
-// (cuda_copies), or uploads the software decoder's.
+// (cuda_copies), or uploads the software decoder's and FFmpeg's Vulkan one's.
 bool libvmaf_cuda_takes(std::string_view decoder);
 
 }  // namespace vml

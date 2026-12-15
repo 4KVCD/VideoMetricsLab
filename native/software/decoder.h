@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -25,6 +26,9 @@
 #include "software/ffmpeg_headers.h"
 #include "software/libraries.h"
 #include "software/planar_pictures.h"
+#ifdef _WIN32
+#include "software/vulkan_pictures.h"
+#endif
 #ifdef __APPLE__
 #include "videotoolbox_frames.h"
 #endif
@@ -45,9 +49,15 @@ struct Slot {
     bool picture_released = false;
 };
 
-// Which library decodes a decoder's video: libavcodec in software or, on a
-// Mac, with VideoToolbox (videotoolbox_frames.h); dav1d; splot.
-enum class Engine { libavcodec, dav1d, splot, videotoolbox };
+// Which library decodes a decoder's video: libavcodec in software or on the GPU, with VideoToolbox on a Mac
+// (videotoolbox_frames.h) and Vulkan on Windows (vulkan_pictures.h); dav1d; splot.
+enum class Engine { libavcodec, dav1d, splot, videotoolbox, vulkan };
+
+bool decodes_on_gpu(Engine engine) { return engine == Engine::videotoolbox || engine == Engine::vulkan; }
+
+// What a decoded picture is read for: the caller's download; or, ahead of it on the decoding thread, its scaling, or
+// its 4:2:2 chroma's halving.
+enum class Reading { download, scaling, chroma };
 
 struct Decoder : FrameQueue {
     Params params{};
@@ -63,8 +73,10 @@ struct Decoder : FrameQueue {
     PlaneScaler via_scaler;
     std::vector<uint8_t> via;
     AVCodecContext *codec_context = nullptr;
-#ifdef __APPLE__
     AVBufferRef *hw_device = nullptr;      // VideoToolbox's, for Engine::videotoolbox
+#ifdef _WIN32
+    std::unique_ptr<VulkanPictures> vulkan;  // for Engine::vulkan
+    unsigned vulkan_errors_seen = 0;       // g_vulkan_errors when this decoder last looked
 #endif
     AVPacket *packet = nullptr;
     AVFrame *frame = nullptr;              // received into, then moved into a slot
@@ -115,7 +127,8 @@ void release_picture(Decoder *d, Slot &slot) {
     case Engine::dav1d: g_dav1d.picture_unref(&slot.picture); break;
     case Engine::splot: g_splot.picture_unref(&slot.splot_picture); break;
     case Engine::libavcodec:
-    case Engine::videotoolbox: g_av.av_frame_unref(slot.frame); break;
+    case Engine::videotoolbox:
+    case Engine::vulkan: g_av.av_frame_unref(slot.frame); break;
     }
     slot.picture_released = true;
 }
@@ -172,11 +185,23 @@ CroppedPicture with_made_chroma(const Decoder *d, const Slot &slot, CroppedPictu
     return picture;
 }
 
-// Gives `use` the decoder's picture in `slot`, cropped: a software one's, or
-// VideoToolbox's 4:2:2 one, locked meanwhile. False (decoding has stopped)
+// Gives `use` the decoder's picture in `slot`, cropped: a software one's;
+// VideoToolbox's 4:2:2 one, locked meanwhile; or Vulkan's, the planes
+// `reading` needs copied into system memory. False (decoding has stopped)
 // when that cannot be read.
 template <typename Use>
-bool read_crop(Decoder *d, Slot &slot, const Use &use) {
+bool read_crop(Decoder *d, Slot &slot, Reading reading, const Use &use) {
+#ifdef _WIN32
+    if (d->engine == Engine::vulkan) {
+        const bool chroma_kept = d->format.chroma == d->format.out_chroma && !d->params.luma_only;
+        const WantedPlanes wanted = reading == Reading::chroma ? WantedPlanes{false, true} : WantedPlanes{true, chroma_kept};
+        if (d->vulkan->read(slot.frame, wanted, reading != Reading::download, use)) return true;
+        d->fail("the GPU's picture could not be read");
+        return false;
+    }
+#else
+    (void)reading;
+#endif
 #ifdef __APPLE__
     if (d->engine == Engine::videotoolbox) {
         const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(slot.frame->data[3]));
@@ -204,7 +229,7 @@ Slot *held_slot(Decoder *d, int slot) {
 // decoded, on the decoding thread, as scale_ahead scales; its luma stays
 // where the decoder put it. False when the picture cannot be read.
 bool make_chroma(Decoder *d, Slot &slot) {
-    return read_crop(d, slot, [&](const CroppedPicture &crop) {
+    return read_crop(d, slot, Reading::chroma, [&](const CroppedPicture &crop) {
         halve_chroma_rows(d->params, d->halver, crop, slot.chroma);
     });
 }
@@ -236,7 +261,7 @@ bool scale_ahead(Decoder *d, Slot &slot) {
         }
 #endif
     } else {
-        read = read_crop(d, slot, [&](const CroppedPicture &crop) {
+        read = read_crop(d, slot, Reading::scaling, [&](const CroppedPicture &crop) {
             scale_planar(p, d->scaler, with_made_chroma(d, slot, crop), out);
         });
     }
@@ -247,10 +272,10 @@ bool scale_ahead(Decoder *d, Slot &slot) {
 }
 
 // The caller's picture in `slot` where it is (with_made_chroma). Nothing for
-// a slot that is not held, a scaled video's (scale_ahead) or VideoToolbox's.
+// a slot that is not held, a scaled video's (scale_ahead) or a GPU's.
 std::optional<CroppedPicture> held_picture(Decoder *d, int slot) {
     Slot *held = held_slot(d, slot);
-    if (!held || is_scaled(d->params) || d->engine == Engine::videotoolbox) return std::nullopt;
+    if (!held || is_scaled(d->params) || decodes_on_gpu(d->engine)) return std::nullopt;
     return with_made_chroma(d, *held, decoded_crop(d, *held));
 }
 
@@ -298,14 +323,15 @@ bool prepare_scaling(Decoder *d, std::string &why) {
 }
 
 void destroy(Decoder *d) {
+#ifdef _WIN32
+    d->vulkan.reset();  // its copies end before the pictures they read go
+#endif
     for (Slot &slot : d->slots) {
         if (slot.held) unhold(d, slot);
         if (slot.frame) g_av.av_frame_free(&slot.frame);
     }
     if (d->codec_context) g_av.avcodec_free_context(&d->codec_context);
-#ifdef __APPLE__
     if (d->hw_device) g_av.av_buffer_unref(&d->hw_device);
-#endif
     {
         // After the context and its threads are gone: none reports for it now.
         std::lock_guard<std::mutex> guard(g_last_error_lock);

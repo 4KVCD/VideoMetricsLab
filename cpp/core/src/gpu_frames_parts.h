@@ -42,8 +42,9 @@ F optional_function(const platform::DynamicLibrary& library, const char* name) {
 // A decoder library and the functions of it the app calls.
 struct DecoderLibrary {
     // The Apple decoder is VideoToolbox's engine in the software decoder's
-    // library (native/videotoolbox_frames.h), opened and asked by names of
-    // its own; the rest of its calls are the library's.
+    // library (native/videotoolbox_frames.h), and the Vulkan one FFmpeg's
+    // Vulkan engine there (native/software/vulkan_pictures.h), each opened and
+    // asked by names of its own; the rest of its calls are the library's.
     // Throws platform::LibraryError for a function the library has not.
     DecoderLibrary(platform::DynamicLibrary&& opened, std::string_view backend)
         : library(std::move(opened)),
@@ -57,8 +58,9 @@ struct DecoderLibrary {
           abort(library.function<decltype(abort)>("nvf_abort")),
           close(library.function<decltype(close)>("nvf_close")),
           error(library.function<decltype(error)>("nvf_error")),
-          supports(library.function<decltype(supports)>(backend == apple_decoder ? "nvf_supports_videotoolbox"
-                                                                                 : "nvf_supports")) {
+          supports(library.function<decltype(supports)>(backend == apple_decoder    ? "nvf_supports_videotoolbox"
+                                                        : backend == vulkan_decoder ? "nvf_supports_vulkan"
+                                                                                    : "nvf_supports")) {
         if (backend != vvdec_decoder) {
             failure_kind = library.function<decltype(failure_kind)>("nvf_failure_kind");
         }
@@ -76,10 +78,10 @@ struct DecoderLibrary {
             } else {
                 import_memory = library.function<decltype(import_memory)>("nvf_import");
             }
-        } else if (backend == vvdec_decoder) {
+        } else if (decodes_with_vulkan(backend)) {
             // Copied on the GPU: the luma into Vulkan VMAF's memory, the whole picture into Vship's (pinned);
-            // the planes into VMAF v1's, where the library has that (older builds of it do not: VMAF v1's
-            // pictures then go through system memory).
+            // the planes into VMAF v1's, where the library has that (FFmpeg's Vulkan decoder's and older builds
+            // of vvdec-vulkan's do not: VMAF v1's pictures then go through system memory).
             unimport = library.function<decltype(unimport)>("nvf_unimport");
             import_vulkan = library.function<decltype(import_vulkan)>("nvf_import_vulkan");
             pin = library.function<decltype(pin)>("nvf_pin");
@@ -93,12 +95,14 @@ struct DecoderLibrary {
         copy_planes_async = optional_function<decltype(copy_planes_async)>(library, "nvf_copy_planes_async");
         slot_texture = optional_function<decltype(slot_texture)>(library, "nvf_slot_texture");
         supports_or_unknown = optional_function<decltype(supports_or_unknown)>(library, "nvf_supports_or_unknown");
-        if (backend == software_decoder || backend == apple_decoder) {
+        if (backend == software_decoder || backend == apple_decoder || backend == vulkan_decoder) {
             set_libraries = library.function<decltype(set_libraries)>("nvf_set_libraries");
             libraries_error = library.function<decltype(libraries_error)>("nvf_libraries_error");
             slot_planes = library.function<decltype(slot_planes)>("nvf_slot_planes");
             open_stream = optional_function<decltype(open_stream)>(
-                library, backend == apple_decoder ? "nvf_open_videotoolbox_stream" : "nvf_open_stream");
+                library, backend == apple_decoder    ? "nvf_open_videotoolbox_stream"
+                         : backend == vulkan_decoder ? "nvf_open_vulkan_stream"
+                                                     : "nvf_open_stream");
             set_demuxer = optional_function<decltype(set_demuxer)>(library, "nvf_set_demuxer");
             keyframe_luma = optional_function<decltype(keyframe_luma)>(library, "nvf_keyframe_luma");
             previews_luma = optional_function<decltype(previews_luma)>(library, "nvf_previews_luma");

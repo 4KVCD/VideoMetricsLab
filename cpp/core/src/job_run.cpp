@@ -641,11 +641,13 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
         logger.info(name() + ": " + status.text);  // its progress, said as it changes, is not: the step was
     }
     if (status.kind == StatusKind::gpu_decoder_failed || status.kind == StatusKind::vvdec_used ||
-        status.kind == StatusKind::vvdec_off) {
+        status.kind == StatusKind::vvdec_off || status.kind == StatusKind::vulkan_prores_off) {
         // For the run's process (distrust_failed_decoder, take_child_status), logged above: not a step, though the
         // video's decoders change (shown_decoding)
         const std::lock_guard lock(mutex_);
-        tasks_[task].on_vvdec_vulkan = status.kind == StatusKind::vvdec_used;
+        if (status.kind != StatusKind::vulkan_prores_off) {
+            tasks_[task].on_vvdec_vulkan = status.kind == StatusKind::vvdec_used;
+        }
         tell_state([&](StateWriter& video) { video.decodes(task, shown_decoding(tasks_[task])); });
         send_state();
         return;
@@ -1217,6 +1219,9 @@ void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<
 // a video it decodes: each VVC video is marked here instead.
 std::optional<HardwareDecoding> JobRun::shown_decoding(const TaskState& state) const {
     std::optional<HardwareDecoding> shown = state.decode;
+    if (shown) {
+        shown = decoding_now(*shown);
+    }
     if (!shown || !state.on_vvdec_vulkan || vvdec_turned_off()) {
         return shown;
     }

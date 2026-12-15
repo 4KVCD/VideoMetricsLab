@@ -22,6 +22,7 @@
 #include "vml/isolated.h"
 #include "vml/platform/process.h"
 #include "vml/append.h"
+#include "vml/decoding_trust.h"
 #include "vml/gpu_choice.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -114,9 +115,9 @@ std::optional<std::string> pick_hwaccel(const DecodingCapabilities& capabilities
     return decodes(capabilities, candidate, codec) ? candidate : std::nullopt;
 }
 
-// Whether `video` is ProRes 422 as VideoToolbox decodes it for the app's own
-// decoder: 10-bit 4:2:2, of an even size, its profile known (the decoder is
-// told it by its codec tag). Its 4:4:4 has 12 bits, which FFmpeg decodes.
+// Whether `video` is ProRes 422 as VideoToolbox and FFmpeg's Vulkan decoder
+// decode it for the app: 10-bit 4:2:2, of an even size, its profile known (the
+// decoder is told it by its codec tag). Its 4:4:4 has 12 bits, which FFmpeg decodes.
 bool is_prores_422(const VideoInfo& video) {
     return ascii_lower(video.codec_name) == "prores" && ascii_lower(video.pix_fmt) == "yuv422p10le" &&
            !is_odd_size(video.width, video.height) && frames_parts::prores_tag(video.profile) != 0;
@@ -188,8 +189,10 @@ std::string decoder_label(const std::optional<std::string>& hwaccel) {
         return "Intel GPU";
     case GpuVendor::amd:
         return "AMD GPU";
-    default:  // Apple's row has no GpuVendor (gpu_decoders.h)
-        return decoder->name == apple_decoder ? "Apple GPU" : *hwaccel;
+    default:  // Apple's and Vulkan's rows have no GpuVendor (gpu_decoders.h)
+        return decoder->name == apple_decoder    ? "Apple GPU"
+               : decoder->name == vulkan_decoder ? "GPU (Vulkan)"
+                                                 : *hwaccel;
     }
 }
 
@@ -239,6 +242,32 @@ std::optional<bool> ask_nvidia_decodes_10bit_h264() {
     return answer;
 }
 
+// DecodingCapabilities::vulkan_prores, asked as ask_nvidia_decodes_10bit_h264 asks.
+bool ask_vulkan_decodes_prores() {
+    static std::mutex mutex;
+    static bool asked = false;
+    static bool answer = false;
+    const std::lock_guard lock(mutex);
+    if (asked || !isolation_program()) {
+        return answer;
+    }
+    try {
+        answer = run_gpu_check("vulkan-prores-probe", "the GPU's ProRes decoder probe", nlohmann::json::object(),
+                               gpu_probes_token())
+                     .at("decodes")
+                     .get<bool>();
+        logger.info(answer ? "ProRes 422 is decoded on the GPU (FFmpeg's Vulkan decoder)"
+                           : "ProRes is decoded on the CPU: its GPU decoder is used on graphics cards whose Vulkan runs it");
+    } catch (const Cancelled&) {
+        return false;
+    } catch (const std::exception& error) {
+        logger.info(std::string("ProRes is decoded on the CPU: the GPU could not be asked whether it decodes it (") +
+                    error.what() + ")");
+    }
+    asked = true;
+    return answer;
+}
+
 }  // namespace
 
 namespace {
@@ -278,6 +307,15 @@ DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
             nvidia = std::async(std::launch::async, ask_nvidia_decodes_10bit_h264);
         } catch (const std::system_error&) {
             // No thread for it: not known.
+        }
+    }
+    // FFmpeg's Vulkan decoder of ProRes is too, where there may be a graphics card.
+    std::future<bool> vulkan_prores;
+    if (std::ranges::any_of(capabilities.vendors, [](GpuVendor vendor) { return vendor != GpuVendor::none; })) {
+        try {
+            vulkan_prores = std::async(std::launch::async, ask_vulkan_decodes_prores);
+        } catch (const std::system_error&) {
+            // No thread for it: the CPU decodes ProRes.
         }
     }
     // D3D11VA's codecs are asked only where an AMD GPU is present (AMD's
@@ -329,6 +367,9 @@ DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
     }
     if (nvidia.valid()) {
         capabilities.nvidia_decodes_10bit_h264 = nvidia.get();
+    }
+    if (vulkan_prores.valid()) {
+        capabilities.vulkan_prores = vulkan_prores.get();
     }
     capabilities.videotoolbox_codecs = codecs_this_mac_decodes();
     return capabilities;
@@ -562,10 +603,14 @@ bool grain_needs_software_decoding(const VideoInfo& video, const std::string& hw
 std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                        const VideoInfo& video, MacGpuDecoding mac) {
     if (is_prores_422(video)) {
-        // Apple's alone, where the caller has it decode any video: 10 bits are deep (MacGpuDecoding)
-        return mac == MacGpuDecoding::off
-                   ? std::nullopt
-                   : pick_hwaccel(capabilities, vendor, video.codec_name, MacGpuDecoding::on);
+        if (mac == MacGpuDecoding::off || vendor == GpuVendor::none) {  // (off: FFmpeg is to decode it)
+            return std::nullopt;
+        }
+        if (capabilities.vulkan_prores) {
+            return std::string(vulkan_prores_hwaccel);
+        }
+        // Else Apple's alone, where the caller has it decode any video: 10 bits are deep (MacGpuDecoding)
+        return pick_hwaccel(capabilities, vendor, video.codec_name, MacGpuDecoding::on);
     }
     std::optional<std::string> hwaccel =
         pick_decode(capabilities, vendor, video.codec_name, video.pix_fmt, video.width, video.height, mac);
@@ -594,11 +639,9 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
     if (info.scaled_to) {
         return what_changes(info);
     }
-#ifdef __APPLE__
     if (is_prores_422(info)) {
         return std::nullopt;
     }
-#endif
     if (!downloads_from_gpu(info.pix_fmt, info.width, info.height)) {
         return "GPU decoding takes 4:2:0 at 8 or 10 bits and an even size, not " + info.pix_fmt + " at " +
                std::to_string(info.width) + "x" + std::to_string(info.height);
@@ -669,6 +712,9 @@ SoftwareDecodingWhy software_decoding_why(const std::optional<HardwareDecoding>&
         }
         if (std::optional<std::string> rule = software_decoding_rule(video, gpu_decode, mac)) {
             return *rule;
+        }
+        if (is_prores_422(video) && vulkan_prores_turned_off()) {
+            return "the GPU's ProRes decoder failed in this run";
         }
         if (gpu_decoding_failure) {
             return "the GPU's video decoding failed in this run (" + *gpu_decoding_failure + ")";

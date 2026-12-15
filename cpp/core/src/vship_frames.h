@@ -712,17 +712,17 @@ public:
                         " frame buffers imported by vvdec-vulkan, which copies the pictures into them on the GPU");
         }
         decoder_->start();
-        // NVIDIA's decoder copies each picture with the GPU: straight into
-        // Vship's memory once CUDA has page-locked it too; else CUDA stages
-        // the copy itself.
-        if (gpu_decoder(decoder_->backend()).cuda_copies && !device_) {
+        // NVIDIA's decoder and FFmpeg's Vulkan one copy each picture with the
+        // GPU: straight into Vship's memory once they know it too (page-locked
+        // by CUDA, imported by Vulkan); else through memory of their own.
+        if ((gpu_decoder(decoder_->backend()).cuda_copies || decoder_->backend() == vulkan_decoder) && !device_) {
             for (const std::unique_ptr<PinnedBuffer>& buffer : buffers_) {
                 if (decoder_->pin(buffer->data(), frame_bytes_)) {
                     pinned_.push_back(buffer->data());
                 }
             }
             logger.info("Vship: " + std::to_string(pinned_.size()) + " of " + std::to_string(buffers_.size()) +
-                        " frame buffers page-locked for NVIDIA's decoder");
+                        " frame buffers made known to the GPU for the " + decoder_->backend() + " decoder's copies");
         }
         thread_ = std::thread([this] { run(); });
     }
@@ -808,7 +808,7 @@ private:
     std::unique_ptr<GpuFrameStream> decoder_;
     std::unique_ptr<DeviceSlots> device_;  // after decoder_: freed first, as it holds it
     std::size_t frame_bytes_;
-    std::vector<void*> pinned_;  // the buffers CUDA page-locked or vvdec-vulkan imported, unpinned before the decoder closes
+    std::vector<void*> pinned_;  // the buffers the decoder's GPU copies into, unpinned before the decoder closes
     int step_;
     FrameRange range_;
     long long lead_ = 0;

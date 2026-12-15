@@ -1,5 +1,6 @@
 #include "vml/decode_fallback.h"
 
+#include "vml/gpu_decoders.h"
 #include "vml/gpu_share.h"
 #include "vml/platform/system.h"
 
@@ -13,13 +14,20 @@ void refuse_app_decoding(const std::filesystem::path& source, const std::filesys
     }
 }
 
-void fall_back_to_vvdec_cpu(const GpuDecodeFailedError& error, std::string_view failed, const app_log::Logger& log,
-                            const StatusCallback& on_status) {
-    log.warning(std::string(failed) + "; decoding with VVdeC on the CPU instead: " + error.what());
+void turn_off_vulkan_decoder(std::string_view decoder, const std::string& reason, const StatusCallback& on_status) {
+    (decoder == vvdec_decoder ? turn_off_vvdec : turn_off_vulkan_prores)(reason, on_status);
+}
+
+void fall_back_to_the_cpu(const GpuDecodeFailedError& error, std::string_view where, const app_log::Logger& log,
+                          const StatusCallback& on_status) {
+    const bool vvc = error.backend() == vvdec_decoder;
+    const std::string instead = vvc ? "with VVdeC on the CPU" : "on the CPU";
+    log.warning(std::string(vvc ? "vvdec-vulkan" : "FFmpeg's Vulkan decoder") + " failed in " + std::string(where) +
+                "; decoding " + instead + " instead: " + error.what());
     if (on_status) {
-        on_status(other_decoder_status(error, "with VVdeC on the CPU"));
+        on_status(other_decoder_status(error, instead));
     }
-    turn_off_vvdec(error.what(), on_status);
+    turn_off_vulkan_decoder(error.backend(), error.what(), on_status);
 }
 
 void fall_back_to_ffmpeg(const GpuDecodeFailedError& error, std::string_view failed, const app_log::Logger& log,

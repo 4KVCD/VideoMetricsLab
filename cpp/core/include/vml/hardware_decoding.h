@@ -66,6 +66,8 @@ struct DecodingCapabilities {
     // for none of its GPUs. Nothing where it is not known (no NVIDIA GPU, no
     // program to ask it in): such H.264 is then decoded in software.
     std::optional<bool> nvidia_decodes_10bit_h264;
+    // Whether FFmpeg's Vulkan decoder takes ProRes 422 here (decoder_choice.h's vulkan_decodes_prores).
+    bool vulkan_prores = false;
 
     // Asks `ffmpeg` (-hwaccels) and the system.
     static DecodingCapabilities detect(const std::string& ffmpeg);
@@ -172,7 +174,8 @@ bool take_read_details(VideoInfo& saved, const VideoInfo& read);
 // taken as 4:4:4. Monochrome H.264 (VideoInfo::monochrome_h264) on none: an
 // RTX 5090's decoder leaves its chroma unset (PSNR 13.68 against its
 // software decoding's grey). ProRes's 10-bit 4:2:2, of a known profile, on
-// Apple's, for the app's own decoder (ffmpeg_hwaccel).
+// Apple's, or on a graphics card by FFmpeg's Vulkan decoder ("vulkan"), for
+// the app's own decoders (ffmpeg_hwaccel).
 std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                        const VideoInfo& video, MacGpuDecoding mac = MacGpuDecoding::deep);
 
@@ -223,8 +226,8 @@ HardwareDecoding plan_hardware_decoding(const DecodingCapabilities& capabilities
 
 // The -hwaccel FFmpeg itself is started with for `video`, given the one picked
 // for it (`hwaccel`: pick_decode): none for ProRes, whose 4:2:2 only the app's
-// own decoder takes from VideoToolbox (FFmpeg's commands download a GPU's
-// pictures as hw_native_format: downloads_from_gpu).
+// own decoders take from VideoToolbox and Vulkan (FFmpeg's commands download a
+// GPU's pictures as hw_native_format: downloads_from_gpu).
 std::optional<std::string> ffmpeg_hwaccel(const std::optional<std::string>& hwaccel, const VideoInfo& video);
 
 // The -hwaccel for reads of `video` that start from a seek (FFmpeg's -ss),

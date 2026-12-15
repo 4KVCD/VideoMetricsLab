@@ -210,7 +210,15 @@ private:
                         turn_off_vvdec(error.what(), on_status_);
                     }
                 }
-                return open_decoder(video, decode, backend);
+                try {
+                    return open_decoder(video, decode, backend);
+                } catch (const GpuDecodeUnavailableError& error) {
+                    if (backend != vulkan_decoder) {
+                        throw;
+                    }
+                    turn_off_vulkan_prores(error.what(), on_status_);
+                    return open_decoder(video, decode, std::string(software_decoder));
+                }
             } catch (const GpuDecodeUnavailableError& error) {
                 reason = error.what();
             }
@@ -247,11 +255,13 @@ private:
         read_near_range_ = read_near_range_ || seeking.seek.has_value();
         // AMD's decoder hands its pictures over on the GPU (can_hand_over: unscaled, not widened) where Vship can
         // take them in its GPU memory (DeviceSlots); NVIDIA's and vvdec-vulkan's always do.
-        const bool handover = backend == amd_decoder && library_.device_input_malloc != nullptr &&
+        // FFmpeg's Vulkan decoder hands over for its GPU to copy into Vship's pinned memory (NativeFrameStream).
+        const bool handover = ((backend == amd_decoder && library_.device_input_malloc != nullptr) ||
+                               backend == vulkan_decoder) &&
                               can_hand_over(seeking, backend);
         // Its ring then holds frames in GPU memory beside the decoder's own
         // pictures, and the decoder keeps fewer (device_decoder_pool).
-        const bool to_device = !DeviceSlots::refusal_for(library_, video.image) &&
+        const bool to_device = !DeviceSlots::refusal_for(library_, video.image) && backend != vulkan_decoder &&
                                (backend == nvidia_decoder || backend == vvdec_decoder || handover);
         auto decoder = std::make_unique<GpuFrameStream>(video.info, seeking, device,
                                                         to_device ? device_decoder_pool : decoder_pool, backend,
@@ -632,14 +642,14 @@ PerceptualTaskOutput run_vship_pass(const PerceptualRequest& request, const Pass
         }
         return score_vship_pass(request, plan, on_progress, on_status, cancel);
     }
-    // A pass that opened vvdec-vulkan and then failed or crashed, where it did not turn vvdec-vulkan off itself, is
-    // made once more with it off (the app's VVdeC on the CPU)
+    // A pass that decoded with a Vulkan decoder and then failed or crashed, where it did not turn that off itself, is
+    // made once more with it off (the app's decoders on the CPU)
     try {
-        return again_without_vvdec(
+        return again_without_vulkan_decoders(
             [&](bool& vvdec_used) {
                 return run_vship_child(request, plan, on_progress, on_status, cancel, vvdec_used);
             },
-            on_status);
+            plan.decoding, on_status);
     } catch (const std::runtime_error& error) {
         if (ends_the_run(error)) {
             throw;  // the child's, kept by run_isolated: a video cut short among them, so that the CPU does not retry it

@@ -235,6 +235,13 @@ TEST(Decisions, AMacsGpuDecodesProRes422) {
     pc.hwaccels = {"cuda"};
     pc.vendors = {GpuVendor::nvidia};
     EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, video), std::nullopt);
+    pc.vulkan_prores = true;  // a graphics card FFmpeg's Vulkan decoder runs on
+    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, video), "vulkan");
+    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, video, MacGpuDecoding::off), std::nullopt);
+    EXPECT_EQ(pick_decode(pc, GpuVendor::none, video), std::nullopt);
+    EXPECT_EQ(ffmpeg_hwaccel("vulkan", video), std::nullopt);
+    other.pix_fmt = "yuv422p10le";  // HEVC
+    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, other), std::nullopt);
 }
 
 // D3D11VA, AMD's route, decodes a video only where the GPU offers a decoder

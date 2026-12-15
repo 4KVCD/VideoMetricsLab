@@ -139,7 +139,7 @@ const DecoderLibrary& load_decoder(std::string_view backend) {
     } catch (const platform::LibraryError& error) {  // it lacks a function the app calls
         throw out_of_date(std::string(" (") + error.what() + ")");
     }
-    if (backend == software_decoder || backend == apple_decoder) {
+    if (library->set_libraries != nullptr) {
         if (!software_handles) {
             software_libraries.reserve(4);  // never moved: the decoder keeps their handles
             std::array<void*, 4> handles{};
@@ -162,7 +162,7 @@ const DecoderLibrary& load_decoder(std::string_view backend) {
         }
         const std::array<void*, 4>& handles = *software_handles;
         // What it cannot use, it refuses. (The library binds them once, for
-        // both decoders.)
+        // all its decoders.)
         if (library->set_libraries(handles[0], handles[1], handles[2], handles[3]) != 0) {
             std::array<char, 512> said{};
             library->libraries_error(said.data(), static_cast<int>(said.size()));

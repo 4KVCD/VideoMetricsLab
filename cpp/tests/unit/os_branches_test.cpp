@@ -97,7 +97,7 @@ constexpr Branches listed[] = {
     {1, "os", "core/src/gpu_frames_parts.h"},
     {2, "maker", "core/src/gpu_share.cpp"},
     {9, "maker", "core/src/hardware_decoding.cpp"},
-    {6, "os", "core/src/hardware_decoding.cpp"},
+    {5, "os", "core/src/hardware_decoding.cpp"},
     {1, "os", "core/src/isolated.cpp"},
     {1, "os", "core/src/job_run.cpp"},
     {1, "os", "core/src/model_select.cpp"},

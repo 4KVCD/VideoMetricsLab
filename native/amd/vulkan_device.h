@@ -1,7 +1,8 @@
 // The Vulkan device AMD's two decoder libraries hand their pictures over on (slots.h): one in each library (a process
 // that has loaded both has two, with nothing in common), made on first use on the decoder's GPU (shared()), with its
 // queues, its shaders' pipelines and the timeline semaphore that copies not waited for signal. It is never freed: every
-// decoder of the library uses it, in every run of the process.
+// decoder of the library uses it, in every run of the process. software_frames.dll puts the Vulkan device FFmpeg makes
+// in its place (software/vulkan_pictures.h), and uses only the imports, the pins and the timeline semaphore.
 //
 // Vulkan is loaded at run time (vulkan-1.dll, with the graphics driver).
 

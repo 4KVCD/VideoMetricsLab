@@ -598,6 +598,8 @@ EXPORTS
     av_video_hint_alloc
     av_video_hint_create_side_data
     av_vk_frame_alloc
+    av_vk_get_optional_device_extensions
+    av_vk_get_optional_instance_extensions
     av_vkfmt_from_pixfmt
     av_vlog
     av_write_image_line

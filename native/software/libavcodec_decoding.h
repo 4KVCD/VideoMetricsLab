@@ -1,5 +1,5 @@
-// Decoding with libavcodec, in software or, on a Mac, with VideoToolbox:
-// starting it, feeding it and taking its pictures.
+// Decoding with libavcodec, in software or on the GPU (VideoToolbox on a Mac,
+// Vulkan on Windows): starting it, feeding it and taking its pictures.
 //
 // Included by software_frames.cpp only: the libraries and the error counts are
 // variables of an unnamed namespace (libraries.h), so a second file including it
@@ -53,6 +53,12 @@ bool error_reported(Decoder *d) {
             failed = d->own_errors.not_marking > 0 || d->displayed > 0;
             d->own_seen = d->own_errors.all;
         }
+#ifdef _WIN32
+        if (!failed && d->engine == Engine::vulkan && g_vulkan_errors.load() != d->vulkan_errors_seen) {
+            said = g_last_vulkan_error;
+            failed = true;
+        }
+#endif
     }
     if (!failed) return false;
     d->fail("the decoder found an error in the video" + (said.empty() ? std::string() : ": " + said));
@@ -66,6 +72,16 @@ bool expected_format(const Decoder *d, int format) {
     if (d->params.bit_depth > 8) return format == AV_PIX_FMT_YUV420P10LE;
     return format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P;
 }
+
+#ifdef _WIN32
+// Whether libavcodec's picture is Vulkan's, a 10-bit 4:2:2 one of three images.
+bool vulkan_422(const AVFrame *f) {
+    if (f->format != AV_PIX_FMT_VULKAN || !f->data[0] || !f->hw_frames_ctx) return false;
+    const AVVkFrame *images = reinterpret_cast<const AVVkFrame *>(f->data[0]);
+    return reinterpret_cast<const AVHWFramesContext *>(f->hw_frames_ctx->data)->sw_format == AV_PIX_FMT_YUV422P10LE &&
+           images->img[0] && images->img[1] && images->img[2];
+}
+#endif
 
 // A picture libavcodec has decoded (in d->frame), checked and queued for
 // nvf_pop. False when decoding has stopped.
@@ -96,7 +112,12 @@ bool deliver_frame(Decoder *d) {
         }
 #endif
     } else {
-        if (!expected_format(d, f->format)) {
+#ifdef _WIN32
+        const bool expected = d->engine == Engine::vulkan ? vulkan_422(f) : expected_format(d, f->format);
+#else
+        const bool expected = expected_format(d, f->format);
+#endif
+        if (!expected) {
             g_av.av_frame_unref(f);
             d->fail(std::string("a picture is not ") + (d->format.chroma == CHROMA_422 ? "4:2:2" : "4:2:0") +
                     " at the video's depth");
@@ -182,18 +203,41 @@ const char *videotoolbox_decoder_name(int codec) {
     }
 }
 
-#ifdef __APPLE__
-
-// libavcodec's get_format for VideoToolbox's decoding: its pictures, or none
-// (the decoding fails, and FFmpeg decodes the video) where libavcodec offers
-// only software ones.
-AVPixelFormat pick_videotoolbox(AVCodecContext *, const AVPixelFormat *formats) {
+// libavcodec's get_format for the GPU's decoding: its pictures (`wanted`), or
+// none (the decoding fails, and another decoder takes the video) where
+// libavcodec offers only software ones.
+template <AVPixelFormat wanted>
+AVPixelFormat pick_hardware(AVCodecContext *, const AVPixelFormat *formats) {
     for (; *formats != AV_PIX_FMT_NONE; ++formats) {
-        if (*formats == AV_PIX_FMT_VIDEOTOOLBOX) return *formats;
+        if (*formats == wanted) return *formats;
     }
     return AV_PIX_FMT_NONE;
 }
+
+// Whether FFmpeg's libraries are bound with their hardware decoding, or why not.
+bool hardware_bound(std::string &why) {
+    std::lock_guard<std::mutex> lock(g_libraries_lock);
+    if (g_av_ready && g_hardware_ready) return true;
+    why = !g_av_ready ? g_libraries_error : "FFmpeg's libraries have no hardware decoding";
+    return false;
+}
+
+// Whether a video of `p` is decoded here by FFmpeg's Vulkan decoder, or why
+// not: 10-bit ProRes, on a GPU whose Vulkan starts and hands pictures over.
+bool decodes_with_vulkan(const Params &p, std::string &why) {
+#ifdef _WIN32
+    if (!hardware_bound(why)) return false;
+    if (p.codec != CODEC_PRORES || p.bit_depth != 10) {
+        why = "Vulkan decodes only 10-bit ProRes here";
+        return false;
+    }
+    return ffmpeg_vulkan(p.device, why) != nullptr;
+#else
+    (void)p;
+    why = "Vulkan's decoding is for Windows";
+    return false;
 #endif
+}
 
 // Whether a video of `p` is decoded here by VideoToolbox, or why not: a
 // codec this Mac's hardware decodes, at 8 or 10 bits, as it is scored. The
@@ -204,13 +248,7 @@ AVPixelFormat pick_videotoolbox(AVCodecContext *, const AVPixelFormat *formats) 
 // FFmpeg's, as is any AV1 video with grain (VideoToolbox may add AV1's).
 bool decodes_with_videotoolbox(const Params &p, std::string &why) {
 #ifdef __APPLE__
-    {
-        std::lock_guard<std::mutex> lock(g_libraries_lock);
-        if (!g_av_ready || !g_vt_ready) {
-            why = !g_av_ready ? g_libraries_error : "FFmpeg's libraries have no hardware decoding";
-            return false;
-        }
-    }
+    if (!hardware_bound(why)) return false;
     if (!videotoolbox_decoder_name(p.codec) || !vt_hardware_decodes(p.codec)) {
         why = "this Mac's VideoToolbox does not decode this codec";
         return false;
@@ -281,15 +319,32 @@ bool give_container_config(Decoder *d, const Params &given) {
 #ifdef __APPLE__
 // VideoToolbox's decoding, as `ffmpeg -hwaccel videotoolbox
 // -hwaccel_output_format videotoolbox_vld` asks for it: the pictures stay
-// VideoToolbox's (pick_videotoolbox), never turned to software.
+// VideoToolbox's (pick_hardware), never turned to software.
 // av_hwdevice_ctx_create's result: below 0 where VideoToolbox could not
 // start.
 int start_videotoolbox(Decoder *d) {
     const int made = g_av.av_hwdevice_ctx_create(&d->hw_device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nullptr, nullptr, 0);
     if (made < 0) return made;
     d->codec_context->hw_device_ctx = g_av.av_buffer_ref(d->hw_device);
-    d->codec_context->get_format = pick_videotoolbox;
+    d->codec_context->get_format = pick_hardware<AV_PIX_FMT_VIDEOTOOLBOX>;
     return made;
+}
+#endif
+
+#ifdef _WIN32
+// Vulkan's decoding, as `ffmpeg -hwaccel vulkan -hwaccel_output_format vulkan`
+// asks for it, on the process's device (decodes_with_vulkan made it). False
+// (why) where it could not start.
+bool start_vulkan(Decoder *d, std::string &why) {
+    AVBufferRef *device = ffmpeg_vulkan(d->params.device, why);
+    if (!device) return false;
+    d->codec_context->hw_device_ctx = g_av.av_buffer_ref(device);
+    d->codec_context->get_format = pick_hardware<AV_PIX_FMT_VULKAN>;
+    d->vulkan_errors_seen = g_vulkan_errors.load();
+    d->vulkan = std::make_unique<VulkanPictures>(d->params);
+    if (d->codec_context->hw_device_ctx && d->vulkan->make()) return true;
+    why = "the copies of the GPU's pictures could not be set up";
+    return false;
 }
 #endif
 
@@ -304,11 +359,12 @@ int start_videotoolbox(Decoder *d) {
 // packet then waits for the hardware in the thread that feeds it. ProRes's
 // threads share each picture's slices, as fast as a picture each (the
 // default) and without holding one for every thread: 110 MB against 422 on
-// 8 threads at 4K.
+// 8 threads at 4K. Vulkan's decoding of it has two too: 600 4K pairs' VMAF
+// took 2.14 s against 2.41 with one (RTX 5090), and with four no less.
 AVDictionary *codec_options(const Decoder *d, const char *name) {
     AVDictionary *options = nullptr;
-    g_av.av_dict_set(&options, "threads", d->engine == Engine::videotoolbox ? "2" : "auto", 0);
-    if (std::string(name) == "prores" && d->engine != Engine::videotoolbox) {
+    g_av.av_dict_set(&options, "threads", decodes_on_gpu(d->engine) ? "2" : "auto", 0);
+    if (std::string(name) == "prores" && !decodes_on_gpu(d->engine)) {
         g_av.av_dict_set(&options, "thread_type", "slice", 0);
     }
     if (std::string(name) == "libvvdec") {
@@ -319,8 +375,8 @@ AVDictionary *codec_options(const Decoder *d, const char *name) {
     return options;
 }
 
-// Starts libavcodec's decoder of the video, in software or with
-// VideoToolbox, as `grain` says for its film grain; `given`: the caller's
+// Starts libavcodec's decoder of the video, in software, with VideoToolbox or
+// with Vulkan, as `grain` says for its film grain; `given`: the caller's
 // parameters. False (why) where it cannot start.
 bool open_libavcodec(Decoder *d, const Params &given, const GrainDecoding &grain, std::string &why) {
     d->errors_seen = g_ffmpeg_errors.load();
@@ -347,6 +403,9 @@ bool open_libavcodec(Decoder *d, const Params &given, const GrainDecoding &grain
         }
         allocated = d->codec_context->hw_device_ctx != nullptr;
     }
+#endif
+#ifdef _WIN32
+    if (allocated && d->engine == Engine::vulkan && !start_vulkan(d, why)) return false;
 #endif
     AVDictionary *options = codec_options(d, name);
     const int result = allocated ? g_av.avcodec_open2(d->codec_context, codec, &options) : -1;

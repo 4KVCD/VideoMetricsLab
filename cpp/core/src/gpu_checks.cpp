@@ -84,7 +84,7 @@ nlohmann::json steering_environment() {
         }
     }
     for (const char* name : {"VML_GPU", "VML_GPU_VENDOR", "VML_VMAF_VULKAN_DEVICE", "CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES",
-                             "ROCR_VISIBLE_DEVICES", "ONEAPI_DEVICE_SELECTOR"}) {
+                             "ROCR_VISIBLE_DEVICES", "ONEAPI_DEVICE_SELECTOR", "VML_VULKAN_PRORES"}) {
         if (const std::optional<std::string> value = platform::environment_variable(name)) {
             values.push_back(std::string(name) + "=" + *value);
         }
@@ -172,6 +172,9 @@ bool gpu_check_lasts(std::string_view task, const nlohmann::json& answer) {
     }
     if (task == "nvdec-probe") {
         return answer.value("h264_10bit", nlohmann::json()).is_boolean();
+    }
+    if (task == "vulkan-prores-probe") {
+        return answer.value("decodes", nlohmann::json()).is_boolean();
     }
     // "speed" is VMAF v1's alone (V1Probe::speed): false may be one disturbed check, so it is asked again.
     return answer.value("available", false) && !answer.value("failed", false) && answer.value("speed", true);

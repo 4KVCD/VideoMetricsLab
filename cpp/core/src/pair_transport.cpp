@@ -77,7 +77,9 @@ StreamChoice v1_streams(const StreamFacts& facts, const std::vector<DecodePlan>&
     choice.reference_hands_over = hand_over;
     // NVIDIA's or AMD's decoder for one video (handing over) and the software decoder for the other, where Vulkan
     // scores and nothing runs beside (it would read both pictures in system memory)
-    if (!choice.vvdec.any() && hand_over && on_vulkan && !facts.beside) {
+    // (not FFmpeg's Vulkan decoder: it copies the luma alone)
+    if (!choice.vvdec.any() && hand_over && on_vulkan && !facts.beside && test_backend != vulkan_decoder &&
+        source_backend != vulkan_decoder) {
         choice.cpu_side = gpu_beside_cpu(plans[0], test_backend, plans[1], source_backend);
     }
     return choice;
@@ -101,10 +103,10 @@ TransportChoice vulkan_transport(const StreamFacts& facts, const StreamChoice& s
     const std::string pass = "VMAF with Vulkan";
     const VvdecUse& vvdec = streams.vvdec;
     TransportChoice choice;
-    if (vvdec.any() && !facts.beside && opened.both_copy_on_gpu) {
+    if (!facts.beside && opened.both_copy_on_gpu) {
         choice.tries.push_back(
             {.transport = Transport::both_copy,
-             .made = pass + ": vvdec-vulkan's pictures and the other video's copied on the GPU into the engine's memory",
+             .made = pass + ": the two videos' pictures copied on the GPU by their decoders into the engine's memory",
              .failed = pass + ": the two videos' pictures are not both copied on the GPU ("});
     }
     if (vvdec.mixed) {

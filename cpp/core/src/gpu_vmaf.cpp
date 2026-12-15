@@ -43,10 +43,10 @@ bool copies_at_once(const GpuFrameStream& reference, const GpuFrameStream& test)
 
 bool both_copy_on_gpu(const GpuFrameStream& test, const GpuFrameStream& reference) {
     const auto copies = [](const GpuFrameStream& stream) {
-        return stream.handover() && (stream.backend() == vvdec_decoder || stream.backend() == nvidia_decoder);
+        return stream.handover() && (decodes_with_vulkan(stream.backend()) || stream.backend() == nvidia_decoder);
     };
     return copies(test) && copies(reference) &&
-           (test.backend() == vvdec_decoder || reference.backend() == vvdec_decoder);
+           (decodes_with_vulkan(test.backend()) || decodes_with_vulkan(reference.backend()));
 }
 
 PairScores score_decoded_cuda(const PairRequest& request, const GpuPlan& plan) {
@@ -55,10 +55,10 @@ PairScores score_decoded_cuda(const PairRequest& request, const GpuPlan& plan) {
         throw std::invalid_argument("libvmaf's CUDA code is not given CPU metrics to score beside it");
     }
     // libvmaf's CUDA code takes NVIDIA's pictures on the GPU and uploads
-    // the software decoder's.
+    // the software decoder's and FFmpeg's Vulkan one's.
     for (const std::string& library : {source_backend, test_backend}) {
         if (!libvmaf_cuda_takes(library)) {
-            throw GpuDecodeUnavailableError("libvmaf's CUDA code takes NVIDIA's and the software decoder's");
+            throw GpuDecodeUnavailableError("libvmaf's CUDA code takes NVIDIA's, the software and FFmpeg's Vulkan decoder's");
         }
     }
     std::vector<DecodePlan> plans = pair_plans(request, true);
@@ -97,7 +97,8 @@ PairScores score_decoded_cuda(const PairRequest& request, const GpuPlan& plan) {
 std::optional<VulkanScorer::HostSide> gpu_beside_cpu(const DecodePlan& test, std::string_view test_library,
                                                      const DecodePlan& source, std::string_view source_library) {
     const auto copies_on_gpu = [](const DecodePlan& plan, std::string_view library) {
-        return (library == nvidia_decoder || library == amd_decoder) && can_hand_over(plan, library);
+        return (library == nvidia_decoder || library == amd_decoder || library == vulkan_decoder) &&
+               can_hand_over(plan, library);
     };
     if (copies_on_gpu(test, test_library) && source_library == software_decoder) {
         return VulkanScorer::HostSide::reference;

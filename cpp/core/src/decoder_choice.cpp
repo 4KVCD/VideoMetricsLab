@@ -18,10 +18,12 @@
 #include "gpu_frames_parts.h"
 #include "vml/decode_errors.h"
 #include "vml/decode_facts.h"
+#include "vml/decoding_trust.h"
 #include "vml/film_grain_detect.h"
 #include "vml/gpu_decoders.h"
 #include "vml/platform/system.h"
 #include "vml/vmaf_cuda.h"
+#include "vml/vmaf_vulkan.h"
 
 namespace vml {
 
@@ -36,10 +38,12 @@ bool decodes_on_gpu(const HardwareDecoding& decoding, const VideoInfo& source, c
 // hardware does (the library asks it), through libavcodec's decoder with its
 // videotoolbox hwaccel, as `-hwaccel videotoolbox` does.
 bool decodes_codec(std::string_view codec, std::string_view backend) {
+    if (decodes_with_vulkan(backend)) {
+        return codec == (backend == vvdec_decoder ? "vvc" : "prores");
+    }
     const Codec* found = find_codec(codec);
-    return found != nullptr &&
-           (backend == software_decoder || found->gpu || (backend == vvdec_decoder && codec == "vvc") ||
-            (backend == apple_decoder && (codec == "vp9" || codec == "prores")));
+    return found != nullptr && (backend == software_decoder || found->gpu ||
+                                (backend == apple_decoder && (codec == "vp9" || codec == "prores")));
 }
 
 bool software_decoder_bundled() {
@@ -190,6 +194,10 @@ int decoder_device(std::string_view backend, int device) {
     if (backend == nvidia_decoder) {
         return chosen_cuda_device().value_or(-1);  // the GPU chosen, as for libvmaf's CUDA code
     }
+    if (backend == vulkan_decoder) {
+        const std::optional<VulkanDevice> chosen = chosen_vulkan_device(vulkan_devices());
+        return chosen ? chosen->index : -1;  // the GPU VMAF runs on, whose memory its pictures are copied into
+    }
     return device;
 }
 
@@ -211,8 +219,28 @@ bool nvidia_decodes_10bit_h264() {
     return answer == 1;
 }
 
+bool vulkan_decodes_prores() {
+    const std::string asked = platform::environment_variable("VML_VULKAN_PRORES").value_or("");
+    if (asked == "0") {
+        return false;
+    }
+    const std::optional<VulkanDevice> device = chosen_vulkan_device(vulkan_devices());
+    constexpr std::uint32_t discrete = 2;  // VulkanDevice::kind
+    if (!device || (device->kind != discrete && asked != "1")) {
+        return false;
+    }
+    std::array<char, 512> error{};
+    const bool decodes = load_decoder(vulkan_decoder)
+                             .supports(device->index, find_codec("prores")->number, 10, 1920, 1080, error.data(),
+                                       static_cast<int>(error.size())) == 1;
+    if (!decodes) {
+        logger.info(device->name + " does not decode ProRes: " + buffer_text(error.data(), error.size()));
+    }
+    return decodes;
+}
+
 std::optional<std::string> decoder_here(const std::optional<std::string>& hwaccel) {
-    if (!hwaccel) {
+    if (!hwaccel || (*hwaccel == vulkan_prores_hwaccel && vulkan_prores_turned_off())) {
         return software_decoder_bundled() ? std::optional(std::string(software_decoder)) : std::nullopt;
     }
     const GpuDecoder* decoder = decoder_of_hwaccel(*hwaccel);
@@ -241,7 +269,10 @@ std::optional<std::pair<std::string, std::string>> decoders_here(const HardwareD
         }
         decoders.push_back(*decoder);
     }
-    if (decoders[0] != decoders[1] && decoders[0] != software_decoder && decoders[1] != software_decoder) {
+    const auto no_makers = [](const std::string& decoder) {
+        return decoder == software_decoder || decoder == vulkan_decoder;
+    };
+    if (decoders[0] != decoders[1] && !no_makers(decoders[0]) && !no_makers(decoders[1])) {
         return std::nullopt;  // two GPU makers' decoders
     }
     return std::pair(decoders[0], decoders[1]);

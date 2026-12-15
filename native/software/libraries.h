@@ -59,13 +59,11 @@ struct Ffmpeg {
     decltype(&::av_packet_free) av_packet_free;
     decltype(&::av_new_packet) av_new_packet;
     decltype(&::av_packet_unref) av_packet_unref;
-#ifdef __APPLE__
-    // VideoToolbox's decoding through libavcodec (Engine::videotoolbox),
-    // bound apart: without them the Mac decodes in software only.
+    // The GPU's decoding through libavcodec (Engine::videotoolbox, Engine::vulkan),
+    // bound apart: without them this library decodes in software only.
     decltype(&::av_hwdevice_ctx_create) av_hwdevice_ctx_create;
     decltype(&::av_buffer_ref) av_buffer_ref;
     decltype(&::av_buffer_unref) av_buffer_unref;
-#endif
 };
 
 // -------------------------------------------- dav1d's and splot's, as mirrored
@@ -101,6 +99,9 @@ SplotCalls g_splot;
 std::atomic<unsigned> g_ffmpeg_errors{0};
 std::mutex g_last_error_lock;
 std::string g_last_error;
+// The same of FFmpeg's Vulkan device, which the process's Vulkan decoders share: theirs alone.
+std::atomic<unsigned> g_vulkan_errors{0};
+std::string g_last_vulkan_error;
 
 // One decoder's own errors: those its codec context (or a copy of it, which
 // FFmpeg's frame threads decode with) reported, told apart by the context's
@@ -130,6 +131,20 @@ bool marks_references(const char *text) { return strncmp(text, "mmco: ", 6) == 0
 // H.264's picture parameter set, MPEG-2's sequence header (its size is 0x0).
 bool lacks_headers(const char *text) {
     return strncmp(text, "non-existing PPS ", 17) == 0 || strcmp(text, "Invalid frame dimensions 0x0.") == 0;
+}
+
+// Whether `ptr`, an object of FFmpeg's of class `kind`, is its Vulkan device, that device's pool of pictures, or what
+// its Vulkan decoders run their shaders with (FFVulkanContext, "vk"), whose errors name no decoder.
+bool of_vulkan_device(const void *ptr, const AVClass *kind) {
+    if (kind == nullptr || kind->class_name == nullptr) return false;
+    if (strcmp(kind->class_name, "vk") == 0) return true;
+    const AVHWDeviceContext *device = nullptr;
+    if (strcmp(kind->class_name, "AVHWDeviceContext") == 0) {
+        device = static_cast<const AVHWDeviceContext *>(ptr);
+    } else if (strcmp(kind->class_name, "AVHWFramesContext") == 0) {
+        device = static_cast<const AVHWFramesContext *>(ptr)->device_ctx;
+    }
+    return device != nullptr && device->type == AV_HWDEVICE_TYPE_VULKAN;
 }
 
 void count_errors(void *ptr, int level, const char *format, va_list arguments) {
@@ -164,6 +179,11 @@ void count_errors(void *ptr, int level, const char *format, va_list arguments) {
         count(*t_preview_errors);
         return;
     }
+    if (of_vulkan_device(ptr, kind)) {
+        g_last_vulkan_error = text;
+        g_vulkan_errors++;
+        return;
+    }
     g_last_error = text;
     g_ffmpeg_errors++;
 }
@@ -175,9 +195,7 @@ std::string g_libraries_error = "the decoding libraries were not loaded";
 // library, each hand them over.
 bool g_libraries_set = false;
 int g_libraries_result = NVF_ERROR;
-#ifdef __APPLE__
-bool g_vt_ready = false;  // FFmpeg's hardware decoding functions are bound
-#endif
+bool g_hardware_ready = false;  // FFmpeg's hardware decoding functions are bound
 // Why AV2 is not decoded where splot is not bundled: said to an AV2 video
 // alone, as a library the app may ship without (the others always come).
 std::string g_splot_missing;

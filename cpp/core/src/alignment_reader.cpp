@@ -105,7 +105,8 @@ AlignmentDecoders alignment_decoders(const DecodingCapabilities& capabilities, G
         }
         const std::optional<std::string> picked = pick_decode(capabilities, vendor, video);
         const long long smallest = picked == "videotoolbox" ? videotoolbox_read_pixels : gpu_read_pixels;
-        return picked && pixels(video) > smallest ? picked : std::nullopt;
+        // ProRes on the CPU: each picture stands alone, so a read decodes only those it asks for
+        return picked && picked != vulkan_prores_hwaccel && pixels(video) > smallest ? picked : std::nullopt;
     };
     AlignmentDecoders decoders{decoder(reference), decoder(test)};
     // Both on the one decoder only where both are large: otherwise the video costlier in software keeps it

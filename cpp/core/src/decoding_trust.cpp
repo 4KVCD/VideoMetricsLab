@@ -25,10 +25,11 @@ std::string decoding_failed_status(const GpuDecodeFailedError& error, std::strin
 namespace {
 
 // distrust_gpu_decoding's state: the first reason, once tripped; and whether vvdec-vulkan was turned off
-// (turn_off_vvdec_vulkan)
+// (turn_off_vvdec_vulkan), and FFmpeg's Vulkan decoder (note_vulkan_prores_failed)
 std::mutex distrust_mutex;
 std::optional<std::string> distrust_reason;
 bool vvdec_off = false;
+bool vulkan_prores_off = false;
 bool range_seek_off = false;
 
 }  // namespace
@@ -49,6 +50,20 @@ void turn_off_vvdec_vulkan(const std::string& reason) {
 bool vvdec_turned_off() {
     const std::lock_guard lock(distrust_mutex);
     return vvdec_off;
+}
+
+void note_vulkan_prores_failed(const std::string& reason) {
+    const std::lock_guard lock(distrust_mutex);
+    if (!vulkan_prores_off) {
+        vulkan_prores_off = true;
+        logger.warning("The GPU's ProRes decoder (FFmpeg's, with Vulkan) refused or failed (" + reason +
+                       "): the rest of this run decodes ProRes on the CPU");
+    }
+}
+
+bool vulkan_prores_turned_off() {
+    const std::lock_guard lock(distrust_mutex);
+    return vulkan_prores_off;
 }
 
 bool vvdec_vulkan_bundled() {
@@ -73,6 +88,7 @@ void trust_gpu_decoding() {
     const std::lock_guard lock(distrust_mutex);
     distrust_reason.reset();
     vvdec_off = false;
+    vulkan_prores_off = false;
     range_seek_off = false;
 }
 

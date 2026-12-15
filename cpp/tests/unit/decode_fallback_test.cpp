@@ -73,27 +73,47 @@ TEST(DecodeFallback, APassThatOpenedVvdecVulkanAndFailedRunsOnceMoreWithoutIt) {
         };
     };
     const auto crashed = std::make_exception_ptr(std::runtime_error("the process crashed"));
-    EXPECT_EQ(again_without_vvdec(attempt(true, 1, crashed), on_status), 2);
+    EXPECT_EQ(again_without_vulkan_decoders(attempt(true, 1, crashed), {}, on_status), 2);
     EXPECT_EQ(statuses, (Statuses{{"its pass failed: the process crashed", StatusKind::vvdec_off}}));
     EXPECT_TRUE(vvdec_turned_off());
 
     trust_gpu_decoding();
     attempts = 0;
-    EXPECT_THROW(again_without_vvdec(attempt(true, 2, crashed), on_status), std::runtime_error);
+    EXPECT_THROW(again_without_vulkan_decoders(attempt(true, 2, crashed), {}, on_status), std::runtime_error);
     EXPECT_EQ(attempts, 2);
     trust_gpu_decoding();
     attempts = 0;
-    EXPECT_THROW(again_without_vvdec(attempt(false, 1, crashed), on_status), std::runtime_error);
+    EXPECT_THROW(again_without_vulkan_decoders(attempt(false, 1, crashed), {}, on_status), std::runtime_error);
     EXPECT_EQ(attempts, 1);
     attempts = 0;
-    EXPECT_THROW(again_without_vvdec(attempt(true, 1, std::make_exception_ptr(Cancelled())), on_status), Cancelled);
+    EXPECT_THROW(
+        again_without_vulkan_decoders(attempt(true, 1, std::make_exception_ptr(Cancelled())), {}, on_status), Cancelled);
     EXPECT_EQ(attempts, 1);
     attempts = 0;  // a video that ends early does so with any decoder
-    EXPECT_THROW(again_without_vvdec(
-                     attempt(true, 1, std::make_exception_ptr(ComparisonCutShortError("it ends early"))), on_status),
+    EXPECT_THROW(again_without_vulkan_decoders(
+                     attempt(true, 1, std::make_exception_ptr(ComparisonCutShortError("it ends early"))), {}, on_status),
                  ComparisonCutShortError);
     EXPECT_EQ(attempts, 1);
     EXPECT_FALSE(vvdec_turned_off());
+
+    // ProRes on FFmpeg's Vulkan decoder, as the plan says: again with the plan's video on the CPU, but not for a
+    // GPU metric beside VMAF that failed
+    const HardwareDecoding prores{"vulkan", "cuda"};
+    attempts = 0;
+    EXPECT_THROW(again_without_vulkan_decoders(
+                     attempt(false, 1, std::make_exception_ptr(GpuMetricsFailed("CAMBI on the GPU failed"))), prores,
+                     on_status),
+                 GpuMetricsFailed);
+    EXPECT_EQ(attempts, 1);
+    EXPECT_FALSE(vulkan_prores_turned_off());
+    attempts = 0;
+    EXPECT_EQ(again_without_vulkan_decoders(attempt(false, 1, crashed), prores, on_status), 2);
+    EXPECT_TRUE(vulkan_prores_turned_off());
+    EXPECT_FALSE(vvdec_turned_off());
+    EXPECT_EQ(decoding_now(prores), (HardwareDecoding{std::nullopt, "cuda"}));
+    EXPECT_EQ(decoder_here("vulkan"), decoder_here(std::nullopt));
+    trust_gpu_decoding();
+    EXPECT_EQ(decoding_now(prores), prores);
 }
 
 }  // namespace

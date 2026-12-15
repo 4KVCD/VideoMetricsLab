@@ -34,8 +34,11 @@ constexpr std::array<Gap, 2> apple_gaps{{
     {Capability::hands_over, GapKind::todo, "its pictures are downloaded: no IOSurface into Vulkan (MoltenVK) yet"},
     {Capability::feeds_two_libraries, GapKind::todo, one_pass_not_run},
 }};
+constexpr std::array<Gap, 1> vulkan_gaps{{
+    {Capability::feeds_two_libraries, GapKind::todo, "Vship reads ProRes as 4:2:2, VMAF as 4:2:0: two decodings yet"},
+}};
 
-constexpr std::array<GpuDecoder, 6> decoders{{
+constexpr std::array<GpuDecoder, 7> decoders{{
     {.name = nvidia_decoder,
      .vendor = GpuVendor::nvidia,
      .hwaccel = "cuda",
@@ -74,6 +77,15 @@ constexpr std::array<GpuDecoder, 6> decoders{{
      .streams_share_no_memory = true,
      .scales_in_two_steps = true,
      .gaps = apple_gaps},
+    // FFmpeg's Vulkan decoder of ProRes 422, in the same library (native/software/vulkan_pictures.h).
+    {.name = vulkan_decoder,
+     .hwaccel = "vulkan",
+     .output_format = "vulkan",
+     .library = "software_frames",
+     .hand_over = HandOver::when_unscaled,
+     .streams_share_no_memory = true,
+     .scales_in_two_steps = true,
+     .gaps = vulkan_gaps},
     {.name = software_decoder,
      .library = "software_frames",
      .streams_share_no_memory = true,
@@ -144,7 +156,7 @@ bool has_capability(const GpuDecoder& decoder, Capability capability) {
 std::span<const GpuDecoder> gpu_decoders() { return decoders; }
 
 bool libvmaf_cuda_takes(std::string_view decoder) {
-    return gpu_decoder(decoder).cuda_copies || decoder == software_decoder;
+    return gpu_decoder(decoder).cuda_copies || decoder == software_decoder || decoder == vulkan_decoder;
 }
 
 }  // namespace vml
