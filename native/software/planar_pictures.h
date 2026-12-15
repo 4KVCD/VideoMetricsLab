@@ -1,8 +1,9 @@
 // Planar pictures, as FFmpeg's decoders, dav1d and splot give them (4:2:0,
-// and ProRes's 4:2:2), cropped into the app's layout: copied, or scaled in
-// one step or two.
+// and ProRes's 4:2:2), and VideoToolbox's 4:2:2 (P210), cropped into the
+// app's layout: copied, or scaled in one step or two.
 //
-// Included by software_frames.cpp only, as the other headers of this folder.
+// Included by software_frames.cpp only, as the other headers of this folder,
+// and by its unit test (planar_pictures_test.cpp).
 
 #pragma once
 
@@ -16,23 +17,34 @@
 namespace {
 
 // The crop of a decoded picture where it is: each plane's first sample in
-// the crop, the bytes from one row to the next, and its ChromaFormat. No
-// chroma planes (null) for a 4:2:2 video of which only the luma is asked.
+// the crop, the bytes from one row to the next, its ChromaFormat, the bytes
+// from one sample to the next, and the bits below a 10-bit sample in its 16.
+// No chroma planes (null) for a 4:2:2 video of which only the luma is asked.
 struct CroppedPicture {
     const uint8_t *plane[3];
     ptrdiff_t pitch[3];
     int chroma;
+    int step[3];
+    int shift[3];
 };
 
 // The crop `p` asks for of the picture at `plane`, of ChromaFormat `chroma`.
 CroppedPicture crop_picture(const Params &p, uint8_t *const plane[3], const ptrdiff_t pitch[3], int chroma) {
-    const ptrdiff_t sample = p.bit_depth > 8 ? 2 : 1;
-    CroppedPicture crop{{}, {pitch[0], pitch[1], pitch[2]}, chroma};
+    const int sample = p.bit_depth > 8 ? 2 : 1;
+    CroppedPicture crop{{}, {pitch[0], pitch[1], pitch[2]}, chroma, {sample, sample, sample}, {}};
     for (int c = 0; c < 3; c++) {
         const ptrdiff_t x = c ? p.crop_x / 2 : p.crop_x, y = c ? chroma_rows(p.crop_y, chroma) : p.crop_y;
         crop.plane[c] = plane[c] + y * pitch[c] + x * sample;
     }
     return crop;
+}
+
+// The crop `p` asks for of a P210 picture: 4:2:2, the luma at `y`, U and V
+// interleaved at `uv`, rows `pitch` bytes apart, 10-bit samples in the top bits.
+CroppedPicture crop_p210(const Params &p, const uint8_t *y, const uint8_t *uv, size_t pitch) {
+    const ptrdiff_t row = static_cast<ptrdiff_t>(pitch);
+    const uint8_t *u = uv + p.crop_y * row + p.crop_x / 2 * 4;
+    return {{y + p.crop_y * row + p.crop_x * 2, u, u + 2}, {row, row, row}, CHROMA_422, {2, 4, 4}, {6, 6, 6}};
 }
 
 // Makes the 4:2:0 chroma of a 10-bit 4:2:2 picture as FFmpeg's format
@@ -46,9 +58,9 @@ void halve_chroma_rows(const Params &p, PlaneScaler &halver, const CroppedPictur
     made.resize(2 * plane_bytes);
     in_bands(halver, 0, rows, [&](ScaleScratch &scratch, int, int, int first, int last) {
         for (int c = 1; c <= 2; c++) {
-            scale_rows(picture.plane[c], picture.pitch[c], 2, true, 0, WIDEN_NONE, width, p.crop_h, halver.chroma_h,
-                       halver.chroma_v, plane_rounding(p, p.crop_h, true), made.data() + (c - 1) * plane_bytes, width,
-                       first, last, 0, scratch);
+            scale_rows(picture.plane[c], picture.pitch[c], picture.step[c], true, picture.shift[c], WIDEN_NONE, width,
+                       p.crop_h, halver.chroma_h, halver.chroma_v, plane_rounding(p, p.crop_h, true),
+                       made.data() + (c - 1) * plane_bytes, width, first, last, 0, scratch);
         }
     });
 }
@@ -61,10 +73,10 @@ void prepare_halver(const Params &p, PlaneScaler &halver) {
     prepare_bands(halver);
 }
 
-// Copies a cropped planar picture (8-bit, or 10-bit samples in the low bits
-// of 16: yuv420p10le, as FFmpeg's decoders and dav1d give them) into `dst`,
-// planes packed, its chroma format kept, as convert_frame does for the GPU
-// decoders' NV12/P010: samples moved, never computed, but for 8-bit
+// Copies a cropped picture (planar, 8-bit or 10-bit samples in the low bits
+// of 16: yuv420p10le, as FFmpeg's decoders and dav1d give them; or P210) into
+// `dst`, planes packed, its chroma format kept, as convert_frame does for the
+// GPU decoders' NV12/P010: samples moved, never computed, but for 8-bit
 // pictures widened to 10 (Params::widen), made as FFmpeg makes them: v << 2,
 // the luma's top two bits repeated below when the video is full range.
 void convert_planar(const Params &p, const CroppedPicture &picture, uint8_t *dst) {
@@ -108,21 +120,24 @@ void convert_planar(const Params &p, const CroppedPicture &picture, uint8_t *dst
     const int up = p.shift ? 0 : 6;
     uint16_t *out = reinterpret_cast<uint16_t *>(dst);
     bool streamed = false;
-    auto copy_plane = [&](const uint8_t *base, ptrdiff_t stride, size_t width, size_t height, uint16_t *target) {
+    auto copy_plane = [&](int c, size_t width, size_t height, uint16_t *target) {
+        const int down = picture.shift[c];
         for (size_t row = 0; row < height; row++) {
-            const uint16_t *src = reinterpret_cast<const uint16_t *>(base + row * stride);
+            const uint16_t *src = reinterpret_cast<const uint16_t *>(plane[c] + row * pitch[c]);
             uint16_t *o = target + row * width;
-            if (up == 0) {
+            if (picture.step[c] == 4) {  // one of two interleaved planes
+                for (size_t i = 0; i < width; i++) o[i] = static_cast<uint16_t>((src[2 * i] >> down) << up);
+            } else if (up == down) {
                 memcpy(o, src, width * 2);
             } else {
-                streamed |= shift_row(src, o, width, 0, up);
+                streamed |= shift_row(src, o, width, down, up);
             }
         }
     };
-    copy_plane(plane[0], pitch[0], w, h, out);
+    copy_plane(0, w, h, out);
     if (!p.luma_only) {
-        copy_plane(plane[1], pitch[1], cw, ch, out + w * h);
-        copy_plane(plane[2], pitch[2], cw, ch, out + w * h + cw * ch);
+        copy_plane(1, cw, ch, out + w * h);
+        copy_plane(2, cw, ch, out + w * h + cw * ch);
     }
     if (streamed) stream_fence();
 }
@@ -137,7 +152,7 @@ PlaneRounding chroma_rounding(const Params &p, int luma_rows, int chroma) {
 // scales the GPU decoders' pictures.
 void scale_planar(const Params &p, PlaneScaler &s, const CroppedPicture &picture, uint8_t *dst) {
     const bool wide = p.bit_depth > 8, out_wide = wide_out(p);
-    const size_t bps = wide ? 2 : 1, out_bps = out_wide ? 2 : 1;
+    const size_t out_bps = out_wide ? 2 : 1;
     const int out_shift = wide && p.shift == 0 ? 6 : 0;
     const auto &plane = picture.plane;
     const auto &pitch = picture.pitch;
@@ -146,13 +161,14 @@ void scale_planar(const Params &p, PlaneScaler &s, const CroppedPicture &picture
     const int cw = (p.crop_w + 1) / 2, ch = chroma_rows(p.crop_h, chroma);
     uint8_t *u = dst + static_cast<size_t>(ow) * oh * out_bps, *v = u + static_cast<size_t>(ocw) * och * out_bps;
     in_bands(s, oh, och, [&](ScaleScratch &scratch, int first, int last, int chroma_first, int chroma_last) {
-        scale_rows(plane[0], pitch[0], bps, wide, 0, plane_widen(p, false), p.crop_w, p.crop_h, s.luma_h, s.luma_v,
-                   plane_rounding(p, oh, false), dst, ow, first, last, out_shift, scratch);
+        scale_rows(plane[0], pitch[0], picture.step[0], wide, picture.shift[0], plane_widen(p, false), p.crop_w,
+                   p.crop_h, s.luma_h, s.luma_v, plane_rounding(p, oh, false), dst, ow, first, last, out_shift,
+                   scratch);
         if (p.luma_only) return;
         for (int c = 1; c <= 2; c++) {
-            scale_rows(plane[c], pitch[c], bps, wide, 0, plane_widen(p, true), cw, ch, s.chroma_h, s.chroma_v,
-                       chroma_rounding(p, oh, chroma), c == 1 ? u : v, ocw, chroma_first, chroma_last, out_shift,
-                       scratch);
+            scale_rows(plane[c], pitch[c], picture.step[c], wide, picture.shift[c], plane_widen(p, true), cw, ch,
+                       s.chroma_h, s.chroma_v, chroma_rounding(p, oh, chroma), c == 1 ? u : v, ocw, chroma_first,
+                       chroma_last, out_shift, scratch);
         }
     });
 }

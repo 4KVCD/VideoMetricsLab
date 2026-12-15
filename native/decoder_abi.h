@@ -40,7 +40,7 @@ enum Codec {
 // A picture's chroma planes: half the luma's columns; half its rows (4:2:0), or as many (4:2:2).
 enum ChromaFormat { CHROMA_420 = 0, CHROMA_422 = 1 };
 
-// What Params does not say of a video that is not 4:2:0 (nvf_open_stream).
+// What Params does not say of a video that is not 4:2:0 (nvf_open_stream, nvf_open_videotoolbox_stream).
 struct StreamFormat {
     int chroma;          // ChromaFormat: the stream's
     int out_chroma;      // ChromaFormat of the pictures handed back: the stream's, or 4:2:0, made as FFmpeg's
@@ -183,8 +183,9 @@ int nvf_previews_luma(const char *path, const long long *starts_us, int previews
 int nvf_list_packets(const char *path, const char *format_name, const PacketQuery *query, StopCall stop,
                      PacketSink sink, void *context, char *error, int error_size);
 
-// VideoToolbox's two, in the software decoder's library on a Mac; its other calls are that library's
+// VideoToolbox's own, in the software decoder's library on a Mac; its other calls are that library's
 void *nvf_open_videotoolbox(const Params *params, char *error, int error_size);
+void *nvf_open_videotoolbox_stream(const Params *params, const StreamFormat *format, char *error, int error_size);
 int nvf_supports_videotoolbox(int device, int codec, int bit_depth, int width, int height, char *error,
                               int error_size);
 

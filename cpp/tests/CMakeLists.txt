@@ -68,6 +68,7 @@ add_executable(vml_tests
     unit/run_states_test.cpp
     unit/video_progress_test.cpp
     unit/video_state_test.cpp
+    unit/planar_pictures_test.cpp
     unit/scale_filter_test.cpp
     unit/schemas_test.cpp
     unit/settings_test.cpp

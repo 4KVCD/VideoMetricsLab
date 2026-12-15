@@ -51,7 +51,7 @@ enum class Engine { libavcodec, dav1d, splot, videotoolbox };
 
 struct Decoder : FrameQueue {
     Params params{};
-    StreamFormat format{};                 // 4:2:0 in and out, but for nvf_open_stream's videos
+    StreamFormat format{};                 // 4:2:0 in and out, but for the videos opened with one (nvf_open_stream)
     long long displayed = 0;  // the pictures given to nvf_pop's queue (error_reported)
     Engine engine = Engine::libavcodec;
     std::vector<unsigned char> extradata;  // AV1: the sequence header, before the first packet
@@ -91,14 +91,14 @@ int take_slot(Decoder *d) {
     return slot;
 }
 
-void make_chroma(Decoder *d, Slot &slot);
+bool make_chroma(Decoder *d, Slot &slot);
 bool scale_ahead(Decoder *d, Slot &slot);
 
 // The decoded picture in `slot` given to nvf_pop; its chroma made 4:2:0
 // first where it is not, and a scaled video's scaled. False when decoding
 // has stopped.
 bool queue_picture(Decoder *d, int slot, long long pts) {
-    if (d->makes_chroma()) make_chroma(d, d->slots[slot]);
+    if (d->makes_chroma() && !make_chroma(d, d->slots[slot])) return false;
     if (is_scaled(d->params) && !scale_ahead(d, d->slots[slot])) return false;
     std::lock_guard<std::mutex> guard(d->mutex);
     d->slots[slot].held = true;
@@ -156,19 +156,40 @@ CroppedPicture decoded_crop(Decoder *d, Slot &slot) {
     return crop_picture(d->params, planes, pitches, d->format.chroma);
 }
 
-// The crop handed back of the picture in `slot`, before any scaling: with
-// the chroma made for it (make_chroma), or none where only the luma of a
-// 4:2:2 video is read.
-CroppedPicture cropped_picture(Decoder *d, Slot &slot) {
-    CroppedPicture picture = decoded_crop(d, slot);
+// `picture`, the decoder's crop in `slot`, as it is handed back before any
+// scaling: with the chroma made for it (make_chroma), or none where only the
+// luma of a 4:2:2 video is read.
+CroppedPicture with_made_chroma(const Decoder *d, const Slot &slot, CroppedPicture picture) {
     if (d->format.chroma == d->format.out_chroma) return picture;
     const ptrdiff_t pitch = static_cast<ptrdiff_t>((d->params.crop_w + 1) / 2) * 2;
     const uint8_t *made = d->makes_chroma() ? slot.chroma.data() : nullptr;
     picture.plane[1] = made;
     picture.plane[2] = made ? made + slot.chroma.size() / 2 : nullptr;
     picture.pitch[1] = picture.pitch[2] = made ? pitch : 0;
+    picture.step[1] = picture.step[2] = 2;
+    picture.shift[1] = picture.shift[2] = 0;
     picture.chroma = d->format.out_chroma;
     return picture;
+}
+
+// Gives `use` the decoder's picture in `slot`, cropped: a software one's, or
+// VideoToolbox's 4:2:2 one, locked meanwhile. False (decoding has stopped)
+// when that cannot be read.
+template <typename Use>
+bool read_crop(Decoder *d, Slot &slot, const Use &use) {
+#ifdef __APPLE__
+    if (d->engine == Engine::videotoolbox) {
+        const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(slot.frame->data[3]));
+        if (!planes.ok()) {
+            d->fail(VT_UNREADABLE);
+            return false;
+        }
+        use(crop_p210(d->params, planes.y, planes.uv, planes.pitch));
+        return true;
+    }
+#endif
+    use(decoded_crop(d, slot));
+    return true;
 }
 
 // The slot the caller holds, or null for one it does not.
@@ -181,9 +202,11 @@ Slot *held_slot(Decoder *d, int slot) {
 
 // The chroma of the 4:2:2 picture in `slot` made 4:2:0 as soon as it is
 // decoded, on the decoding thread, as scale_ahead scales; its luma stays
-// where the decoder put it.
-void make_chroma(Decoder *d, Slot &slot) {
-    halve_chroma_rows(d->params, d->halver, decoded_crop(d, slot), slot.chroma);
+// where the decoder put it. False when the picture cannot be read.
+bool make_chroma(Decoder *d, Slot &slot) {
+    return read_crop(d, slot, [&](const CroppedPicture &crop) {
+        halve_chroma_rows(d->params, d->halver, crop, slot.chroma);
+    });
 }
 
 // A scaled video's picture, scaled into the slot as soon as it is decoded, on
@@ -201,29 +224,34 @@ bool scale_ahead(Decoder *d, Slot &slot) {
     const Params &p = two ? d->step_one : d->params;
     uint8_t *out = two ? d->via.data() : slot.scaled.data();
     bool read = true;
-    if (d->engine == Engine::videotoolbox) {
+    if (d->engine == Engine::videotoolbox && d->format.chroma == CHROMA_420) {
 #ifdef __APPLE__
         // VideoToolbox's NV12 or P010 planes, read where they are (videotoolbox_frames.h).
         const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(slot.frame->data[3]));
         read = planes.ok();
-        if (read) scale_frame(p, d->scaler, planes.y, planes.uv, planes.pitch, true, out);
+        if (read) {
+            scale_frame(p, d->scaler, planes.y, planes.uv, planes.pitch, true, out);
+        } else {
+            d->fail(VT_UNREADABLE);
+        }
 #endif
     } else {
-        scale_planar(p, d->scaler, cropped_picture(d, slot), out);
+        read = read_crop(d, slot, [&](const CroppedPicture &crop) {
+            scale_planar(p, d->scaler, with_made_chroma(d, slot, crop), out);
+        });
     }
     release_picture(d, slot);
-    if (!read) d->fail("a picture of VideoToolbox's could not be read");
     if (read && two)
         scale_via(d->params, d->via_scaler, d->via.data(), d->format.out_chroma, slot.scaled.data());
     return read;
 }
 
-// The caller's picture in `slot` where it is (cropped_picture). Nothing for
+// The caller's picture in `slot` where it is (with_made_chroma). Nothing for
 // a slot that is not held, a scaled video's (scale_ahead) or VideoToolbox's.
 std::optional<CroppedPicture> held_picture(Decoder *d, int slot) {
     Slot *held = held_slot(d, slot);
     if (!held || is_scaled(d->params) || d->engine == Engine::videotoolbox) return std::nullopt;
-    return cropped_picture(d, *held);
+    return with_made_chroma(d, *held, decoded_crop(d, *held));
 }
 
 // What is wrong with a picture of `width` x `height`, `layout` and `depth`

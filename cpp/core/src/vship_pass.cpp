@@ -313,11 +313,11 @@ private:
         } else if (said) {
             logger.info("Vship: the " + video.label + " is decoded by FFmpeg");
         } else {
+            const std::optional<std::string> hwaccel = ffmpeg_hwaccel(video.hwaccel, video.info);
             logger.info("Vship: the " + video.label + " is decoded by FFmpeg " +
-                        (video.hwaccel ? "on the GPU (-hwaccel " + *video.hwaccel + ")"
-                                       : "in software (" +
-                                             software_decoding_reason(video.info, request_.options.gpu_decode) +
-                                             ")"));
+                        (hwaccel ? "on the GPU (-hwaccel " + *hwaccel + ")"
+                                 : "in software (" +
+                                       software_decoding_reason(video.info, request_.options.gpu_decode) + ")"));
         }
         std::optional<InterleavedChroma> split;
         if (video.passthrough) {
@@ -343,11 +343,12 @@ private:
                                                request_.environment.ffprobe, cancel_);
         read_near_range_ = read_near_range_ || seek.has_value();
         std::vector<std::optional<std::string>> attempts{std::nullopt};
-        if (fed == nullptr && video.hwaccel) {
+        if (const std::optional<std::string> hwaccel = ffmpeg_hwaccel(video.hwaccel, video.info);
+            fed == nullptr && hwaccel) {
             if (gpu_decoding_distrusted()) {
                 decoded_in_software(video.side);  // its wrong pictures would not be noticed here
             } else {
-                attempts.insert(attempts.begin(), video.hwaccel);
+                attempts.insert(attempts.begin(), hwaccel);
             }
         }
         (video.side == VideoSide::source ? ffmpeg_gpu_.source : ffmpeg_gpu_.distorted) = attempts.front();

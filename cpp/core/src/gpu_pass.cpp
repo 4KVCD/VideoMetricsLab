@@ -141,7 +141,7 @@ ParsedScores execute_gpu_run(const RunFrames& run, const VmafOptions& options, c
     const TempFolder folder = run_folder(
         plan.backend == PlanRoute::cpu || plan.backend == PlanRoute::hdr ? "vmaf_cpu_run_" : "vmaf_gpu_run_");
     const VmafOptions seeking = reading_near_range(options, environment, source, distorted, cancel);
-    const std::vector<HardwareDecoding> ladder = fallback_ladder(run.decoding);
+    const std::vector<HardwareDecoding> ladder = fallback_ladder(run.decoding, &source, &distorted);
     std::optional<PairScores> scored;
     HardwareDecoding scored_from;  // FFmpeg's decoding in the attempt that gave the scores
     FfmpegOutcome outcome;

@@ -9,9 +9,9 @@
 // VideoToolbox for pictures of the displayed size, with the stream's
 // cropping applied (videotoolbox.c sets the buffers' width and height to
 // the codec context's, the cropped size, and zeroes the frames' crop). Each
-// picture is a CVPixelBuffer in IOSurface memory, NV12 or P010, which the
-// CPU reads where it is: on a Mac's unified memory the download is the only
-// copy.
+// picture is a CVPixelBuffer in IOSurface memory, NV12, P010 or, of ProRes's
+// 4:2:2, P210, which the CPU reads where it is: on a Mac's unified memory the
+// download is the only copy.
 //
 // It is one library with the software decoder, not one of its own, as both
 // drive the same libavcodec in the same process, and libavcodec's log
@@ -34,7 +34,7 @@
 
 // VideoToolbox's codec type for a codec of decoder_abi.h; 0 for one it is
 // not asked for (the app's GPU decoders take H.264, HEVC and AV1; Apple's
-// takes VP9 too).
+// takes VP9 too), or that has one for each profile (ProRes).
 inline CMVideoCodecType vt_codec_type(int codec) {
     switch (codec) {
     case CODEC_H264: return kCMVideoCodecType_H264;
@@ -49,41 +49,50 @@ inline CMVideoCodecType vt_codec_type(int codec) {
 // supplemental ones, which VTIsHardwareDecodeSupported knows only once they
 // are registered; libavcodec registers them when it starts decoding, after
 // this check, so they are registered here first (as the app's
-// codecs_this_mac_decodes does).
+// codecs_this_mac_decodes does). ProRes's four 4:2:2 profiles are decoded by
+// the Macs with a ProRes engine (not a plain M1), known without registering.
 inline bool vt_hardware_decodes(int codec) {
     static std::once_flag registered;
     std::call_once(registered, [] {
         VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9);
         VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_AV1);
     });
+    if (codec == CODEC_PRORES) {
+        return VTIsHardwareDecodeSupported(kCMVideoCodecType_AppleProRes422Proxy) &&
+               VTIsHardwareDecodeSupported(kCMVideoCodecType_AppleProRes422LT) &&
+               VTIsHardwareDecodeSupported(kCMVideoCodecType_AppleProRes422) &&
+               VTIsHardwareDecodeSupported(kCMVideoCodecType_AppleProRes422HQ);
+    }
     const CMVideoCodecType type = vt_codec_type(codec);
     return type != 0 && VTIsHardwareDecodeSupported(type);
 }
 
-// What is wrong with a picture VideoToolbox made for a video of `p`, or
-// nothing. Each check keeps a picture from being scored as
-// something it is not: another size (scaled, or cropped otherwise than the
-// stream says), another depth, or 4:2:2 or 4:4:4. The range (video or full)
-// is the stream's, and the samples are the same either way. The download
-// copies both planes with one pitch (gpu_frames.h's convert_frame), which
-// VideoToolbox's NV12 and P010 buffers have.
-inline std::optional<Failure> vt_picture_wrong(CVPixelBufferRef buffer, const Params &p) {
+// What is wrong with a picture VideoToolbox made for a video of `p` and
+// ChromaFormat `chroma`, or nothing. Each check keeps a picture from being
+// scored as something it is not: another size (scaled, or cropped otherwise
+// than the stream says), another depth, or another chroma format. The range
+// (video or full) is the stream's, and the samples are the same either way.
+// The download copies both planes with one pitch (gpu_frames.h's
+// convert_frame), which VideoToolbox's NV12, P010 and P210 buffers have.
+inline std::optional<Failure> vt_picture_wrong(CVPixelBufferRef buffer, const Params &p, int chroma) {
     const OSType format = CVPixelBufferGetPixelFormatType(buffer);
-    const bool format_ok = p.bit_depth > 8 ? format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
-                                                 format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
-                                           : format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
-                                                 format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+    const bool format_ok = chroma == CHROMA_422 ? format == kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange ||
+                                                      format == kCVPixelFormatType_422YpCbCr10BiPlanarFullRange
+                           : p.bit_depth > 8    ? format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
+                                                      format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+                                                : format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+                                                      format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
     if (!format_ok || CVPixelBufferGetPlaneCount(buffer) != 2) {
         char text[200];
-        snprintf(text, sizeof text, "a picture is not 4:2:0 at the video's depth (VideoToolbox's format %c%c%c%c)",
-                 static_cast<char>(format >> 24), static_cast<char>(format >> 16), static_cast<char>(format >> 8),
-                 static_cast<char>(format));
+        snprintf(text, sizeof text, "a picture is not %s at the video's depth (VideoToolbox's format %c%c%c%c)",
+                 chroma == CHROMA_422 ? "4:2:2" : "4:2:0", static_cast<char>(format >> 24),
+                 static_cast<char>(format >> 16), static_cast<char>(format >> 8), static_cast<char>(format));
         return Failure{FAILURE_OTHER, text};
     }
     const size_t width = CVPixelBufferGetWidthOfPlane(buffer, 0), height = CVPixelBufferGetHeightOfPlane(buffer, 0);
     if (width != static_cast<size_t>(p.width) || height != static_cast<size_t>(p.height) ||
         CVPixelBufferGetWidthOfPlane(buffer, 1) != (width + 1) / 2 ||
-        CVPixelBufferGetHeightOfPlane(buffer, 1) != (height + 1) / 2) {
+        CVPixelBufferGetHeightOfPlane(buffer, 1) != static_cast<size_t>(chroma_rows(p.height, chroma))) {
         return wrong_size(static_cast<int>(width), static_cast<int>(height), p);
     }
     if (CVPixelBufferGetBytesPerRowOfPlane(buffer, 0) != CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)) {
@@ -92,9 +101,12 @@ inline std::optional<Failure> vt_picture_wrong(CVPixelBufferRef buffer, const Pa
     return std::nullopt;
 }
 
+// The failure where a picture's planes cannot be locked (VtPlanes::ok).
+inline constexpr const char *VT_UNREADABLE = "a picture of VideoToolbox's could not be read";
+
 // A picture's planes, locked for reading while this lives: the luma at `y`,
 // U and V interleaved at `uv`, both `pitch` bytes from one row to the next.
-// 10-bit samples sit in the top bits of 16 (P010), as Intel's decoder's do.
+// 10-bit samples sit in the top bits of 16 (P010, P210), as Intel's decoder's do.
 class VtPlanes {
 public:
     explicit VtPlanes(CVPixelBufferRef buffer) : buffer_(buffer) {

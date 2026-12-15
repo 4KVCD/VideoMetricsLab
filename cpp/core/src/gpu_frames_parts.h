@@ -97,7 +97,8 @@ struct DecoderLibrary {
             set_libraries = library.function<decltype(set_libraries)>("nvf_set_libraries");
             libraries_error = library.function<decltype(libraries_error)>("nvf_libraries_error");
             slot_planes = library.function<decltype(slot_planes)>("nvf_slot_planes");
-            open_stream = optional_function<decltype(open_stream)>(library, "nvf_open_stream");
+            open_stream = optional_function<decltype(open_stream)>(
+                library, backend == apple_decoder ? "nvf_open_videotoolbox_stream" : "nvf_open_stream");
             set_demuxer = optional_function<decltype(set_demuxer)>(library, "nvf_set_demuxer");
             keyframe_luma = optional_function<decltype(keyframe_luma)>(library, "nvf_keyframe_luma");
             previews_luma = optional_function<decltype(previews_luma)>(library, "nvf_previews_luma");

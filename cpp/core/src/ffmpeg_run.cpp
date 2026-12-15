@@ -77,9 +77,15 @@ TempFolder run_folder(std::string_view prefix) {
     return TempFolder::make<VmafRunError>(prefix, "A folder for the run's logs could not be made.");
 }
 
-// The decode plans to try in turn until one runs: the test video, the
-// unknown one, loses GPU decoding first.
-std::vector<HardwareDecoding> fallback_ladder(const HardwareDecoding& plan) {
+// FFmpeg's decode plans to try in turn until one runs, from the run's: the
+// test video, the unknown one, loses GPU decoding first.
+std::vector<HardwareDecoding> fallback_ladder(HardwareDecoding plan, const VideoInfo* source,
+                                              const VideoInfo* distorted) {
+    for (const auto& [video, hwaccel] : {std::pair{source, &plan.source}, std::pair{distorted, &plan.distorted}}) {
+        if (video != nullptr) {
+            *hwaccel = ffmpeg_hwaccel(*hwaccel, *video);
+        }
+    }
     std::vector<HardwareDecoding> ladder{plan};
     if (plan.source && plan.distorted) {
         ladder.push_back(HardwareDecoding{plan.source, std::nullopt});
@@ -247,7 +253,7 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
         xpsnr_log_path ? std::optional(platform::path_text(xpsnr_log_path->filename())) : std::nullopt;
 
     FfmpegOutcome outcome;
-    const std::vector<HardwareDecoding> ladder = fallback_ladder(decoding);
+    const std::vector<HardwareDecoding> ladder = fallback_ladder(decoding, source, distorted);
     // A failed attempt can leave a partial log, which would be read as the
     // retry's.
     const auto remove_logs = [&] {

@@ -32,14 +32,14 @@ bool decodes_on_gpu(const HardwareDecoding& decoding, const VideoInfo& source, c
     return decoding.uses_gpu() || (want_vvdec && (source.codec_name == "vvc" || distorted.codec_name == "vvc"));
 }
 
-// VP9 is Apple's too: VideoToolbox decodes it where the Mac's hardware does
-// (the library asks it), through libavcodec's vp9 decoder with its
+// VP9 and ProRes are Apple's too: VideoToolbox decodes them where the Mac's
+// hardware does (the library asks it), through libavcodec's decoder with its
 // videotoolbox hwaccel, as `-hwaccel videotoolbox` does.
 bool decodes_codec(std::string_view codec, std::string_view backend) {
     const Codec* found = find_codec(codec);
     return found != nullptr &&
            (backend == software_decoder || found->gpu || (backend == vvdec_decoder && codec == "vvc") ||
-            (backend == apple_decoder && codec == "vp9"));
+            (backend == apple_decoder && (codec == "vp9" || codec == "prores")));
 }
 
 bool software_decoder_bundled() {

@@ -23,7 +23,8 @@
 // AV2's units, which FFmpeg cannot read, come from the app's own reader.
 //
 // Their pictures are the same as FFmpeg's decode, sample for sample.
-// ProRes's are 4:2:2 (nvf_open_stream): handed back so (for Vship), as
+// ProRes's are 4:2:2 (nvf_open_stream; on a Mac whose hardware decodes it,
+// nvf_open_videotoolbox_stream): handed back so (for Vship), as
 // their luma alone, or 4:2:0, their chroma's rows halved as FFmpeg's
 // format filter halves them (halve_chroma_rows).
 //
@@ -424,16 +425,21 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     return open_decoder(params, StreamFormat{}, error, error_size, false);
 }
 
-// nvf_open for a video whose chroma format `format` says: 4:2:2 ProRes, at
-// 10 bits, cropped on even rows as every other.
-NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, char *error, int error_size) {
+// open_decoder for a video whose chroma format `format` says: 4:2:2 ProRes,
+// at 10 bits, cropped on even rows as every other.
+static void *open_stream_decoder(const Params *params, const StreamFormat *format, char *error, int error_size,
+                                 bool videotoolbox) {
     const bool known = format->chroma == CHROMA_420 || (params->codec == CODEC_PRORES && params->bit_depth == 10);
     const bool asked = format->out_chroma == CHROMA_420 || format->out_chroma == format->chroma;
     if (!known || !asked) {
         copy_text(error, error_size, "this chroma format is not decoded here");
         return nullptr;
     }
-    return open_decoder(params, *format, error, error_size, false);
+    return open_decoder(params, *format, error, error_size, videotoolbox);
+}
+
+NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, char *error, int error_size) {
+    return open_stream_decoder(params, format, error, error_size, false);
 }
 
 #ifdef __APPLE__
@@ -441,6 +447,11 @@ NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, 
 // (gpu_decoders.cpp), which shares this library with the software one.
 NVF_API void *nvf_open_videotoolbox(const Params *params, char *error, int error_size) {
     return open_decoder(params, StreamFormat{}, error, error_size, true);
+}
+
+NVF_API void *nvf_open_videotoolbox_stream(const Params *params, const StreamFormat *format, char *error,
+                                           int error_size) {
+    return open_stream_decoder(params, format, error, error_size, true);
 }
 #endif
 
@@ -503,10 +514,13 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
         return 0;
     }
 #ifdef __APPLE__
-    if (d->engine == Engine::videotoolbox) return download_videotoolbox(d, *held, out);
+    if (d->engine == Engine::videotoolbox && d->format.chroma == CHROMA_420)
+        return download_videotoolbox(d, *held, out);
 #endif
-    convert_planar(d->params, cropped_picture(d, *held), out);
-    return 0;
+    const bool read = read_crop(d, *held, [&](const CroppedPicture &crop) {
+        convert_planar(d->params, with_made_chroma(d, *held, crop), out);
+    });
+    return read ? 0 : NVF_ERROR;
 }
 
 // The crop of the slot's picture where the decoder holds it, for a caller
@@ -560,8 +574,9 @@ NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handl
 
 #ifdef __APPLE__
 // Whether VideoToolbox decodes `codec` at `bit_depth` here: a codec this
-// Mac's hardware decodes, 4:2:0 at 8 or 10 bits, at any size it takes (a size
-// it does not is found when it decodes, and FFmpeg decodes the video).
+// Mac's hardware decodes, 4:2:0 at 8 or 10 bits (ProRes: 4:2:2 at 10), at any
+// size it takes (a size it does not is found when it decodes, and FFmpeg
+// decodes the video).
 NVF_API int nvf_supports_videotoolbox(int, int codec, int bit_depth, int width, int height, char *error,
                                       int error_size) {
     Params p{};

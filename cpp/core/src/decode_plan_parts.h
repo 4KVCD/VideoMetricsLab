@@ -18,8 +18,8 @@ namespace vml::frames_parts {
 // CODEC_*), the bitstream filters that turn the container's packets
 // into what the decoder's parser reads, and whether the GPUs' decoders are
 // used for it (NVIDIA's would take VP9, but it is untried; MPEG-2 is decoded
-// in software, gpu_decodes_exactly). Apple's decoder takes VP9 as well
-// (decodes_codec).
+// in software, gpu_decodes_exactly). Apple's decoder takes VP9 and ProRes as
+// well (decodes_codec).
 //
 // H.264, HEVC and VVC get Annex B start codes (mp4toannexb), and the
 // decoder the parameter sets FFmpeg's own decoding uses: the stream's
@@ -71,7 +71,10 @@ inline constexpr Codec codecs[] = {
 // (note_column_rounding), as the check starts FFmpeg twice; that of a plan which
 // scaling_refusal let through (plan_rounding); a plan as the
 // decoders' libraries take it (native_params), with what that does not say of one
-// that is not 4:2:0 (stream_format; nothing for the others).
+// that is not 4:2:0 (stream_format; nothing for the others); ProRes's codec tag,
+// which QuickTime names its profile by, from ffprobe's name of that (prores_tag):
+// as FFmpeg has it, the first letter in the lowest byte, 0 for a name not known
+// (the software decoder then takes 10 bits, as FFmpeg's does).
 const Codec* find_codec(std::string_view name);
 std::optional<Rounding> ffmpeg_column_rounding(const std::string& ffmpeg, const std::string& algorithm,
                                                const CancelToken& cancel = CancelToken());
@@ -80,5 +83,6 @@ Rounding plan_rounding(const DecodePlan& plan, const std::string& ffmpeg);
 NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device, int pool,
                            const std::vector<unsigned char>& extradata, bool handover = false);
 std::optional<StreamFormat> stream_format(const DecodePlan& plan);
+unsigned prores_tag(std::string_view profile);
 
 }  // namespace vml::frames_parts

@@ -197,6 +197,46 @@ TEST(Decisions, AMacsGpuDecodesWhereTheCallerAllowsIt) {
               (std::vector<std::string>{"-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"}));
 }
 
+// ProRes's 4:2:2 is VideoToolbox's where the Mac's hardware decodes it, for the app's own decoder alone: an FFmpeg the
+// app starts decodes it in software. Its 4:4:4, a profile not known and other codecs' 4:2:2 are not.
+TEST(Decisions, AMacsGpuDecodesProRes422) {
+    DecodingCapabilities mac;
+    mac.hwaccels = {"videotoolbox"};
+    mac.videotoolbox_codecs = {"h264", "hevc", "prores"};
+    VideoInfo video;
+    video.codec_name = "prores";
+    video.pix_fmt = "yuv422p10le";
+    video.width = 1920;
+    video.height = 1080;
+    for (const char* profile : {"Proxy", "LT", "Standard", "HQ"}) {
+        video.profile = profile;
+        EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, video), "videotoolbox") << profile;
+    }
+    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, video, MacGpuDecoding::on), "videotoolbox");
+    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, video, MacGpuDecoding::off), std::nullopt);
+    EXPECT_EQ(pick_decode(mac, GpuVendor::none, video), std::nullopt);
+    EXPECT_EQ(ffmpeg_hwaccel("videotoolbox", video), std::nullopt);
+    EXPECT_EQ(seek_safe_decoder("videotoolbox", video), std::nullopt);
+    VideoInfo other = video;
+    other.profile.clear();
+    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, other), std::nullopt);
+    other = video;
+    other.profile = "4444";
+    other.pix_fmt = "yuv444p12le";
+    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, other), std::nullopt);
+    other = video;
+    other.codec_name = "hevc";
+    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, other), std::nullopt);
+    other.pix_fmt = "yuv420p10le";
+    EXPECT_EQ(ffmpeg_hwaccel("videotoolbox", other), "videotoolbox");
+    mac.videotoolbox_codecs.erase("prores");  // a plain M1
+    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, video), std::nullopt);
+    DecodingCapabilities pc;
+    pc.hwaccels = {"cuda"};
+    pc.vendors = {GpuVendor::nvidia};
+    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, video), std::nullopt);
+}
+
 // D3D11VA, AMD's route, decodes a video only where the GPU offers a decoder
 // profile for its codec, as a Radeon 8060S offers none for VC-1: FFmpeg's
 // D3D11VA decoding would fail to start, and the run would retry it in

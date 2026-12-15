@@ -32,7 +32,9 @@
 #include "scale/scale_bands.h"
 #include "scale/scale_filter.h"
 
-#ifdef _WIN32
+// (A unit test that includes a library's code defines it without the export.)
+#if defined(NVF_API)
+#elif defined(_WIN32)
 #define NVF_API extern "C" __declspec(dllexport)
 #else
 #define NVF_API extern "C" __attribute__((visibility("default")))

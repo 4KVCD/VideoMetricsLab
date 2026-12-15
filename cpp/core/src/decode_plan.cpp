@@ -56,22 +56,6 @@ int chroma_rows_of(int rows, ChromaLayout chroma) { return chroma == ChromaLayou
 // The scaler FFmpeg converts a pixel format with, whatever scales the pictures: 4:2:2 chroma made 4:2:0.
 constexpr std::string_view format_scaler = "bicubic";
 
-// ProRes's codec tag, which QuickTime names its profile by, from ffprobe's
-// name of that: as FFmpeg has it, the first letter in the lowest byte. 0 for
-// a name not known: the decoder then takes 10 bits, as FFmpeg's does.
-unsigned prores_tag(std::string_view profile) {
-    constexpr std::array<std::pair<std::string_view, std::string_view>, 4> tags{
-        {{"Proxy", "apco"}, {"LT", "apcs"}, {"Standard", "apcn"}, {"HQ", "apch"}}};
-    const auto found = std::find_if(tags.begin(), tags.end(), [&](const auto& tag) { return tag.first == profile; });
-    unsigned value = 0;
-    if (found != tags.end()) {
-        for (int letter = 3; letter >= 0; --letter) {
-            value = value << 8 | static_cast<unsigned char>(found->second[static_cast<std::size_t>(letter)]);
-        }
-    }
-    return value;
-}
-
 // The app's scaling algorithms, as the decoders' filters number them
 // (native/scale/scale_filter.h).
 int scaler_number(std::string_view algorithm) {
@@ -307,6 +291,19 @@ Rounding plan_rounding(const DecodePlan& plan, const std::string& ffmpeg) {
     }
     const std::string scaler = plan.scaled() ? plan.scaler : std::string(format_scaler);
     return ffmpeg_column_rounding(ffmpeg, scaler).value_or(ROUNDING_X86);
+}
+
+unsigned prores_tag(std::string_view profile) {
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 4> tags{
+        {{"Proxy", "apco"}, {"LT", "apcs"}, {"Standard", "apcn"}, {"HQ", "apch"}}};
+    const auto found = std::find_if(tags.begin(), tags.end(), [&](const auto& tag) { return tag.first == profile; });
+    unsigned value = 0;
+    if (found != tags.end()) {
+        for (int letter = 3; letter >= 0; --letter) {
+            value = value << 8 | static_cast<unsigned char>(found->second[static_cast<std::size_t>(letter)]);
+        }
+    }
+    return value;
 }
 
 std::optional<StreamFormat> stream_format(const DecodePlan& plan) {

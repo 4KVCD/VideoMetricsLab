@@ -154,7 +154,8 @@ public:
 // log_failed_attempt); a run's inputs and where it starts reading
 // (run_inputs, reading_near_range).
 TempFolder run_folder(std::string_view prefix);
-std::vector<HardwareDecoding> fallback_ladder(const HardwareDecoding& plan);
+std::vector<HardwareDecoding> fallback_ladder(HardwareDecoding plan, const VideoInfo* source,
+                                              const VideoInfo* distorted);
 std::string last_lines(const std::string& text, std::size_t count);
 void report_refused_write(const FfmpegOutcome& outcome, const HardwareDecoding& plan,
                           const StatusCallback& on_status);

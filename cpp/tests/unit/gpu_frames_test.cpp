@@ -739,7 +739,7 @@ TEST(GpuFrames, OnlyTheSoftwareDecoderAddsH274GrainAndThenDecodesRawStreams) {
     EXPECT_THROW(plan_decode(hevc, std::nullopt), GpuDecodeUnavailableError);
 }
 
-// ProRes's 10-bit 4:2:2 is decoded here, by the software decoder: handed back 4:2:0, or as it is for Vship. Its
+// ProRes's 10-bit 4:2:2 is decoded here, by the software decoder or Apple's: handed back 4:2:0, or as it is for Vship. Its
 // 12-bit 4:4:4, other codecs' 4:2:2 and a crop that cuts a 4:2:2 picture's odd rows are FFmpeg's.
 TEST(GpuFrames, ProResIsDecodedHere) {
     VideoInfo info;
@@ -759,6 +759,7 @@ TEST(GpuFrames, ProResIsDecodedHere) {
     EXPECT_FALSE(kept.makes_chroma());
     EXPECT_FALSE(plan_decode(info, std::nullopt, 6, true).makes_chroma());
     EXPECT_TRUE(decodes_codec("prores", software_decoder));
+    EXPECT_TRUE(decodes_codec("prores", apple_decoder));
     EXPECT_FALSE(decodes_codec("prores", nvidia_decoder));
     EXPECT_THROW(plan_decode(info, CropBox{0, 141, 1920, 798}), GpuDecodeUnavailableError);
     info.pix_fmt = "yuv444p12le";

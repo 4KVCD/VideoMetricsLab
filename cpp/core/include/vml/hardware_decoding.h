@@ -104,7 +104,9 @@ bool downloads_from_gpu(const std::string& pix_fmt, int width, int height);
 // DCT is specified only to within an error (IEEE 1180), so each GPU maker's
 // decoder rounds it its own way, and the difference grows from one predicted
 // picture to the next until the next keyframe. Their scores would depend on
-// the GPU, so they are decoded in software.
+// the GPU, so they are decoded in software. ProRes's inverse DCT is no exact
+// one either, but each of its pictures stands alone and nothing grows: a
+// sample of Apple's hardware (M1 Pro) is at most 4 of 1023 from FFmpeg's.
 bool gpu_decodes_exactly(const std::string& codec);
 
 // VideoToolbox's set-up for this process, ahead of its first decoder: the
@@ -169,7 +171,8 @@ bool take_read_details(VideoInfo& saved, const VideoInfo& read);
 // refuses that profile. H.264 of no known profile (a video not probed) is
 // taken as 4:4:4. Monochrome H.264 (VideoInfo::monochrome_h264) on none: an
 // RTX 5090's decoder leaves its chroma unset (PSNR 13.68 against its
-// software decoding's grey).
+// software decoding's grey). ProRes's 10-bit 4:2:2, of a known profile, on
+// Apple's, for the app's own decoder (ffmpeg_hwaccel).
 std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                        const VideoInfo& video, MacGpuDecoding mac = MacGpuDecoding::deep);
 
@@ -218,15 +221,21 @@ HardwareDecoding plan_hardware_decoding(const DecodingCapabilities& capabilities
                                         const VideoInfo& source, const VideoInfo& distorted,
                                         MacGpuDecoding mac = MacGpuDecoding::deep);
 
+// The -hwaccel FFmpeg itself is started with for `video`, given the one picked
+// for it (`hwaccel`: pick_decode): none for ProRes, whose 4:2:2 only the app's
+// own decoder takes from VideoToolbox (FFmpeg's commands download a GPU's
+// pictures as hw_native_format: downloads_from_gpu).
+std::optional<std::string> ffmpeg_hwaccel(const std::optional<std::string>& hwaccel, const VideoInfo& video);
+
 // The -hwaccel for reads of `video` that start from a seek (FFmpeg's -ss),
 // given `gpu_decoder`, the one picked for it (pick_decode): Intel's QSV is
-// replaced by D3D11VA, the rest kept. After -ss, FFmpeg's QSV decoders give
-// pictures from before it (285K, driver 32.0.101.8860, FFmpeg 9.0.1: usually
-// 3 to 5 frames early, though a whole decode is exact); D3D11VA gives the
-// right ones (the same bytes as software, also from a seek into an open-GOP
-// HEVC film) and starts sooner (one 1080p frame: 0.22 s against QSV's
-// 0.69 s). A codec D3D11VA does not decode (VP8) goes to software. Used by
-// black-bar previews and alignment reads.
+// replaced by D3D11VA, the rest kept as ffmpeg_hwaccel keeps them. After -ss,
+// FFmpeg's QSV decoders give pictures from before it (285K, driver
+// 32.0.101.8860, FFmpeg 9.0.1: usually 3 to 5 frames early, though a whole
+// decode is exact); D3D11VA gives the right ones (the same bytes as software,
+// also from a seek into an open-GOP HEVC film) and starts sooner (one 1080p
+// frame: 0.22 s against QSV's 0.69 s). A codec D3D11VA does not decode (VP8)
+// goes to software. Used by black-bar previews and alignment reads.
 std::optional<std::string> seek_safe_decoder(const std::optional<std::string>& gpu_decoder, const VideoInfo& video);
 
 // The -hwaccel options for one video (FFmpeg reads them as options of the

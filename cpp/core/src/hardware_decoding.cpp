@@ -12,6 +12,7 @@
 #include <system_error>
 #include <utility>
 
+#include "decode_plan_parts.h"
 #include "vml/app_log.h"
 #include "vml/film_grain_detect.h"
 #include "vml/film_grain_scoring.h"
@@ -43,7 +44,8 @@ std::optional<std::string> preferred_hwaccel(GpuVendor vendor) {
 // The codecs this Mac's GPU decodes through VideoToolbox, as FFmpeg names
 // them; none elsewhere. VP9's and AV1's decoders are supplemental ones, there
 // only once registered, as libavcodec registers them before it decodes
-// (the same check as Video Compare's, NativeDevice::gpu_decoders).
+// (the same check as Video Compare's, NativeDevice::gpu_decoders). ProRes's
+// 4:2:2 where it decodes all four profiles.
 std::set<std::string> codecs_this_mac_decodes() {
     std::set<std::string> codecs;
 #ifdef __APPLE__
@@ -60,6 +62,12 @@ std::set<std::string> codecs_this_mac_decodes() {
         if (VTIsHardwareDecodeSupported(type)) {
             codecs.insert(name);
         }
+    }
+    const std::array<CMVideoCodecType, 4> prores{
+        kCMVideoCodecType_AppleProRes422Proxy, kCMVideoCodecType_AppleProRes422LT, kCMVideoCodecType_AppleProRes422,
+        kCMVideoCodecType_AppleProRes422HQ};
+    if (std::all_of(prores.begin(), prores.end(), VTIsHardwareDecodeSupported)) {
+        codecs.insert("prores");
     }
 #endif
     return codecs;
@@ -104,6 +112,14 @@ std::optional<std::string> pick_hwaccel(const DecodingCapabilities& capabilities
     }
     const std::optional<std::string> candidate = preferred_hwaccel(vendor);
     return decodes(capabilities, candidate, codec) ? candidate : std::nullopt;
+}
+
+// Whether `video` is ProRes 422 as VideoToolbox decodes it for the app's own
+// decoder: 10-bit 4:2:2, of an even size, its profile known (the decoder is
+// told it by its codec tag). Its 4:4:4 has 12 bits, which FFmpeg decodes.
+bool is_prores_422(const VideoInfo& video) {
+    return ascii_lower(video.codec_name) == "prores" && ascii_lower(video.pix_fmt) == "yuv422p10le" &&
+           !is_odd_size(video.width, video.height) && frames_parts::prores_tag(video.profile) != 0;
 }
 
 }  // namespace
@@ -545,6 +561,12 @@ bool grain_needs_software_decoding(const VideoInfo& video, const std::string& hw
 
 std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                        const VideoInfo& video, MacGpuDecoding mac) {
+    if (is_prores_422(video)) {
+        // Apple's alone, where the caller has it decode any video: 10 bits are deep (MacGpuDecoding)
+        return mac == MacGpuDecoding::off
+                   ? std::nullopt
+                   : pick_hwaccel(capabilities, vendor, video.codec_name, MacGpuDecoding::on);
+    }
     std::optional<std::string> hwaccel =
         pick_decode(capabilities, vendor, video.codec_name, video.pix_fmt, video.width, video.height, mac);
     if (hwaccel &&
@@ -572,6 +594,11 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
     if (info.scaled_to) {
         return what_changes(info);
     }
+#ifdef __APPLE__
+    if (is_prores_422(info)) {
+        return std::nullopt;
+    }
+#endif
     if (!downloads_from_gpu(info.pix_fmt, info.width, info.height)) {
         return "GPU decoding takes 4:2:0 at 8 or 10 bits and an even size, not " + info.pix_fmt + " at " +
                std::to_string(info.width) + "x" + std::to_string(info.height);
@@ -665,9 +692,13 @@ HardwareDecoding plan_hardware_decoding(const DecodingCapabilities& capabilities
     return HardwareDecoding{pick(source), pick(distorted)};
 }
 
+std::optional<std::string> ffmpeg_hwaccel(const std::optional<std::string>& hwaccel, const VideoInfo& video) {
+    return downloads_from_gpu(video.pix_fmt, video.width, video.height) ? hwaccel : std::nullopt;
+}
+
 std::optional<std::string> seek_safe_decoder(const std::optional<std::string>& gpu_decoder, const VideoInfo& video) {
     if (gpu_decoder != "qsv") {
-        return gpu_decoder;
+        return ffmpeg_hwaccel(gpu_decoder, video);
     }
     const GpuDecoder* d3d11va = decoder_of_hwaccel("d3d11va");
     const std::string codec = ascii_lower(video.codec_name);

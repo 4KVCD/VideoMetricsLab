@@ -88,7 +88,7 @@ bool deliver_frame(Decoder *d) {
         const std::optional<Failure> wrong =
             f->format != AV_PIX_FMT_VIDEOTOOLBOX || f->data[3] == nullptr
                 ? Failure{FAILURE_OTHER, "VideoToolbox did not decode a picture"}
-                : vt_picture_wrong(reinterpret_cast<CVPixelBufferRef>(f->data[3]), d->params);
+                : vt_picture_wrong(reinterpret_cast<CVPixelBufferRef>(f->data[3]), d->params, d->format.chroma);
         if (wrong) {
             g_av.av_frame_unref(f);
             d->fail(*wrong);
@@ -177,6 +177,7 @@ const char *videotoolbox_decoder_name(int codec) {
     case CODEC_HEVC: return "hevc";
     case CODEC_VP9: return "vp9";
     case CODEC_AV1: return "av1";
+    case CODEC_PRORES: return "prores";
     default: return nullptr;
     }
 }
@@ -307,7 +308,9 @@ int start_videotoolbox(Decoder *d) {
 AVDictionary *codec_options(const Decoder *d, const char *name) {
     AVDictionary *options = nullptr;
     g_av.av_dict_set(&options, "threads", d->engine == Engine::videotoolbox ? "2" : "auto", 0);
-    if (std::string(name) == "prores") g_av.av_dict_set(&options, "thread_type", "slice", 0);
+    if (std::string(name) == "prores" && d->engine != Engine::videotoolbox) {
+        g_av.av_dict_set(&options, "thread_type", "slice", 0);
+    }
     if (std::string(name) == "libvvdec") {
         // One picture parsed ahead per thread, not VVdeC's 1.5 (scoring_parse_delay).
         const std::string delay = std::to_string(scoring_parse_delay(std::thread::hardware_concurrency()));
@@ -356,12 +359,12 @@ bool open_libavcodec(Decoder *d, const Params &given, const GrainDecoding &grain
 }
 
 #ifdef __APPLE__
-// nvf_download's for an unscaled picture VideoToolbox made: its NV12 or P010
-// planes read where they are (videotoolbox_frames.h), as Intel's are.
+// nvf_download's for an unscaled 4:2:0 picture VideoToolbox made: its NV12 or
+// P010 planes read where they are (videotoolbox_frames.h), as Intel's are.
 static int download_videotoolbox(Decoder *d, Slot &held, uint8_t *host) {
     const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(held.frame->data[3]));
     if (!planes.ok()) {
-        d->fail("a picture of VideoToolbox's could not be read");
+        d->fail(VT_UNREADABLE);
         return NVF_ERROR;
     }
     convert_frame(d->params, planes.y, planes.uv, planes.pitch, true, host);
