@@ -34,16 +34,42 @@ using namespace frames_parts;
 
 namespace {
 
-// The bit depths of the pixel formats FFmpeg decodes these codecs to: 4:2:0
-// only, as 4:2:2 and 4:4:4 are not decoded here. 0 for any other.
-int depth_of(std::string_view pix_fmt) {
+// The bit depth and chroma layout of the pixel formats FFmpeg decodes `codec`
+// to that are decoded here: 4:2:0, and ProRes's 4:2:2 (its 4:4:4 has 12
+// bits). Nothing for any other.
+std::optional<std::pair<int, ChromaLayout>> decoded_format(std::string_view codec, std::string_view pix_fmt) {
     if (pix_fmt == "yuv420p" || pix_fmt == "yuvj420p") {
-        return 8;
+        return std::pair(8, ChromaLayout::yuv420);
     }
     if (pix_fmt == "yuv420p10le" || pix_fmt == "yuv420p10be") {
-        return 10;
+        return std::pair(10, ChromaLayout::yuv420);
     }
-    return 0;
+    if (codec == "prores" && pix_fmt == "yuv422p10le") {
+        return std::pair(10, ChromaLayout::yuv422);
+    }
+    return std::nullopt;
+}
+
+// The rows of a chroma plane beside `rows` of luma.
+int chroma_rows_of(int rows, ChromaLayout chroma) { return chroma == ChromaLayout::yuv422 ? rows : (rows + 1) / 2; }
+
+// The scaler FFmpeg converts a pixel format with, whatever scales the pictures: 4:2:2 chroma made 4:2:0.
+constexpr std::string_view format_scaler = "bicubic";
+
+// ProRes's codec tag, which QuickTime names its profile by, from ffprobe's
+// name of that: as FFmpeg has it, the first letter in the lowest byte. 0 for
+// a name not known: the decoder then takes 10 bits, as FFmpeg's does.
+unsigned prores_tag(std::string_view profile) {
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 4> tags{
+        {{"Proxy", "apco"}, {"LT", "apcs"}, {"Standard", "apcn"}, {"HQ", "apch"}}};
+    const auto found = std::find_if(tags.begin(), tags.end(), [&](const auto& tag) { return tag.first == profile; });
+    unsigned value = 0;
+    if (found != tags.end()) {
+        for (int letter = 3; letter >= 0; --letter) {
+            value = value << 8 | static_cast<unsigned char>(found->second[static_cast<std::size_t>(letter)]);
+        }
+    }
+    return value;
 }
 
 // The app's scaling algorithms, as the decoders' filters number them
@@ -275,6 +301,24 @@ NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device
                         rounding};
 }
 
+Rounding plan_rounding(const DecodePlan& plan, const std::string& ffmpeg) {
+    if (!plan.scaled() && !plan.makes_chroma()) {
+        return ROUNDING_X86;  // unused: no filter runs
+    }
+    const std::string scaler = plan.scaled() ? plan.scaler : std::string(format_scaler);
+    return ffmpeg_column_rounding(ffmpeg, scaler).value_or(ROUNDING_X86);
+}
+
+std::optional<StreamFormat> stream_format(const DecodePlan& plan) {
+    const auto number = [](ChromaLayout chroma) {
+        return static_cast<int>(chroma == ChromaLayout::yuv422 ? CHROMA_422 : CHROMA_420);
+    };
+    if (plan.chroma == ChromaLayout::yuv420) {
+        return std::nullopt;
+    }
+    return StreamFormat{number(plan.chroma), number(plan.out_chroma), prores_tag(plan.profile)};
+}
+
 }  // namespace frames_parts
 
 std::size_t DecodePlan::frame_bytes() const {
@@ -285,11 +329,12 @@ std::size_t DecodePlan::frame_bytes() const {
     if (luma_only) {
         return luma;
     }
-    return luma + 2 * ((w + 1) / 2) * ((h + 1) / 2) * sample;
+    return luma + 2 * ((w + 1) / 2) * static_cast<std::size_t>(chroma_rows_of(rows, out_chroma)) * sample;
 }
 
 DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop, int shift, bool luma_only,
-                       const std::optional<std::pair<int, int>>& size, const std::string& algorithm) {
+                       const std::optional<std::pair<int, int>>& size, const std::string& algorithm,
+                       bool keep_chroma) {
     const std::string codec = ascii_lower(info.codec_name);
     if (find_codec(codec) == nullptr) {
         throw GpuDecodeUnavailableError((info.codec_name.empty() ? "this codec" : info.codec_name) +
@@ -303,8 +348,8 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
         // but VVC, which VVdeC decodes.
         throw GpuDecodeUnavailableError("a raw stream is decoded by FFmpeg");
     }
-    const int depth = depth_of(ascii_lower(info.pix_fmt));
-    if (depth == 0) {
+    const std::optional<std::pair<int, ChromaLayout>> format = decoded_format(codec, ascii_lower(info.pix_fmt));
+    if (!format) {
         throw GpuDecodeUnavailableError((info.pix_fmt.empty() ? "this pixel format" : info.pix_fmt) +
                                         " is decoded by FFmpeg");
     }
@@ -318,7 +363,11 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
     }
     DecodePlan plan;
     plan.codec = codec;
-    plan.bit_depth = depth;
+    plan.profile = info.profile;
+    std::tie(plan.bit_depth, plan.chroma) = *format;
+    if (keep_chroma) {
+        plan.out_chroma = plan.chroma;
+    }
     plan.width = info.width;
     plan.height = info.height;
     if (!crop || crop->is_noop(info.width, info.height)) {
@@ -328,6 +377,10 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
         // FFmpeg's crop filter keeps a 4:2:0 crop on whole chroma samples:
         // its left and top edges move to the even sample at or before them,
         // and an odd width or height loses its last column or row.
+        if (plan.chroma == ChromaLayout::yuv422 && ((crop->y | crop->h) & 1) != 0) {
+            // 4:2:2 has a chroma row for each luma row: FFmpeg cuts the odd ones as asked. No crop the app makes.
+            throw GpuDecodeUnavailableError("an odd crop of 4:2:2 video is cut by FFmpeg");
+        }
         plan.crop_x = crop->x & ~1;
         plan.crop_y = crop->y & ~1;
         plan.crop_w = crop->w & ~1;
@@ -351,7 +404,7 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
             throw GpuDecodeUnavailableError("a resolution test with an odd crop is scaled by FFmpeg");
         }
     }
-    plan.shift = depth > 8 ? shift : 0;
+    plan.shift = plan.bit_depth > 8 ? shift : 0;
     plan.luma_only = luma_only;
     plan.scaler = is_scaler(algorithm) ? algorithm : std::string(default_scaler);
     plan.film_grain = decoder_film_grain(grain);
@@ -363,6 +416,10 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
 
 std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::string& ffmpeg,
                                            const CancelToken& cancel) {
+    constexpr const char* scales_otherwise = "this FFmpeg's scale filter scales differently from the decoders";
+    if (plan.makes_chroma() && !ffmpeg_column_rounding(ffmpeg, std::string(format_scaler), cancel)) {
+        return scales_otherwise;
+    }
     if (!plan.scaled()) {
         return std::nullopt;
     }
@@ -380,7 +437,8 @@ std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::st
         const std::array<std::array<int, 3>, 4> filters{{{w, out_w, 0},
                                                          {h, out_h, 1},
                                                          {(w + 1) / 2, (out_w + 1) / 2, 0},
-                                                         {(h + 1) / 2, (out_h + 1) / 2, 1}}};
+                                                         {chroma_rows_of(h, plan.out_chroma),
+                                                          chroma_rows_of(out_h, plan.out_chroma), 1}}};
         for (const auto& [from, to, vertical] : filters) {
             if (plane_filter(from, to, scaler, vertical != 0).taps == 0) {
                 return LEFT_TO_FFMPEG_DOWNSCALE;
@@ -388,7 +446,7 @@ std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::st
         }
     }
     if (!ffmpeg_column_rounding(ffmpeg, plan.scaler, cancel)) {
-        return "this FFmpeg's scale filter scales differently from the decoders";
+        return scales_otherwise;
     }
     return std::nullopt;
 }

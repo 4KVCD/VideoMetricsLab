@@ -33,8 +33,8 @@ namespace vml::frames_parts {
 // already in its low-overhead OBU format, and its sequence header goes to
 // the parser separately. MPEG-2's sequence header, which a container may
 // keep only in its configuration, is put before every keyframe too. VP9's
-// packets need nothing, and FFV1's configuration goes to its decoder
-// separately (configuration()).
+// packets need nothing, nor do ProRes's, and FFV1's configuration goes to its
+// decoder separately (configuration()).
 //
 // H.264's, HEVC's and VVC's packets are given decode times that count up from far
 // below any presentation time (setts). Matroska stores presentation times
@@ -60,6 +60,7 @@ inline constexpr Codec codecs[] = {
     {"vp9", CODEC_VP9, "", false},
     {"mpeg2video", CODEC_MPEG2, "dump_extra=freq=keyframe", false},
     {"ffv1", CODEC_FFV1, "", false},
+    {"prores", CODEC_PRORES, "", false},
     {"av2", CODEC_AV2, "", false},  // read by the app's own AV2 reader (av2_stream.h), FFmpeg having no AV2
 };
 
@@ -67,13 +68,17 @@ inline constexpr Codec codecs[] = {
 // (find_codec); how this FFmpeg rounds a scaled picture's columns, none where it
 // scales otherwise than the decoders, checked once for each FFmpeg and algorithm
 // (ffmpeg_column_rounding), or told by the process that started this one
-// (note_column_rounding), as the check starts FFmpeg twice; a plan as the
-// decoders' libraries take it (native_params).
+// (note_column_rounding), as the check starts FFmpeg twice; that of a plan which
+// scaling_refusal let through (plan_rounding); a plan as the
+// decoders' libraries take it (native_params), with what that does not say of one
+// that is not 4:2:0 (stream_format; nothing for the others).
 const Codec* find_codec(std::string_view name);
 std::optional<Rounding> ffmpeg_column_rounding(const std::string& ffmpeg, const std::string& algorithm,
                                                const CancelToken& cancel = CancelToken());
 void note_column_rounding(const std::string& ffmpeg, const std::string& algorithm, Rounding rounding);
+Rounding plan_rounding(const DecodePlan& plan, const std::string& ffmpeg);
 NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device, int pool,
                            const std::vector<unsigned char>& extradata, bool handover = false);
+std::optional<StreamFormat> stream_format(const DecodePlan& plan);
 
 }  // namespace vml::frames_parts

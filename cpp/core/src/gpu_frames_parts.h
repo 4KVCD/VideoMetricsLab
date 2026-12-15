@@ -97,6 +97,7 @@ struct DecoderLibrary {
             set_libraries = library.function<decltype(set_libraries)>("nvf_set_libraries");
             libraries_error = library.function<decltype(libraries_error)>("nvf_libraries_error");
             slot_planes = library.function<decltype(slot_planes)>("nvf_slot_planes");
+            open_stream = optional_function<decltype(open_stream)>(library, "nvf_open_stream");
             set_demuxer = optional_function<decltype(set_demuxer)>(library, "nvf_set_demuxer");
             keyframe_luma = optional_function<decltype(keyframe_luma)>(library, "nvf_keyframe_luma");
             previews_luma = optional_function<decltype(previews_luma)>(library, "nvf_previews_luma");
@@ -148,10 +149,12 @@ struct DecoderLibrary {
     decltype(&::nvf_supports_or_unknown) supports_or_unknown = nullptr;
     // The software decoder's: the libraries it decodes with (their handles),
     // and why it cannot use one of them; a slot's picture in place, in
-    // system memory.
+    // system memory; a video that is not 4:2:0 opened (ProRes's 4:2:2; not
+    // in older builds).
     decltype(&::nvf_set_libraries) set_libraries = nullptr;
     decltype(&::nvf_libraries_error) libraries_error = nullptr;
     decltype(&::nvf_slot_planes) slot_planes = nullptr;
+    decltype(&::nvf_open_stream) open_stream = nullptr;
     // Its black-bar keyframe previews (software_keyframe_luma): libavformat
     // handed over too, and a keyframe's luma decoded; a preview's own frames'
     // lumas (software_previews_luma); a film's keyframes at many times

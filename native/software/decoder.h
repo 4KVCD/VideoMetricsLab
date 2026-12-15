@@ -37,6 +37,8 @@ struct Slot {
     Dav1dPicture picture{};
     SplotPicture splot_picture{};
     bool held = false;
+    // A 4:2:2 video's chroma made 4:2:0 when it was decoded (make_chroma)
+    std::vector<uint8_t> chroma;
     // A scaled video's picture, scaled when it was decoded (scale_ahead); the
     // decoder's own picture was let go then.
     std::vector<uint8_t> scaled;
@@ -49,9 +51,11 @@ enum class Engine { libavcodec, dav1d, splot, videotoolbox };
 
 struct Decoder : FrameQueue {
     Params params{};
+    StreamFormat format{};                 // 4:2:0 in and out, but for nvf_open_stream's videos
     long long displayed = 0;  // the pictures given to nvf_pop's queue (error_reported)
     Engine engine = Engine::libavcodec;
     std::vector<unsigned char> extradata;  // AV1: the sequence header, before the first packet
+    PlaneScaler halver;                    // when 4:2:2 chroma is made 4:2:0 (halve_chroma_rows)
     PlaneScaler scaler;                    // when the pictures are scaled (in two steps: the first step's)
     // A resolution test's two steps (two_steps): the first's Params (first_step), the second's filters, and the
     // picture between them (scale_via)
@@ -72,6 +76,9 @@ struct Decoder : FrameQueue {
 
     std::vector<Slot> slots;
     std::deque<int> free_slots;
+
+    // Whether the pictures' chroma is made 4:2:0 here: not where only the luma is read.
+    bool makes_chroma() const { return format.chroma != format.out_chroma && !params.luma_only; }
 };
 
 // A free slot, once there is one; -1 when decoding has stopped.
@@ -84,11 +91,14 @@ int take_slot(Decoder *d) {
     return slot;
 }
 
+void make_chroma(Decoder *d, Slot &slot);
 bool scale_ahead(Decoder *d, Slot &slot);
 
-// The decoded picture in `slot` given to nvf_pop; a scaled video's scaled
-// first. False when decoding has stopped.
+// The decoded picture in `slot` given to nvf_pop; its chroma made 4:2:0
+// first where it is not, and a scaled video's scaled. False when decoding
+// has stopped.
 bool queue_picture(Decoder *d, int slot, long long pts) {
+    if (d->makes_chroma()) make_chroma(d, d->slots[slot]);
     if (is_scaled(d->params) && !scale_ahead(d, d->slots[slot])) return false;
     std::lock_guard<std::mutex> guard(d->mutex);
     d->slots[slot].held = true;
@@ -137,12 +147,43 @@ void picture_planes(Decoder *d, Slot &slot, uint8_t *planes[3], ptrdiff_t pitche
     }
 }
 
+// The decoder's picture in `slot`, in software, cropped; its chroma the
+// decoder's own.
+CroppedPicture decoded_crop(Decoder *d, Slot &slot) {
+    uint8_t *planes[3];
+    ptrdiff_t pitches[3];
+    picture_planes(d, slot, planes, pitches);
+    return crop_picture(d->params, planes, pitches, d->format.chroma);
+}
+
+// The crop handed back of the picture in `slot`, before any scaling: with
+// the chroma made for it (make_chroma), or none where only the luma of a
+// 4:2:2 video is read.
+CroppedPicture cropped_picture(Decoder *d, Slot &slot) {
+    CroppedPicture picture = decoded_crop(d, slot);
+    if (d->format.chroma == d->format.out_chroma) return picture;
+    const ptrdiff_t pitch = static_cast<ptrdiff_t>((d->params.crop_w + 1) / 2) * 2;
+    const uint8_t *made = d->makes_chroma() ? slot.chroma.data() : nullptr;
+    picture.plane[1] = made;
+    picture.plane[2] = made ? made + slot.chroma.size() / 2 : nullptr;
+    picture.pitch[1] = picture.pitch[2] = made ? pitch : 0;
+    picture.chroma = d->format.out_chroma;
+    return picture;
+}
+
 // The slot the caller holds, or null for one it does not.
 Slot *held_slot(Decoder *d, int slot) {
     if (slot < 0 || slot >= static_cast<int>(d->slots.size())) return nullptr;
     Slot &held = d->slots[slot];
     std::lock_guard<std::mutex> guard(d->mutex);
     return held.held ? &held : nullptr;
+}
+
+// The chroma of the 4:2:2 picture in `slot` made 4:2:0 as soon as it is
+// decoded, on the decoding thread, as scale_ahead scales; its luma stays
+// where the decoder put it.
+void make_chroma(Decoder *d, Slot &slot) {
+    halve_chroma_rows(d->params, d->halver, decoded_crop(d, slot), slot.chroma);
 }
 
 // A scaled video's picture, scaled into the slot as soon as it is decoded, on
@@ -155,7 +196,7 @@ Slot *held_slot(Decoder *d, int slot) {
 // scales into the slot once the decoder's picture is back in its pool.
 // False when the picture cannot be read (decoding has stopped).
 bool scale_ahead(Decoder *d, Slot &slot) {
-    slot.scaled.resize(frame_bytes(d->params));
+    slot.scaled.resize(frame_bytes(d->params, d->format.out_chroma));
     const bool two = two_steps(d->params);
     const Params &p = two ? d->step_one : d->params;
     uint8_t *out = two ? d->via.data() : slot.scaled.data();
@@ -168,25 +209,21 @@ bool scale_ahead(Decoder *d, Slot &slot) {
         if (read) scale_frame(p, d->scaler, planes.y, planes.uv, planes.pitch, true, out);
 #endif
     } else {
-        uint8_t *planes[3];
-        ptrdiff_t pitches[3];
-        picture_planes(d, slot, planes, pitches);
-        scale_planar(p, d->scaler, planes, pitches, out);
+        scale_planar(p, d->scaler, cropped_picture(d, slot), out);
     }
     release_picture(d, slot);
     if (!read) d->fail("a picture of VideoToolbox's could not be read");
-    if (read && two) scale_via(d->params, d->via_scaler, d->via.data(), slot.scaled.data());
+    if (read && two)
+        scale_via(d->params, d->via_scaler, d->via.data(), d->format.out_chroma, slot.scaled.data());
     return read;
 }
 
-// The caller's picture in `slot`, as the decoder made it (picture_planes).
-// False for a slot that is not held, a scaled video's (scale_ahead) or
-// VideoToolbox's.
-bool held_planes(Decoder *d, int slot, uint8_t *planes[3], ptrdiff_t pitches[3]) {
+// The caller's picture in `slot` where it is (cropped_picture). Nothing for
+// a slot that is not held, a scaled video's (scale_ahead) or VideoToolbox's.
+std::optional<CroppedPicture> held_picture(Decoder *d, int slot) {
     Slot *held = held_slot(d, slot);
-    if (!held || is_scaled(d->params) || d->engine == Engine::videotoolbox) return false;
-    picture_planes(d, *held, planes, pitches);
-    return true;
+    if (!held || is_scaled(d->params) || d->engine == Engine::videotoolbox) return std::nullopt;
+    return cropped_picture(d, *held);
 }
 
 // What is wrong with a picture of `width` x `height`, `layout` and `depth`
@@ -200,9 +237,10 @@ std::optional<Failure> picture_wrong(const Decoder *d, int width, int height, in
 
 // A decoder of `params` by `engine`, not yet started: AV1's sequence header
 // kept for dav1d, all its slots free.
-Decoder *allocate_decoder(const Params &params, Engine engine) {
+Decoder *allocate_decoder(const Params &params, const StreamFormat &format, Engine engine) {
     Decoder *d = new Decoder();
     d->params = params;
+    d->format = format;
     d->engine = engine;
     if (engine == Engine::dav1d && params.extradata && params.extradata_size > 0)
         d->extradata.assign(params.extradata, params.extradata + params.extradata_size);
@@ -212,18 +250,20 @@ Decoder *allocate_decoder(const Params &params, Engine engine) {
     return d;
 }
 
-// A scaled video's filters, made once: in two steps, each step's, and the
-// picture between them. False (why) where the downscale is too large for
-// one step's filters.
+// The filters of 4:2:2 chroma made 4:2:0 and of a scaled video, made once:
+// in two steps, each step's, and the picture between them. False (why)
+// where the downscale is too large for one step's filters.
 bool prepare_scaling(Decoder *d, std::string &why) {
+    const int chroma = d->format.out_chroma;
+    if (d->makes_chroma()) prepare_halver(d->params, d->halver);
     if (!is_scaled(d->params)) return true;
     const bool two = two_steps(d->params);
     if (two) {
         d->step_one = first_step(d->params);
-        d->via.resize(frame_bytes(d->step_one));
+        d->via.resize(frame_bytes(d->step_one, chroma));
     }
-    if (prepare_scaler(two ? d->step_one : d->params, d->scaler) &&
-        (!two || prepare_scaler(second_step(d->params), d->via_scaler)))
+    if (prepare_scaler(two ? d->step_one : d->params, d->scaler, chroma) &&
+        (!two || prepare_scaler(second_step(d->params), d->via_scaler, chroma)))
         return true;
     why = LEFT_TO_FFMPEG_DOWNSCALE;
     return false;

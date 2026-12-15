@@ -275,7 +275,11 @@ std::optional<PictureGrid> picture_grid(const VideoInfo& info, std::string_view 
 // before the range, and passed over (skip_after_seek, FFmpeg's trim). HEVC's and VVC's random access pictures
 // need none; the leading pictures that follow them come before them, so before the range, and LeadingPictures
 // passes them over. AV1's: a shown key frame (a packet is a temporal unit, its pictures in output order).
+// ProRes's: every picture.
 bool opens_without_earlier_pictures(std::string_view codec, const std::vector<std::uint8_t>& packet) {
+    if (codec == "prores") {
+        return true;
+    }
     if (codec == "h264") {
         return h264_opens_cleanly(packet);
     }
@@ -351,7 +355,7 @@ Landing landing_of(const VideoInfo& info, std::string_view codec, long long deco
 
 // The codecs whose seeks are checked (opens_without_earlier_pictures).
 bool codec_seeks(std::string_view codec) {
-    return codec == "hevc" || codec == "vvc" || codec == "h264" || codec == "av1";
+    return codec == "hevc" || codec == "vvc" || codec == "h264" || codec == "av1" || codec == "prores";
 }
 
 // What decodes a seeked video: the app's decoders (GpuFrameStream), or FFmpeg (ffmpeg_range_seek).

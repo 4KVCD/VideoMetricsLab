@@ -47,6 +47,7 @@ constexpr std::chrono::seconds feeder_timeout(30);
 struct GpuFrameStream::State {
     std::optional<RangeSeek> seek;
     std::string codec;  // the plan's
+    std::optional<StreamFormat> format;  // the plan's, where it is not 4:2:0
     std::optional<Picture> first_in_range;  // skip_after_seek's, for next() to give
 
     explicit State(std::string_view backend_name)
@@ -102,8 +103,14 @@ struct GpuFrameStream::State {
     // Opens the decoder as `params` say with `opening`'s library, or returns
     // nullptr and puts what the library said into `said`.
     void* open(const DecoderLibrary& opening, const NativeParams& params, std::string& said) {
+        if (format && opening.open_stream == nullptr) {
+            said = decoder + " here does not decode 4:2:2 video";
+            return nullptr;
+        }
         std::array<char, 1024> error{};
-        void* const opened = opening.open(&params, error.data(), static_cast<int>(error.size()));
+        const int size = static_cast<int>(error.size());
+        void* const opened = format ? opening.open_stream(&params, &*format, error.data(), size)
+                                    : opening.open(&params, error.data(), size);
         said = opened == nullptr ? buffer_text(error.data(), error.size()) : std::string();
         return opened;
     }
@@ -174,9 +181,7 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     if (const std::optional<std::string> refusal = scaling_refusal(plan, ffmpeg)) {
         throw GpuDecodeUnavailableError(*refusal);
     }
-    // Known by now for a scaled plan (scaling_refusal); unused for the rest.
-    const Rounding rounding =
-        plan.scaled() ? ffmpeg_column_rounding(ffmpeg, plan.scaler).value_or(ROUNDING_X86) : ROUNDING_X86;
+    const Rounding rounding = plan_rounding(plan, ffmpeg);
     // The GPUs' scalers (NVIDIA's, the D3D11 shader) round as FFmpeg's x86
     // builds and its C code do, not as its arm64 ones: only the CPU's does.
     if (rounding == ROUNDING_ARM64 && backend != software_decoder && backend != apple_decoder) {
@@ -196,6 +201,7 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     std::vector<std::string> reader_options = plan.untimed ? info.input_options() : std::vector<std::string>();
     state.seek = plan.seek;
     state.codec = plan.codec;
+    state.format = stream_format(plan);
     if (plan.seek) {
         reader_options.insert(reader_options.end(), {"-copyts", "-ss", format_fixed(plan.seek->start, 9)});
     }

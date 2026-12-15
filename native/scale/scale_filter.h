@@ -45,6 +45,7 @@ enum Widen { WIDEN_NONE = 0, WIDEN_SHIFT = 1, WIDEN_REPEAT = 2 };
 // steps (a very large downscale), which is not done here.
 struct Filter {
     int taps = 0;
+    bool keeps_size = false;       // as many samples out as in: each output sample is the input's (row_pass)
     std::vector<int32_t> starts;   // per output sample
     std::vector<int16_t> weights;  // per output sample, `taps` each
 };
@@ -101,6 +102,7 @@ inline int64_t raw_weight(int scaler, int64_t d, int64_t one) {
 inline Filter plane_filter(int src, int dst, int scaler, bool vertical) {
     Filter out;
     if (src < 1 || dst < 1) return out;
+    out.keeps_size = src == dst;
     const int one = vertical ? 1 << 12 : 1 << 14;
     int align = vertical ? 2 : 4;
     const int64_t step = ((static_cast<int64_t>(src) << 16) + (dst >> 1)) / dst;
@@ -362,6 +364,10 @@ template <int Taps>
 inline void row_pass(const int16_t *line, const Filter &fh, int ow, bool ten_bit, int16_t *out) {
     const int taps = Taps ? Taps : fh.taps;
     const int shift = ten_bit ? 9 : 7;
+    if (fh.keeps_size) {  // each sample weighted 1 << 14 alone: no sum to make
+        for (int i = 0; i < ow; i++) out[i] = static_cast<int16_t>(line[i] << (14 - shift));
+        return;
+    }
     const int16_t *weight = fh.weights.data();
     int x = 0;
 #if defined(SCALE_FILTER_SSE2) || defined(SCALE_FILTER_NEON)

@@ -84,13 +84,17 @@ inline const char *params_problem(const Params &p, bool two_steps_allowed = fals
     return nullptr;
 }
 
-// The bytes of one picture handed back: the (scaled) crop's luma, then U and V.
-inline size_t frame_bytes(const Params &p) {
+// The rows of a chroma plane beside `rows` of luma, `chroma` a ChromaFormat.
+inline int chroma_rows(int rows, int chroma) { return chroma == CHROMA_422 ? rows : (rows + 1) / 2; }
+
+// The bytes of one picture handed back: the (scaled) crop's luma, then U and V (4:2:0, but for the software
+// decoder's 4:2:2 pictures: `chroma`).
+inline size_t frame_bytes(const Params &p, int chroma = CHROMA_420) {
     size_t sample = wide_out(p) ? 2 : 1;
     size_t w = out_width(p), h = out_height(p);
     size_t luma = w * h * sample;
     if (p.luma_only) return luma;
-    return luma + 2 * ((w + 1) / 2) * ((h + 1) / 2) * sample;
+    return luma + 2 * ((w + 1) / 2) * chroma_rows(out_height(p), chroma) * sample;
 }
 
 // One row of 16-bit samples shifted from the decoder's alignment to the one
@@ -222,18 +226,23 @@ inline int scale_bands() {
     return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 4, 1, 4);
 }
 
-// False where a filter cannot be made here (so large a downscale that
-// swscale makes it in two steps): FFmpeg must scale the video.
-inline bool prepare_scaler(const Params &p, PlaneScaler &s) {
+// The bands `s` scales a picture in, and their threads.
+inline void prepare_bands(PlaneScaler &s) {
+    const int bands = scale_bands();
+    s.scratch.resize(bands);
+    if (bands > 1) s.workers = std::make_unique<BandWorkers>(bands);
+}
+
+// The scaler of pictures whose chroma is `chroma` (a ChromaFormat), before and after. False where a filter
+// cannot be made here (so large a downscale that swscale makes it in two steps): FFmpeg must scale the video.
+inline bool prepare_scaler(const Params &p, PlaneScaler &s, int chroma = CHROMA_420) {
     const int ow = out_width(p), oh = out_height(p);
     s.luma_h = plane_filter(p.crop_w, ow, p.scaler, false);
     s.luma_v = plane_filter(p.crop_h, oh, p.scaler, true);
     s.chroma_h = plane_filter((p.crop_w + 1) / 2, (ow + 1) / 2, p.scaler, false);
-    s.chroma_v = plane_filter((p.crop_h + 1) / 2, (oh + 1) / 2, p.scaler, true);
+    s.chroma_v = plane_filter(chroma_rows(p.crop_h, chroma), chroma_rows(oh, chroma), p.scaler, true);
     if (!(s.luma_h.taps && s.luma_v.taps && s.chroma_h.taps && s.chroma_v.taps)) return false;
-    const int bands = scale_bands();
-    s.scratch.resize(bands);
-    if (bands > 1) s.workers = std::make_unique<BandWorkers>(bands);
+    prepare_bands(s);
     return true;
 }
 

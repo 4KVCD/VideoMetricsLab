@@ -22,8 +22,12 @@
 // with their timestamps (a raw stream's made up), as for the GPU decoders;
 // AV2's units, which FFmpeg cannot read, come from the app's own reader.
 //
-// Their pictures are the same as FFmpeg's decode, sample for sample. The
-// film grain a stream asks for is as the video is scored (Params::film_grain):
+// Their pictures are the same as FFmpeg's decode, sample for sample.
+// ProRes's are 4:2:2 (nvf_open_stream): handed back so (for Vship), as
+// their luma alone, or 4:2:0, their chroma's rows halved as FFmpeg's
+// format filter halves them (halve_chroma_rows).
+//
+// The film grain a stream asks for is as the video is scored (Params::film_grain):
 // left out, its parameters exported; or added, VVC's H.274 by VVdeC (FFmpeg's
 // libvvdec, of either model at any depth), AFGS1 as FFmpeg 9 adds it and
 // AV1's by dav1d, AV2's by splot; or, the grain not known, as the decoders add it by
@@ -68,6 +72,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "gpu_frames.h"
@@ -391,7 +396,8 @@ bool open_dav_or_splot(Decoder *d, bool apply_grain, std::string &why) {
 // nvf_open's and, on a Mac, nvf_open_videotoolbox's: the decoder of a
 // video, by libavcodec, dav1d or splot in software, or by libavcodec with
 // VideoToolbox.
-static void *open_decoder(const Params *params, char *error, int error_size, bool videotoolbox) {
+static void *open_decoder(const Params *params, const StreamFormat &format, char *error, int error_size,
+                          bool videotoolbox) {
     if (const char *problem = params_problem(*params, true)) {
         copy_text(error, error_size, problem);
         return nullptr;
@@ -401,7 +407,7 @@ static void *open_decoder(const Params *params, char *error, int error_size, boo
         copy_text(error, error_size, why);
         return nullptr;
     }
-    Decoder *d = allocate_decoder(*params, engine_for(*params, videotoolbox));
+    Decoder *d = allocate_decoder(*params, format, engine_for(*params, videotoolbox));
     const GrainDecoding grain = grain_decoding(params->codec == CODEC_VVC, params->film_grain);
     const bool dav_or_splot = d->engine == Engine::dav1d || d->engine == Engine::splot;
     const bool opened = prepare_scaling(d, why) && (dav_or_splot ? open_dav_or_splot(d, grain.apply_grain, why)
@@ -415,14 +421,26 @@ static void *open_decoder(const Params *params, char *error, int error_size, boo
 }
 
 NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
-    return open_decoder(params, error, error_size, false);
+    return open_decoder(params, StreamFormat{}, error, error_size, false);
+}
+
+// nvf_open for a video whose chroma format `format` says: 4:2:2 ProRes, at
+// 10 bits, cropped on even rows as every other.
+NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, char *error, int error_size) {
+    const bool known = format->chroma == CHROMA_420 || (params->codec == CODEC_PRORES && params->bit_depth == 10);
+    const bool asked = format->out_chroma == CHROMA_420 || format->out_chroma == format->chroma;
+    if (!known || !asked) {
+        copy_text(error, error_size, "this chroma format is not decoded here");
+        return nullptr;
+    }
+    return open_decoder(params, *format, error, error_size, false);
 }
 
 #ifdef __APPLE__
 // The decoder of a video VideoToolbox decodes: the app's "apple" decoder
 // (gpu_decoders.cpp), which shares this library with the software one.
 NVF_API void *nvf_open_videotoolbox(const Params *params, char *error, int error_size) {
-    return open_decoder(params, error, error_size, true);
+    return open_decoder(params, StreamFormat{}, error, error_size, true);
 }
 #endif
 
@@ -487,10 +505,7 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
 #ifdef __APPLE__
     if (d->engine == Engine::videotoolbox) return download_videotoolbox(d, *held, out);
 #endif
-    uint8_t *planes[3];
-    ptrdiff_t pitches[3];
-    picture_planes(d, *held, planes, pitches);
-    convert_planar(d->params, planes, pitches, out);
+    convert_planar(d->params, cropped_picture(d, *held), out);
     return 0;
 }
 
@@ -504,14 +519,11 @@ NVF_API int nvf_slot_planes(void *handle, int slot, const void **planes, long lo
     Decoder *d = static_cast<Decoder *>(handle);
     const Params &p = d->params;
     const bool copied_as_is = !is_scaled(p) && !p.widen && (p.bit_depth == 8 || p.shift != 0);
-    uint8_t *base[3];
-    ptrdiff_t pitch[3];
-    if (!copied_as_is || !held_planes(d, slot, base, pitch)) return NVF_ERROR;
-    const ptrdiff_t sample = p.bit_depth > 8 ? 2 : 1;
+    const std::optional<CroppedPicture> picture = copied_as_is ? held_picture(d, slot) : std::nullopt;
+    if (!picture) return NVF_ERROR;
     for (int c = 0; c < 3; c++) {
-        const ptrdiff_t x = c ? p.crop_x / 2 : p.crop_x, y = c ? p.crop_y / 2 : p.crop_y;
-        planes[c] = base[c] + y * pitch[c] + x * sample;
-        pitches[c] = pitch[c];
+        planes[c] = picture->plane[c];
+        pitches[c] = picture->pitch[c];
     }
     return 0;
 }
@@ -568,7 +580,7 @@ NVF_API int nvf_supports_videotoolbox(int, int codec, int bit_depth, int width, 
 #endif
 
 // Whether `codec` at `bit_depth` is decoded here: 4:2:0 at 8 or 10 bits of
-// a codec the libraries decode, at any size.
+// a codec the libraries decode (and 10-bit 4:2:2 ProRes: nvf_open_stream), at any size.
 NVF_API int nvf_supports(int, int codec, int bit_depth, int width, int height, char *error, int error_size) {
     std::string why;
     if (!decodes(codec, why)) {

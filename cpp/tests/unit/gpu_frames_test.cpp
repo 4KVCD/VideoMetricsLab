@@ -739,6 +739,35 @@ TEST(GpuFrames, OnlyTheSoftwareDecoderAddsH274GrainAndThenDecodesRawStreams) {
     EXPECT_THROW(plan_decode(hevc, std::nullopt), GpuDecodeUnavailableError);
 }
 
+// ProRes's 10-bit 4:2:2 is decoded here, by the software decoder: handed back 4:2:0, or as it is for Vship. Its
+// 12-bit 4:4:4, other codecs' 4:2:2 and a crop that cuts a 4:2:2 picture's odd rows are FFmpeg's.
+TEST(GpuFrames, ProResIsDecodedHere) {
+    VideoInfo info;
+    info.path = "film.mov";
+    info.format_name = "mov,mp4,m4a,3gp,3g2,mj2";
+    info.codec_name = "prores";
+    info.profile = "HQ";
+    info.pix_fmt = "yuv422p10le";
+    info.width = 1920;
+    info.height = 1080;
+    constexpr std::size_t luma = 1920 * 1080 * 2;
+    const DecodePlan plan = plan_decode(info, std::nullopt, 6);
+    EXPECT_EQ(plan.frame_bytes(), luma * 3 / 2);
+    EXPECT_TRUE(plan.makes_chroma());
+    const DecodePlan kept = plan_decode(info, std::nullopt, 6, false, std::nullopt, "bicubic", true);
+    EXPECT_EQ(kept.frame_bytes(), luma * 2);
+    EXPECT_FALSE(kept.makes_chroma());
+    EXPECT_FALSE(plan_decode(info, std::nullopt, 6, true).makes_chroma());
+    EXPECT_TRUE(decodes_codec("prores", software_decoder));
+    EXPECT_FALSE(decodes_codec("prores", nvidia_decoder));
+    EXPECT_THROW(plan_decode(info, CropBox{0, 141, 1920, 798}), GpuDecodeUnavailableError);
+    info.pix_fmt = "yuv444p12le";
+    EXPECT_THROW(plan_decode(info, std::nullopt), GpuDecodeUnavailableError);
+    info.codec_name = "hevc";
+    info.pix_fmt = "yuv422p10le";
+    EXPECT_THROW(plan_decode(info, std::nullopt), GpuDecodeUnavailableError);
+}
+
 // A resolution test's test video (VideoInfo::resample_via) is scaled in two
 // steps, as its two scale filters do, by the decoders that scale in two steps
 // (NVIDIA's, Apple's and the software one), not by Intel's; a step that

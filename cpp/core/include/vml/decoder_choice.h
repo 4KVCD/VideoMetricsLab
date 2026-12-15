@@ -29,7 +29,7 @@ inline constexpr std::string_view software_decode_variable = "VML_SOFTWARE_DECOD
 
 // Whether `backend`'s decoder ("nvidia", "intel", "amd", "software") is used
 // for `codec` (FFmpeg's name): the GPUs' for H.264, HEVC and AV1, the
-// software decoder for those and VVC, VP9, MPEG-2 and FFV1.
+// software decoder for those and VVC, VP9, MPEG-2, FFV1 and ProRes.
 bool decodes_codec(std::string_view codec, std::string_view backend);
 
 // Whether the software decoder can be used, judged from its files alone:

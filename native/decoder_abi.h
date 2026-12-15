@@ -30,11 +30,23 @@ enum FailureKind {
                                 // first bit depth, its pictures wrong from there, without a word
 };
 
-// The codecs, by NVIDIA's numbers (cudaVideoCodec), for every library; VVC, FFV1 and AV2, which NVIDIA's
-// decoder does not have, by the app's own.
+// The codecs, by NVIDIA's numbers (cudaVideoCodec), for every library; VVC, FFV1, AV2 and ProRes, which
+// NVIDIA's decoder does not have, by the app's own.
 enum Codec {
     CODEC_MPEG2 = 1, CODEC_H264 = 4, CODEC_HEVC = 8, CODEC_VP9 = 10, CODEC_AV1 = 11, CODEC_VVC = 100, CODEC_FFV1 = 101,
-    CODEC_AV2 = 102
+    CODEC_AV2 = 102, CODEC_PRORES = 103
+};
+
+// A picture's chroma planes: half the luma's columns; half its rows (4:2:0), or as many (4:2:2).
+enum ChromaFormat { CHROMA_420 = 0, CHROMA_422 = 1 };
+
+// What Params does not say of a video that is not 4:2:0 (nvf_open_stream).
+struct StreamFormat {
+    int chroma;          // ChromaFormat: the stream's
+    int out_chroma;      // ChromaFormat of the pictures handed back: the stream's, or 4:2:0, made as FFmpeg's
+                         // format filter makes it (bicubic whatever scales the pictures, after the crop)
+    unsigned codec_tag;  // ProRes: the container's name for its profile ("apch", the first letter in the
+                         // lowest byte, as FFmpeg's codec_tag), 0 where not known
 };
 
 struct Params {
@@ -155,7 +167,9 @@ int nvf_slot_texture(void *decoder, int slot, void **texture, unsigned *width, u
 // Intel's and AMD's: why the pictures were scaled on the CPU
 int nvf_scale_note(void *decoder, char *out, int size);
 
-// The software decoder's: the libraries it decodes with, a slot's picture where it is, files read here
+// The software decoder's: nvf_open for a video of another chroma format than 4:2:0 (StreamFormat), the libraries
+// it decodes with, a slot's picture where it is, files read here
+void *nvf_open_stream(const Params *params, const StreamFormat *format, char *error, int error_size);
 int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *splot);
 int nvf_libraries_error(char *out, int size);
 int nvf_set_demuxer(void *avutil, void *avcodec, void *avformat, char *error, int error_size);

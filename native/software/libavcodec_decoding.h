@@ -59,6 +59,14 @@ bool error_reported(Decoder *d) {
     return true;
 }
 
+// Whether libavcodec's software picture of pixel format `format` is as the
+// video was opened: of its chroma format and bit depth.
+bool expected_format(const Decoder *d, int format) {
+    if (d->format.chroma == CHROMA_422) return format == AV_PIX_FMT_YUV422P10LE;
+    if (d->params.bit_depth > 8) return format == AV_PIX_FMT_YUV420P10LE;
+    return format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P;
+}
+
 // A picture libavcodec has decoded (in d->frame), checked and queued for
 // nvf_pop. False when decoding has stopped.
 bool deliver_frame(Decoder *d) {
@@ -88,11 +96,10 @@ bool deliver_frame(Decoder *d) {
         }
 #endif
     } else {
-        const bool format_ok = d->params.bit_depth > 8 ? f->format == AV_PIX_FMT_YUV420P10LE
-                                                       : f->format == AV_PIX_FMT_YUV420P || f->format == AV_PIX_FMT_YUVJ420P;
-        if (!format_ok) {
+        if (!expected_format(d, f->format)) {
             g_av.av_frame_unref(f);
-            d->fail("a picture is not 4:2:0 at the video's depth");
+            d->fail(std::string("a picture is not ") + (d->format.chroma == CHROMA_422 ? "4:2:2" : "4:2:0") +
+                    " at the video's depth");
             return false;
         }
     }
@@ -157,6 +164,7 @@ const char *decoder_name(int codec) {
     case CODEC_VP9: return "vp9";
     case CODEC_MPEG2: return "mpeg2video";
     case CODEC_FFV1: return "ffv1";
+    case CODEC_PRORES: return "prores";
     default: return nullptr;
     }
 }
@@ -244,12 +252,14 @@ bool allocate_codec_and_frames(Decoder *d, const AVCodec *codec) {
 
 // FFV1's size, which its frames do not carry, and its configuration (a
 // version 3 stream's is not in its packets): the container's, as
-// ffmpeg.exe gives its decoder. AV1's sequence header, from which
-// libavcodec opens VideoToolbox (its av1C), as the container gives it to
-// ffmpeg. Both from `given`, the caller's parameters (the decoder's own
-// keep no extradata). Allocated as libavcodec frees it with the context,
-// padded. False where that allocation failed.
+// ffmpeg.exe gives its decoder. ProRes's codec tag, which names its
+// profile. AV1's sequence header, from which libavcodec opens VideoToolbox
+// (its av1C), as the container gives it to ffmpeg. FFV1's and AV1's come
+// from `given`, the caller's parameters (the decoder's own keep no
+// extradata). Allocated as libavcodec frees it with the context, padded.
+// False where that allocation failed.
 bool give_container_config(Decoder *d, const Params &given) {
+    if (given.codec == CODEC_PRORES) d->codec_context->codec_tag = d->format.codec_tag;
     const bool av1_videotoolbox = d->engine == Engine::videotoolbox && given.codec == CODEC_AV1;
     if (given.codec != CODEC_FFV1 && !av1_videotoolbox) return true;
     AVCodecContext *context = d->codec_context;
@@ -290,10 +300,14 @@ int start_videotoolbox(Decoder *d) {
 // 210 ms after a VMAF pass fed the first one; with two after 3-4, in
 // 116 ms. Whole passes took as long with two as with "auto" (within 1%:
 // VMAF on 1,200 pairs, SSIMULACRA2 on 600); with one, 1-3% longer, as each
-// packet then waits for the hardware in the thread that feeds it.
+// packet then waits for the hardware in the thread that feeds it. ProRes's
+// threads share each picture's slices, as fast as a picture each (the
+// default) and without holding one for every thread: 110 MB against 422 on
+// 8 threads at 4K.
 AVDictionary *codec_options(const Decoder *d, const char *name) {
     AVDictionary *options = nullptr;
     g_av.av_dict_set(&options, "threads", d->engine == Engine::videotoolbox ? "2" : "auto", 0);
+    if (std::string(name) == "prores") g_av.av_dict_set(&options, "thread_type", "slice", 0);
     if (std::string(name) == "libvvdec") {
         // One picture parsed ahead per thread, not VVdeC's 1.5 (scoring_parse_delay).
         const std::string delay = std::to_string(scoring_parse_delay(std::thread::hardware_concurrency()));

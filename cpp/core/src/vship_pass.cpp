@@ -174,12 +174,12 @@ private:
 
     // The decoder of one video, when `backend`'s can give it in the layout
     // Vship is told: 8-bit planes, or P016's 16-bit samples as they are or
-    // shifted to 10-bit (as FFmpeg converts full-range 10-bit), scaled where
-    // it is to the size compared at with the comparison's filter. Nothing
-    // when FFmpeg decodes the video.
+    // shifted to 10-bit (as FFmpeg converts full-range 10-bit; and ProRes's
+    // 4:2:2), scaled where it is to the size compared at with the
+    // comparison's filter. Nothing when FFmpeg decodes the video.
     std::unique_ptr<GpuFrameStream> native_decoder(const VideoPlan& video, const std::string& backend) {
         static const std::map<std::string, int, std::less<>> shifts{
-            {"yuv420p", 0}, {"yuv420p16le", 0}, {"yuv420p10le", 6}};
+            {"yuv420p", 0}, {"yuv420p16le", 0}, {"yuv420p10le", 6}, {"yuv422p10le", 6}};
         std::string reason;  // why FFmpeg decodes it, for the log
         const auto shift = shifts.find(video.image.pixel_format);
         if (shift == shifts.end()) {
@@ -187,7 +187,7 @@ private:
         } else {
             try {
                 const DecodePlan decode = plan_decode(video.info, video.crop, shift->second, false, video.size,
-                                                      request_.options.scale_algorithm);
+                                                      request_.options.scale_algorithm, true);
                 if (decode.frame_bytes() != video.layout.frame_bytes) {
                     throw GpuDecodeUnavailableError("its frames would be " + std::to_string(decode.frame_bytes()) +
                                                     " bytes, not " + std::to_string(video.layout.frame_bytes));

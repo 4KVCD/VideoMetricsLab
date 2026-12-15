@@ -20,12 +20,18 @@ namespace vml {
 inline constexpr int widen_shift = 1;
 inline constexpr int widen_repeat = 2;
 
+// A picture's chroma planes: half the luma's columns, and half its rows (4:2:0) or all of them (4:2:2).
+enum class ChromaLayout { yuv420, yuv422 };
+
 // How one video is decoded here: its codec and bit depth, the rectangle
 // handed on (FFmpeg's crop, rounded as FFmpeg rounds it), the size it is
 // scaled to and with which filter, and the sample layout.
 struct DecodePlan {
     std::string codec;  // FFmpeg's name, lower case
     int bit_depth = 8;
+    ChromaLayout chroma = ChromaLayout::yuv420;      // the video's own: 4:2:2 for ProRes alone
+    ChromaLayout out_chroma = ChromaLayout::yuv420;  // the pictures': 4:2:0, or the video's own (Vship)
+    std::string profile;                             // ffprobe's name for it (ProRes's "HQ")
     int width = 0;  // the video's own size
     int height = 0;
     int crop_x = 0;
@@ -67,20 +73,23 @@ struct DecodePlan {
     // The size of the pictures handed back.
     std::pair<int, int> output_size() const { return {out_w ? out_w : crop_w, out_h ? out_h : crop_h}; }
     bool scaled() const { return via_w > 0 || output_size() != std::pair(crop_w, crop_h); }
+    // Whether 4:2:0 chroma is made of the video's 4:2:2, which no plan of the luma alone needs.
+    bool makes_chroma() const { return chroma != out_chroma && !luma_only; }
     // The bytes of one picture handed back, its planes packed.
     std::size_t frame_bytes() const;
 };
 
 // The plan for decoding the video here, cropped to `crop` and scaled to
-// `size` with `algorithm`. Throws GpuDecodeUnavailableError, with the
+// `size` with `algorithm`, its pictures 4:2:0 or, with `keep_chroma`, of the
+// video's own chroma layout. Throws GpuDecodeUnavailableError, with the
 // reason, when FFmpeg must decode it instead.
 DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop, int shift = 0,
                        bool luma_only = false, const std::optional<std::pair<int, int>>& size = std::nullopt,
-                       const std::string& algorithm = std::string(default_scaler));
+                       const std::string& algorithm = std::string(default_scaler), bool keep_chroma = false);
 
-// Why a GPU's decoder cannot scale the plan's pictures exactly as this
-// FFmpeg's scale filter does, or nothing (nothing too for a plan that is not
-// scaled): so large a downscale that swscale makes it in two steps, or an
+// Why a decoder cannot scale the plan's pictures, or make their chroma
+// 4:2:0 (makes_chroma), exactly as this FFmpeg's scale filter does, or
+// nothing (nothing too for a plan that needs neither): so large a downscale that swscale makes it in two steps, or an
 // FFmpeg whose scale filter gives other pictures (checked once for each FFmpeg
 // and algorithm, at 8 and 10 bits; `cancel` ends the check with Cancelled).
 // FFmpeg then scales the video.

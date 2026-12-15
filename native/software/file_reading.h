@@ -41,7 +41,7 @@ constexpr const char *ffmpeg_program = "ffmpeg";
 // VVdeC (grain_decoding's decoder), as the app decodes every VVC video.
 bool keyframe_codec(AVCodecID id) {
     return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VP9 || id == AV_CODEC_ID_MPEG2VIDEO ||
-           (id == AV_CODEC_ID_AV1 && g_dav1d_ready) ||
+           id == AV_CODEC_ID_PRORES || (id == AV_CODEC_ID_AV1 && g_dav1d_ready) ||
            (id == AV_CODEC_ID_VVC && g_av.avcodec_find_decoder_by_name(grain_decoding(true, 0).decoder));
 }
 
@@ -50,7 +50,8 @@ bool keyframe_codec(AVCodecID id) {
 // libdav1d) and VVC (VVdeC, fed by the app: crop_sampling.cpp's
 // app_decoder_previews) are not.
 bool frames_codec(AVCodecID id) {
-    return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VP9 || id == AV_CODEC_ID_MPEG2VIDEO;
+    return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VP9 || id == AV_CODEC_ID_MPEG2VIDEO ||
+           id == AV_CODEC_ID_PRORES;
 }
 
 // Whether the container crops the stream's pictures (Matroska's or MP4's
