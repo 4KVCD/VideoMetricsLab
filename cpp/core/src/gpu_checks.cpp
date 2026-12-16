@@ -173,6 +173,9 @@ bool gpu_check_lasts(std::string_view task, const nlohmann::json& answer) {
     if (task == "nvdec-probe") {
         return answer.value("h264_10bit", nlohmann::json()).is_boolean();
     }
+    if (task == "vpl-probe") {
+        return answer.value("other_chroma", nlohmann::json()).is_array();
+    }
     if (task == "vulkan-prores-probe") {
         return answer.value("decodes", nlohmann::json()).is_boolean();
     }

@@ -25,6 +25,10 @@
 #include "gpu_frames.h"
 #include "software/ffmpeg_headers.h"
 #include "software/libraries.h"
+#ifdef __APPLE__
+#include "software/p210_crop.h"
+#endif
+#include "software/planar_crop.h"
 #include "software/planar_pictures.h"
 #ifdef _WIN32
 #include "software/vulkan_pictures.h"

@@ -25,17 +25,20 @@ constexpr std::array<Gap, 3> intel_gaps{{
     {Capability::downloads_at_once, GapKind::todo, downloads_unchecked},
     {Capability::scales_in_two_steps, GapKind::todo, two_steps_in_ffmpeg},
 }};
-constexpr std::array<Gap, 3> amd_gaps{{
+constexpr std::array<Gap, 4> amd_gaps{{
     {Capability::downloads_at_once, GapKind::todo, downloads_unchecked},
     {Capability::scales_in_two_steps, GapKind::todo, two_steps_in_ffmpeg},
     {Capability::feeds_two_libraries, GapKind::todo, one_pass_not_run},
+    {Capability::takes_other_chroma, GapKind::hardware, "no AMD decoder of other layouts is known"},
 }};
-constexpr std::array<Gap, 2> apple_gaps{{
+constexpr std::array<Gap, 3> apple_gaps{{
     {Capability::hands_over, GapKind::todo, "its pictures are downloaded: no IOSurface into Vulkan (MoltenVK) yet"},
     {Capability::feeds_two_libraries, GapKind::todo, one_pass_not_run},
+    {Capability::takes_other_chroma, GapKind::todo, "ProRes 422 alone yet, not H.265's 4:2:2"},
 }};
-constexpr std::array<Gap, 1> vulkan_gaps{{
+constexpr std::array<Gap, 2> vulkan_gaps{{
     {Capability::feeds_two_libraries, GapKind::todo, "Vship reads ProRes as 4:2:2, VMAF as 4:2:0: two decodings yet"},
+    {Capability::takes_other_chroma, GapKind::decided, "it decodes ProRes 422 alone"},
 }};
 
 constexpr std::array<GpuDecoder, 7> decoders{{
@@ -50,7 +53,8 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .cuda_copies = true,
      .streams_share_no_memory = true,
      .scales_in_two_steps = true,
-     .feeds_two_libraries = true},
+     .feeds_two_libraries = true,
+     .probe = "nvdec-probe"},
     {.name = intel_decoder,
      .vendor = GpuVendor::intel,
      .hwaccel = "qsv",
@@ -58,6 +62,7 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .hwaccel_codecs = qsv_codecs,
      .library = "vpl_frames",
      .feeds_two_libraries = true,
+     .probe = "vpl-probe",
      .gaps = intel_gaps},
     {.name = amd_decoder,
      .vendor = GpuVendor::amd,
@@ -148,6 +153,7 @@ bool has_capability(const GpuDecoder& decoder, Capability capability) {
     case Capability::hands_over: return decoder.hand_over != HandOver::never;
     case Capability::downloads_at_once: return decoder.streams_share_no_memory;
     case Capability::scales_in_two_steps: return decoder.scales_in_two_steps;
+    case Capability::takes_other_chroma: return decoder.takes_other_chroma();
     case Capability::feeds_two_libraries: return decoder.feeds_two_libraries;
     }
     return false;

@@ -78,8 +78,6 @@ struct DecoderLibrary {
                 import_vulkan = library.function<decltype(import_vulkan)>("nvf_import_vulkan");
             } else {
                 import_memory = library.function<decltype(import_memory)>("nvf_import");
-                open_stream = optional_function<decltype(open_stream)>(library, "nvf_open_stream");
-                supports_stream = optional_function<decltype(supports_stream)>(library, "nvf_supports_stream");
             }
         } else if (decodes_with_vulkan(backend)) {
             // Copied on the GPU: the luma into Vulkan VMAF's memory, the whole picture into Vship's (pinned);
@@ -90,6 +88,10 @@ struct DecoderLibrary {
             pin = library.function<decltype(pin)>("nvf_pin");
             unpin = library.function<decltype(unpin)>("nvf_unpin");
             copy_planes = optional_function<decltype(copy_planes)>(library, "nvf_copy_planes");
+        }
+        if (gpu_decoder(backend).takes_other_chroma()) {
+            open_stream = optional_function<decltype(open_stream)>(library, "nvf_open_stream");
+            supports_stream = optional_function<decltype(supports_stream)>(library, "nvf_supports_stream");
         }
         // AMD's: copies the engine waits for, rather than this thread; and a slot's
         // picture in place (Windows' decoder).
@@ -155,12 +157,12 @@ struct DecoderLibrary {
     // NVIDIA's: supports, with a no of the decoder's told from a failure to
     // ask it (-1). Not in older builds.
     decltype(&::nvf_supports_or_unknown) supports_or_unknown = nullptr;
-    // NVIDIA's: the same for a video that is not 4:2:0. Not in older builds.
+    // NVIDIA's and Intel's: the same for a video that is not 4:2:0. Not in older builds.
     decltype(&::nvf_supports_stream) supports_stream = nullptr;
     // The software decoder's: the libraries it decodes with (their handles),
     // and why it cannot use one of them; a slot's picture in place, in
-    // system memory. NVIDIA's too: a video that is not 4:2:0 opened (not
-    // in older builds).
+    // system memory. NVIDIA's and Intel's too: a video that is not 4:2:0
+    // opened (not in older builds).
     decltype(&::nvf_set_libraries) set_libraries = nullptr;
     decltype(&::nvf_libraries_error) libraries_error = nullptr;
     decltype(&::nvf_slot_planes) slot_planes = nullptr;

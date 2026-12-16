@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <map>
 #include <mutex>
@@ -209,51 +210,68 @@ namespace {
 
 const app_log::Logger logger("vml.hardware_decoding");
 
-// What NVIDIA's decoder says of itself: DecodingCapabilities::nvidia_decodes_10bit_h264 and its part of
-// other_chroma.
-struct NvidiaDecoder {
-    std::optional<bool> h264_10bit;
+// What a maker's decoder says of itself: its part of DecodingCapabilities::other_chroma, and NVIDIA's of
+// nvidia_decodes_10bit_h264.
+struct DecoderAnswer {
     std::set<std::string> other_chroma;
+    std::optional<bool> h264_10bit;
 };
 
-// NVIDIA's answers, asked in
-// a process of its own (it loads the GPU's driver), once in this process: it
-// does not change while the process runs. Nothing where there is no program
-// to ask it in, or the probe failed; a cancelled probe is asked again.
-NvidiaDecoder ask_nvidia_decoder() {
-    static std::mutex mutex;
-    static bool asked = false;
-    static NvidiaDecoder answer;
-    const std::lock_guard lock(mutex);  // a second caller waits for the first one's answer
-    if (asked || !isolation_program()) {
-        return answer;
+void log_answer(const std::string& decoder, const DecoderAnswer& answer) {
+    if (answer.h264_10bit) {
+        logger.info(decoder + (*answer.h264_10bit
+                                   ? " decodes H.264 at 10 bits (the RTX 50 series): it takes H.264 deeper than 8 bits "
+                                     "and in a lossless 4:4:4 profile too"
+                                   : " does not decode H.264 at 10 bits (an RTX 50 series' does): any H.264 deeper than "
+                                     "8 bits or in a lossless 4:4:4 profile is decoded in software, other H.264 on it"));
     }
+    logger.info(decoder + (answer.other_chroma.empty()
+                               ? " takes 4:2:0 video alone: the CPU decodes 4:2:2 and 4:4:4"
+                               : " takes 4:2:2 or 4:4:4 video too: " + join(answer.other_chroma, ", ")));
+}
+
+// The answer of `decoder`, a row with a probe, asked in a process of its own (it loads the GPU's driver), once in this
+// process: it does not change while the process runs. Nothing where there is no program to ask in, or the probe failed;
+// a cancelled probe is asked again.
+DecoderAnswer ask_decoder(const GpuDecoder& decoder) {
+    struct Asked {
+        std::mutex mutex;  // a second caller waits for the first one's answer
+        bool done = false;
+        DecoderAnswer answer;
+    };
+    static std::mutex finding;
+    static std::map<std::string_view, Asked> by_name;
+    Asked& asked = [&]() -> Asked& {
+        const std::lock_guard lock(finding);
+        return by_name[decoder.name];
+    }();
+    const std::lock_guard lock(asked.mutex);
+    if (asked.done || !isolation_program()) {
+        return asked.answer;
+    }
+    const std::string name = "The " + decoder_label(std::string(decoder.hwaccel)) + "'s decoder";
     try {
         // Its answer is saved with the GPU checks (gpu_check_lasts), as it
         // holds until the GPU or driver changes; a failure to ask is not.
         const nlohmann::json said =
-            run_gpu_check("nvdec-probe", "NVIDIA's decoder probe", nlohmann::json::object(), gpu_probes_token());
-        answer = {said.at("h264_10bit").get<bool>(), said.at("other_chroma").get<std::set<std::string>>()};
-        logger.info(*answer.h264_10bit
-                        ? "NVIDIA's decoder decodes H.264 at 10 bits (the RTX 50 series): it takes H.264 deeper "
-                          "than 8 bits and in a lossless 4:4:4 profile too"
-                        : "NVIDIA's decoder does not decode H.264 at 10 bits (an RTX 50 series' does): any H.264 "
-                          "deeper than 8 bits or in a lossless 4:4:4 profile is decoded in software, other H.264 "
-                          "on it");
-        logger.info(answer.other_chroma.empty()
-                        ? "NVIDIA's decoder takes 4:2:0 video alone here: the CPU decodes 4:2:2 and 4:4:4"
-                        : "NVIDIA's decoder takes 4:2:2 or 4:4:4 video too: " + join(answer.other_chroma, ", "));
+            run_gpu_check(decoder.probe, name + " probe", nlohmann::json::object(), gpu_probes_token());
+        DecoderAnswer answer{said.at("other_chroma").get<std::set<std::string>>(), std::nullopt};
+        if (said.contains("h264_10bit")) {
+            answer.h264_10bit = said["h264_10bit"].get<bool>();
+        }
+        log_answer(name, answer);
+        asked.answer = std::move(answer);
     } catch (const Cancelled&) {
         return {};
     } catch (const std::exception& error) {
-        logger.info(std::string("NVIDIA's decoder could not be asked what H.264 it decodes (") + error.what() +
-                    "): any H.264 deeper than 8 bits or in a lossless 4:4:4 profile is decoded in software");
+        logger.info(name + " could not be asked what it takes (" + error.what() +
+                    "): the CPU decodes 4:2:2 and 4:4:4, and any other video only some of this maker's GPUs take");
     }
-    asked = true;
-    return answer;
+    asked.done = true;
+    return asked.answer;
 }
 
-// DecodingCapabilities::vulkan_prores, asked as ask_nvidia_decoder asks.
+// DecodingCapabilities::vulkan_prores, asked as ask_decoder asks.
 bool ask_vulkan_decodes_prores() {
     static std::mutex mutex;
     static bool asked = false;
@@ -310,12 +328,15 @@ std::optional<platform::GpuAdapter> chosen_adapter(const std::vector<platform::G
 DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
     DecodingCapabilities capabilities;
     capabilities.vendors = detected_gpu_vendors();
-    // NVIDIA's decoder is asked while FFmpeg lists its -hwaccel methods.
-    std::future<NvidiaDecoder> nvidia;
-    if (std::find(capabilities.vendors.begin(), capabilities.vendors.end(), GpuVendor::nvidia) !=
-        capabilities.vendors.end()) {
+    // The decoders are asked while FFmpeg lists its -hwaccel methods.
+    std::map<std::string, std::future<DecoderAnswer>> asked;  // by -hwaccel
+    for (const GpuDecoder& decoder : gpu_decoders()) {
+        if (decoder.probe.empty() ||
+            std::ranges::find(capabilities.vendors, decoder.vendor) == capabilities.vendors.end()) {
+            continue;
+        }
         try {
-            nvidia = std::async(std::launch::async, ask_nvidia_decoder);
+            asked.emplace(decoder.hwaccel, std::async(std::launch::async, ask_decoder, std::cref(decoder)));
         } catch (const std::system_error&) {
             // No thread for it: not known.
         }
@@ -376,11 +397,13 @@ DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
             capabilities.d3d11va_codecs = std::move(codecs);
         }
     }
-    if (nvidia.valid()) {
-        NvidiaDecoder says = nvidia.get();
-        capabilities.nvidia_decodes_10bit_h264 = says.h264_10bit;
+    for (auto& [hwaccel, answer] : asked) {
+        DecoderAnswer says = answer.get();
+        if (says.h264_10bit) {
+            capabilities.nvidia_decodes_10bit_h264 = says.h264_10bit;
+        }
         if (!says.other_chroma.empty()) {
-            capabilities.other_chroma["cuda"] = std::move(says.other_chroma);
+            capabilities.other_chroma[hwaccel] = std::move(says.other_chroma);
         }
     }
     if (vulkan_prores.valid()) {

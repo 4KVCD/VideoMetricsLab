@@ -67,10 +67,12 @@ std::optional<std::string> decoder_unavailable_reason(std::string_view backend) 
     }
 }
 
-// Whether `backend` may decode video of the plan's chroma layout: the software decoder any; NVIDIA's what its GPU
-// says (decoder_supports asks it); the others 4:2:0, and VideoToolbox and FFmpeg's Vulkan decoder ProRes's 4:2:2.
+// Whether `backend` may decode video of the plan's chroma layout: the software decoder any; those that take others
+// than 4:2:0 (takes_other_chroma) what the GPU says (decoder_supports asks it); VideoToolbox and FFmpeg's Vulkan
+// decoder ProRes's 4:2:2.
 static bool decodes_chroma(const DecodePlan& plan, std::string_view backend) {
-    return plan.chroma == ChromaLayout::yuv420 || backend == software_decoder || backend == nvidia_decoder ||
+    return plan.chroma == ChromaLayout::yuv420 || backend == software_decoder ||
+           gpu_decoder(backend).takes_other_chroma() ||
            (plan.codec == "prores" && (backend == apple_decoder || backend == vulkan_decoder));
 }
 
@@ -191,10 +193,10 @@ std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan
     std::array<char, 512> error{};
     const int codec = find_codec(plan.codec)->number, size = static_cast<int>(error.size());
     bool ok = false;
-    if (plan.chroma == ChromaLayout::yuv420 || backend != nvidia_decoder) {
+    if (plan.chroma == ChromaLayout::yuv420 || !gpu_decoder(backend).takes_other_chroma()) {
         ok = library->supports(library_device, codec, plan.bit_depth, plan.width, plan.height, error.data(), size) != 0;
     } else if (library->supports_stream == nullptr) {
-        return {false, "this build of the nvidia decoder takes 4:2:0 video"};
+        return {false, "this build of the " + std::string(backend) + " decoder takes 4:2:0 video"};
     } else {
         ok = library->supports_stream(library_device, codec, plan.bit_depth, native_chroma(plan.chroma), plan.width,
                                       plan.height, error.data(), size) == 1;
@@ -239,12 +241,12 @@ bool nvidia_decodes_10bit_h264() {
     return answer == 1;
 }
 
-std::vector<std::string> nvidia_other_chroma() {
-    const std::optional<int> device = chosen_cuda_device();
-    if (!device) {
+std::vector<std::string> other_chroma_decoded(std::string_view backend) {
+    if (backend == nvidia_decoder && !chosen_cuda_device()) {
         throw GpuDecodeUnavailableError("the GPU chosen is not one CUDA lists");
     }
-    const DecoderLibrary& library = load_decoder(nvidia_decoder);
+    const int device = decoder_device(backend, 0);
+    const DecoderLibrary& library = load_decoder(backend);
     std::vector<std::string> takes;
     if (library.supports_stream == nullptr) {
         return takes;
@@ -254,7 +256,7 @@ std::vector<std::string> nvidia_other_chroma() {
             for (const int depth : {8, 10}) {
                 std::array<char, 512> error{};
                 const int answer =
-                    library.supports_stream(*device, find_codec(codec)->number, depth, native_chroma(chroma), 1920, 1080,
+                    library.supports_stream(device, find_codec(codec)->number, depth, native_chroma(chroma), 1920, 1080,
                                             error.data(), static_cast<int>(error.size()));
                 if (answer < 0) {
                     throw GpuDecodeUnavailableError(buffer_text(error.data(), error.size()));

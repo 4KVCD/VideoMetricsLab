@@ -69,7 +69,8 @@ struct DecodingCapabilities {
     std::optional<bool> nvidia_decodes_10bit_h264;
     // The 4:2:2 and 4:4:4 videos a GPU's decoder takes in the app, by its -hwaccel: their codecs and pixel formats
     // ("hevc yuv422p10le"; full-range 8-bit ones under the plain name). Which, a GPU says itself: an RTX 5090
-    // H.264's 4:2:2 and H.265's both. No entry: none, or not known; the CPU then decodes them in the app.
+    // H.264's 4:2:2 and H.265's both, a Core Ultra 9 285K H.265's both. No entry: none, or not known; the CPU then
+    // decodes them in the app.
     std::map<std::string, std::set<std::string>> other_chroma;
     // Whether FFmpeg's Vulkan decoder takes ProRes 422 here (decoder_choice.h's vulkan_decodes_prores).
     bool vulkan_prores = false;

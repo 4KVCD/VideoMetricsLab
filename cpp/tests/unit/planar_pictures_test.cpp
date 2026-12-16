@@ -1,4 +1,4 @@
-// native/software/planar_pictures.h: VideoToolbox's 4:2:2 pictures (P210: U
+// native/software/planar_pictures.h and the crops beside it: VideoToolbox's 4:2:2 pictures (P210: U
 // and V interleaved, samples in the top bits) against the same picture as
 // FFmpeg's decoder gives it (planar, samples in the low bits), which must be
 // handed back as the same bytes; and 8-bit and 4:4:4 pictures.
@@ -11,6 +11,9 @@
 #include <vector>
 
 #define NVF_API extern "C"  // nothing is exported from here (MSVC refuses it after decoder_abi.h's declarations)
+#include "packed_pictures.h"
+#include "software/p210_crop.h"
+#include "software/planar_crop.h"
 #include "software/planar_pictures.h"
 
 namespace {
@@ -194,5 +197,79 @@ TEST(PlanarPictures, AWidenedPictureIsTheSameAtTenBits) {
                       handed_back(deep, ten.crop(deep, chroma), CHROMA_420))
                 << "chroma " << chroma << ", scalings " << steps;
         }
+    }
+}
+
+// Intel's packed pictures (YUY2, Y210, AYUV, Y410) as the planar ones their samples are from: whole and cropped, the
+// luma alone, 4:2:0 and their own chroma, as they are and scaled; 8 bits widened or not, 10 bits in either alignment.
+template <typename Sample>
+void expect_packed_as_planar(int chroma) {
+    EqualSized<Sample> planar(false);
+    constexpr bool deep = sizeof(Sample) == 2;
+    constexpr int up = deep ? 6 : 0;
+    const bool y410 = deep && chroma == CHROMA_444;
+    const int pixel_samples = chroma == CHROMA_444 ? 4 : 2;
+    const std::size_t pitch = static_cast<std::size_t>(width * pixel_samples + 8) * sizeof(Sample);  // padded rows
+    std::vector<Sample> packed(pitch / sizeof(Sample) * height);
+    std::vector<std::uint32_t> pixels(width * height);  // Y410's
+    for (int y = 0; y < height; y++) {
+        Sample* const row = packed.data() + y * (pitch / sizeof(Sample));
+        for (int x = 0; x < width; x++) {
+            const auto sample = [&](int c, int column) { return planar.planes[c][y * width + column]; };
+            pixels[y * width + x] = static_cast<std::uint32_t>(sample(1, x) | sample(0, x) << 10 | sample(2, x) << 20);
+            if (chroma == CHROMA_444) {
+                row[4 * x] = sample(2, x);
+                row[4 * x + 1] = sample(1, x);
+                row[4 * x + 2] = sample(0, x);
+            } else {
+                row[2 * x] = static_cast<Sample>(sample(0, x) << up);
+                row[2 * x + 1] = static_cast<Sample>(sample(x % 2 ? 2 : 1, x / 2) << up);
+            }
+        }
+    }
+    for (const bool cropped : {false, true}) {
+        for (const int steps : {0, 1}) {
+            for (const int alignment : {0, 1, 2}) {
+                for (const int form : {0, 1, 2}) {
+                    Params p = whole(deep ? 10 : 8, steps);
+                    if (cropped) {
+                        p.crop_x = 6;
+                        p.crop_y = 4;
+                        p.crop_w = width - 10;
+                        p.crop_h = height - 8;
+                    }
+                    if (deep) {
+                        p.shift = alignment ? 6 : 0;
+                    } else {
+                        p.widen = alignment;
+                    }
+                    p.luma_only = form == 0;
+                    const int out_chroma = form == 2 ? chroma : CHROMA_420;
+                    std::vector<std::uint16_t> unpacked(static_cast<std::size_t>(p.crop_w) * p.crop_h * 3);
+                    CroppedPicture crop;
+                    if (y410) {
+                        unpack_y410(p, reinterpret_cast<const std::uint8_t*>(pixels.data()), width * 4, true, 0,
+                                    unpacked.data());
+                        crop = unpacked_picture(p, unpacked.data(), true);
+                    } else {
+                        const auto* first = reinterpret_cast<const std::uint8_t*>(packed.data());
+                        const int size = sizeof(Sample);
+                        const std::uint8_t* const of_422[3] = {first, first + size, first + 3 * size};
+                        const std::uint8_t* const of_444[3] = {first + 2, first + 1, first};
+                        crop = crop_packed(p, chroma == CHROMA_444 ? of_444 : of_422, pitch, chroma, up);
+                    }
+                    EXPECT_EQ(handed_back(p, crop, out_chroma), handed_back(p, planar.crop(p, chroma), out_chroma))
+                        << "chroma " << chroma << ", " << p.bit_depth << " bits, cropped " << cropped << ", steps "
+                        << steps << ", alignment " << alignment << ", form " << form;
+                }
+            }
+        }
+    }
+}
+
+TEST(PlanarPictures, IntelsPackedPicturesAreHandedBackAsThePlanarOnes) {
+    for (const int chroma : {CHROMA_422, CHROMA_444}) {
+        expect_packed_as_planar<std::uint8_t>(chroma);
+        expect_packed_as_planar<std::uint16_t>(chroma);
     }
 }

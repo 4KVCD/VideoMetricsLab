@@ -25,9 +25,10 @@ namespace vml {
 std::filesystem::path gpu_checks_file();
 
 // Runs GPU check `task` ("vulkan-probe", "cuda-probe", "vmaf-v1-probe",
-// "vship-probe", "nvdec-probe", "vulkan-prores-probe" or "gpu-kind") with `request` in a process of its own, as run_isolated
-// does, unless an answer saved at an earlier start on this PC as it is now
-// answers it; one that holds at later starts is saved (gpu_check_lasts). `on_message` is given what the check's process
+// "vship-probe", "nvdec-probe", "vpl-probe", "vulkan-prores-probe" or
+// "gpu-kind") with `request` in a process of its own, as run_isolated does,
+// unless an answer saved at an earlier start on this PC as it is now answers it; one that holds at later
+// starts is saved (gpu_check_lasts). `on_message` is given what the check's process
 // sends as it goes (run_isolated's). Throws what run_isolated throws, and
 // Cancelled before anything when `cancel` is set.
 nlohmann::json run_gpu_check(std::string_view task, std::string_view what, const nlohmann::json& request,

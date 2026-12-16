@@ -1,15 +1,17 @@
 // Planar pictures, as FFmpeg's decoders, dav1d and splot give them (4:2:0,
-// 4:2:2 and 4:4:4), and VideoToolbox's 4:2:2 (P210), cropped into the app's
-// layout: copied, or scaled in one step or two.
+// 4:2:2 and 4:4:4), VideoToolbox's 4:2:2 (P210) and Intel's packed 4:2:2 and
+// 4:4:4, cropped into the app's layout: copied, or scaled.
 //
-// Included by software_frames.cpp only, as the other headers of this folder,
-// and by its unit test (planar_pictures_test.cpp).
+// What every library that includes it uses; what one alone does: planar_crop.h
+// (the software decoder), p210_crop.h (VideoToolbox) and
+// ../packed_pictures.h (Intel's). planar_pictures_test.cpp tests all four.
 
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
 #include "gpu_frames.h"
@@ -30,26 +32,6 @@ struct CroppedPicture {
     int shift[3];
     bool chroma_widened = false;
 };
-
-// The crop `p` asks for of the picture at `plane`, of ChromaFormat `chroma`.
-CroppedPicture crop_picture(const Params &p, uint8_t *const plane[3], const ptrdiff_t pitch[3], int chroma) {
-    const int sample = p.bit_depth > 8 ? 2 : 1;
-    CroppedPicture crop{{}, {pitch[0], pitch[1], pitch[2]}, chroma, {sample, sample, sample}, {}};
-    for (int c = 0; c < 3; c++) {
-        const ptrdiff_t x = c ? chroma_columns(p.crop_x, chroma) : p.crop_x;
-        const ptrdiff_t y = c ? chroma_rows(p.crop_y, chroma) : p.crop_y;
-        crop.plane[c] = plane[c] + y * pitch[c] + x * sample;
-    }
-    return crop;
-}
-
-// The crop `p` asks for of a P210 picture: 4:2:2, the luma at `y`, U and V
-// interleaved at `uv`, rows `pitch` bytes apart, 10-bit samples in the top bits.
-[[maybe_unused]] CroppedPicture crop_p210(const Params &p, const uint8_t *y, const uint8_t *uv, size_t pitch) {
-    const ptrdiff_t row = static_cast<ptrdiff_t>(pitch);
-    const uint8_t *u = uv + p.crop_y * row + p.crop_x / 2 * 4;
-    return {{y + p.crop_y * row + p.crop_x * 2, u, u + 2}, {row, row, row}, CHROMA_422, {2, 4, 4}, {6, 6, 6}};
-}
 
 // Makes the 4:2:0 chroma of a 4:2:2 or 4:4:4 picture as FFmpeg's format
 // filter makes it in front of everything but the crop: each chroma plane's
@@ -97,10 +79,19 @@ void prepare_halver(const Params &p, PlaneScaler &halver, int chroma) {
     prepare_bands(halver);
 }
 
+// Calls `rows` with `step`, the samples from one to the next of its plane (1, 2 or 4), as a constant: the compiler
+// then makes each step a vector loop of its own.
+template <typename Rows>
+void with_step(int step, const Rows &rows) {
+    if (step == 1) return rows(std::integral_constant<size_t, 1>{});
+    if (step == 2) return rows(std::integral_constant<size_t, 2>{});
+    rows(std::integral_constant<size_t, 4>{});
+}
+
 // Copies a cropped picture (planar, 8-bit or 10-bit samples in the low bits
-// of 16: yuv420p10le, as FFmpeg's decoders and dav1d give them; or P210) into
-// `dst`, planes packed, its chroma format kept, as convert_frame does for the
-// GPU decoders' NV12/P010: samples moved, never computed, but for 8-bit
+// of 16: yuv420p10le, as FFmpeg's decoders and dav1d give them; P210; or
+// packed) into `dst`, planes packed, its chroma format kept, as convert_frame
+// does for the GPU decoders' NV12/P010: samples moved, never computed, but for 8-bit
 // pictures widened to 10 (Params::widen), made as FFmpeg makes them: v << 2,
 // the luma's top two bits repeated below when the video is full range.
 void convert_planar(const Params &p, const CroppedPicture &picture, uint8_t *dst) {
@@ -110,38 +101,51 @@ void convert_planar(const Params &p, const CroppedPicture &picture, uint8_t *dst
     const auto &pitch = picture.pitch;
     if (p.bit_depth == 8 && p.widen) {
         uint16_t *wide = reinterpret_cast<uint16_t *>(dst);
-        const bool repeat = p.widen == 2;
-        for (size_t row = 0; row < h; row++) {
-            const uint8_t *src = plane[0] + row * pitch[0];
-            uint16_t *o = wide + row * w;
-            if (repeat) {
-                for (size_t i = 0; i < w; i++) o[i] = static_cast<uint16_t>((src[i] << 2) | (src[i] >> 6));
-            } else {
-                for (size_t i = 0; i < w; i++) o[i] = static_cast<uint16_t>(src[i] << 2);
-            }
-        }
+        // `repeat`: the top two bits below too, not the shift alone
+        const auto widen_plane = [&](int c, size_t width, size_t height, uint16_t *target, bool repeat) {
+            with_step(picture.step[c], [&](auto step) {
+                for (size_t row = 0; row < height; row++) {
+                    const uint8_t *src = plane[c] + row * pitch[c];
+                    uint16_t *o = target + row * width;
+                    if (repeat) {
+                        for (size_t i = 0; i < width; i++)
+                            o[i] = static_cast<uint16_t>((src[i * step] << 2) | (src[i * step] >> 6));
+                    } else {
+                        for (size_t i = 0; i < width; i++) o[i] = static_cast<uint16_t>(src[i * step] << 2);
+                    }
+                }
+            });
+        };
+        widen_plane(0, w, h, wide, p.widen == 2);
         if (p.luma_only) return;
         for (int c = 1; c <= 2; c++) {
             uint16_t *out = wide + w * h + (c - 1) * cw * ch;
-            for (size_t row = 0; row < ch; row++) {
-                const uint8_t *src = plane[c] + row * pitch[c];
-                uint16_t *o = out + row * cw;
-                if (picture.chroma_widened) {
-                    memcpy(o, src, cw * 2);
-                } else {
-                    for (size_t i = 0; i < cw; i++) o[i] = static_cast<uint16_t>(src[i] << 2);
-                }
+            if (picture.chroma_widened) {
+                for (size_t row = 0; row < ch; row++) memcpy(out + row * cw, plane[c] + row * pitch[c], cw * 2);
+            } else {
+                widen_plane(c, cw, ch, out, false);
             }
         }
         return;
     }
     if (p.bit_depth == 8) {
-        for (size_t row = 0; row < h; row++) memcpy(dst + row * w, plane[0] + row * pitch[0], w);
+        const auto copy_samples = [&](int c, size_t width, size_t height, uint8_t *target) {
+            with_step(picture.step[c], [&](auto step) {
+                for (size_t row = 0; row < height; row++) {
+                    const uint8_t *src = plane[c] + row * pitch[c];
+                    uint8_t *o = target + row * width;
+                    if (step == 1) {
+                        memcpy(o, src, width);
+                    } else {
+                        for (size_t i = 0; i < width; i++) o[i] = src[i * step];
+                    }
+                }
+            });
+        };
+        copy_samples(0, w, h, dst);
         if (p.luma_only) return;
-        for (int c = 1; c <= 2; c++) {
-            uint8_t *out = dst + w * h + (c - 1) * cw * ch;
-            for (size_t row = 0; row < ch; row++) memcpy(out + row * cw, plane[c] + row * pitch[c], cw);
-        }
+        copy_samples(1, cw, ch, dst + w * h);
+        copy_samples(2, cw, ch, dst + w * h + cw * ch);
         return;
     }
     // 10-bit: kept in the low bits (shift 6, yuv420p10le) or moved to the
@@ -154,8 +158,10 @@ void convert_planar(const Params &p, const CroppedPicture &picture, uint8_t *dst
         for (size_t row = 0; row < height; row++) {
             const uint16_t *src = reinterpret_cast<const uint16_t *>(plane[c] + row * pitch[c]);
             uint16_t *o = target + row * width;
-            if (picture.step[c] == 4) {  // one of two interleaved planes
-                for (size_t i = 0; i < width; i++) o[i] = static_cast<uint16_t>((src[2 * i] >> down) << up);
+            if (picture.step[c] > 2) {  // among other planes' samples
+                with_step(picture.step[c] / 2, [&](auto step) {
+                    for (size_t i = 0; i < width; i++) o[i] = static_cast<uint16_t>((src[i * step] >> down) << up);
+                });
             } else if (up == down) {
                 memcpy(o, src, width * 2);
             } else {
@@ -201,56 +207,6 @@ void scale_planar(const Params &p, PlaneScaler &s, const CroppedPicture &picture
                        s.chroma_h, s.chroma_v, chroma_rounding(p, oh, chroma), c == 1 ? u : v, ocw, chroma_first,
                        chroma_last, out_shift, scratch);
         }
-    });
-}
-
-// A resolution test's first scaling (two_steps): the crop to via_w x via_h,
-// 8-bit samples widened on the way where asked, 10-bit ones left in the low
-// bits (shift 6), as FFmpeg's yuv420p or yuv420p10le picture between its two
-// scale filters and nvdec_frames' d->via.
-Params first_step(const Params &p) {
-    Params step = p;
-    step.out_w = p.via_w;
-    step.out_h = p.via_h;
-    step.via_w = step.via_h = 0;
-    step.shift = p.bit_depth > 8 ? 6 : 0;
-    return step;
-}
-
-// The second step's Params: the picture between the steps, whole, to the
-// output (only its filters are made from these: prepare_scaler).
-Params second_step(const Params &p) {
-    Params step = p;
-    step.crop_x = step.crop_y = 0;
-    step.crop_w = p.via_w;
-    step.crop_h = p.via_h;
-    step.via_w = step.via_h = 0;
-    return step;
-}
-
-// The second step: the picture between the steps (`via`, planes packed,
-// samples in the low bits, 16-bit where wide_out) scaled to the output, as
-// nvdec_frames' scale_picture's second step. Not widened again; the output's
-// 10-bit samples aligned as p.shift asks. `chroma`: the ChromaFormat before
-// and after.
-void scale_via(const Params &p, PlaneScaler &s, const uint8_t *via, int chroma, uint8_t *dst) {
-    const bool wide = wide_out(p);
-    const size_t bps = wide ? 2 : 1;
-    const int out_shift = p.bit_depth > 8 && p.shift == 0 ? 6 : 0;
-    const int vw = p.via_w, vh = p.via_h, vcw = chroma_columns(vw, chroma), vch = chroma_rows(vh, chroma);
-    const int ow = out_width(p), oh = out_height(p), ocw = chroma_columns(ow, chroma), och = chroma_rows(oh, chroma);
-    const uint8_t *via_u = via + static_cast<size_t>(vw) * vh * bps;
-    const uint8_t *via_v = via_u + static_cast<size_t>(vcw) * vch * bps;
-    uint8_t *u = dst + static_cast<size_t>(ow) * oh * bps, *v = u + static_cast<size_t>(ocw) * och * bps;
-    in_bands(s, oh, och, [&](ScaleScratch &scratch, int first, int last, int chroma_first, int chroma_last) {
-        scale_rows(via, vw * bps, bps, wide, 0, WIDEN_NONE, vw, vh, s.luma_h, s.luma_v, plane_rounding(p, oh, false),
-                   dst, ow, first, last, out_shift, scratch);
-        if (p.luma_only) return;
-        const PlaneRounding rounding = chroma_rounding(p, oh, chroma);
-        scale_rows(via_u, vcw * bps, bps, wide, 0, WIDEN_NONE, vcw, vch, s.chroma_h, s.chroma_v, rounding, u, ocw,
-                   chroma_first, chroma_last, out_shift, scratch);
-        scale_rows(via_v, vcw * bps, bps, wide, 0, WIDEN_NONE, vcw, vch, s.chroma_h, s.chroma_v, rounding, v, ocw,
-                   chroma_first, chroma_last, out_shift, scratch);
     });
 }
 

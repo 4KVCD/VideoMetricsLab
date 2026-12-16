@@ -125,9 +125,10 @@ int decoder_device(std::string_view backend, int device);
 // DecodingCapabilities).
 bool nvidia_decodes_10bit_h264();
 
-// The 4:2:2 and 4:4:4 videos NVIDIA's decoder of the GPU CUDA decodes on takes, as DecodingCapabilities::other_chroma
-// names them; none where its library cannot say. Throws as nvidia_decodes_10bit_h264 does where it cannot be asked.
-std::vector<std::string> nvidia_other_chroma();
+// The 4:2:2 and 4:4:4 videos a GPU maker's decoder takes (`backend`: nvidia_decoder, on the GPU CUDA decodes on, or
+// intel_decoder), as DecodingCapabilities::other_chroma names them; none where its library cannot say. Throws
+// GpuDecodeUnavailableError where it cannot be asked. The isolated tasks "nvdec-probe" and "vpl-probe".
+std::vector<std::string> other_chroma_decoded(std::string_view backend);
 
 // Whether FFmpeg's Vulkan decoder decodes ProRes 422 on the GPU VMAF runs on:
 // a graphics card whose Vulkan has what it needs. Not processor graphics,

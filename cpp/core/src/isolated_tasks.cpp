@@ -168,7 +168,11 @@ constexpr IsolatedTask app_tasks[] = {
      }},
     {"nvdec-probe",
      [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
-         return {{"h264_10bit", nvidia_decodes_10bit_h264()}, {"other_chroma", nvidia_other_chroma()}};
+         return {{"h264_10bit", nvidia_decodes_10bit_h264()}, {"other_chroma", other_chroma_decoded(nvidia_decoder)}};
+     }},
+    {"vpl-probe",
+     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+         return {{"other_chroma", other_chroma_decoded(intel_decoder)}};
      }},
     {"vulkan-prores-probe",
      [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
