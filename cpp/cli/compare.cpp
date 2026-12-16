@@ -789,6 +789,9 @@ void CompareCommand::tally() {
             if (const std::optional<std::string> note = near_miss_note(video)) {
                 video.note(codes::near_miss_crop, *note);
             }
+            if (const std::optional<std::string> note = shifted_crop_note(video)) {
+                video.note(codes::shifted_crop, *note);
+            }
             if (video.result && video.result->frames_short && !video.result->frames_short->in_step()) {
                 video.note(codes::frame_counts, frames_short_text(*video.result->frames_short));
             }

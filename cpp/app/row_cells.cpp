@@ -14,6 +14,7 @@
 #include "vml/crop_detect.h"
 #include "vml/geometry.h"
 #include "vml/metrics.h"
+#include "vml/picture_placement.h"
 #include "vml/vship.h"
 #include "vship_names.h"
 #include "window_helpers.h"
@@ -185,6 +186,29 @@ QString crop_detail(const QString& label, const VideoInfo& info, const std::opti
                     {"sides", sides.join(", ")},
                     {"cropped", size_text(crop->w, crop->h)},
                     {"full", size_text(width, height)}});
+}
+
+// The Scaling cell's note on an encode cut a few lines off the reference's picture (compared_picture_shift).
+QString shifted_crop_detail(const PictureShift& shift, const CropBox& compared) {
+    // Each side's lines, as crop_detail names them
+    const auto sides = [](const BarEdges& edges) {
+        QStringList named;
+        for (const auto& [side, pixels] : {std::pair{N_("top {pixels} px"), edges.top},
+                                           std::pair{N_("bottom {pixels} px"), edges.bottom},
+                                           std::pair{N_("left {pixels} px"), edges.left},
+                                           std::pair{N_("right {pixels} px"), edges.right}}) {
+            if (pixels != 0) {
+                named.append(app::tr(side, {{"pixels", pixels}}));
+            }
+        }
+        return named.join(", ");
+    };
+    return app::tr("The test video was cut a few lines off the reference's picture when it was encoded: it keeps "
+                   "lines of the reference's black bars ({kept}) and lacks lines of its picture ({lacked}). Only "
+                   "the picture both show was compared ({size}); the lines it lacks are not scored.",
+                   {{"kept", sides(shift.kept)},
+                    {"lacked", sides(shift.lacked)},
+                    {"size", size_text(compared.w, compared.h)}});
 }
 
 }  // namespace
@@ -409,8 +433,21 @@ ScalingNote resize_mismatch(const RowData& row_data, const std::optional<VideoIn
     const Size test = run != nullptr || test_crop ? content_size(distorted, test_crop)
                                                   : Size{distorted.width, distorted.height};
     if (reference == test) {
-        return {QString(), app::tr("Reference and test video are compared at the same {size} -- no scaling needed.",
-                              {{"size", size_text(reference.first, reference.second)}})};
+        const QString same = app::tr("Reference and test video are compared at the same {size} -- no scaling needed.",
+                                     {{"size", size_text(reference.first, reference.second)}});
+        // An encode cut a few lines off the reference's picture (picture_placement.h): said, as it lacks lines of
+        // the picture, which are not scored. Worked out once the run is whole (CompletedRun::picture_shift).
+        if (run != nullptr && !run->partial && !row_data.options.resample_test) {
+            if (!run->picture_shift) {
+                run->picture_shift = compared_picture_shift(row_data.options.crop_mode, source, distorted,
+                                                            source_crop, test_crop);
+            }
+            if (*run->picture_shift && source_crop) {
+                return {app::tr("Crop shifted"), same + "\n\n" + shifted_crop_detail(**run->picture_shift, *source_crop),
+                        true};
+            }
+        }
+        return {QString(), same};
     }
     if (run == nullptr && !row_data.options.resample_test && !crops_unusable) {
         // Before a run, by the shapes of the pictures as displayed, as the run

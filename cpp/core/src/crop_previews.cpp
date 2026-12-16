@@ -287,7 +287,9 @@ std::vector<std::string> preview_command(const std::string& ffmpeg, const std::s
 void add_picture(Pictures& pictures, LumaPicture&& picture, Keep keep) {
     pictures.width = picture.width;
     pictures.height = picture.height;
-    pictures.edges.push_back(picture_edges(picture));
+    BarEdges passed_over;
+    const std::optional<BarEdges> bars = picture_edges(picture, &passed_over);
+    pictures.edges.push_back(bars ? std::optional(JudgedPicture{*bars, passed_over}) : std::nullopt);
     pictures.digests.push_back(luma_digest(picture));
     if (keep == Keep::luma) {
         pictures.lumas.push_back(std::move(picture));

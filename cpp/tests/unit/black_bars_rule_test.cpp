@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -54,7 +55,18 @@ TEST(BlackBarsRule, FindsEachPicturesBars) {
     // hundredth of the height, with picture right below it, so no bar
     LumaPicture dim_top = picture(0);
     std::memset(dim_top.luma.data(), 20, 192);
-    EXPECT_EQ(picture_edges(dim_top), (BarEdges{0, 0, 0, 0}));
+    BarEdges passed_over;
+    EXPECT_EQ(picture_edges(dim_top, &passed_over), (BarEdges{0, 0, 0, 0}));
+    EXPECT_EQ(passed_over, (BarEdges{1, 0, 0, 0}));  // the dark line it passed over, said
+    // An encode cut 1920x804 from row 130 of a picture at row 138: its 8 rows of bar are a hundredth of its height,
+    // passed over and said; 6 rows are under it, cut as bars
+    LumaPicture shifted{64, 804, std::vector<std::uint8_t>(64 * 804, 120)};
+    std::memset(shifted.luma.data(), 16, 64 * 8);
+    EXPECT_EQ(picture_edges(shifted, &passed_over), (BarEdges{0, 0, 0, 0}));
+    EXPECT_EQ(passed_over, (BarEdges{8, 0, 0, 0}));
+    std::memset(shifted.luma.data() + 64 * 6, 120, 64 * 2);
+    EXPECT_EQ(picture_edges(shifted, &passed_over), (BarEdges{6, 0, 0, 0}));
+    EXPECT_EQ(passed_over, (BarEdges{0, 0, 0, 0}));
     // A dark picture (a quarter or more of an edge dark) says nothing
     EXPECT_EQ(picture_edges(picture(27)), std::nullopt);
     EXPECT_EQ(picture_edges(LumaPicture{192, 108, std::vector<std::uint8_t>(192 * 108, 16)}), std::nullopt);
@@ -78,7 +90,11 @@ TEST(BlackBarsRule, TakesTheMedianOfThePicturesBars) {
     EXPECT_EQ(handbrake_box({full, full, full, full, scope, scope, scope, scope, scope}, 10, 3840, 2076, &findings),
               (CropBox{3840, 2076, 0, 0}));
     // What it was decided from, for the results file
-    EXPECT_EQ(findings, (BarFindings{10, 9, scope, full, true, false}));
+    EXPECT_EQ(findings, (BarFindings{10, 9, scope, full, true, false, std::nullopt}));
+    // With the dark lines each picture's rule passed over: their median too
+    const std::vector<BarEdges> passed{{8, 0, 0, 0}, {0, 0, 0, 0}, {8, 0, 0, 0}};
+    handbrake_box({full, full, full}, 3, 1920, 804, &findings, &passed);
+    EXPECT_EQ(findings.passed_over, (BarEdges{8, 0, 0, 0}));
     // Three of nine at the full frame: the median's bars
     EXPECT_EQ(handbrake_box({full, full, full, scope, scope, scope, scope, scope, scope}, 10, 3840, 2076),
               (CropBox{3840, 2076 - 234 - 234, 0, 234}));
@@ -92,7 +108,7 @@ TEST(BlackBarsRule, TakesTheMedianOfThePicturesBars) {
               (CropBox{1720, 804, 100, 138}));
     // Fewer than three pictures said something: the whole frame
     EXPECT_EQ(handbrake_box({letterbox, letterbox}, 10, 1920, 1080, &findings), (CropBox{1920, 1080, 0, 0}));
-    EXPECT_EQ(findings, (BarFindings{10, 2, {}, {}, false, true}));
+    EXPECT_EQ(findings, (BarFindings{10, 2, {}, {}, false, true, std::nullopt}));
     // ... but a video too short for three judged on the ones it has
     EXPECT_EQ(handbrake_box({letterbox}, 1, 1920, 1080), (CropBox{1920, 804, 0, 138}));
     EXPECT_EQ(handbrake_box({}, 0, 1920, 1080), (CropBox{1920, 1080, 0, 0}));
