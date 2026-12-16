@@ -74,7 +74,7 @@ enum VmafPoolingMethod {
  *                    if cpumask & 2:  disable SSE3/SSSE3
  *                    if cpumask & 4:  disable SSE4.1
  *                    if cpumask & 8:  disable AVX2
- *                    if cpumask & 16: disable AVX512
+ *                    if cpumask & 16: disable AVX512 (but not AVX512ICL: 48 disables both)
  *                    if cpumask & 32: disable AVX512ICL
  * 
  * @param gpumask     Restrict permitted GPU operations.

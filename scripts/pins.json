@@ -22,8 +22,8 @@
 
   "libvmaf_fast_about": "The release fetch_libvmaf_fast.ps1 installs; the SHA-256 is its Windows archive's",
   "libvmaf_fast_url": "https://github.com/4KVCD/libvmaf-fast.git",
-  "libvmaf_fast_release": "v1.4.1",
-  "libvmaf_fast_release_sha256": "9be26497ae1f38a95a94a576b5270be536ac89b89e2a6a0a2f4288478f5cfc1f",
+  "libvmaf_fast_release": "v1.5",
+  "libvmaf_fast_release_sha256": "b78e5c265e0b2f600d0b1ba7a4514cf3f96d0d384e59ddf4fc94a1ae8b6b2d33",
 
   "macos_vmaf_vulkan_about": "The commit vmaf_vulkan.dylib is built from: Windows' (libvmaf-fast.json's). Moved with it once the engine has been checked on a Mac",
   "macos_vmaf_vulkan_commit": "87c992b089e76572be77e08fa7e98f4371e1d1bf",
