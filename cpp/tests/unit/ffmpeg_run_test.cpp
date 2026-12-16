@@ -467,13 +467,13 @@ TEST(SizeChanges, ATestVideoRebuiltAtItsOwnSizeKeepsIt) {
     const std::string size_changes = "its picture size changes partway through";
     EXPECT_EQ(flipped_marks.after(VideoSizeChanged(flipped.path, std::pair(640, 360)), "bicubic"),
               "a video's format changes partway");
-    EXPECT_EQ(software_decoding_rule(flipped, true, MacGpuDecoding::on), format_changes);
+    EXPECT_EQ(software_decoding_rule(flipped, true), format_changes);
     EXPECT_EQ(flipped.scaled_to, std::pair(640, 360));
     flipped_marks.finished();
     SizeChangeMarks resized_marks(source, resized);
     EXPECT_EQ(resized_marks.after(VideoSizeChanged(resized.path, std::pair(320, 180)), "bicubic"),
               "a video's picture size changes partway");
-    EXPECT_EQ(software_decoding_rule(resized, true, MacGpuDecoding::on), size_changes);
+    EXPECT_EQ(software_decoding_rule(resized, true), size_changes);
     EXPECT_EQ(resized.scaled_to, std::pair(1280, 720));
     resized_marks.finished();
 

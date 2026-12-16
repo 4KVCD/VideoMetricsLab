@@ -125,32 +125,23 @@ bool gpu_decodes_exactly(const std::string& codec);
 // that fails, and nothing elsewhere than on a Mac.
 void warm_video_toolbox();
 
-// Which videos a caller decodes on a Mac's GPU (FFmpeg's -hwaccel
-// videotoolbox), where VideoToolbox decodes the video; scores and crops were
-// checked identical to software decoding. Through FFmpeg, VideoToolbox
-// decodes one picture after another: on an M1 Pro an 8-bit video comes at
-// 160-250 pictures a second at 1080p whatever the codec, where the CPU's
-// cores decode H.264 at about 1000, while 10-bit HEVC comes faster than the
-// CPU decodes it (about 460 against 280). H.265's 4:2:2 and 4:4:4 come at
-// about 200 at either depth, where the cores decode 240-300 at 10 bits and
-// over 1000 at 8.
-// - on: every video the GPU decodes, but 4:2:2 and 4:4:4 only above 1440p
-//   (macs_gpu_keeps_up). The Vship pass, whose metrics are slower than that
-//   anyway, and which so saves the CPU.
-// - deep: only 4:2:0 video and ProRes deeper than 8 bits. The libvmaf routes
-//   (VMAF, VMAF NEG, VMAF v1, PSNR, SSIM, XPSNR), the resolution test and
-//   black-bar detection, whose pace the decoding sets.
-// - off: none. Playback's FFmpeg fallback: on a Mac FFmpeg has no Vulkan
-//   device for its libplacebo modes, so only its CPU mode runs, which decodes
-//   in software, and VideoToolbox would only add an attempt that fails.
-//   Video Compare's own player decodes on the GPU.
-enum class MacGpuDecoding { off, deep, on };
+// Whether a caller may decode on a Mac's GPU (FFmpeg's -hwaccel videotoolbox),
+// as it then does every video VideoToolbox decodes; scores and crops were
+// checked identical to software decoding. Everywhere but in playback's FFmpeg
+// fallback: on a Mac FFmpeg has no Vulkan device for its libplacebo modes, so
+// only its CPU mode runs, which decodes in software, and VideoToolbox would
+// only add an attempt that fails. (Video Compare's own player decodes on the
+// GPU.)
+// On purpose where the CPU is faster too, to keep it free: through FFmpeg,
+// VideoToolbox decodes one picture after another, on an M1 Pro 160-250 8-bit
+// ones a second at 1080p, where the CPU's cores decode H.264 at about 1000.
+enum class MacGpuDecoding { off, on };
 
 // The -hwaccel to start a video with, or nothing for software decoding
 // (always for a codec gpu_decodes_exactly refuses).
 std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                        const std::string& codec, const std::string& pix_fmt, int width, int height,
-                                       MacGpuDecoding mac = MacGpuDecoding::deep);
+                                       MacGpuDecoding mac = MacGpuDecoding::on);
 
 // Whether `video` is H.264 in a 4:4:4 profile ("High 4:4:4 Predictive",
 // "High 4:4:4", "High 4:4:4 Intra", "CAVLC 4:4:4"), which may hold lossless
@@ -188,7 +179,7 @@ bool take_read_details(VideoInfo& saved, const VideoInfo& read);
 // Apple's, or on a graphics card by FFmpeg's Vulkan decoder ("vulkan"), for
 // the app's own decoders (ffmpeg_hwaccel).
 std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities, GpuVendor vendor,
-                                       const VideoInfo& video, MacGpuDecoding mac = MacGpuDecoding::deep);
+                                       const VideoInfo& video, MacGpuDecoding mac = MacGpuDecoding::on);
 
 // Whether `video`'s film grain, as it is scored (film_grain_scoring.h), needs
 // software decoding rather than FFmpeg's `hwaccel` decoding ("d3d11va" for
@@ -202,15 +193,12 @@ std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities,
 bool grain_needs_software_decoding(const VideoInfo& video, const std::string& hwaccel);
 
 // Why `info` is decoded in software, for the log: GPU decoding is off (not
-// `gpu_decode`), or what pick_decode refuses in it, given the caller's `mac`
-// (a Mac's 8-bit video under deep).
-std::string software_decoding_reason(const VideoInfo& info, bool gpu_decode,
-                                     MacGpuDecoding mac = MacGpuDecoding::on);
+// `gpu_decode`), or what pick_decode refuses in it.
+std::string software_decoding_reason(const VideoInfo& info, bool gpu_decode);
 
 // The same, where one of those rules is why; nothing where they let a GPU
 // decode it (and only this PC's decoders, or a failure, can say why not).
-std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gpu_decode,
-                                                  MacGpuDecoding mac = MacGpuDecoding::on);
+std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gpu_decode);
 
 // Why each video of a pass was decoded on the CPU, for the results JSON;
 // empty for a video decoded on the GPU.
@@ -226,14 +214,13 @@ struct SoftwareDecodingWhy {
 // gpu_decoding_distrusted), else no decoder here for its codec.
 SoftwareDecodingWhy software_decoding_why(const std::optional<HardwareDecoding>& plan, const VideoInfo& source,
                                           const VideoInfo& distorted, bool gpu_decode,
-                                          const std::optional<std::string>& gpu_decoding_failure,
-                                          MacGpuDecoding mac = MacGpuDecoding::on);
+                                          const std::optional<std::string>& gpu_decoding_failure);
 
 // The plan for a comparison of two videos (pick_decode for each): software
 // decoding for a video whose size changes (VideoInfo::scaled_to).
 HardwareDecoding plan_hardware_decoding(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                         const VideoInfo& source, const VideoInfo& distorted,
-                                        MacGpuDecoding mac = MacGpuDecoding::deep);
+                                        MacGpuDecoding mac = MacGpuDecoding::on);
 
 // The -hwaccel FFmpeg itself is started with for `video`, given the one picked
 // for it (`hwaccel`: pick_decode): none for ProRes, whose 4:2:2 only the app's

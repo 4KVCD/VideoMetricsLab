@@ -697,14 +697,12 @@ ComparisonResult score_pair(const RunEnvironment& environment, const VideoInfo& 
 // Logs why each video the plan leaves off the GPU is decoded in software, as
 // the run's status line says only that it is ("cpu"). Not VVC: the plan never
 // takes it, as VVdeC or vvdec-vulkan decodes it, and they log that themselves.
-// `mac` is the plan's.
-void log_software_decoding(const HardwareDecoding& decoding, const VideoInfo& source, const VideoInfo& distorted,
-                           MacGpuDecoding mac) {
-    const auto log_video = [mac](const std::optional<std::string>& hwaccel, const VideoInfo& video,
+void log_software_decoding(const HardwareDecoding& decoding, const VideoInfo& source, const VideoInfo& distorted) {
+    const auto log_video = [](const std::optional<std::string>& hwaccel, const VideoInfo& video,
                                  const char* label) {
         if (!hwaccel && ascii_lower(video.codec_name) != "vvc") {
             logger.info(std::string(label) + " is decoded in software: " +
-                        software_decoding_reason(video, true, mac));
+                        software_decoding_reason(video, true));
         }
     };
     log_video(decoding.source, source, "The source");
@@ -717,12 +715,11 @@ HardwareDecoding run_decoding(const RunEnvironment& environment, const VmafOptio
     if (!options.gpu_decode) {
         return {};
     }
-    constexpr MacGpuDecoding mac = MacGpuDecoding::deep;  // the decoding sets the pace here
     const HardwareDecoding decoding =
-        plan_hardware_decoding(environment.decoding, options.gpu_vendor, source, distorted, mac);
-    log_software_decoding(decoding, source, distorted, mac);
+        plan_hardware_decoding(environment.decoding, options.gpu_vendor, source, distorted);
+    log_software_decoding(decoding, source, distorted);
     if (on_status) {
-        on_status(decoding_why_status(decoding, source, distorted, mac));
+        on_status(decoding_why_status(decoding, source, distorted));
     }
     return decoding;
 }

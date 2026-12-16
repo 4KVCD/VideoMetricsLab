@@ -671,7 +671,7 @@ PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const
         return scored.options.gpu_decode &&
                (detects_black_bars(scored.options.crop_mode) ||
                 plan_hardware_decoding(scored.environment.decoding, scored.options.gpu_vendor, scored.source,
-                                       scored.distorted, MacGpuDecoding::on)
+                                       scored.distorted)
                     .uses_gpu());
     };
     ScoresOrigin origin(scored, routes, hooks.on_status);

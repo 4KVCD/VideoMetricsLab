@@ -88,10 +88,9 @@ RunStatus decoding_status(const std::string& doing, const HardwareDecoding& deco
             restart, now};
 }
 
-RunStatus decoding_why_status(const HardwareDecoding& plan, const VideoInfo& source, const VideoInfo& distorted,
-                              MacGpuDecoding mac) {
+RunStatus decoding_why_status(const HardwareDecoding& plan, const VideoInfo& source, const VideoInfo& distorted) {
     RunStatus status{"", StatusKind::decoding_why};
-    status.decoding_why = software_decoding_why(plan, source, distorted, true, std::nullopt, mac);
+    status.decoding_why = software_decoding_why(plan, source, distorted, true, std::nullopt);
     return status;
 }
 

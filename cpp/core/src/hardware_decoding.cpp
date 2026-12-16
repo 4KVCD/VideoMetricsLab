@@ -566,9 +566,6 @@ std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities,
     if (!downloads_from_gpu(pix_fmt, width, height) || !gpu_decodes_exactly(codec)) {
         return std::nullopt;
     }
-    if (mac == MacGpuDecoding::deep) {
-        mac = bit_depth(pix_fmt) > 8 ? MacGpuDecoding::on : MacGpuDecoding::off;
-    }
     std::optional<std::string> hwaccel = pick_hwaccel(capabilities, vendor, codec, mac);
     // Intel's, AMD's and Apple's GPUs do not decode H.264 deeper than 8 bits
     // (FFmpeg then decodes it in software and the download fails), nor
@@ -659,18 +656,15 @@ std::optional<std::string> other_chroma_format(const VideoInfo& video) {
     return formats.contains(format) ? std::optional(format) : std::nullopt;
 }
 
-// Whether its file says it is interlaced, as much broadcast and camera 4:2:2 is: the app's GPU decoders take
-// progressive video alone.
+// Whether its file says it is interlaced, as much broadcast and camera 4:2:2 is: NVIDIA's, Intel's and AMD's
+// decoders in the app take progressive video alone, and Apple's no interlaced H.264.
 bool said_interlaced(const VideoInfo& video) {
     return !video.field_order.empty() && video.field_order != "progressive" && video.field_order != "unknown";
 }
 
-// Whether a Mac's GPU decodes a 4:2:2 or 4:4:4 video without making the metrics wait (MacGpuDecoding). It decodes about
-// 200 pictures a second of them at 1080p, the CPU more. SSIMULACRA2 on an M1 Pro, both videos in the layout: at 4K as fast
-// as with the CPU's decoder, for a fifth of the CPU time; at 1080p 8-15 % slower. No size between them was timed.
-bool macs_gpu_keeps_up(const VideoInfo& video, MacGpuDecoding mac) {
-    constexpr long long too_small = 2560LL * 1440;
-    return mac == MacGpuDecoding::on && static_cast<long long>(video.width) * video.height > too_small;
+// What VideoToolbox refuses on an M1 Pro, through FFmpeg too ("hwaccel initialisation returned error").
+bool interlaced_h264(const VideoInfo& video) {
+    return ascii_lower(video.codec_name) == "h264" && said_interlaced(video);
 }
 
 // pick_decode for a video of other_chroma_format's `format`, which only the app decodes on a GPU. H.264's 4:4:4
@@ -686,9 +680,6 @@ std::optional<std::string> pick_other_chroma(const DecodingCapabilities& capabil
     const auto takes = hwaccel ? capabilities.other_chroma.find(*hwaccel) : capabilities.other_chroma.end();
     const bool taken = takes != capabilities.other_chroma.end() &&
                        takes->second.contains(ascii_lower(video.codec_name) + " " + format);
-    if (hwaccel == "videotoolbox" && !macs_gpu_keeps_up(video, mac)) {
-        return std::nullopt;
-    }
     return taken && !grain_needs_software_decoding(video, *hwaccel) ? hwaccel : std::nullopt;
 }
 
@@ -703,7 +694,7 @@ std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities,
         if (capabilities.vulkan_prores) {
             return std::string(vulkan_prores_hwaccel);
         }
-        // Else Apple's alone, where the caller has it decode any video: 10 bits are deep (MacGpuDecoding)
+        // Else Apple's alone
         return pick_hwaccel(capabilities, vendor, video.codec_name, MacGpuDecoding::on);
     }
     if (const std::optional<std::string> format = other_chroma_format(video)) {
@@ -723,7 +714,7 @@ std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities,
         !(hwaccel == "cuda" && capabilities.nvidia_decodes_10bit_h264 == true)) {
         return std::nullopt;
     }
-    if (video.monochrome_h264) {
+    if (video.monochrome_h264 || (hwaccel == "videotoolbox" && interlaced_h264(video))) {
         return std::nullopt;
     }
     return hwaccel;
@@ -735,26 +726,19 @@ static std::string no_decoder_here(const VideoInfo& info) {
 }
 
 // software_decoding_rule's reasons that are a Mac's alone.
-static std::optional<std::string> macs_rule([[maybe_unused]] const VideoInfo& info,
-                                            [[maybe_unused]] MacGpuDecoding mac) {
+static std::optional<std::string> macs_rule([[maybe_unused]] const VideoInfo& info) {
 #ifdef __APPLE__
-    const std::string codec = ascii_lower(info.codec_name);
-    if (other_chroma_format(info)) {  // the GPU decodes H.265's alone
-        return codec == "hevc" && !macs_gpu_keeps_up(info, mac)
-                   ? std::optional(info.pix_fmt + " video decodes faster on the CPU than through the Mac's GPU decoder")
-                   : std::nullopt;
-    }
-    if (codec == "av1" && !info.film_grain) {
+    if (ascii_lower(info.codec_name) == "av1" && !info.film_grain) {
         return "its film grain is not known, and Apple's decoder may leave it out";
     }
-    if (mac == MacGpuDecoding::deep && bit_depth(info.pix_fmt) <= 8) {
-        return "8-bit video decodes faster on the CPU than through the Mac's GPU decoder";
+    if (interlaced_h264(info)) {
+        return "it is interlaced H.264, which the Mac's GPU decoder does not take";
     }
 #endif
     return std::nullopt;
 }
 
-std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gpu_decode, MacGpuDecoding mac) {
+std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gpu_decode) {
     if (!gpu_decode) {
         return "GPU decoding is off";
     }
@@ -769,7 +753,7 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
         if (said_interlaced(info)) {
             return "it is interlaced " + info.pix_fmt;
         }
-        return macs_rule(info, mac);
+        return std::nullopt;
     }
     if (!downloads_from_gpu(info.pix_fmt, info.width, info.height)) {
         return "GPU decoding takes 8 or 10 bits and an even size, not " + info.pix_fmt + " at " +
@@ -810,17 +794,16 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
                    ? "no GPU decoder here for av1 that leaves its film grain out (AMD's and Apple's cannot)"
                    : "no GPU decoder here for av1 known to add its film grain (Apple's is not)";
     }
-    return macs_rule(info, mac);
+    return macs_rule(info);
 }
 
-std::string software_decoding_reason(const VideoInfo& info, bool gpu_decode, MacGpuDecoding mac) {
-    return software_decoding_rule(info, gpu_decode, mac).value_or(no_decoder_here(info));
+std::string software_decoding_reason(const VideoInfo& info, bool gpu_decode) {
+    return software_decoding_rule(info, gpu_decode).value_or(no_decoder_here(info));
 }
 
 SoftwareDecodingWhy software_decoding_why(const std::optional<HardwareDecoding>& plan, const VideoInfo& source,
                                           const VideoInfo& distorted, bool gpu_decode,
-                                          const std::optional<std::string>& gpu_decoding_failure,
-                                          MacGpuDecoding mac) {
+                                          const std::optional<std::string>& gpu_decoding_failure) {
     const auto why = [&](const std::optional<std::string>& decoder, const VideoInfo& video) -> std::string {
         if (decoder) {
             return {};
@@ -829,7 +812,7 @@ SoftwareDecodingWhy software_decoding_why(const std::optional<HardwareDecoding>&
         if (ascii_lower(video.codec_name) == "vvc") {
             return "VVdeC decodes it on the CPU";
         }
-        if (std::optional<std::string> rule = software_decoding_rule(video, gpu_decode, mac)) {
+        if (std::optional<std::string> rule = software_decoding_rule(video, gpu_decode)) {
             return *rule;
         }
         if (is_prores_422(video) && vulkan_prores_turned_off()) {

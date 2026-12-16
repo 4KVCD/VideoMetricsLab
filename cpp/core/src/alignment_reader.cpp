@@ -98,23 +98,20 @@ void keep_read(const std::string& key, const Fingerprints& prints) {
 
 AlignmentDecoders alignment_decoders(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                      const VideoInfo& reference, const VideoInfo& test) {
-    const auto pixels = [](const VideoInfo& video) { return video.width * static_cast<long long>(video.height); };
     const auto decoder = [&](const VideoInfo& video) -> std::optional<std::string> {
         if (video.scaled_to) {
             return std::nullopt;
         }
         const std::optional<std::string> picked = pick_decode(capabilities, vendor, video);
-        const long long smallest = picked == "videotoolbox" ? videotoolbox_read_pixels : gpu_read_pixels;
         // ProRes on the CPU: each picture stands alone, so a read decodes only those it asks for
-        return picked && picked != vulkan_prores_hwaccel && pixels(video) > smallest ? picked : std::nullopt;
+        if (!picked || picked == vulkan_prores_hwaccel) {
+            return std::nullopt;
+        }
+        const long long pixels = video.width * static_cast<long long>(video.height);
+        const bool large_enough = picked == "qsv" ? pixels > gpu_read_pixels : pixels >= gpu_read_pixels;
+        return large_enough || picked == "videotoolbox" ? picked : std::nullopt;
     };
-    AlignmentDecoders decoders{decoder(reference), decoder(test)};
-    // Both on the one decoder only where both are large: otherwise the video costlier in software keeps it
-    if (decoders.reference && decoders.test && std::min(pixels(reference), pixels(test)) <= shared_decoder_pixels) {
-        const auto cost = [&](const VideoInfo& video) { return std::pair(pixels(video), video.bit_rate); };
-        (cost(test) > cost(reference) ? decoders.reference : decoders.test).reset();
-    }
-    return decoders;
+    return {decoder(reference), decoder(test)};
 }
 
 namespace {

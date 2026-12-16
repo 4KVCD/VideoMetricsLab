@@ -133,21 +133,17 @@ private:
     }
 
     PerceptualTaskOutput run_pass(const std::vector<std::string>& keys, const ProgressCallback& progress) const {
-        // On a Mac every video VideoToolbox decodes, 8-bit ones too (4:2:2
-        // and 4:4:4 above 1440p): the pass is slower than its decoding
-        // (MacGpuDecoding).
         const PassPlan plan{keys,
                             device_,
                             source_crop_,
                             distorted_crop_,
                             request_.options.gpu_decode
                                 ? plan_hardware_decoding(request_.environment.decoding, request_.options.gpu_vendor,
-                                                         request_.source, request_.distorted, MacGpuDecoding::on)
+                                                         request_.source, request_.distorted)
                                 : HardwareDecoding{},
                             build_};
         if (hooks_.on_status && request_.options.gpu_decode) {
-            hooks_.on_status(
-                decoding_why_status(plan.decoding, request_.source, request_.distorted, MacGpuDecoding::on));
+            hooks_.on_status(decoding_why_status(plan.decoding, request_.source, request_.distorted));
         }
         return make_pass_(request_, plan, progress, hooks_.on_status, cancel_);
     }

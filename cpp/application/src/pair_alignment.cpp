@@ -79,15 +79,12 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
             return taken(*saved, request, true);
         }
     }
-    // Which GPU decoders FFmpeg has (the first asking starts FFmpeg, ~0.3 s; remembered after), only where a video
-    // is large enough for alignment_decoders to give it one. The black bars are found with the same decoders as the
-    // reads, as a run finds them with its own: the GPU's frames are downloaded and match software's bit for bit
-    // (alignment_decoders keeps only exact decoding), so the boxes are the same.
-    const auto large = [](const VideoInfo& video) {
-        return video.width * static_cast<long long>(video.height) > gpu_read_pixels;
-    };
+    // Which GPU decoders FFmpeg has: the first asking starts FFmpeg (~0.3 s), and is remembered for the run. The black
+    // bars are found with the same decoders as the reads, as a run finds them with its own: the GPU's frames are
+    // downloaded and match software's bit for bit (alignment_decoders keeps only exact decoding), so the boxes are the
+    // same.
     AlignmentDecoders decoders;
-    if (request.gpu_decode && (large(request.reference) || large(request.test))) {
+    if (request.gpu_decode) {
         try {
             decoders = alignment_decoders(DecodingCapabilities::remembered(request.ffmpeg), request.gpu_vendor,
                                           request.reference, request.test);

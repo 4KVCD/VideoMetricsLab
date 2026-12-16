@@ -63,37 +63,21 @@ struct AlignmentDecoders {
     std::optional<std::string> test;
 };
 
-// The decoders alignment_decoders gives only to videos larger than this
-// (1280x720 in pixels; a Mac's VideoToolbox: larger than
-// videotoolbox_read_pixels). Whole reads by FFmpeg, lone, 8 P-cores of a 285K,
-// software against an RTX 5090 (cuda) and the 285K's Intel GPU (d3d11va): 480p 0.19 s
-// against 0.39 and 0.45 s; 720p 0.50 against 0.52 and 0.62 s; 1080p 1.01
-// against 0.71 and 0.88 s. Below 1080p the GPU decoder's start-up costs more
-// than it saves.
+// The decoders alignment_decoders gives only to videos of this size and larger
+// (1280x720 in pixels; Intel's: only to larger ones), but for a Mac's, given to
+// any. Whole reads by FFmpeg, lone, 8 P-cores of a 285K, software against an
+// RTX 5090 (cuda) and the 285K's Intel GPU (d3d11va): 480p 0.19 s against 0.39
+// and 0.45 s; 720p 0.50 against 0.52 and 0.62 s; 1080p 1.01 against 0.71 and
+// 0.88 s. The GPU's also keep the CPU free, for which somewhat slower reads are
+// taken: both videos of a 1080p pair on the one decoder of an RTX 3070, 1.70 s
+// against 1.54 s in software. Intel's takes too long at 720p: that against a
+// 480p video lined up in 3.23 s with the 285K's, in 1.72 s in software (an RTX
+// 5090: 1.57 s).
 inline constexpr long long gpu_read_pixels = 1280LL * 720LL;
 
-// A pair's two videos share one GPU decoder (a typical PC has one). Where
-// either is no larger than this (1920x1080), only one of them is read on it
-// (alignment_decoders). A 1080p pair's whole reads, both side by side: on an
-// RTX 3070 with an i7-10700, software 1.54 s, both on the GPU 1.70 s (10 %
-// slower), one on it 1.45 s (6 % faster); on a 285K's Intel GPU, software
-// 1.89 s, both on it 1.71 s, the reference (H.264 at 19 Mb/s) on it 1.39 s.
-// A 4K HEVC pair, both on the 3070's decoder: 25 % faster than software.
-inline constexpr long long shared_decoder_pixels = 1920LL * 1080LL;
-
-// The size a video must exceed for a Mac's VideoToolbox to read it
-// (1920x1080 in pixels): on an M1 Pro, a 1080p 8-bit pair (H.264 and HEVC)
-// was slower with it (1.79 s against 1.09 s): VideoToolbox decodes 8-bit
-// 1080p at 145-290 pictures a second there, the CPU's cores at 350-565.
-inline constexpr long long videotoolbox_read_pixels = 1920LL * 1080LL;
-
 // The decoders of a pair's alignment reads: pick_decode's for each video
-// (every rule of exact decoding applies; on a Mac, a video deeper than 8 bits
-// only: MacGpuDecoding::deep), where the video is large enough
-// (gpu_read_pixels, videotoolbox_read_pixels). Where both get one and either
-// is no larger than shared_decoder_pixels, only the video costlier to decode
-// in software keeps it: the one with more pixels, then the higher bitrate,
-// then the reference. A video whose size changes is decoded in software
+// (every rule of exact decoding applies), where the video is large enough
+// (gpu_read_pixels). A video whose size changes is decoded in software
 // (plan_hardware_decoding).
 AlignmentDecoders alignment_decoders(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                      const VideoInfo& reference, const VideoInfo& test);

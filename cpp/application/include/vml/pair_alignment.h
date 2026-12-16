@@ -41,8 +41,8 @@ struct PairAlignmentRequest {
     std::optional<long long> center;
     AlignmentOptions options;
     // Settings' GPU decoding and GPU maker, as the pair's run takes them: the
-    // alignment's reads of a video larger than 1080p decode on an NVIDIA GPU
-    // where it decodes it exactly (alignment_decoders).
+    // alignment's reads decode on the GPU where it decodes the video exactly
+    // and the video is large enough (alignment_decoders).
     bool gpu_decode = false;
     GpuVendor gpu_vendor = GpuVendor::automatic;
 };
