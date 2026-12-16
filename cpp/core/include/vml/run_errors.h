@@ -28,6 +28,15 @@ public:
     using VmafRunError::VmafRunError;
 };
 
+// The GPU's video decoder failed partway through a pass, or gave wrong pictures (distrust_failed_decoder): run_vmaf
+// and run_resample_test make the whole task again with the videos decoded on the CPU (rescored_on_cpu_if_distrusted).
+// Not a VmafRunError, which a run read from a seek would answer by reading from the start on the GPU
+// (again_from_start_if_seeked).
+class GpuDecodingWrong : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 // Whether `error` ends the run, or its pass, whatever route scores it: the
 // user's Cancel (Cancelled); a test video whose size changed partway
 // (VideoSizeChanged), for which run_vmaf and run_perceptual_task make the
@@ -35,8 +44,8 @@ public:
 // app's decoder cannot give the pictures of (FilmGrainRefusal), final
 // because every route decodes it with that same decoder (grain_feed.h); a
 // pass whose metrics did not fit in memory (MemoryShort), which the run
-// scores in halves instead; and a video that ends early
-// (ComparisonCutShortError), as short on every route.
+// scores in halves instead; a GPU's decoder found wrong (GpuDecodingWrong); and
+// a video that ends early (ComparisonCutShortError), as short on every route.
 // The parts that try another route or report a metric as failed hand these
 // on first, as they are.
 bool ends_the_run(const std::exception& error);

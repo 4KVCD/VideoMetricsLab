@@ -312,9 +312,9 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
 // The plan's metrics outside FFmpeg's filters: where this process has a decoder for each video (decoders_here), the
 // videos are decoded here, by the decoder FFmpeg would have used, or by the software decoder for a video FFmpeg would
 // decode in software. The frames are the same, without FFmpeg's decoding and the CPU copies and pipes behind it.
-// Otherwise, or when that decoding fails after it has started, FFmpeg decodes them. libvmaf's CUDA code takes only
-// NVIDIA's decoder's pictures and the software decoder's, so with it VMAF and NEG without VMAF v1 are decoded here only
-// by those. score_plan watches it for memory.
+// Otherwise, or when reading a video fails after it has started, FFmpeg decodes them; a GPU's decoder that fails ends
+// the pass (GpuDecodingWrong). libvmaf's CUDA code takes only NVIDIA's decoder's pictures and the software decoder's,
+// so with it VMAF and NEG without VMAF v1 are decoded here only by those. score_plan watches it for memory.
 ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                                   const ProgressCallback& on_progress, const StatusCallback& on_status) {
     std::optional<std::pair<std::string, std::string>> decoders =
@@ -354,11 +354,16 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
                 fall_back_to_the_cpu(error, "the pass " + doing(plan), logger, on_status);
                 return score_plan_unwatched(run, options, plan, on_progress, on_status);
             }
+            if (error.gpu_decoder()) {
+                // Scores made here another way would be thrown away: the run makes the whole task again on the CPU, its
+                // black bars too, which may be found from the same decoder's pictures
+                distrust_failed_decoder(error, on_status);
+                throw GpuDecodingWrong(error.what());
+            }
             const std::optional<HardwareDecoding> other =
-                other_chroma_on_the_cpu(run.decoding, run.source, run.distorted, error.gpu_decoder());
+                other_chroma_on_the_cpu(run.decoding, run.source, run.distorted, false);
             if (other && error.kind() != DecodeFailure::timestamps_repeat) {
                 say_decoded_on_the_cpu(error, "the pass " + doing(plan), logger, on_status);
-                distrust_failed_decoder(error, on_status);
                 return score_plan_unwatched(run.with_decoding(*other), options, plan, on_progress, on_status);
             }
             // FFmpeg decodes the videos; one whose packets repeat timestamps, in the pair's later passes too
@@ -367,7 +372,6 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
                                 "Decoding for " +
                                     (plan.backend == PlanRoute::cpu ? metric_names(plan) : "VMAF on the GPU") + " failed",
                                 logger, on_status, &videos);
-            distrust_failed_decoder(error, on_status);
         }
     }
     if (plan.vship) {
@@ -449,7 +453,8 @@ ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>&
     try {
         return score(run.with_cancel(pass), progress);
     } catch (const std::exception& error) {
-        if (run.cancel.cancelled() || dynamic_cast<const MemoryShort*>(&error) != nullptr) {
+        if (run.cancel.cancelled() || dynamic_cast<const MemoryShort*>(&error) != nullptr ||
+            dynamic_cast<const GpuDecodingWrong*>(&error) != nullptr) {
             throw;
         }
         std::optional<MemoryShortage> shortage = watch.shortage();

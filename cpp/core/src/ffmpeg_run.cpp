@@ -892,6 +892,8 @@ std::optional<ComparisonResult> resample_test_on_gpu(const RunEnvironment& envir
         throw;
     } catch (const VideoSizeChanged&) {
         throw;  // run_resample_test refuses it
+    } catch (const GpuDecodingWrong&) {
+        throw;  // and makes the test again on the CPU
     } catch (const std::exception& error) {
         logger.warning(std::string("The resolution test on the GPU failed; FFmpeg makes it: ") + error.what());
         return std::nullopt;

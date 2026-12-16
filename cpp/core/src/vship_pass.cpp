@@ -331,10 +331,13 @@ private:
             logger.info("Vship: the " + video.label + " is decoded by FFmpeg");
         } else {
             const std::optional<std::string> hwaccel = ffmpeg_hwaccel(video.hwaccel, video.info);
+            const bool distrusted = hwaccel && gpu_decoding_distrusted();  // as ffmpeg_commands
+            const std::string why = distrusted
+                                        ? "the GPU's video decoding failed in this run"
+                                        : software_decoding_reason(video.info, request_.options.gpu_decode);
             logger.info("Vship: the " + video.label + " is decoded by FFmpeg " +
-                        (hwaccel ? "on the GPU (-hwaccel " + *hwaccel + ")"
-                                 : "in software (" +
-                                       software_decoding_reason(video.info, request_.options.gpu_decode) + ")"));
+                        (hwaccel && !distrusted ? "on the GPU (-hwaccel " + *hwaccel + ")"
+                                                : "in software (" + why + ")"));
         }
         std::optional<InterleavedChroma> split;
         if (video.passthrough) {

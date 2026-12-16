@@ -14,6 +14,7 @@ bool ends_the_run(const std::exception& error) {
            dynamic_cast<const VideoSizeChanged*>(&error) != nullptr ||
            dynamic_cast<const FilmGrainRefusal*>(&error) != nullptr ||
            dynamic_cast<const MemoryShort*>(&error) != nullptr ||
+           dynamic_cast<const GpuDecodingWrong*>(&error) != nullptr ||
            dynamic_cast<const ComparisonCutShortError*>(&error) != nullptr;
 }
 

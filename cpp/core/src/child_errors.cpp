@@ -16,6 +16,7 @@
 #include "vml/memory_fit.h"
 #include "vml/perceptual.h"
 #include "vml/platform/paths.h"
+#include "vml/run_errors.h"
 #include "vml/size_changes.h"
 
 namespace vml {
@@ -29,7 +30,8 @@ namespace isolated_parts {
 // (VideoSizeChanged: the run is made again), with the video and the new size where they were known; a film grain
 // refusal (FilmGrainRefusal, which the parent's fallbacks pass on rather than trying another route), with whether
 // the app's decoder failed; a pass whose metrics did not fit (MemoryShort), in the GPU's memory or the PC's; one
-// whose metrics beside VMAF failed on the GPU (GpuMetricsFailed); a video that ends early (ComparisonCutShortError);
+// whose metrics beside VMAF failed on the GPU (GpuMetricsFailed); one whose GPU decoder was found wrong
+// (GpuDecodingWrong); a video that ends early (ComparisonCutShortError);
 // and a perceptual pass that failed (PerceptualRunError, as which Vship's errors, derived from it, arrive too), with
 // FFmpeg's last lines. Any other error is a std::runtime_error with its text.
 nlohmann::json child_error_json(const std::exception& error) {
@@ -51,6 +53,9 @@ nlohmann::json child_error_json(const std::exception& error) {
     }
     if (dynamic_cast<const GpuMetricsFailed*>(&error) != nullptr) {
         return {{"error", error.what()}, {"gpu_metrics_failed", true}};
+    }
+    if (dynamic_cast<const GpuDecodingWrong*>(&error) != nullptr) {
+        return {{"error", error.what()}, {"gpu_decoding_wrong", true}};
     }
     if (dynamic_cast<const ComparisonCutShortError*>(&error) != nullptr) {  // before its base
         return {{"error", error.what()}, {"cut_short", true}};
@@ -83,6 +88,9 @@ nlohmann::json child_error_json(const std::exception& error) {
     }
     if (message.value("gpu_metrics_failed", false)) {
         throw GpuMetricsFailed(text);
+    }
+    if (message.value("gpu_decoding_wrong", false)) {
+        throw GpuDecodingWrong(text);
     }
     if (message.value("cut_short", false)) {
         throw ComparisonCutShortError(text);

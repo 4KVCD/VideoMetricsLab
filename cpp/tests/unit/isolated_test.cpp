@@ -29,6 +29,7 @@
 #include "vml/perceptual.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
+#include "vml/run_errors.h"
 #include "vml/size_changes.h"
 #include "vml/vmaf_v1_gpu.h"
 #include "vml/vship.h"
@@ -236,6 +237,9 @@ TEST_F(Isolated, AnErrorTheRunAnswersByItsTypeKeepsIt) {
     EXPECT_EQ(failed.stderr_tail(), "its last lines");
     EXPECT_STREQ(exactly<GpuMetricsFailed>(across(GpuMetricsFailed("CAMBI on the GPU failed"))).what(),
                  "CAMBI on the GPU failed");
+    const auto wrong = exactly<GpuDecodingWrong>(across(GpuDecodingWrong("the GPU's decoder failed")));
+    EXPECT_STREQ(wrong.what(), "the GPU's decoder failed");
+    EXPECT_TRUE(ends_the_run(wrong));
     // Not as its base, which the run would answer by another route
     EXPECT_STREQ(exactly<ComparisonCutShortError>(across(ComparisonCutShortError("it ends early"))).what(),
                  "it ends early");

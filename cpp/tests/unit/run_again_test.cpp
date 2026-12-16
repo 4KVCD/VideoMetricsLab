@@ -45,6 +45,9 @@ TEST(RunAgain, ARunThatFailedAfterASeekIsMadeOnceMoreFromTheStart) {
     trust_gpu_decoding();
     const auto other = []() -> int { throw std::logic_error("not a run's failure"); };
     EXPECT_THROW(again_from_start_if_seeked(other, [] { return true; }, nullptr), std::logic_error);
+    // The GPU's decoder found wrong is the CPU's to answer, not the start's
+    const auto gpu_wrong = []() -> int { throw GpuDecodingWrong("the GPU's decoder failed"); };
+    EXPECT_THROW(again_from_start_if_seeked(gpu_wrong, [] { return true; }, nullptr), GpuDecodingWrong);
     EXPECT_FALSE(range_seek_turned_off());
 }
 
