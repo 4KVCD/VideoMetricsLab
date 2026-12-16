@@ -59,9 +59,9 @@ struct CropAnswer {
     double seconds = 0.0;   // how long finding it took
 };
 
-// The answer kept for `info` now, read from the store again (a run's
-// process of its own may have found it), or nothing: the results file
-// says what a run's black bars were decided from.
+// The answer kept for `info` now, or nothing: the one this process holds,
+// else the store's, read again (a run's process of its own may have found
+// it). The results file says what a run's black bars were decided from.
 std::optional<CropAnswer> kept_crop_answer(const VideoInfo& info);
 
 // The box that cuts the video's black bars. `hwaccel` is the decoder the

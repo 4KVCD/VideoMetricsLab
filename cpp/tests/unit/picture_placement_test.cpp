@@ -242,8 +242,13 @@ public:
 
     // The store holds `boxes` alone, read afresh, as by a new session.
     void keep(const Json& boxes) const {
-        folder_.write("black_bars.json", Json{{"version", 6}, {"boxes", boxes}}.dump());
+        written_elsewhere(boxes);
         forget_crop_answers();
+    }
+
+    // The store holds `boxes` alone, as another process of the app leaves it: this one's answers stay.
+    void written_elsewhere(const Json& boxes) const {
+        folder_.write("black_bars.json", Json{{"version", 6}, {"boxes", boxes}}.dump());
     }
 
     Json read() const {
@@ -315,6 +320,25 @@ TEST(PicturePlacement, WhereThePicturesPlacedAnEncodeIsKeptBetweenSessions) {
 
     forget_crop_answer(test);
     EXPECT_TRUE(store.read()["placements"].empty());
+}
+
+// What a compared pair's encode kept of the source's bars and lacks of its picture, at whichever edge it was cut
+// past, told by the source's kept box: one that another process of the app found since this one read the store too.
+TEST(PicturePlacement, AComparedEncodesShiftIsToldByTheSourcesKeptBox) {
+    const AnswersStore store;
+    const VideoInfo source = store.video_file("source.mkv", 1920, 1080);
+    const VideoInfo test = store.video_file("test.mkv", 1920, 804);
+    const CropBox picture{1920, 804, 0, 138};
+    const auto shift = [&](const CropBox& source_crop, const std::optional<CropBox>& test_crop) {
+        return compared_picture_shift(CropMode::automatic, source, test, source_crop, test_crop);
+    };
+    const auto cut_from_row_130 = [&] { return shift({1920, 796, 0, 138}, CropBox{1920, 796, 0, 8}); };
+    store.keep(Json::array());
+    EXPECT_EQ(cut_from_row_130(), std::nullopt);  // the source's box not known
+    store.written_elsewhere(Json::array({AnswersStore::answer(source, picture, true, BarEdges{})}));
+    EXPECT_EQ(cut_from_row_130(), (PictureShift{{8, 0, 0, 0}, {0, 8, 0, 0}}));
+    EXPECT_EQ(shift({1920, 796, 0, 146}, CropBox{1920, 796, 0, 0}), (PictureShift{{0, 8, 0, 0}, {8, 0, 0, 0}}));
+    EXPECT_EQ(shift(picture, std::nullopt), std::nullopt);  // cut to the bars
 }
 
 }  // namespace

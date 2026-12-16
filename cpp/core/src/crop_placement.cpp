@@ -402,16 +402,24 @@ std::optional<PictureShift> compared_picture_shift(CropMode mode, const VideoInf
                                                    const std::optional<CropBox>& source_crop,
                                                    const std::optional<CropBox>& test_crop) {
     if ((mode != CropMode::automatic && mode != CropMode::source_only) || !source_crop || source.scaled_to ||
-        test.scaled_to) {
+        test.scaled_to || !test_crop) {
+        return std::nullopt;
+    }
+    // The sizes rule out nearly every pair, with no file looked at (the window asks for each finished row): a
+    // shifted encode's frame is smaller than the source's, and the lines of bars it kept were cut to compare it.
+    const auto [source_width, source_height] = source.frame_size();
+    const auto [test_width, test_height] = test.frame_size();
+    const bool smaller = test_width < source_width || test_height < source_height;
+    const int most_cut = std::max({test_crop->x, test_crop->y, test_width - test_crop->x - test_crop->w,
+                                   test_height - test_crop->y - test_crop->h});
+    if (!smaller || most_cut <= thin_edge) {
         return std::nullopt;
     }
     const std::optional<CropAnswer> detected = kept_crop_answer(source);
     if (!detected) {
         return std::nullopt;
     }
-    const auto [test_width, test_height] = test.frame_size();
-    return picture_shift(detected->box, *source_crop, test_crop.value_or(CropBox{test_width, test_height, 0, 0}),
-                         test_width, test_height);
+    return picture_shift(detected->box, *source_crop, *test_crop, test_width, test_height);
 }
 
 }  // namespace vml

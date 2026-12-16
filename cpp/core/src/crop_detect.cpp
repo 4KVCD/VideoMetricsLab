@@ -229,13 +229,16 @@ public:
         }
     }
 
-    // The answer the store keeps for `key` now: read again, for answers a
-    // process of its own wrote since.
+    // The answer this process holds for `key`, else the store's: read again,
+    // for answers a process of its own wrote since.
     std::optional<CropAnswer> kept(const AnswerKey& key) {
         const std::lock_guard lock(mutex_);
-        store_read_.reset();
-        read_store();
-        const auto found = find(key);
+        auto found = find(key);
+        if (found == boxes_.end()) {
+            store_read_.reset();
+            read_store();
+            found = find(key);
+        }
         return found != boxes_.end() ? std::optional(found->second) : std::nullopt;
     }
 
