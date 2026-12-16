@@ -127,6 +127,14 @@ QColor pixel(QWidget& widget, int x, int y) {
     return widget.grab().toImage().pixelColor(x, y);
 }
 
+// A widget drawn with one pixel to a pixel of its size, whatever the screen's scaling (grab() has the screen's).
+QImage drawn_unscaled(QWidget& widget) {
+    QImage image(widget.size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    widget.render(&image);
+    return image;
+}
+
 class Appearance : public ::testing::Test {
 protected:
     static void SetUpTestSuite() {
@@ -374,7 +382,7 @@ TEST_F(Appearance, AFocusRingAroundTheControlTheKeysMovedToInModern) {
     const int out = keyboard::FocusRing::gap + keyboard::FocusRing::width;
     EXPECT_EQ(ring->geometry(), button.adjusted(-out, -out, out, out));
     // Drawn in the accent, along the middle of its top edge, over what is under it.
-    const QImage drawn = window_->grab().toImage();
+    const QImage drawn = drawn_unscaled(*window_);
     EXPECT_EQ(drawn.pixelColor(button.center().x(), button.top() - out), accent);
     EXPECT_EQ(drawn.pixelColor(button.center().x(), button.top() - out + 1), accent);
     // Asked again with nothing moved (a parent's layout, a label changed by
@@ -818,7 +826,7 @@ TEST_F(Appearance, DropDownsInModern) {
     const QRect text = style->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, combo);
     EXPECT_LT(text.right(), arrow.left());
     // The chevron drawn in it, in the muted text colour: no bevelled box.
-    const QImage drawn = combo->grab().toImage();
+    const QImage drawn = drawn_unscaled(*combo);
     const QColor background = theme::modern_colour("field", false);
     const int chevron = first_ink(drawn, arrow, background);
     EXPECT_GE(chevron, arrow.left() + 2);
@@ -873,7 +881,7 @@ TEST_F(Appearance, DropDownsInModern) {
         EXPECT_TRUE(spin_field.contains(rect)) << rect.x() << "," << rect.y() << " " << rect.width() << "x" << rect.height();
     }
     const int combo_text = first_ink(drawn, QRect(2, 4, 30, field.height() - 8), background);
-    const int spin_text = first_ink(spin->grab().toImage(), QRect(2, 4, 30, spin->height() - 8), background);
+    const int spin_text = first_ink(drawn_unscaled(*spin), QRect(2, 4, 30, spin->height() - 8), background);
     EXPECT_GE(combo_text, 6);
     EXPECT_NEAR(spin_text, combo_text, 1);
 }

@@ -9,6 +9,10 @@
     { "case": "*", "subject": "*: cvvdp *", "where": "intel", "kind": "hardware",
       "why": "CVVDP can reset Intel's integrated GPUs, so their runs leave it out (--without cvvdp)" },
     { "case": "without-a-gpu", "subject": "exit code", "where": "intel", "kind": "hardware",
-      "why": "its exit code is CVVDP's refusal, which a run without CVVDP has not" }
+      "why": "its exit code is CVVDP's refusal, which a run without CVVDP has not" },
+    { "case": "without-a-gpu", "subject": "*: * decoded on", "where": "intel", "kind": "hardware",
+      "why": "the case hides CUDA and Vulkan, not Intel's video decoder, which decodes in a run on Intel's GPU" },
+    { "case": "interlaced-range", "subject": "synth_interlaced.mkv: * decoded on", "where": "macos", "kind": "hardware",
+      "why": "VideoToolbox does not decode interlaced H.264" }
   ]
 }
