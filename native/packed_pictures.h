@@ -43,6 +43,16 @@ void unpack_y410(const Params &p, const uint8_t *first, size_t pitch, bool chrom
     }
 }
 
+// unpack_y410's U and V alone, each packed at its own place.
+void unpack_y410_chroma(const Params &p, const uint8_t *first, size_t pitch, int up, uint16_t *u, uint16_t *v) {
+    const size_t w = p.crop_w, h = p.crop_h;
+    for (size_t row = 0; row < h; row++, u += w, v += w) {
+        const uint32_t *src = reinterpret_cast<const uint32_t *>(first + (p.crop_y + row) * pitch) + p.crop_x;
+        for (size_t i = 0; i < w; i++) u[i] = static_cast<uint16_t>((src[i] & 1023) << up);
+        for (size_t i = 0; i < w; i++) v[i] = static_cast<uint16_t>((src[i] >> 20 & 1023) << up);
+    }
+}
+
 // The picture unpack_y410 made at `planes` with `up` 0.
 CroppedPicture unpacked_picture(const Params &p, const uint16_t *planes, bool chroma) {
     const uint8_t *y = reinterpret_cast<const uint8_t *>(planes);

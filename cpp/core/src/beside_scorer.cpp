@@ -77,6 +77,12 @@ BesideScorer::~BesideScorer() = default;
 
 void BesideScorer::join(std::unique_ptr<VshipBeside> vship) { vship_ = std::move(vship); }
 
+void BesideScorer::next_slots(int reference_slot, int test_slot) {
+    if (vship_) {
+        vship_->next_slots(reference_slot, test_slot);
+    }
+}
+
 bool BesideScorer::reads_next() const { return cpu_ || hdr_ || (vship_ && vship_->takes_next()); }
 
 std::size_t BesideScorer::frame_bytes() const {

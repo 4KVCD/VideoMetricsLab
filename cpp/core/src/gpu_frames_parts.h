@@ -96,6 +96,10 @@ struct DecoderLibrary {
             supports_stream = optional_function<decltype(supports_stream)>(
                 library, apple ? "nvf_supports_videotoolbox_stream" : "nvf_supports_stream");
         }
+        open_keeping_chroma =
+            optional_function<decltype(open_keeping_chroma)>(library, "nvf_open_keeping_chroma");
+        copy_own_planes = optional_function<decltype(copy_own_planes)>(library, "nvf_copy_own_planes");
+        download_own_chroma = optional_function<decltype(download_own_chroma)>(library, "nvf_download_own_chroma");
         // AMD's: copies the engine waits for, rather than this thread; and a slot's
         // picture in place (Windows' decoder).
         timeline = optional_function<decltype(timeline)>(library, "nvf_timeline");
@@ -150,6 +154,11 @@ struct DecoderLibrary {
     decltype(&::nvf_unpin) unpin = nullptr;
     decltype(&::nvf_download_planes) download_planes = nullptr;
     decltype(&::nvf_copy_planes) copy_planes = nullptr;
+    // With the own chroma of a 4:2:2 or 4:4:4 video (DecodePlan::keeps_own_chroma), where the library has them:
+    // NVIDIA's on the GPU, of a decoder opened for it; NVIDIA's, Intel's and the software decoder's into system memory.
+    decltype(&::nvf_open_keeping_chroma) open_keeping_chroma = nullptr;
+    decltype(&::nvf_copy_own_planes) copy_own_planes = nullptr;
+    decltype(&::nvf_download_own_chroma) download_own_chroma = nullptr;
     // AMD's: the timeline semaphore its copies signal, and the copies that
     // give the value it reaches once they are done instead of waiting; a
     // slot's picture in place, as a texture (Windows' decoder only).
@@ -192,7 +201,8 @@ struct DecoderLibrary {
 // a decoder library kept loaded, with the libraries it was handed, to the
 // process's very end, for a thread left running in it: not unloaded as the
 // program's statics end (keep_decoder_loaded); a decoder opened with a
-// library as `params` and, for a video that is not 4:2:0, `format` say, or
+// library as `params` and, for a video that is not 4:2:0, `format` say (with
+// `keeps_own_chroma`, DecodePlan's, where the library must know it), or
 // nullptr with what the library said in `said` (open_decoder); a decoder
 // closed on a thread of its own, waited for only so long (close_decoder).
 std::string buffer_text(const char* buffer, std::size_t size);
@@ -201,7 +211,7 @@ std::filesystem::path library_path(std::string_view backend);
 const DecoderLibrary& load_decoder(std::string_view backend);
 void keep_decoder_loaded(const DecoderLibrary& library);
 void* open_decoder(const DecoderLibrary& library, const Params& params, const std::optional<StreamFormat>& format,
-                   std::string& said);
+                   bool keeps_own_chroma, std::string& said);
 bool close_decoder(const DecoderLibrary& library, void* handle);
 
 // The software decoder's libraries: FFmpeg's libavutil and libavcodec with

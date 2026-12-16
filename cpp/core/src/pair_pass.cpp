@@ -273,6 +273,15 @@ std::vector<DecodePlan> pair_plans(const PairRequest& request, bool luma_only) {
     std::vector<DecodePlan> plans =
         plan_pair(request.source, request.distorted, request.source_crop, request.distorted_crop, request.size,
                   request.bit_depth, luma_only, request.scale_algorithm, request.decoders);
+    if (request.vship != nullptr) {  // which reads each video's own chroma, whatever the others read
+        for (DecodePlan& plan : plans) {
+            if (plan.chroma == ChromaLayout::yuv420) {
+                plan.luma_only = false;
+            } else {
+                plan.keeps_own_chroma = !plan.scaled();  // of a scaled one VshipBeside takes nothing
+            }
+        }
+    }
     const auto [width, height] = request.size;
     const std::size_t luma_bytes =
         static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * bytes_per_sample(request.bit_depth);

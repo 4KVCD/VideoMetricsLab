@@ -183,6 +183,20 @@ PlaneRounding chroma_rounding(const Params &p, int luma_rows, int chroma) {
     return plane_rounding(p, luma_rows, chroma == CHROMA_420);
 }
 
+// U and V of `picture` alone, as convert_planar makes them, each packed at its own place.
+void convert_chroma(const Params &p, const CroppedPicture &picture, uint8_t *u, uint8_t *v) {
+    Params plane = p;  // each is converted as the luma of a picture of its size
+    plane.crop_w = chroma_columns(p.crop_w, picture.chroma);
+    plane.crop_h = chroma_rows(p.crop_h, picture.chroma);
+    plane.luma_only = 1;
+    plane.widen = p.widen ? 1 : 0;  // shifted: the luma alone has its top bits repeated
+    for (const int c : {1, 2}) {
+        const CroppedPicture as_luma{
+            {picture.plane[c]}, {picture.pitch[c]}, picture.chroma, {picture.step[c]}, {picture.shift[c]}};
+        convert_planar(plane, as_luma, c == 1 ? u : v);
+    }
+}
+
 // convert_planar, scaled to the output size on the way, as scale_frame
 // scales the GPU decoders' pictures.
 void scale_planar(const Params &p, PlaneScaler &s, const CroppedPicture &picture, uint8_t *dst) {

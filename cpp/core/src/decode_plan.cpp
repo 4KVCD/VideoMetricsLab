@@ -32,10 +32,6 @@ namespace vml {
 
 using namespace frames_parts;
 
-namespace {
-
-// The bit depth and chroma layout of the pixel formats that are decoded here: 4:2:0, 4:2:2 and 4:4:4 at 8 and 10
-// bits. Nothing for any other.
 std::optional<std::pair<int, ChromaLayout>> decoded_format(std::string_view pix_fmt) {
     static const std::map<std::string_view, std::pair<int, ChromaLayout>> formats{
         {"yuv420p", {8, ChromaLayout::yuv420}},      {"yuvj420p", {8, ChromaLayout::yuv420}},
@@ -46,6 +42,8 @@ std::optional<std::pair<int, ChromaLayout>> decoded_format(std::string_view pix_
     const auto found = formats.find(pix_fmt);
     return found == formats.end() ? std::nullopt : std::optional(found->second);
 }
+
+namespace {
 
 // The rows of a chroma plane beside `rows` of luma, and its columns beside `columns`.
 int chroma_rows_of(int rows, ChromaLayout chroma) { return chroma == ChromaLayout::yuv420 ? (rows + 1) / 2 : rows; }

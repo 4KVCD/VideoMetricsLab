@@ -176,6 +176,14 @@ int nvf_supports_stream(int device, int codec, int bit_depth, int chroma, int wi
 int nvf_supports_videotoolbox_stream(int device, int codec, int bit_depth, int chroma, int width, int height,
                                      char *error, int error_size);
 
+// A slot's picture with the stream's own chroma, 4:2:2 or 4:4:4, whatever chroma is handed back; not of a scaled video.
+// NVIDIA's keeps it in the slot for a decoder opened with nvf_open_keeping_chroma (nvf_open_stream else), and copies it
+// on the GPU as nvf_copy_planes does; NVIDIA's, Intel's and the software decoder's write U and V, their rows packed,
+// into system memory
+void *nvf_open_keeping_chroma(const Params *params, const StreamFormat *format, char *error, int error_size);
+int nvf_copy_own_planes(void *decoder, int slot, const unsigned long long *addresses, const long long *pitches);
+int nvf_download_own_chroma(void *decoder, int slot, void *u, void *v);
+
 // The software decoder's: the libraries it decodes with, a slot's picture where it is, files read here
 int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *splot);
 int nvf_libraries_error(char *out, int size);

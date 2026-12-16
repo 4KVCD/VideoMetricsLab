@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <random>
 #include <string>
 #include <vector>
@@ -80,6 +81,13 @@ std::vector<std::uint8_t> handed_back(const Params& p, CroppedPicture crop, int 
         EXPECT_TRUE(prepare_scaler(p, scaler, crop.chroma));
         scale_planar(p, scaler, crop, out.data());
     }
+    return out;
+}
+
+// U and V alone (convert_chroma), `bytes` of both, one after the other.
+std::vector<std::uint8_t> chroma_alone(const Params& p, const CroppedPicture& crop, std::size_t bytes) {
+    std::vector<std::uint8_t> out(bytes);
+    convert_chroma(p, crop, out.data(), out.data() + bytes / 2);
     return out;
 }
 
@@ -203,7 +211,8 @@ TEST(PlanarPictures, AWidenedPictureIsTheSameAtTenBits) {
 
 // Intel's packed pictures (YUY2, Y210, AYUV, Y410) and VideoToolbox's of two planes (NV16, P210, NV24, P410; 4:4:4's
 // chroma rows twice as long) as the planar ones their samples are from: whole and cropped, the luma alone, 4:2:0 and
-// their own chroma, as they are and scaled; 8 bits widened or not, 10 bits in either alignment.
+// their own chroma, as they are and scaled; 8 bits widened or not, 10 bits in either alignment. And their own U and V
+// alone, which Vship is given beside VMAF's 4:2:0 picture.
 template <typename Sample>
 void expect_as_planar(int chroma) {
     EqualSized<Sample> planar(false);
@@ -279,6 +288,23 @@ void expect_as_planar(int chroma) {
                     const std::vector<std::uint8_t> expected = handed_back(p, planar.crop(p, chroma), out_chroma);
                     EXPECT_EQ(handed_back(p, crop, out_chroma), expected) << "packed, " << which;
                     EXPECT_EQ(handed_back(p, two_planes, out_chroma), expected) << "two planes, " << which;
+                    if (form != 2 || steps != 0) {
+                        continue;
+                    }
+                    const std::size_t luma_bytes = expected.size() - 2 * static_cast<std::size_t>(
+                        chroma_columns(p.crop_w, chroma) * chroma_rows(p.crop_h, chroma) * (deep || p.widen ? 2 : 1));
+                    const std::vector<std::uint8_t> own(
+                        expected.begin() + static_cast<std::ptrdiff_t>(luma_bytes), expected.end());
+                    EXPECT_EQ(chroma_alone(p, two_planes, own.size()), own) << "two planes, " << which;
+                    if (!y410) {
+                        EXPECT_EQ(chroma_alone(p, crop, own.size()), own) << "packed, " << which;
+                        continue;
+                    }
+                    std::vector<std::uint16_t> u(own.size() / 4), v(u.size());
+                    unpack_y410_chroma(p, reinterpret_cast<const std::uint8_t*>(pixels.data()), width * 4,
+                                       p.shift ? 0 : 6, u.data(), v.data());
+                    u.insert(u.end(), v.begin(), v.end());
+                    EXPECT_EQ(std::memcmp(u.data(), own.data(), own.size()), 0) << "Y410, " << which;
                 }
             }
         }

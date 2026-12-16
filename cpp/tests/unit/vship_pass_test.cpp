@@ -193,7 +193,9 @@ TEST(VshipPass, VmafsPicturesServeVshipUnlessAnEightBitVideoIsWidenedAndChanged)
     EXPECT_FALSE(vmaf_form_refusal(eight, false, 10));
     EXPECT_TRUE(vmaf_form_refusal(eight, true, 10));
     EXPECT_FALSE(vmaf_form_refusal(video(1920, 1080, "yuv420p10le"), true, 10));
-    EXPECT_TRUE(vmaf_form_refusal(video(1920, 1080, "yuv422p10le"), false, 10));
+    EXPECT_FALSE(vmaf_form_refusal(video(1920, 1080, "yuv422p10le"), false, 10));  // with its own chroma
+    EXPECT_TRUE(vmaf_form_refusal(video(1920, 1080, "yuv422p10le"), true, 10));
+    EXPECT_TRUE(vmaf_form_refusal(video(1920, 1080, "gbrp"), false, 8));
     EXPECT_TRUE(vmaf_form_refusal(video(1920, 1080, "yuv420p12le"), false, 12));
     eight.color_range = "pc";
     EXPECT_FALSE(vmaf_form_refusal(eight, false, 8));
@@ -207,6 +209,11 @@ TEST(VshipPass, VmafsPicturesServeVshipUnlessAnEightBitVideoIsWidenedAndChanged)
     EXPECT_NE(widened.colour.sample, own.colour.sample);
     EXPECT_EQ(widened.colour.YUVMatrix, own.colour.YUVMatrix);
     EXPECT_EQ(in_vmaf_form(own, 8).image.pixel_format, "yuv420p");
+
+    VideoPlan full_chroma = own;
+    full_chroma.info.pix_fmt = "yuv444p";
+    full_chroma.image = vship_image_format(full_chroma.info);
+    EXPECT_EQ(in_vmaf_form(full_chroma, 10).image.pixel_format, "yuv444p10le");
 }
 
 }  // namespace

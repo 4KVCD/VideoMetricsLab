@@ -43,6 +43,7 @@ public:
                 bool in_memory);
     VshipBeside(const VshipBeside&) = delete;
     VshipBeside& operator=(const VshipBeside&) = delete;
+    ~VshipBeside();
 
     // Whether Vship scores the pass's next pair. Not once it failed, nor the frames VMAF alone needs: around a range,
     // or between the frames scored.
@@ -54,6 +55,9 @@ public:
     // pass's time. Throws `alongside`'s failure, else GpuDecodeFailedError where a decoder fails to hand its picture
     // over, as the pass's other scorers do.
     void add_alongside(int source_slot, int test_slot, const std::function<void()>& alongside);
+    // The same from planes in system memory: VMAF's, whose chroma is not a 4:2:2 or 4:4:4 video's own. That comes from
+    // the decoders' slots, told by next_slots before each.
+    void next_slots(int source_slot, int test_slot) { next_slots_ = {source_slot, test_slot}; }
     void add_planes(const FramePlanes& source, const FramePlanes& test);
 
     // Ends the scoring and leaves the scores in the work's output.
@@ -64,6 +68,10 @@ private:
     // The memory its slots are copied into: the GPU's, where the video's decoder copies there (DeviceSlots) and the
     // pass has them there (not `in_memory`), else Vship's pinned memory.
     void make_slots(bool in_memory);
+    // Makes a video's pinned slots known to its decoder, whose GPU then writes into them itself; and takes that back,
+    // before the memory goes and the decoder closes.
+    void pin_slots(std::size_t side);
+    void unpin_slots();
     void fail(const std::string& why);
     void add(int source_slot, int test_slot);
     void take_scores();
@@ -73,19 +81,26 @@ private:
     // Moves on to the next pair: the slot to copy it into, none where it is not scored.
     std::optional<int> slot_for_next();
     std::uint8_t* pinned(std::size_t side, int slot) const;
+    // Writes the video's own U and V of the decoder's `picture` into a slot in pinned memory.
+    void download_own_chroma(std::size_t side, int picture, int slot);
+    // Writes the planes of the decoder's `picture` that VMAF's pass has in system memory into such a slot.
+    void pack(std::size_t side, int picture, const FramePlanes& planes, int slot);
 
     VshipWork& work_;
     const CancelToken& cancel_;
     std::array<GpuFrameStream*, 2> decoders_;  // the source's, then the test video's
     const VshipLibrary& library_;
     std::array<vship_parts::VideoPlan, 2> videos_;
-    PackedFrame layout_;  // both videos' frames in pinned memory
+    PackedFrame layout_;  // VMAF's frames: a 4:2:0 video's in pinned memory too
+    std::array<bool, 2> own_chroma_{};  // whether the video is 4:2:2 or 4:4:4, scored with its own chroma
+    std::array<int, 2> next_slots_{};
     vship_parts::PassFrames frames_;
     long long next_frame_;   // the pass's next pair's, in the source
     long long pairs_ = 0;    // those given to the scorers
     Channel<int> free_;      // the slots no metric reads; both videos' have the same numbers
     std::array<std::unique_ptr<vship_parts::DeviceSlots>, 2> device_;
     std::array<std::vector<std::unique_ptr<vship_parts::PinnedBuffer>>, 2> pinned_;
+    std::array<std::vector<void*>, 2> known_;  // those of pinned_ that the video's decoder knows (pin_slots)
     std::optional<vship_parts::VshipScorers> scorers_;  // its lanes read the slots; none once it failed
     const bool at_once_;                                // copies_at_once
     // add_alongside's copies, and the test video's among them; last, as their jobs use all the rest

@@ -43,6 +43,8 @@ VshipBeside::VshipBeside(VshipWork& work, const PairRequest& pair, GpuFrameStrea
     }
 }
 
+VshipBeside::~VshipBeside() { unpin_slots(); }
+
 void VshipBeside::open(const PairRequest& pair, bool in_memory) {
     for (const GpuFrameStream* decoder : decoders_) {  // the plan's rule (feeds_vship), for what opened after all
         if (!gpu_decoder(decoder->backend()).feeds_two_libraries) {
@@ -50,13 +52,19 @@ void VshipBeside::open(const PairRequest& pair, bool in_memory) {
         }
     }
     videos_ = plan_videos(work_.request, work_.plan);
-    for (VideoPlan& video : videos_) {
+    for (std::size_t side = 0; side < 2; ++side) {
+        VideoPlan& video = videos_[side];
         const bool scaled = video.info.resample_via || content_size(video.info, video.crop) != pair.size;
         if (const std::optional<std::string> why = vmaf_form_refusal(video.info, scaled, pair.bit_depth)) {
             throw VshipUnavailableError(*why);
         }
         video = in_vmaf_form(std::move(video), pair.bit_depth);
-        if (video.layout.frame_bytes != layout_.bytes()) {
+        own_chroma_[side] = !is_420(video.image);
+        if (own_chroma_[side] && !decoders_[side]->gives_own_chroma()) {
+            throw VshipUnavailableError("the " + video.label + "'s decoder does not keep its " + video.info.pix_fmt +
+                                        " chroma beside VMAF's");
+        }
+        if (!own_chroma_[side] && video.layout.frame_bytes != layout_.bytes()) {
             throw VshipUnavailableError("the " + video.label + "'s frames are not laid out as VMAF's");
         }
     }
@@ -88,22 +96,48 @@ void VshipBeside::open(const PairRequest& pair, bool in_memory) {
 void VshipBeside::make_slots(bool in_memory) {
     for (std::size_t side = 0; side < 2 && !in_memory; ++side) {
         device_[side] = DeviceSlots::open(library_, *decoders_[side], videos_[side].image, videos_[side].layout,
-                                          videos_[side].label, work_.plan.device.gpu_id);
+                                          videos_[side].label, work_.plan.device.gpu_id, own_chroma_[side]);
     }
     const int slots = device_[0] || device_[1] ? device_ring_slots : ring_slots;
     for (int slot = 0; slot < slots; ++slot) {
         for (std::size_t side = 0; side < 2; ++side) {
             if (!device_[side]) {
-                pinned_[side].push_back(
-                    std::make_unique<PinnedBuffer>(library_, layout_.bytes(), work_.plan.device.gpu_id));
+                pinned_[side].push_back(std::make_unique<PinnedBuffer>(
+                    library_, videos_[side].layout.frame_bytes, work_.plan.device.gpu_id));
             }
         }
         free_.put(slot);
+    }
+    for (std::size_t side = 0; side < 2; ++side) {
+        if (!in_memory || own_chroma_[side]) {  // else the pass's pictures are copied there by the CPU
+            pin_slots(side);
+        }
+    }
+}
+
+void VshipBeside::pin_slots(std::size_t side) {
+    if (!copies_into_known_memory(decoders_[side]->backend())) {
+        return;
+    }
+    for (const std::unique_ptr<PinnedBuffer>& buffer : pinned_[side]) {
+        if (decoders_[side]->pin(buffer->data(), buffer->capacity())) {
+            known_[side].push_back(buffer->data());
+        }
+    }
+}
+
+void VshipBeside::unpin_slots() {
+    for (std::size_t side = 0; side < 2; ++side) {
+        for (void* buffer : known_[side]) {
+            decoders_[side]->unpin(buffer);
+        }
+        known_[side].clear();
     }
 }
 
 void VshipBeside::fail(const std::string& why) {
     scorers_.reset();
+    unpin_slots();
     for (std::size_t side = 0; side < 2; ++side) {  // VMAF goes on without them
         device_[side].reset();
         pinned_[side].clear();
@@ -155,9 +189,30 @@ void VshipBeside::add_alongside(int source_slot, int test_slot, const std::funct
 void VshipBeside::copy(std::size_t side, int picture, int slot) {
     if (device_[side]) {
         device_[side]->copy(picture, slot);
-    } else {
-        decoders_[side]->download(picture, {pinned(side, slot), layout_.bytes()});
+        return;
     }
+    // Of a video with its own chroma this gives the luma; VMAF's 4:2:0 U and V, where it has them, are written over
+    decoders_[side]->download(picture, {pinned(side, slot), videos_[side].layout.frame_bytes});
+    if (own_chroma_[side]) {
+        download_own_chroma(side, picture, slot);
+    }
+}
+
+void VshipBeside::download_own_chroma(std::size_t side, int picture, int slot) {
+    const std::array<std::size_t, 3>& bytes = videos_[side].layout.plane_bytes;
+    std::uint8_t* const u = pinned(side, slot) + bytes[0];
+    decoders_[side]->download_own_chroma(picture, u, u + bytes[1]);
+}
+
+void VshipBeside::pack(std::size_t side, int picture, const FramePlanes& planes, int slot) {
+    if (!own_chroma_[side]) {
+        layout_.pack(planes, pinned(side, slot));
+        return;
+    }
+    const auto row = static_cast<std::size_t>(videos_[side].layout.strides[0]);
+    copy_rows(planes[0], row, static_cast<std::size_t>(videos_[side].size.second), pinned(side, slot),
+              static_cast<std::ptrdiff_t>(row));
+    download_own_chroma(side, picture, slot);
 }
 
 void VshipBeside::add(int source_slot, int test_slot) {
@@ -178,8 +233,8 @@ void VshipBeside::add(int source_slot, int test_slot) {
 
 void VshipBeside::add_planes(const FramePlanes& source, const FramePlanes& test) {
     if (const std::optional<int> slot = slot_for_next()) {
-        layout_.pack(source, pinned(0, *slot));
-        layout_.pack(test, pinned(1, *slot));
+        pack(0, next_slots_[0], source, *slot);
+        pack(1, next_slots_[1], test, *slot);
         scorers_->give(pairs_++, *slot, *slot);
     }
 }

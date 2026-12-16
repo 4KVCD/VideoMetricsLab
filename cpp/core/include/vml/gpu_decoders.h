@@ -127,4 +127,8 @@ std::vector<std::string> gpu_maker_words();
 // (cuda_copies), or uploads the software decoder's and FFmpeg's Vulkan one's.
 bool libvmaf_cuda_takes(std::string_view decoder);
 
+// Whether this decoder's GPU writes a download into system memory itself once it knows the memory
+// (GpuFrameStream::pin), instead of through memory of its own.
+bool copies_into_known_memory(std::string_view decoder);
+
 }  // namespace vml

@@ -116,9 +116,8 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
     // The 6:1:1 metrics beside read the chroma too: the decoders decode whole
     // frames, and the engine is given their luma.
     const bool chroma_beside = cpu_metrics_read_chroma(plan.beside);
-    const bool vship_beside = request.vship != nullptr;
-    const bool whole_frames = hdr_beside || chroma_beside || vship_beside;  // Vship reads the chroma too
-    std::vector<DecodePlan> plans = pair_plans(request, !whole_frames);
+    const bool vship_beside = request.vship != nullptr;  // reads the chroma too: pair_plans sees to it
+    std::vector<DecodePlan> plans = pair_plans(request, !hdr_beside && !chroma_beside);
     // How the pictures reach the engine (choose_streams, choose_transport: pair_transport.h)
     const StreamFacts asked{.engine = PairEngine::vulkan,
                             .beside = !plan.beside.empty(),
@@ -209,9 +208,10 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
     }
     // Where one video's luma is written by the CPU: out of its whole frame, where the decoder makes those.
     GpuFrameStream& on_cpu = mixed == VulkanScorer::HostSide::reference ? reference : test;
+    const DecodePlan& cpu_plan = &on_cpu == &reference ? streams.reference_plan() : streams.test_plan();
     std::optional<HostFrames> cpu_frames;
-    if (mixed && whole_frames) {
-        cpu_frames.emplace(on_cpu, &on_cpu == &reference ? streams.reference_plan() : streams.test_plan());
+    if (mixed && !cpu_plan.luma_only) {
+        cpu_frames.emplace(on_cpu, cpu_plan);
     }
     // Beside Vship's copies of the same pictures, each copy waits for its turn on the GPU: the lumas' at the same time
     // (VshipBeside::add_alongside).

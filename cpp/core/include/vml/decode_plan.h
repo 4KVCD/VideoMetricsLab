@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "vml/cancel.h"
@@ -23,6 +24,10 @@ inline constexpr int widen_repeat = 2;
 // A picture's chroma planes: half the luma's columns and rows (4:2:0), half its columns (4:2:2), or all of both (4:4:4).
 enum class ChromaLayout { yuv420, yuv422, yuv444 };
 
+// The bit depth and chroma layout of the pixel formats that are decoded here: 4:2:0, 4:2:2 and 4:4:4 at 8 and 10
+// bits. Nothing for any other.
+std::optional<std::pair<int, ChromaLayout>> decoded_format(std::string_view pix_fmt);
+
 // How one video is decoded here: its codec and bit depth, the rectangle
 // handed on (FFmpeg's crop, rounded as FFmpeg rounds it), the size it is
 // scaled to and with which filter, and the sample layout.
@@ -31,6 +36,9 @@ struct DecodePlan {
     int bit_depth = 8;
     ChromaLayout chroma = ChromaLayout::yuv420;      // the video's own
     ChromaLayout out_chroma = ChromaLayout::yuv420;  // the pictures': 4:2:0, or the video's own (Vship)
+    // Of a 4:2:2 or 4:4:4 video that is not scaled: its own U and V are kept beside the pictures handed back, for
+    // Vship in VMAF's pass (GpuFrameStream::copy_own_planes, download_own_chroma).
+    bool keeps_own_chroma = false;
     std::string profile;                             // ffprobe's name for it (ProRes's "HQ")
     int width = 0;  // the video's own size
     int height = 0;

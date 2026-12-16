@@ -158,17 +158,19 @@ public:
     // Nothing for a decoder that does not copy its pictures on the GPU (the software decoder, Intel's, AMD's not
     // handing over), and, logged, where Vship's build has no such memory, the pictures are RGB (the decoders copy
     // YUV's planes), or the memory cannot be made or the decoder cannot import it: the video's frames then go
-    // through pinned memory. `label` is the video's, for the log.
+    // through pinned memory. `label` is the video's, for the log. `own_chroma`: the pictures with the chroma that the
+    // decoder keeps beside those it hands back (GpuFrameStream::copy_own_planes).
     static std::unique_ptr<DeviceSlots> open(const VshipLibrary& library, GpuFrameStream& decoder,
                                              const VshipImageFormat& image, const VshipImageFormat::Layout& layout,
-                                             const std::string& label, int gpu_id) {
-        if (!decoder.copies_planes()) {
+                                             const std::string& label, int gpu_id, bool own_chroma = false) {
+        if (own_chroma ? !decoder.copies_own_planes() : !decoder.copies_planes()) {
             return nullptr;
         }
         std::optional<std::string> refusal = refusal_for(library, image);
         if (!refusal) {
             try {
-                std::unique_ptr<DeviceSlots> slots(new DeviceSlots(library, decoder, image, layout, gpu_id));
+                std::unique_ptr<DeviceSlots> slots(
+                    new DeviceSlots(library, decoder, image, layout, gpu_id, own_chroma));
                 logger.info("Vship: the " + label + "'s pictures are copied on the GPU by its decoder (" +
                             (decoder.backend() == vvdec_decoder ? "vvdec-vulkan" : decoder.backend()) +
                             ") into Vship's GPU memory");
@@ -207,7 +209,12 @@ public:
     // the GPU, returning once it is there.
     void copy(int picture, int slot) {
         const std::uint64_t base = slots_[static_cast<std::size_t>(slot)].imported;
-        decoder_.copy_planes(picture, {base + offsets_[0], base + offsets_[1], base + offsets_[2]}, strides_);
+        const std::array<std::uint64_t, 3> places{base + offsets_[0], base + offsets_[1], base + offsets_[2]};
+        if (own_chroma_) {
+            decoder_.copy_own_planes(picture, places, strides_);
+        } else {
+            decoder_.copy_planes(picture, places, strides_);
+        }
     }
 
     // Each slot's planes as Vship's device addresses, in the order Vship
@@ -248,8 +255,13 @@ private:
     };
 
     DeviceSlots(const VshipLibrary& library, GpuFrameStream& decoder, const VshipImageFormat& image,
-                const VshipImageFormat::Layout& layout, int gpu_id)
-        : library_(library), decoder_(decoder), image_(image), strides_(layout.strides), gpu_id_(gpu_id) {
+                const VshipImageFormat::Layout& layout, int gpu_id, bool own_chroma)
+        : library_(library),
+          decoder_(decoder),
+          image_(image),
+          strides_(layout.strides),
+          gpu_id_(gpu_id),
+          own_chroma_(own_chroma) {
         for (std::size_t plane = 1; plane < 3; ++plane) {
             const std::uint64_t end = offsets_[plane - 1] + layout.plane_bytes[plane - 1];
             offsets_[plane] = (end + plane_alignment - 1) / plane_alignment * plane_alignment;
@@ -297,6 +309,7 @@ private:
     std::array<std::uint64_t, 3> offsets_{};
     std::array<std::int64_t, 3> strides_;
     int gpu_id_;
+    bool own_chroma_;
     std::vector<Slot> slots_;
 };
 
@@ -715,7 +728,7 @@ public:
         // NVIDIA's decoder and FFmpeg's Vulkan one copy each picture with the
         // GPU: straight into Vship's memory once they know it too (page-locked
         // by CUDA, imported by Vulkan); else through memory of their own.
-        if ((gpu_decoder(decoder_->backend()).cuda_copies || decoder_->backend() == vulkan_decoder) && !device_) {
+        if (copies_into_known_memory(decoder_->backend()) && !device_) {
             for (const std::unique_ptr<PinnedBuffer>& buffer : buffers_) {
                 if (decoder_->pin(buffer->data(), frame_bytes_)) {
                     pinned_.push_back(buffer->data());

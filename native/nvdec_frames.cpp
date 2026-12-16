@@ -224,6 +224,7 @@ constexpr unsigned kOutputEventFlags = CU_EVENT_BLOCKING_SYNC | CU_EVENT_DISABLE
 struct Decoder : FrameQueue {
     Params params{};
     StreamFormat format{};  // the video's chroma and that of the pictures handed back: 4:2:0 but for nvf_open_stream
+    bool keeps_own = false;  // nvf_open_keeping_chroma: the stream's own U and V behind each picture in its slot
     Info info{};
     std::vector<unsigned char> extradata;
     CUdevice device = 0;
@@ -262,7 +263,8 @@ struct Decoder : FrameQueue {
     CUvideoparser parser = nullptr;
     CUvideodecoder decoder = nullptr;
     CUdeviceptr pool = 0;
-    size_t frame_bytes = 0;
+    size_t frame_bytes = 0;  // a picture handed back
+    size_t slot_bytes = 0;   // it, and the stream's own U and V behind it where they are kept
     int bytes_per_sample = 1;
     int surface_height = 0;
 
@@ -278,6 +280,15 @@ struct Decoder : FrameQueue {
         return static_cast<size_t>(plane_width(plane)) * plane_height(plane) * (wide_out(params) ? 2 : 1);
     }
     size_t plane_offset(int plane) const { return plane ? plane_bytes(0) + (plane - 1) * plane_bytes(1) : 0; }
+    CUdeviceptr slot_address(int slot) const { return pool + static_cast<size_t>(slot) * slot_bytes; }
+
+    // The stream's own U and V (keeps_own): their samples, and where each starts in a slot.
+    int own_width() const { return chroma_columns(params.crop_w, format.chroma); }
+    int own_height() const { return chroma_rows(params.crop_h, format.chroma); }
+    size_t own_plane_bytes() const {
+        return static_cast<size_t>(own_width()) * own_height() * (wide_out(params) ? 2 : 1);
+    }
+    size_t own_offset(int plane) const { return frame_bytes + (plane - 1) * own_plane_bytes(); }
 
     bool check(CUresult result, const char *what) {
         if (result == CUDA_SUCCESS) return true;
@@ -651,6 +662,9 @@ bool convert_picture(Decoder *d, CUdeviceptr surface, unsigned pitch, CUdevicept
         for (int c = 0; c < copied; c++) {
             if (!copy_plane(d, in.plane[c], dst + d->plane_offset(c))) return false;
         }
+        for (int c = 1; c < 3 && d->keeps_own; c++) {
+            if (!copy_plane(d, in.plane[c], dst + d->own_offset(c))) return false;
+        }
         return !d->makes_chroma() || make_420_chroma(d, in, dst + d->plane_offset(1), out_shift_of(p));
     }
     if (d->makes_chroma()) {
@@ -703,7 +717,7 @@ int CUDAAPI on_display(void *user, CUVIDPARSERDISPINFO *display) {
         return 0;
     }
 
-    bool ok = convert_picture(d, surface, pitch, d->pool + static_cast<size_t>(slot) * d->frame_bytes);
+    bool ok = convert_picture(d, surface, pitch, d->slot_address(slot));
     // The surface may only be unmapped once the kernels have read it.
     ok = ok && d->check(cu.cuEventRecord(d->decode_event, d->decode_stream), "Converting a picture")
          && d->check(cu.cuEventSynchronize(d->decode_event), "Converting a picture");
@@ -765,15 +779,17 @@ void destroy(Decoder *d) {
 
 // The decoder's parameters `p` (its sequence header kept apart) and the
 // video's chroma, and the pictures it hands back: their size and bytes.
-void describe_output(Decoder *d, const Params &p, const StreamFormat &format) {
+void describe_output(Decoder *d, const Params &p, const StreamFormat &format, bool keeps_own) {
     d->params = p;
     d->format = format;
+    d->keeps_own = keeps_own;
     if (p.extradata && p.extradata_size > 0) d->extradata.assign(p.extradata, p.extradata + p.extradata_size);
     d->params.extradata = nullptr;
     d->bytes_per_sample = p.bit_depth > 8 ? 2 : 1;  // in the decoder's picture
     d->out_w = out_width(p);
     d->out_h = out_height(p);
     d->frame_bytes = frame_bytes(p, format.out_chroma);
+    d->slot_bytes = d->frame_bytes + (d->keeps_own ? 2 * d->own_plane_bytes() : 0);
 }
 
 // The tables of every filter the decoder's pictures go through, and the rows
@@ -922,7 +938,7 @@ CUresult upload_filters(Decoder *d, const Filters &filters) {
 // The pool of pictures handed back, all its slots free. The decoder's
 // context is current.
 CUresult allocate_pool(Decoder *d) {
-    const CUresult result = g_driver.cuMemAlloc(&d->pool, d->frame_bytes * d->params.pool);
+    const CUresult result = g_driver.cuMemAlloc(&d->pool, d->slot_bytes * d->params.pool);
     if (result == CUDA_SUCCESS) {
         for (int slot = 0; slot < d->params.pool; slot++) d->free_slots.push_back(slot);
     }
@@ -997,9 +1013,9 @@ bool start_parser(Decoder *d, std::string &why) {
 
 // --------------------------------------------------------------------- API
 
-// nvf_open for a video whose chroma `format` says, handed back as it is or
-// 4:2:0: a decoder, or null with the reason in `error`.
-NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, char *error, int error_size) {
+// nvf_open_stream and nvf_open_keeping_chroma (`keeps_own`).
+static void *open_stream(const Params *params, const StreamFormat *format, bool keeps_own, char *error,
+                         int error_size) {
     if (!load_driver()) {
         copy_text(error, error_size, g_driver_error);
         return nullptr;
@@ -1008,12 +1024,14 @@ NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, 
     const char *problem = params_problem(p, true);
     if (!problem && format->out_chroma != format->chroma && format->out_chroma != CHROMA_420)
         problem = "invalid decoder parameters";
+    if (!problem && keeps_own && (format->chroma == CHROMA_420 || is_scaled(p)))
+        problem = "only an unscaled 4:2:2 or 4:4:4 video's own chroma is kept";
     if (problem) {
         copy_text(error, error_size, problem);
         return nullptr;
     }
     Decoder *d = new Decoder();
-    describe_output(d, p, *format);
+    describe_output(d, p, *format, keeps_own);
     Filters filters;
     std::string why;
     if (!(make_filters(*d, filters, why) && start_cuda(d, why) && prepare_on_gpu(d, filters, why) &&
@@ -1024,6 +1042,19 @@ NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, 
         return nullptr;
     }
     return d;
+}
+
+// nvf_open for a video whose chroma `format` says, handed back as it is or
+// 4:2:0: a decoder, or null with the reason in `error`.
+NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, char *error, int error_size) {
+    return open_stream(params, format, false, error, error_size);
+}
+
+// The same, the stream's own U and V kept beside the pictures handed back, for
+// nvf_copy_own_planes and nvf_download_own_chroma.
+NVF_API void *nvf_open_keeping_chroma(const Params *params, const StreamFormat *format, char *error,
+                                      int error_size) {
+    return open_stream(params, format, true, error, error_size);
 }
 
 // A decoder for one 4:2:0 video, or null with the reason in `error`.
@@ -1101,7 +1132,7 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
     Decoder *d = static_cast<Decoder *>(handle);
     const Driver &cu = g_driver;
     ContextScope scope(d);
-    CUdeviceptr src = d->pool + static_cast<size_t>(slot) * d->frame_bytes;
+    CUdeviceptr src = d->slot_address(slot);
     bool ok = d->check(cu.cuMemcpyDtoHAsync(host, src, d->frame_bytes, d->download_stream), "Copying a picture from the GPU")
               && d->wait_for_output(d->download_stream, "Copying a picture from the GPU");
     return ok ? 0 : NVF_ERROR;
@@ -1115,7 +1146,7 @@ NVF_API int nvf_copy_luma(void *handle, int slot, unsigned long long dst, long l
     ContextScope scope(d);
     CUDA_MEMCPY2D copy{};
     copy.srcMemoryType = CU_MEMORYTYPE_DEVICE;
-    copy.srcDevice = d->pool + static_cast<size_t>(slot) * d->frame_bytes;
+    copy.srcDevice = d->slot_address(slot);
     copy.srcPitch = static_cast<size_t>(d->out_w) * (wide_out(d->params) ? 2 : 1);
     copy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
     copy.dstDevice = static_cast<CUdeviceptr>(dst);
@@ -1145,30 +1176,61 @@ NVF_API int nvf_unpin(void *handle, void *host) {
     return static_cast<int>(g_driver.cuMemHostUnregister(host));
 }
 
+// Queues the copy of a slot's plane `plane` into device memory, the stream's own U or V where `own`.
+static bool queue_plane_copy(Decoder *d, int slot, int plane, bool own, unsigned long long address, long long pitch) {
+    const bool own_chroma = own && plane > 0;
+    CUDA_MEMCPY2D copy{};
+    copy.srcMemoryType = CU_MEMORYTYPE_DEVICE;
+    copy.srcDevice = d->slot_address(slot) + (own_chroma ? d->own_offset(plane) : d->plane_offset(plane));
+    const size_t width = own_chroma ? d->own_width() : d->plane_width(plane);
+    copy.srcPitch = width * (wide_out(d->params) ? 2 : 1);
+    copy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
+    copy.dstDevice = static_cast<CUdeviceptr>(address);
+    copy.dstPitch = static_cast<size_t>(pitch);
+    copy.WidthInBytes = copy.srcPitch;
+    copy.Height = own_chroma ? d->own_height() : d->plane_height(plane);
+    return d->check(g_driver.cuMemcpy2DAsync(&copy, d->output_stream), "Copying a picture on the GPU");
+}
+
+// The slot's planes into device memory, the stream's own U and V where `own`.
+static int copy_planes(Decoder *d, int slot, bool own, const unsigned long long *addresses, const long long *pitches) {
+    ContextScope scope(d);
+    const int planes = own ? 3 : d->planes();
+    bool ok = true;
+    for (int plane = 0; plane < planes && ok; plane++) {
+        if (addresses[plane]) ok = queue_plane_copy(d, slot, plane, own, addresses[plane], pitches[plane]);
+    }
+    ok = ok && d->wait_for_output(d->output_stream, "Copying a picture on the GPU");
+    return ok ? 0 : NVF_ERROR;
+}
+
 // The slot's planes into device memory (nvf_import's), each at its own
 // address (0: not wanted), rows `pitches` apart, by the GPU.
 NVF_API int nvf_copy_planes(void *handle, int slot, const unsigned long long *addresses, const long long *pitches) {
+    return copy_planes(static_cast<Decoder *>(handle), slot, false, addresses, pitches);
+}
+
+// nvf_copy_planes with the stream's own U and V, where they are kept,
+// whatever chroma is handed back.
+NVF_API int nvf_copy_own_planes(void *handle, int slot, const unsigned long long *addresses,
+                                const long long *pitches) {
     Decoder *d = static_cast<Decoder *>(handle);
-    const Driver &cu = g_driver;
+    return d->keeps_own ? copy_planes(d, slot, true, addresses, pitches) : NVF_ERROR;
+}
+
+// The stream's own U and V, where they are kept, into system memory, packed.
+NVF_API int nvf_download_own_chroma(void *handle, int slot, void *u, void *v) {
+    Decoder *d = static_cast<Decoder *>(handle);
+    if (!d->keeps_own) return NVF_ERROR;
     ContextScope scope(d);
-    const size_t sample = wide_out(d->params) ? 2 : 1;
-    const CUdeviceptr picture = d->pool + static_cast<size_t>(slot) * d->frame_bytes;
+    const CUdeviceptr picture = d->slot_address(slot);
     bool ok = true;
-    for (int plane = 0; plane < d->planes() && ok; plane++) {
-        if (addresses[plane]) {
-            CUDA_MEMCPY2D copy{};
-            copy.srcMemoryType = CU_MEMORYTYPE_DEVICE;
-            copy.srcDevice = picture + d->plane_offset(plane);
-            copy.srcPitch = d->plane_width(plane) * sample;
-            copy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
-            copy.dstDevice = static_cast<CUdeviceptr>(addresses[plane]);
-            copy.dstPitch = static_cast<size_t>(pitches[plane]);
-            copy.WidthInBytes = copy.srcPitch;
-            copy.Height = d->plane_height(plane);
-            ok = d->check(cu.cuMemcpy2DAsync(&copy, d->output_stream), "Copying a picture on the GPU");
-        }
+    for (int plane = 1; plane < 3 && ok; plane++) {
+        ok = d->check(g_driver.cuMemcpyDtoHAsync(plane == 1 ? u : v, picture + d->own_offset(plane),
+                                                 d->own_plane_bytes(), d->download_stream),
+                      "Copying a picture from the GPU");
     }
-    ok = ok && d->wait_for_output(d->output_stream, "Copying a picture on the GPU");
+    ok = ok && d->wait_for_output(d->download_stream, "Copying a picture from the GPU");
     return ok ? 0 : NVF_ERROR;
 }
 
@@ -1180,7 +1242,7 @@ NVF_API int nvf_download_planes(void *handle, int slot, void *const *planes, con
     const Driver &cu = g_driver;
     ContextScope scope(d);
     const size_t sample = wide_out(d->params) ? 2 : 1;
-    const CUdeviceptr picture = d->pool + static_cast<size_t>(slot) * d->frame_bytes;
+    const CUdeviceptr picture = d->slot_address(slot);
     bool ok = true;
     for (int plane = 0; plane < d->planes() && ok; plane++) {
         if (planes[plane]) {

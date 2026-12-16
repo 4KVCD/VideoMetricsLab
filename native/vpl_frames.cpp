@@ -797,6 +797,25 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
     return 0;
 }
 
+// The stream's own U and V of a slot's 4:2:2 or 4:4:4 picture, cropped, packed, as nvf_download would give them.
+NVF_API int nvf_download_own_chroma(void *handle, int slot, void *u, void *v) {
+    Decoder *d = static_cast<Decoder *>(handle);
+    if (!d->packed() || is_scaled(d->params)) return NVF_ERROR;
+    mfxFrameSurface1 *surface;
+    {
+        std::lock_guard<std::mutex> guard(d->mutex);
+        surface = d->slots[slot];
+    }
+    if (!surface) return NVF_ERROR;
+    if (d->y410()) {
+        unpack_y410_chroma(d->params, reinterpret_cast<const uint8_t *>(surface->Data.Y410), pitch_of(surface->Data),
+                           d->params.shift ? 0 : 6, static_cast<uint16_t *>(u), static_cast<uint16_t *>(v));
+    } else {
+        convert_chroma(d->params, packed_crop(d, surface), static_cast<uint8_t *>(u), static_cast<uint8_t *>(v));
+    }
+    return 0;
+}
+
 NVF_API int nvf_copy_luma(void *, int, unsigned long long, long long) {
     return NVF_ERROR;  // pictures in system memory: there is no GPU copy to make
 }

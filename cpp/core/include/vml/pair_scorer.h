@@ -114,6 +114,10 @@ public:
     // given back.
     virtual void add_planes(const FramePlanes& reference, const FramePlanes& distorted) = 0;
 
+    // The decoders' slots of the pair add_planes is given next, for a scorer that reads more of it there (Vship beside
+    // VMAF: a 4:2:2 or 4:4:4 video's own chroma).
+    virtual void next_slots(int /*reference_slot*/, int /*distorted_slot*/) {}
+
     // The scores, once every pair has been given.
     virtual PairScores finish() = 0;
 };

@@ -99,14 +99,16 @@ LoadedDecoders& loaded_decoders() {
 // Loads a decoder library once, and keeps it for the life of the process.
 // Throws GpuDecodeUnavailableError when it is not bundled or will not load.
 void* open_decoder(const DecoderLibrary& library, const Params& params, const std::optional<StreamFormat>& format,
-                   std::string& said) {
-    if (format && library.open_stream == nullptr) {
+                   bool keeps_own_chroma, std::string& said) {
+    const auto open_stream =
+        keeps_own_chroma && library.open_keeping_chroma ? library.open_keeping_chroma : library.open_stream;
+    if (format && open_stream == nullptr) {
         said = "this decoder takes 4:2:0 video alone";
         return nullptr;
     }
     std::array<char, 1024> error{};
     const int size = static_cast<int>(error.size());
-    void* const opened = format ? library.open_stream(&params, &*format, error.data(), size)
+    void* const opened = format ? open_stream(&params, &*format, error.data(), size)
                                 : library.open(&params, error.data(), size);
     said = opened == nullptr ? buffer_text(error.data(), error.size()) : std::string();
     return opened;

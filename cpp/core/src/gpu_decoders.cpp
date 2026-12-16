@@ -35,8 +35,7 @@ constexpr std::array<Gap, 2> apple_gaps{{
     {Capability::hands_over, GapKind::todo, "its pictures are downloaded: no IOSurface into Vulkan (MoltenVK) yet"},
     {Capability::feeds_two_libraries, GapKind::todo, one_pass_not_run},
 }};
-constexpr std::array<Gap, 2> vulkan_gaps{{
-    {Capability::feeds_two_libraries, GapKind::todo, "Vship reads ProRes as 4:2:2, VMAF as 4:2:0: two decodings yet"},
+constexpr std::array<Gap, 1> vulkan_gaps{{
     {Capability::takes_other_chroma, GapKind::decided, "it decodes ProRes 422 alone"},
 }};
 
@@ -92,6 +91,7 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .hand_over = HandOver::when_unscaled,
      .streams_share_no_memory = true,
      .scales_in_two_steps = true,
+     .feeds_two_libraries = true,
      .gaps = vulkan_gaps},
     {.name = software_decoder,
      .library = "software_frames",
@@ -165,6 +165,10 @@ std::span<const GpuDecoder> gpu_decoders() { return decoders; }
 
 bool libvmaf_cuda_takes(std::string_view decoder) {
     return gpu_decoder(decoder).cuda_copies || decoder == software_decoder || decoder == vulkan_decoder;
+}
+
+bool copies_into_known_memory(std::string_view decoder) {
+    return gpu_decoder(decoder).cuda_copies || decoder == vulkan_decoder;
 }
 
 }  // namespace vml

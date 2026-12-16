@@ -92,14 +92,19 @@ bool feeds_vship(const VideoInfo& source, const VideoInfo& test, const VmafOptio
     if (options.resample_test) {
         return false;
     }
-    // Pictures that black bars are cut from, or of two sizes, may be scaled: the run alone knows.
-    const bool scaled = options.crop_mode != CropMode::none ||
-                        content_size(source, std::nullopt) != content_size(test, std::nullopt);
+    // Where black bars are cut the run alone knows the sizes (VshipBeside::open then has the last word). They take
+    // rows or columns: a video that differs in both from the size compared at is scaled.
+    const auto [width, height] = analysis_dimensions(source, test, options);
+    const auto is_scaled = [&, width = width, height = height](const VideoInfo& video) {
+        const auto [own_width, own_height] = content_size(video, std::nullopt);
+        return options.crop_mode == CropMode::none ? own_width != width || own_height != height
+                                                   : own_width != width && own_height != height;
+    };
     const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, test.pix_fmt}));
     for (const VideoInfo* video : {&source, &test}) {
         const bool on_vvdec_vulkan = ascii_lower(video->codec_name) == "vvc" &&
                                      vvdec_wanted(options.gpu_decode, options.vvc_on_gpu);
-        if (on_vvdec_vulkan || vship_parts::vmaf_form_refusal(*video, scaled, depth)) {
+        if (on_vvdec_vulkan || vship_parts::vmaf_form_refusal(*video, is_scaled(*video), depth)) {
             return false;
         }
     }

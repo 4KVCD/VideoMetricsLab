@@ -193,6 +193,16 @@ public:
     void copy_planes(int slot, const std::array<std::uint64_t, 3>& addresses,
                      const std::array<std::int64_t, 3>& pitches);
 
+    // Of a 4:2:2 or 4:4:4 video whose plan keeps its own chroma (DecodePlan::keeps_own_chroma): whether
+    // download_own_chroma, and copy_own_planes on the GPU, give it.
+    bool gives_own_chroma() const;
+    bool copies_own_planes() const;
+    // As copy_planes, with the video's own U and V.
+    void copy_own_planes(int slot, const std::array<std::uint64_t, 3>& addresses,
+                         const std::array<std::int64_t, 3>& pitches);
+    // The video's own U and V of the slot into system memory, their rows packed.
+    void download_own_chroma(int slot, std::uint8_t* u, std::uint8_t* v);
+
     // The timeline semaphore that copy_luma_async's and copy_planes_async's
     // copies signal (AMD's hand-over), as a Win32 handle for another Vulkan
     // device on the GPU to import; the caller closes it. nullptr where there

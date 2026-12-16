@@ -48,6 +48,7 @@ struct GpuFrameStream::State {
     std::optional<RangeSeek> seek;
     std::string codec;  // the plan's
     std::optional<StreamFormat> format;  // the plan's, where it is not 4:2:0
+    bool keeps_own_chroma = false;       // the plan's
     std::optional<Picture> first_in_range;  // skip_after_seek's, for next() to give
 
     explicit State(std::string_view backend_name)
@@ -101,7 +102,7 @@ struct GpuFrameStream::State {
     std::atomic<bool> closing{false};
 
     void* open(const DecoderLibrary& opening, const NativeParams& params, std::string& said) {
-        return open_decoder(opening, params, format, said);
+        return open_decoder(opening, params, format, keeps_own_chroma, said);
     }
 
     // What ended the feeding thread, when it failed.
@@ -190,6 +191,7 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     std::vector<std::string> reader_options = plan.untimed ? info.input_options() : std::vector<std::string>();
     state.seek = plan.seek;
     state.codec = plan.codec;
+    state.keeps_own_chroma = plan.keeps_own_chroma;
     state.format = stream_format(plan);
     if (plan.seek) {
         reader_options.insert(reader_options.end(), {"-copyts", "-ss", format_fixed(plan.seek->start, 9)});
@@ -516,6 +518,43 @@ void GpuFrameStream::copy_luma(int slot, std::uint64_t address, std::int64_t pit
 }
 
 bool GpuFrameStream::copies_planes() const { return state_->handover && state_->library->copy_planes != nullptr; }
+
+bool GpuFrameStream::gives_own_chroma() const {
+    return state_->keeps_own_chroma && state_->library->download_own_chroma != nullptr;
+}
+
+bool GpuFrameStream::copies_own_planes() const {
+    return state_->keeps_own_chroma && state_->handover && state_->library->copy_own_planes != nullptr;
+}
+
+void GpuFrameStream::copy_own_planes(int slot, const std::array<std::uint64_t, 3>& addresses,
+                                     const std::array<std::int64_t, 3>& pitches) {
+    State& state = *state_;
+    const std::array<unsigned long long, 3> places{addresses[0], addresses[1], addresses[2]};
+    const std::array<long long, 3> rows{pitches[0], pitches[1], pitches[2]};
+    if (!copies_own_planes()) {
+        throw std::logic_error("own planes copied of a video whose decoder does not keep them");
+    }
+    if (state.library->copy_own_planes(state.handle, slot, places.data(), rows.data()) != 0) {
+        const std::string said = state.error_text();
+        throw GpuDecodeFailedError(said.empty() ? "the GPU's decoder failed" : said, state.backend,
+                                   state.backend != software_decoder);
+    }
+}
+
+void GpuFrameStream::download_own_chroma(int slot, std::uint8_t* u, std::uint8_t* v) {
+    State& state = *state_;
+    if (!gives_own_chroma()) {
+        throw std::logic_error("the own chroma of a video whose decoder does not keep it");
+    }
+    if (state.library->download_own_chroma(state.handle, slot, u, v) != 0) {
+        const std::string said = state.error_text();
+        const GpuDecodeFailedError error(said.empty() ? state.decoder + " failed" : said, state.backend,
+                                         state.backend != software_decoder);
+        throw_final_if_software_only(error);
+        throw error;
+    }
+}
 
 void GpuFrameStream::copy_planes(int slot, const std::array<std::uint64_t, 3>& addresses,
                                  const std::array<std::int64_t, 3>& pitches) {

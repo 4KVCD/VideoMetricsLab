@@ -111,8 +111,9 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
     const auto [width, height] = size;
     const bool deep = bit_depth(analysis_pix_fmt({job.source_info.pix_fmt, job.distorted_info.pix_fmt})) > 8;
     std::vector<MetricTask> tasks =
-        arrange_gpu_tasks(job.tasks, gpu_metrics_together, width, height, job.source_info.fps, deep);
-    if (job.options.gpu_decode) {
+        share_vmafs_pass(arrange_gpu_tasks(job.tasks, gpu_metrics_together, width, height, job.source_info.fps, deep),
+                         gpu_capacity, vmafs_pass_has_cvvdps_frames(job.options), width, height, deep);
+    if (job.options.gpu_decode) {  // once for each task, the shared one too: it decodes each video once
         // Counted whether or not this PC's GPU takes the layout, which is not known here without asking it
         int more = 0;
         for (const VideoInfo* video : {&job.source_info, &job.distorted_info}) {
@@ -122,8 +123,7 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
             task.gpu_cost.memory_mb += task.gpu_cost.memory_mb > 0 ? more : 0;
         }
     }
-    return share_vmafs_pass(std::move(tasks), gpu_capacity, vmafs_pass_has_cvvdps_frames(job.options), width, height,
-                            deep);
+    return tasks;
 }
 
 long long pixels_of(const VideoInfo& video) { return static_cast<long long>(video.width) * video.height; }

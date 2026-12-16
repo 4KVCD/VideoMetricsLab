@@ -10,6 +10,7 @@
 #include "vml/app_log.h"
 #include "vml/build_info.h"
 #include "vml/colour.h"
+#include "vml/decode_plan.h"
 #include "vml/geometry.h"
 #include "vml/score_identity.h"
 #include "vml/vship_run.h"
@@ -122,10 +123,14 @@ std::array<VideoPlan, 2> plan_videos(const PerceptualRequest& request, const Pas
 }
 
 std::optional<std::string> vmaf_form_refusal(const VideoInfo& video, bool scaled, int bit_depth) {
-    const bool eight_bits = video.pix_fmt == "yuv420p" || video.pix_fmt == "yuvj420p";
-    if (!eight_bits && video.pix_fmt != "yuv420p10le") {
+    const std::optional<std::pair<int, ChromaLayout>> format = decoded_format(video.pix_fmt);
+    if (!format || (format->first != 8 && format->first != 10)) {
         return "its pictures are " + video.pix_fmt;
     }
+    if (scaled && format->second != ChromaLayout::yuv420) {
+        return "a " + video.pix_fmt + " video is scaled";
+    }
+    const bool eight_bits = format->first == 8;
     if (eight_bits && bit_depth > 8 && (scaled || video.full_range())) {
         return std::string(scaled ? "an 8-bit video that is scaled" : "a full-range 8-bit video") + " is compared at " +
                std::to_string(bit_depth) + " bits";
@@ -136,7 +141,8 @@ std::optional<std::string> vmaf_form_refusal(const VideoInfo& video, bool scaled
 VideoPlan in_vmaf_form(VideoPlan video, int bit_depth) {
     if (bit_depth > 8 && vml::bit_depth(video.info.pix_fmt) <= 8) {
         VideoInfo widened = video.info;
-        widened.pix_fmt = "yuv420p10le";
+        const bool full_columns = video.image.subw == 0, full_rows = video.image.subh == 0;
+        widened.pix_fmt = full_columns ? "yuv444p10le" : full_rows ? "yuv422p10le" : "yuv420p10le";
         video.image = vship_image_format(widened);
         video.layout = video.image.frame_layout(video.size.first, video.size.second);
         video.colour.sample = video.image.sample;

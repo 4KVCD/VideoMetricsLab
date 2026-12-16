@@ -409,7 +409,7 @@ On an NVIDIA GPU, VMAF, SSIMULACRA2, Butteraugli and CVVDP are calculated in
 one pass, which decodes each video once; their scores come together, at its end.
 Where the GPU has too little free memory for all, those that need the most are
 calculated after it, each in a pass of its own. So are they for some videos (4:2:2
-and 4:4:4, say) and CVVDP for a range in frames or milliseconds.
+and 4:4:4 that is scaled, say) and CVVDP for a range in frames or milliseconds.
 
 GPU metrics that do not share a pass run side by side while they fit what a
 typical GPU (an RTX 3070) has room for: light ones beside a heavy one (VMAF beside

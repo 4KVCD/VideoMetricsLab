@@ -24,7 +24,7 @@ HostFrames::HostFrames(GpuFrameStream& stream, const DecodePlan& plan)
     }
     buffer_.resize(plan.frame_bytes());
     target_ = buffer_;
-    if (gpu_decoder(stream.backend()).cuda_copies || stream.backend() == vulkan_decoder) {
+    if (copies_into_known_memory(stream.backend())) {
         pinned_ = stream.pin(buffer_.data(), buffer_.size());
         if (!pinned_ && stream.backend() == nvidia_decoder) {
             logger.info("NVIDIA's decoder could not page-lock the memory it downloads the pictures to: the driver "
@@ -77,6 +77,7 @@ void HostPairs::score(int reference_slot, int test_slot, PairScorer& gpu, PairSc
     }
     const auto to_gpu = [&] { gpu.add_planes(reference, test); };
     if (beside != nullptr) {
+        beside->next_slots(reference_slot, test_slot);
         side_.both([&] { beside->add_planes(reference, test); }, to_gpu);
     } else {
         to_gpu();

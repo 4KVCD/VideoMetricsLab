@@ -45,6 +45,7 @@ public:
 
     std::size_t frame_bytes() const override;
     void add(std::span<const std::uint8_t> reference, std::span<const std::uint8_t> distorted) override;
+    void next_slots(int reference_slot, int distorted_slot) override;
     void add_planes(const FramePlanes& reference, const FramePlanes& distorted) override;
 
     // Whether something beside reads the next pair's pictures: the CPU's

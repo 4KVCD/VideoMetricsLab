@@ -561,6 +561,29 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
     return read ? 0 : NVF_ERROR;
 }
 
+// The stream's own U and V of a slot's 4:2:2 or 4:4:4 picture, cropped, packed, as nvf_download would give them.
+NVF_API int nvf_download_own_chroma(void *handle, int slot, void *u, void *v) {
+    Decoder *d = static_cast<Decoder *>(handle);
+    Slot *held = held_slot(d, slot);
+    if (!held || is_scaled(d->params) || d->format.chroma == CHROMA_420) return NVF_ERROR;
+#ifdef _WIN32
+    if (d->engine == Engine::vulkan && copied_as_is(d->params)) {
+        // By the GPU, straight into memory it knows (nvf_pin), where V follows U
+        const size_t samples = static_cast<size_t>(chroma_columns(d->params.crop_w, d->format.chroma)) *
+                               chroma_rows(d->params.crop_h, d->format.chroma);
+        uint8_t *first = static_cast<uint8_t *>(u);
+        if (v == first + samples * (d->params.bit_depth > 8 ? 2 : 1) &&
+            d->vulkan->copy_to_pinned(held->frame, {false, true}, first)) {
+            return 0;
+        }
+    }
+#endif
+    const bool read = read_crop(d, *held, Reading::chroma, [&](const CroppedPicture &crop) {
+        convert_chroma(d->params, crop, static_cast<uint8_t *>(u), static_cast<uint8_t *>(v));
+    });
+    return read ? 0 : NVF_ERROR;
+}
+
 // The crop of the slot's picture where the decoder holds it, for a caller
 // that reads it there rather than download it: each plane's first sample and
 // the bytes from one row to the next, valid until nvf_release. Only for a
