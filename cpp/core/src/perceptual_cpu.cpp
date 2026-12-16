@@ -918,7 +918,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
 // The videos of a CPU pass whose pictures come from a GPU's decoder, fed to
 // its FFmpegs (grain_feed.h), rather than from FFmpeg's decoding of their
 // files: each one GPU decoding is planned for as the other CPU passes plan it
-// (score_plan_as_planned; on a Mac, videos deeper than 8 bits), that the app
+// (score_plan_as_planned; on a Mac, MacGpuDecoding::deep's), that the app
 // does not feed already (fed_to_ffmpeg) and whose pictures rawvideo carries
 // (feed_format_refusal). Asked for each pass, so that a GPU decoding found
 // wrong in one (gpu_decoding_distrusted) is not used in the next.

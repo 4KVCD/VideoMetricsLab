@@ -173,6 +173,8 @@ int nvf_scale_note(void *decoder, char *out, int size);
 void *nvf_open_stream(const Params *params, const StreamFormat *format, char *error, int error_size);
 int nvf_supports_stream(int device, int codec, int bit_depth, int chroma, int width, int height, char *error,
                         int error_size);
+int nvf_supports_videotoolbox_stream(int device, int codec, int bit_depth, int chroma, int width, int height,
+                                     char *error, int error_size);
 
 // The software decoder's: the libraries it decodes with, a slot's picture where it is, files read here
 int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *splot);

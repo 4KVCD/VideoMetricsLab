@@ -52,7 +52,7 @@ enum class Capability {
     downloads_at_once,    // streams_share_no_memory
     scales_in_two_steps,  // scales_in_two_steps
     feeds_two_libraries,  // feeds_two_libraries
-    takes_other_chroma,   // probe
+    takes_other_chroma,   // takes_other_chroma
 };
 inline constexpr std::array all_capabilities{Capability::decodes_in_app, Capability::hands_over,
                                              Capability::downloads_at_once, Capability::scales_in_two_steps,
@@ -94,16 +94,15 @@ struct GpuDecoder {
     // the two-library test (branch test/two-libraries) and a run of the app showed it. Where not yet, SSIMULACRA2 keeps
     // a pass of its own beside VMAF's (GpuAnswers::vship_beside).
     bool feeds_two_libraries = false;
-    // The isolated task that asks the GPU which 8- and 10-bit 4:2:2 and 4:4:4 video its decoder takes
-    // (other_chroma_decoded); empty: 4:2:0 alone, or ProRes.
+    // 8- and 10-bit 4:2:2 and 4:4:4 video, ProRes 422 too, as far as its library says it takes it
+    // (nvf_supports_stream); and the isolated task that asks a PC's GPU which (other_chroma_decoded).
+    bool takes_other_chroma = false;
     std::string_view probe = {};
 
     // A maker's decoder: why it lacks each Capability it lacks. (cuda_copies is
     // not one: it is how NVIDIA's pictures reach libvmaf's CUDA code, which
     // only NVIDIA's GPUs run; the others' is hand_over.)
     std::span<const Gap> gaps = {};
-
-    bool takes_other_chroma() const { return !probe.empty(); }
 };
 
 // Whether a decoder has an ability (a field of its row).

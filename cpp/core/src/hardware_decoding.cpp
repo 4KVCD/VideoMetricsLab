@@ -410,6 +410,12 @@ DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
         capabilities.vulkan_prores = vulkan_prores.get();
     }
     capabilities.videotoolbox_codecs = codecs_this_mac_decodes();
+    if (capabilities.videotoolbox_codecs.contains("hevc")) {
+        // Not asked: an M1 Pro's hardware, of the first Apple silicon, decodes all four. Where another Mac's did not,
+        // VideoToolbox would decode it on the CPU.
+        capabilities.other_chroma["videotoolbox"] = {"hevc yuv422p", "hevc yuv422p10le", "hevc yuv444p",
+                                                     "hevc yuv444p10le"};
+    }
     return capabilities;
 }
 
@@ -659,6 +665,14 @@ bool said_interlaced(const VideoInfo& video) {
     return !video.field_order.empty() && video.field_order != "progressive" && video.field_order != "unknown";
 }
 
+// Whether a Mac's GPU decodes a 4:2:2 or 4:4:4 video without making the metrics wait (MacGpuDecoding). It decodes about
+// 200 pictures a second of them at 1080p, the CPU more. SSIMULACRA2 on an M1 Pro, both videos in the layout: at 4K as fast
+// as with the CPU's decoder, for a fifth of the CPU time; at 1080p 8-15 % slower. No size between them was timed.
+bool macs_gpu_keeps_up(const VideoInfo& video, MacGpuDecoding mac) {
+    constexpr long long too_small = 2560LL * 1440;
+    return mac == MacGpuDecoding::on && static_cast<long long>(video.width) * video.height > too_small;
+}
+
 // pick_decode for a video of other_chroma_format's `format`, which only the app decodes on a GPU. H.264's 4:4:4
 // profiles, or one not known, may hold lossless pictures, which no decoder was found to take in these layouts.
 std::optional<std::string> pick_other_chroma(const DecodingCapabilities& capabilities, GpuVendor vendor,
@@ -672,6 +686,9 @@ std::optional<std::string> pick_other_chroma(const DecodingCapabilities& capabil
     const auto takes = hwaccel ? capabilities.other_chroma.find(*hwaccel) : capabilities.other_chroma.end();
     const bool taken = takes != capabilities.other_chroma.end() &&
                        takes->second.contains(ascii_lower(video.codec_name) + " " + format);
+    if (hwaccel == "videotoolbox" && !macs_gpu_keeps_up(video, mac)) {
+        return std::nullopt;
+    }
     return taken && !grain_needs_software_decoding(video, *hwaccel) ? hwaccel : std::nullopt;
 }
 
@@ -717,6 +734,26 @@ static std::string no_decoder_here(const VideoInfo& info) {
     return "no GPU decoder here for " + info.codec_name + (other_chroma_format(info) ? " in " + info.pix_fmt : "");
 }
 
+// software_decoding_rule's reasons that are a Mac's alone.
+static std::optional<std::string> macs_rule([[maybe_unused]] const VideoInfo& info,
+                                            [[maybe_unused]] MacGpuDecoding mac) {
+#ifdef __APPLE__
+    const std::string codec = ascii_lower(info.codec_name);
+    if (other_chroma_format(info)) {  // the GPU decodes H.265's alone
+        return codec == "hevc" && !macs_gpu_keeps_up(info, mac)
+                   ? std::optional(info.pix_fmt + " video decodes faster on the CPU than through the Mac's GPU decoder")
+                   : std::nullopt;
+    }
+    if (codec == "av1" && !info.film_grain) {
+        return "its film grain is not known, and Apple's decoder may leave it out";
+    }
+    if (mac == MacGpuDecoding::deep && bit_depth(info.pix_fmt) <= 8) {
+        return "8-bit video decodes faster on the CPU than through the Mac's GPU decoder";
+    }
+#endif
+    return std::nullopt;
+}
+
 std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gpu_decode, MacGpuDecoding mac) {
     if (!gpu_decode) {
         return "GPU decoding is off";
@@ -729,7 +766,10 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
     }
     if (other_chroma_format(info) && !is_odd_size(info.width, info.height)) {
         // Which of the others a GPU's decoder takes is its own answer (no_decoder_here)
-        return said_interlaced(info) ? std::optional<std::string>("it is interlaced " + info.pix_fmt) : std::nullopt;
+        if (said_interlaced(info)) {
+            return "it is interlaced " + info.pix_fmt;
+        }
+        return macs_rule(info, mac);
     }
     if (!downloads_from_gpu(info.pix_fmt, info.width, info.height)) {
         return "GPU decoding takes 8 or 10 bits and an even size, not " + info.pix_fmt + " at " +
@@ -770,17 +810,7 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
                    ? "no GPU decoder here for av1 that leaves its film grain out (AMD's and Apple's cannot)"
                    : "no GPU decoder here for av1 known to add its film grain (Apple's is not)";
     }
-#ifdef __APPLE__
-    if (ascii_lower(info.codec_name) == "av1" && !info.film_grain) {
-        return "its film grain is not known, and Apple's decoder may leave it out";
-    }
-    if (mac == MacGpuDecoding::deep && bit_depth(info.pix_fmt) <= 8) {
-        return "8-bit video decodes faster on the CPU than through the Mac's GPU decoder";
-    }
-#else
-    (void)mac;
-#endif
-    return std::nullopt;
+    return macs_rule(info, mac);
 }
 
 std::string software_decoding_reason(const VideoInfo& info, bool gpu_decode, MacGpuDecoding mac) {

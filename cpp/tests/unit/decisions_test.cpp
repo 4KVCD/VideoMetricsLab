@@ -360,14 +360,14 @@ TEST(Decisions, OtherChromaGoesToADecoderThatTakesIt) {
     pc.other_chroma = {{"cuda", {"h264 yuv422p", "hevc yuv422p10le"}}, {"qsv", {"hevc yuv444p"}}};
     const auto picked = [&](const char* codec, const char* pix_fmt, GpuVendor vendor = GpuVendor::automatic,
                             const char* profile = "High 4:2:2", MacGpuDecoding mac = MacGpuDecoding::deep,
-                            const char* field_order = "progressive") {
+                            const char* field_order = "progressive", int width = 1920, int height = 1080) {
         VideoInfo video;
         video.codec_name = codec;
         video.pix_fmt = pix_fmt;
         video.profile = profile;
         video.field_order = field_order;
-        video.width = 1920;
-        video.height = 1080;
+        video.width = width;
+        video.height = height;
         return pick_decode(pc, vendor, video, mac);
     };
     EXPECT_EQ(picked("h264", "yuvj422p"), "cuda");
@@ -379,6 +379,19 @@ TEST(Decisions, OtherChromaGoesToADecoderThatTakesIt) {
     EXPECT_EQ(picked("h264", "yuv422p", GpuVendor::nvidia, "High 4:4:4 Predictive"), std::nullopt);
     EXPECT_EQ(picked("h264", "yuv422p", GpuVendor::nvidia, ""), std::nullopt);
     EXPECT_EQ(picked("h264", "yuv422p", GpuVendor::nvidia, "High 4:2:2", MacGpuDecoding::deep, "tt"), std::nullopt);
+
+    // A Mac's decodes it for the metrics slower than the decoding (on, at 4K), not where the decoding sets the pace.
+    pc.hwaccels = {"videotoolbox"};
+    pc.vendors = {};
+    pc.videotoolbox_codecs = {"hevc", "h264"};
+    pc.other_chroma = {{"videotoolbox", {"hevc yuv444p10le"}}};
+    const auto mac_picks = [&](const char* codec, const char* pix_fmt, MacGpuDecoding mac, int width, int height) {
+        return picked(codec, pix_fmt, GpuVendor::automatic, "Rext", mac, "progressive", width, height);
+    };
+    EXPECT_EQ(mac_picks("hevc", "yuv444p10le", MacGpuDecoding::on, 3840, 1600), "videotoolbox");
+    EXPECT_EQ(mac_picks("hevc", "yuv444p10le", MacGpuDecoding::on, 1920, 1080), std::nullopt);
+    EXPECT_EQ(mac_picks("hevc", "yuv444p10le", MacGpuDecoding::deep, 3840, 1600), std::nullopt);
+    EXPECT_EQ(mac_picks("h264", "yuv422p", MacGpuDecoding::on, 3840, 1600), std::nullopt);
 
     VideoInfo reference, test;
     reference.pix_fmt = "yuv422p10le";

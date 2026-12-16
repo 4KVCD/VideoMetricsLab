@@ -68,12 +68,11 @@ std::optional<std::string> decoder_unavailable_reason(std::string_view backend) 
 }
 
 // Whether `backend` may decode video of the plan's chroma layout: the software decoder any; those that take others
-// than 4:2:0 (takes_other_chroma) what the GPU says (decoder_supports asks it); VideoToolbox and FFmpeg's Vulkan
-// decoder ProRes's 4:2:2.
+// than 4:2:0 (takes_other_chroma) what their library says (decoder_supports asks it); FFmpeg's Vulkan decoder
+// ProRes's 4:2:2.
 static bool decodes_chroma(const DecodePlan& plan, std::string_view backend) {
     return plan.chroma == ChromaLayout::yuv420 || backend == software_decoder ||
-           gpu_decoder(backend).takes_other_chroma() ||
-           (plan.codec == "prores" && (backend == apple_decoder || backend == vulkan_decoder));
+           gpu_decoder(backend).takes_other_chroma || (plan.codec == "prores" && backend == vulkan_decoder);
 }
 
 bool can_hand_over(const DecodePlan& plan, std::string_view backend) {
@@ -193,7 +192,7 @@ std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan
     std::array<char, 512> error{};
     const int codec = find_codec(plan.codec)->number, size = static_cast<int>(error.size());
     bool ok = false;
-    if (plan.chroma == ChromaLayout::yuv420 || !gpu_decoder(backend).takes_other_chroma()) {
+    if (plan.chroma == ChromaLayout::yuv420 || !gpu_decoder(backend).takes_other_chroma) {
         ok = library->supports(library_device, codec, plan.bit_depth, plan.width, plan.height, error.data(), size) != 0;
     } else if (library->supports_stream == nullptr) {
         return {false, "this build of the " + std::string(backend) + " decoder takes 4:2:0 video"};

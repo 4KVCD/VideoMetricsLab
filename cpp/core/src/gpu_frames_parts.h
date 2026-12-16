@@ -89,9 +89,12 @@ struct DecoderLibrary {
             unpin = library.function<decltype(unpin)>("nvf_unpin");
             copy_planes = optional_function<decltype(copy_planes)>(library, "nvf_copy_planes");
         }
-        if (gpu_decoder(backend).takes_other_chroma()) {
-            open_stream = optional_function<decltype(open_stream)>(library, "nvf_open_stream");
-            supports_stream = optional_function<decltype(supports_stream)>(library, "nvf_supports_stream");
+        if (gpu_decoder(backend).takes_other_chroma) {
+            const bool apple = backend == apple_decoder;
+            open_stream = optional_function<decltype(open_stream)>(
+                library, apple ? "nvf_open_videotoolbox_stream" : "nvf_open_stream");
+            supports_stream = optional_function<decltype(supports_stream)>(
+                library, apple ? "nvf_supports_videotoolbox_stream" : "nvf_supports_stream");
         }
         // AMD's: copies the engine waits for, rather than this thread; and a slot's
         // picture in place (Windows' decoder).

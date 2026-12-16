@@ -131,12 +131,15 @@ void warm_video_toolbox();
 // decodes one picture after another: on an M1 Pro an 8-bit video comes at
 // 160-250 pictures a second at 1080p whatever the codec, where the CPU's
 // cores decode H.264 at about 1000, while 10-bit HEVC comes faster than the
-// CPU decodes it (about 460 against 280).
-// - on: every video the GPU decodes. The Vship pass, whose metrics are
-//   slower than that anyway, and which so saves the CPU.
-// - deep: only a video deeper than 8 bits. The libvmaf routes (VMAF, VMAF
-//   NEG, VMAF v1, PSNR, SSIM, XPSNR), the resolution test and black-bar
-//   detection, whose pace the decoding sets.
+// CPU decodes it (about 460 against 280). H.265's 4:2:2 and 4:4:4 come at
+// about 200 at either depth, where the cores decode 240-300 at 10 bits and
+// over 1000 at 8.
+// - on: every video the GPU decodes, but 4:2:2 and 4:4:4 only above 1440p
+//   (macs_gpu_keeps_up). The Vship pass, whose metrics are slower than that
+//   anyway, and which so saves the CPU.
+// - deep: only 4:2:0 video and ProRes deeper than 8 bits. The libvmaf routes
+//   (VMAF, VMAF NEG, VMAF v1, PSNR, SSIM, XPSNR), the resolution test and
+//   black-bar detection, whose pace the decoding sets.
 // - off: none. Playback's FFmpeg fallback: on a Mac FFmpeg has no Vulkan
 //   device for its libplacebo modes, so only its CPU mode runs, which decodes
 //   in software, and VideoToolbox would only add an attempt that fails.

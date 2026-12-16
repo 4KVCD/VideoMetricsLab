@@ -25,10 +25,10 @@
 // Their pictures are the same as FFmpeg's decode, sample for sample.
 // 4:2:2 and 4:4:4 ones (nvf_open_stream) are handed back so (for Vship), as
 // their luma alone, or 4:2:0, their chroma halved as FFmpeg's format filter
-// halves it (make_420_chroma). 4:2:2 ProRes a Mac's hardware decodes too
-// (nvf_open_videotoolbox_stream), and on Windows a graphics card, with
-// FFmpeg's Vulkan decoder (nvf_open_vulkan_stream), whose pictures can stay
-// on the GPU (software/vulkan_pictures.h).
+// halves it (make_420_chroma). H.265's and 4:2:2 ProRes a Mac's hardware
+// decodes too (nvf_open_videotoolbox_stream), and ProRes on Windows a
+// graphics card, with FFmpeg's Vulkan decoder (nvf_open_vulkan_stream), whose
+// pictures can stay on the GPU (software/vulkan_pictures.h).
 //
 // The film grain a stream asks for is as the video is scored (Params::film_grain):
 // left out, its parameters exported; or added, VVC's H.274 by VVdeC (FFmpeg's
@@ -423,14 +423,22 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     return open_decoder(params, StreamFormat{}, software_engine(params->codec), error, error_size);
 }
 
-// open_decoder for a video whose chroma format `format` says: any codec's in
-// software, 4:2:2 ProRes at 10 bits on the GPU; cropped on even rows and
-// columns as every other.
+// Whether `engine` is given a `codec` video of ChromaFormat `chroma` at
+// `bit_depth`: 4:2:0, and in software 4:2:2 and 4:4:4 of any codec; on the GPU
+// 10-bit ProRes 422, and H.265's with VideoToolbox.
+static bool takes_layout(Engine engine, int codec, int bit_depth, int chroma) {
+    if (chroma == CHROMA_420) return true;
+    if (chroma != CHROMA_422 && chroma != CHROMA_444) return false;
+    if (!decodes_on_gpu(engine)) return true;
+    if (codec == CODEC_PRORES) return chroma == CHROMA_422 && bit_depth == 10;
+    return engine == Engine::videotoolbox && codec == CODEC_HEVC;
+}
+
+// open_decoder for a video whose chroma format `format` says (takes_layout);
+// cropped on even rows and columns as every other.
 static void *open_stream_decoder(const Params *params, const StreamFormat *format, Engine engine, char *error,
                                  int error_size) {
-    const bool prores_422 = params->codec == CODEC_PRORES && params->bit_depth == 10 && format->chroma == CHROMA_422;
-    const bool known = format->chroma == CHROMA_420 || prores_422 ||
-                       (!decodes_on_gpu(engine) && (format->chroma == CHROMA_422 || format->chroma == CHROMA_444));
+    const bool known = takes_layout(engine, params->codec, params->bit_depth, format->chroma);
     const bool asked = format->out_chroma == CHROMA_420 || format->out_chroma == format->chroma;
     if (!known || !asked) {
         copy_text(error, error_size, "this chroma format is not decoded here");
@@ -672,6 +680,18 @@ NVF_API int nvf_supports_videotoolbox(int, int codec, int bit_depth, int width, 
         return 0;
     }
     return 1;
+}
+#endif
+
+#ifdef __APPLE__
+// nvf_supports_videotoolbox for a video of ChromaFormat `chroma`, 4:2:2 or 4:4:4 (takes_layout). The hardware is not
+// asked for the layout: an M1 Pro's decodes H.265 in all of them.
+NVF_API int nvf_supports_videotoolbox_stream(int device, int codec, int bit_depth, int chroma, int width, int height,
+                                             char *error, int error_size) {
+    if (takes_layout(Engine::videotoolbox, codec, bit_depth, chroma))
+        return nvf_supports_videotoolbox(device, codec, bit_depth, width, height, error, error_size);
+    copy_text(error, error_size, "VideoToolbox's decoding here takes 4:2:2 and 4:4:4 of H.265, and ProRes 422");
+    return 0;
 }
 #endif
 

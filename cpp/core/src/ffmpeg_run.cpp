@@ -708,6 +708,22 @@ void log_software_decoding(const HardwareDecoding& decoding, const VideoInfo& so
     log_video(decoding.distorted, distorted, "The test video");
 }
 
+// The decode plan of a run here, its reasons for software decoding logged and given to `on_status`.
+HardwareDecoding run_decoding(const RunEnvironment& environment, const VmafOptions& options, const VideoInfo& source,
+                              const VideoInfo& distorted, const StatusCallback& on_status) {
+    if (!options.gpu_decode) {
+        return {};
+    }
+    constexpr MacGpuDecoding mac = MacGpuDecoding::deep;  // the decoding sets the pace here
+    const HardwareDecoding decoding =
+        plan_hardware_decoding(environment.decoding, options.gpu_vendor, source, distorted, mac);
+    log_software_decoding(decoding, source, distorted, mac);
+    if (on_status) {
+        on_status(decoding_why_status(decoding, source, distorted, mac));
+    }
+    return decoding;
+}
+
 // Throws VmafRunError when pictures compared at `size` are too small for one
 // of the run's metrics (too_small_problem): libvmaf's VMAF would read past
 // them on the CPU, and SSIM has no score under its window.
@@ -747,16 +763,7 @@ ComparisonResult run_vmaf_once(const RunEnvironment& environment, const VideoInf
     validate_video_pair(source, distorted, options);
     // The decode plan comes before black-bar detection, so the detection
     // decodes the way the run will.
-    HardwareDecoding decoding;
-    if (options.gpu_decode) {
-        // A Mac decodes only video deeper than 8 bits on its GPU here (MacGpuDecoding)
-        constexpr MacGpuDecoding mac = MacGpuDecoding::deep;
-        decoding = plan_hardware_decoding(environment.decoding, options.gpu_vendor, source, distorted, mac);
-        log_software_decoding(decoding, source, distorted, mac);
-        if (on_status) {
-            on_status(decoding_why_status(decoding, source, distorted, mac));
-        }
-    }
+    const HardwareDecoding decoding = run_decoding(environment, options, source, distorted, on_status);
     const auto [source_crop, distorted_crop] = run_crops(environment, source, distorted, options, decoding, on_status, cancel);
     // After cropping: removing a letterbox is what makes a letterboxed source
     // and a cropped encode the same shape.
@@ -856,9 +863,7 @@ std::optional<ComparisonResult> resample_test_on_gpu(const RunEnvironment& envir
     const auto [width, height] = resample_analysis_dimensions(source, source_crop);
     VideoInfo test = source;
     test.resample_via = resample_via_size(source, source_crop, target.width);
-    const HardwareDecoding decoding = options.gpu_decode ? plan_hardware_decoding(environment.decoding,
-                                                                                  options.gpu_vendor, source, source)
-                                                         : HardwareDecoding{};
+    const HardwareDecoding decoding = run_decoding(environment, options, source, source, on_status);
     const std::optional<std::pair<std::string, std::string>> decoders = decoders_here(decoding);
     if (decoders && gpu_decoder(decoders->first).scales_in_two_steps &&
         gpu_decoder(decoders->second).scales_in_two_steps) {

@@ -1246,8 +1246,8 @@ std::optional<HardwareDecoding> JobRun::shown_decoding(const TaskState& state) c
 
 // Why the task's shown plan left each video it did in software: the run's own reasons, given as it made its plan
 // from the videos as it scores them (decoding_why_status); else, for a video its plan put on the GPU, which the GPU's
-// decoding failing then took off it, or where it gave none (GPU decoding off, a resolution test, whose test video is
-// decoded from the source), the reasons found here.
+// decoding failing then took off it, or where it gave none (GPU decoding off), the reasons found here. A resolution
+// test's test video is decoded from the source.
 SoftwareDecodingWhy JobRun::decode_why(const TaskState& state, const std::optional<HardwareDecoding>& shown) const {
     if (!shown) {
         return {};

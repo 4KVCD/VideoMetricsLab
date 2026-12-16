@@ -26,7 +26,7 @@
 #include "software/ffmpeg_headers.h"
 #include "software/libraries.h"
 #ifdef __APPLE__
-#include "software/p210_crop.h"
+#include "software/biplanar_crop.h"
 #endif
 #include "software/planar_crop.h"
 #include "software/planar_pictures.h"
@@ -182,7 +182,7 @@ CroppedPicture with_made_chroma(const Decoder *d, const Slot &slot, CroppedPictu
 }
 
 // Gives `use` the decoder's picture in `slot`, cropped: a software one's;
-// VideoToolbox's 4:2:2 one, locked meanwhile; or Vulkan's, the planes
+// VideoToolbox's 4:2:2 or 4:4:4 one, locked meanwhile; or Vulkan's, the planes
 // `reading` needs copied into system memory. False (decoding has stopped)
 // when that cannot be read.
 template <typename Use>
@@ -205,7 +205,7 @@ bool read_crop(Decoder *d, Slot &slot, Reading reading, const Use &use) {
             d->fail(VT_UNREADABLE);
             return false;
         }
-        use(crop_p210(d->params, planes.y, planes.uv, planes.pitch));
+        use(crop_biplanar(d->params, planes.y, planes.pitch, planes.uv, planes.uv_pitch, d->format.chroma));
         return true;
     }
 #endif

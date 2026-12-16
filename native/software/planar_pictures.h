@@ -1,9 +1,9 @@
 // Planar pictures, as FFmpeg's decoders, dav1d and splot give them (4:2:0,
-// 4:2:2 and 4:4:4), VideoToolbox's 4:2:2 (P210) and Intel's packed 4:2:2 and
+// 4:2:2 and 4:4:4), VideoToolbox's of two planes and Intel's packed 4:2:2 and
 // 4:4:4, cropped into the app's layout: copied, or scaled.
 //
 // What every library that includes it uses; what one alone does: planar_crop.h
-// (the software decoder), p210_crop.h (VideoToolbox) and
+// (the software decoder), biplanar_crop.h (VideoToolbox) and
 // ../packed_pictures.h (Intel's). planar_pictures_test.cpp tests all four.
 
 #pragma once
