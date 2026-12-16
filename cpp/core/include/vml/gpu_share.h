@@ -69,6 +69,7 @@ int other_chroma_memory_mb(const std::string& pix_fmt, int width, int height);
 struct GpuFreeMemory {
     std::uint64_t bytes = 0;
     bool of_all_programs = false;  // what no program holds; else only this process's use is taken off
+    bool share_of_the_macs = false;  // a share of the memory a Mac has available, its GPU's and its programs'
 };
 
 // The memory a pass's tasks may hold together: what is free less gpu_memory_reserve_mb, and at most
@@ -185,7 +186,8 @@ private:
 };
 
 // The process's ledger. What is free is read of the GPU that Vulkan scores on: of all programs where its memory is its
-// own and the system tells (platform::gpu_free_memory), else as Vulkan's driver reports it (VK_EXT_memory_budget).
+// own and the system tells (platform::gpu_free_memory); on a Mac a share of what it has available; else as
+// Vulkan's driver reports it (VK_EXT_memory_budget).
 GpuLedger& gpu_ledger();
 
 // Loads what the ledger's first free-memory read loads (the Vulkan engine and its driver, ~0.3 s), on the caller's

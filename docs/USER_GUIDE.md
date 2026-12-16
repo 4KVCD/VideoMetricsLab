@@ -405,8 +405,8 @@ is calculated on the CPU, not on another GPU, so a GPU kept free (one that is
 encoding, say) stays free. The choice takes effect when the app is next
 started; the command line's `--gpu` chooses for one run.
 
-On an NVIDIA GPU, VMAF, SSIMULACRA2, Butteraugli and CVVDP are calculated in
-one pass, which decodes each video once; their scores come together, at its end.
+VMAF, SSIMULACRA2, Butteraugli and CVVDP are calculated in one pass, which decodes
+each video once; their scores come together, at its end. Not yet on AMD's GPUs.
 Where the GPU has too little free memory for all, those that need the most are
 calculated after it, each in a pass of its own. So are they for some videos (4:2:2
 and 4:4:4 that is scaled, say) and CVVDP for a range in frames or milliseconds.

@@ -19,7 +19,7 @@ constexpr std::array<std::string_view, 6> d3d11va_codecs{"h264", "hevc", "vp9", 
 constexpr std::string_view two_steps_in_ffmpeg = "a resolution test's two scalings are FFmpeg's, through its pipes";
 constexpr std::string_view downloads_unchecked = "not checked that two of its streams can download at the same time";
 constexpr std::string_view one_pass_not_run =
-    "the two-library test passed (Radeon 780M, M1 Pro), the app's pass with both has not run there yet";
+    "the two-library test passed (Radeon 780M), the app's pass with both has not run there yet";
 constexpr std::array<Gap, 3> intel_gaps{{
     {Capability::hands_over, GapKind::decided, "keeping its pictures on the GPU was found to bring nothing"},
     {Capability::downloads_at_once, GapKind::todo, downloads_unchecked},
@@ -31,9 +31,8 @@ constexpr std::array<Gap, 4> amd_gaps{{
     {Capability::feeds_two_libraries, GapKind::todo, one_pass_not_run},
     {Capability::takes_other_chroma, GapKind::hardware, "no AMD decoder of other layouts is known"},
 }};
-constexpr std::array<Gap, 2> apple_gaps{{
+constexpr std::array<Gap, 1> apple_gaps{{
     {Capability::hands_over, GapKind::todo, "its pictures are downloaded: no IOSurface into Vulkan (MoltenVK) yet"},
-    {Capability::feeds_two_libraries, GapKind::todo, one_pass_not_run},
 }};
 constexpr std::array<Gap, 1> vulkan_gaps{{
     {Capability::takes_other_chroma, GapKind::decided, "it decodes ProRes 422 alone"},
@@ -81,6 +80,7 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .library = "software_frames",
      .streams_share_no_memory = true,
      .scales_in_two_steps = true,
+     .feeds_two_libraries = true,
      .takes_other_chroma = true,
      .gaps = apple_gaps},
     // FFmpeg's Vulkan decoder of ProRes 422, in the same library (native/software/vulkan_pictures.h).

@@ -79,7 +79,7 @@ struct MetricTask {
 // already asked; unset, plan_tasks asks the check itself (plan_gpu_answers leaves it so: a failed check the window
 // asks again, forget_failed_gpu_vmaf_probe, then reaches the plan). `vship_beside`: whether VMAF's pass may score
 // Vship's metrics beside VMAF (MetricTask::feeds_vship): the Vulkan engine scores VMAF here, and Vship-fast has a GPU of a
-// maker whose GPUs take both libraries in one process (GpuDecoder::feeds_two_libraries: NVIDIA and Intel so far). Where
+// maker whose GPUs take both libraries in one process (GpuDecoder::feeds_two_libraries: not AMD's yet). Where
 // not, they keep tasks of their own beside VMAF's.
 struct GpuAnswers {
     std::optional<EnginePlace> engine;

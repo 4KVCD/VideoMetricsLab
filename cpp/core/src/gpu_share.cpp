@@ -18,6 +18,7 @@
 #include "vml/memory_fit.h"
 #include "vml/metrics.h"
 #include "vml/platform/gpus.h"
+#include "vml/platform/machine.h"
 #include "vml/platform/system.h"
 #include "vml/vmaf_vulkan.h"
 
@@ -103,6 +104,15 @@ std::optional<std::uint64_t> free_of_all_programs(const VulkanDevice& device) {
     return least;
 }
 
+bool is_apples(const VulkanDevice& device) {
+    constexpr std::uint32_t apple = 0x106B;
+    return device.vendor == apple || device.name.starts_with("Apple M");
+}
+
+// Of the memory a Mac has available, what a pass may hold: its GPU shares it with the app's own processes and with
+// other programs.
+constexpr double macs_memory_share = 0.75;
+
 std::optional<GpuFreeMemory> free_gpu_memory() {
     // Read here (Vulkan's driver loading into this process) only once a GPU check, in a process of its own, has found
     // Vulkan working on this GPU, as the scorers' processes use it: a driver unproven, unable, or crashing on its
@@ -130,13 +140,21 @@ std::optional<GpuFreeMemory> free_gpu_memory() {
             }
             last_free.reset();
         }
-        const std::optional<GpuMemory> memory = vulkan_memory(device->index);
-        if (!memory || memory->budget == 0) {
+        std::optional<std::uint64_t> free;  // as the driver reports it
+        if (const std::optional<GpuMemory> memory = vulkan_memory(device->index); memory && memory->budget != 0) {
+            free = memory->budget > memory->used ? memory->budget - memory->used : 0;
+        }
+        // All of a Mac's memory is its GPU's too, and the system knows what all programs hold of it; the driver may
+        // allow less. Not so AMD's Ryzen AI Max, whose GPU has a part of its own that the system does not count.
+        if (const auto of_the_mac = platform::available_memory(); is_apples(*device) && of_the_mac) {
+            const auto shared = static_cast<std::uint64_t>(static_cast<double>(*of_the_mac) * macs_memory_share);
+            return GpuFreeMemory{std::min(shared, free.value_or(shared)), true, true};
+        }
+        if (!free) {
             return std::nullopt;
         }
-        const std::uint64_t free = memory->budget > memory->used ? memory->budget - memory->used : 0;
-        return GpuFreeMemory{last_free && last_free->first == device->index ? std::min(free, last_free->second) : free,
-                             false};
+        const bool read_before = last_free && last_free->first == device->index;
+        return GpuFreeMemory{read_before ? std::min(*free, last_free->second) : *free, false};
     } catch (const std::exception&) {
         return std::nullopt;  // Vulkan cannot be loaded, or fails to list
     }
@@ -146,6 +164,9 @@ std::optional<GpuFreeMemory> free_gpu_memory() {
 std::string budget_rule(const std::optional<GpuFreeMemory>& free) {
     if (!free) {
         return "a fixed limit: what is free is not known";
+    }
+    if (free->share_of_the_macs) {
+        return "a share of the Mac's available memory, less a reserve";
     }
     return free->of_all_programs ? "what no program holds, less a reserve"
                                  : "what the driver reports free, less a reserve and up to a limit";
@@ -221,15 +242,14 @@ bool gpu_admits(const GpuLoad& running, const GpuCost& next, const void* owner, 
 
 bool gpu_is_small_integrated(const VulkanDevice& device) {
     constexpr std::uint32_t integrated = 1;
-    constexpr std::uint32_t amd = 0x1002, apple = 0x106B;
+    constexpr std::uint32_t amd = 0x1002;
     if (device.kind != integrated) {
         return false;
     }
     // Windows names them "AMD Radeon(TM) 8060S Graphics", Linux's RADV "AMD Radeon 8060S Graphics (RADV GFX1151)".
     const bool ryzen_ai_max = device.vendor == amd && (device.name.find("8060S") != std::string::npos ||
                                                        device.name.find("8065S") != std::string::npos);
-    const bool apple_m = device.vendor == apple || device.name.starts_with("Apple M");
-    return !ryzen_ai_max && !apple_m;
+    return !ryzen_ai_max && !is_apples(device);
 }
 
 int gpu_run_capacity(bool more_at_once, bool small_integrated) {

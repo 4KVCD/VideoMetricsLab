@@ -127,7 +127,7 @@ VMAF's task instead, from the frames decoded for VMAF, rather than decoding the
 videos a second time. So are SSIMULACRA2, Butteraugli and CVVDP on the GPU, by
 Vship, where it scores VMAF's frames as its own (`feeds_vship`; a 4:2:2 or 4:4:4
 video's with its own chroma, which the decoders then keep beside the 4:2:0 one), not on
-AMD's and Apple's GPUs yet; what VMAF's pass cannot take after all is scored in passes
+AMD's GPUs yet; what VMAF's pass cannot take after all is scored in passes
 of Vship's own after it, as are those that take the most GPU memory where it has
 too little for all, and the log says why. For VMAF and Vship's
 metrics on the GPU, and PSNR, SSIM and XPSNR in the app, it decodes the
