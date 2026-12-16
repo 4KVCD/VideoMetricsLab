@@ -2,30 +2,30 @@
 
 Calculate up to 19 video quality metrics, among them VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, on NVIDIA, AMD, Intel and Apple GPUs. Compare encodes with frame-exact playback that switches between the source and each encode instantly to easily spot differences.
 
-VideoMetricsLab v3.1.1 lines up videos whose frames don't match: the app finds where a test video's frames match the reference's, aligns the two, and scores the matching frames. Smarter GPU metric grouping runs a video's GPU metrics together in one GPU pass where they fit: up to 3x faster for metric combinations that used to take three passes. v3.1.1 also adds worst-frame stepping to Video Compare, gives each video the same color on every graph, adds Relocate files and a Health Report to Saved Results, makes the command line dependable for scripts and AI agents, fixes many bugs and brings many performance improvements. See the [changelog](CHANGELOG.md).
+VideoMetricsLab v3.2 is a big performance update that speeds up most metrics on the GPU and CPU, adds extensive SIMD and AVX-512 optimizations for most CPU metrics, decodes ProRes, 4:2:2 and 4:4:4 videos natively, on the GPU where possible, starts runs faster, adds a new status line, and fixes 34 bugs. See the [changelog](CHANGELOG.md).
 
 ## Extensive CPU and GPU optimizations on all metrics on NVIDIA, AMD, Intel, and Apple
 
-19 metrics, each calculated for any number of test videos in one run, on the GPU where it can, or on the CPU if you choose. Every CPU metric is SIMD optimized (AVX2 on x86, NEON on ARM), and the GPU versions are custom-written and optimized in Vulkan, for NVIDIA, AMD, Intel and Apple GPUs alike. All metrics give the same output as the original implementation with no shortcuts that change scores slightly for speed.
+19 metrics, each calculated for any number of test videos in one run, on the GPU where it can, or on the CPU if you choose. Every CPU metric is SIMD optimized (AVX2 on x86, many with AVX-512 too, NEON on ARM), and the GPU versions are custom-written and optimized in Vulkan, for NVIDIA, AMD, Intel and Apple GPUs alike. All metrics give the same output as the original implementation with no shortcuts that change scores slightly for speed.
 
-- **VMAF v0.6.1**, Netflix's perceptual quality score, with models for standard and 4K viewing. Up to **1.4x to 1.5x** faster on CPU, **9.8x to 12.9x** faster on GPU compared to stock implementation, and **3.2x to 4.4x** faster than libvmaf's CUDA on NVIDIA.
+- **VMAF v0.6.1**, Netflix's perceptual quality score, with models for standard and 4K viewing. Up to **2.0x to 2.1x** faster on CPU, **10.3x to 14.4x** faster on GPU compared to stock implementation, and **3.2x to 4.4x** faster than libvmaf's CUDA on NVIDIA.
 - **VMAF NEG**, VMAF that doesn't reward sharpening or contrast boosts. The same speed-ups as VMAF.
-- **VMAF v1**, Netflix's newer VMAF, including models for standard, phone, 4K and HFR viewing. Up to **1.6x to 1.9x** faster on CPU, **7.8x to 14.8x** faster on GPU compared to stock implementation.
-- **HDR VMAF**, Netflix's VMAF for HDR10 video, including models for standard, phone, 4K and HFR viewing. Up to **1.3x** faster on CPU, **12.4x** faster on GPU compared to stock implementation.
+- **VMAF v1**, Netflix's newer VMAF, including models for standard, phone, 4K and HFR viewing. Up to **2.0x to 2.1x** faster on CPU, **9.6x to 15.6x** faster on GPU compared to stock implementation.
+- **HDR VMAF**, Netflix's VMAF for HDR10 video, including models for standard, phone, 4K and HFR viewing. Up to **1.5x** faster on CPU, **13.8x** faster on GPU compared to stock implementation.
 - **PSNR** of the luma, and **PSNR YUV** of the Y, U and V planes weighted 6:1:1, by their mean error or their mean dB. Up to **1.2x to 1.7x** faster on CPU compared to stock implementation.
 - **SSIM** of the luma, and **SSIM YUV** of the Y, U and V planes weighted 6:1:1. Up to **6.3x to 10.2x** faster on CPU compared to stock implementation, which has no SSIM YUV.
-- **XPSNR**, PSNR weighted by how busy each part of the picture is. Up to **4.6x to 6.9x** faster on CPU compared to stock implementation.
+- **XPSNR**, PSNR weighted by how busy each part of the picture is. Up to **7.4x to 7.9x** faster on CPU compared to stock implementation.
 - **SSIMULACRA2**, a perceptual score made for modern codecs' artifacts, from the JPEG XL team. Up to **1.8x to 2.7x** faster on CPU than libjxl's tools, with far less memory, and up to **1.6x** faster on GPU than Vship.
 - **Butteraugli**, a perceptual distance: how visible the worst differences are. Up to **1.8x to 2.7x** faster on CPU than libjxl's tools, **1.75x to 2.5x** faster on GPU than Vship.
 - **ColorVideo VDP**, how visible the differences are on the display you choose, in color and HDR, scored for the displays you pick or automatically HDR or SDR to match the video. GPU only, **1.6x to 2.4x** faster than Vship.
-- **MS-SSIM**, SSIM at several scales. Up to **3.5x to 4.5x** faster on CPU, **23.5x to 38.5x** faster on GPU compared to stock implementation.
+- **MS-SSIM**, SSIM at several scales. Up to **4.2x to 4.7x** faster on CPU, **25.3x to 36.8x** faster on GPU compared to stock implementation.
 - **MS-SSIM YUV**, MS-SSIM of the Y, U and V planes, weighted 6:1:1, on CPU and GPU (no stock implementation).
-- **PSNR-HVS-M**, PSNR weighted by what the eye sees and what detail masks. Up to **3.1x to 4.1x** faster on CPU compared to stock implementation.
-- **CAMBI**, Netflix's banding measure, of the test video alone. Up to **2.1x to 2.4x** faster on CPU, **8.2x to 10.7x** faster on GPU compared to stock implementation.
-- **CIEDE2000**, the color difference ΔE. Up to **4.6x to 5.5x** faster on CPU, **74x to 81x** faster on GPU compared to stock implementation.
+- **PSNR-HVS-M**, PSNR weighted by what the eye sees and what detail masks. Up to **3.6x to 5.0x** faster on CPU compared to stock implementation.
+- **CAMBI**, Netflix's banding measure, of the test video alone. Up to **4.7x to 5.1x** faster on CPU, **9.0x to 11.8x** faster on GPU compared to stock implementation.
+- **CIEDE2000**, the color difference ΔE. Up to **13.4x to 14.8x** faster on CPU, **100x to 126x** faster on GPU compared to stock implementation.
 - **VMAF YUV**, VMAF of the Y, U and V planes, weighted 6:1:1, on CPU and GPU (no stock implementation).
 
-The YUV metrics can show their separate Y, U and V scores in columns of their own. Stock implementation: FFmpeg 9.0.1's libvmaf filter (Netflix's libvmaf) and its xpsnr filter, with all 24 threads of a Core Ultra 9 285K (PSNR and SSIM: the metric's own CPU time per 1080p and 4K 10-bit frame on one thread, as the decoder sets the speed of a whole run of either); the GPU figures are the app on an RTX 5090 against stock on that CPU, since stock has no GPU version of these metrics. A 1080p and a 4K 10-bit pair of lossy encodes (an HDR10 pair for HDR VMAF), times without process start-up. SSIMULACRA2, Butteraugli and ColorVideo VDP are compared with libjxl's tools and stock Vship's Vulkan build. VMAF and VMAF v1 on the GPU come from [libvmaf-fast](https://github.com/4KVCD/libvmaf-fast), SSIMULACRA2, Butteraugli and ColorVideo VDP from [Vship-fast](https://github.com/4KVCD/Vship-fast).
+The YUV metrics can show their separate Y, U and V scores in columns of their own. Stock implementation: FFmpeg 9.0.1's libvmaf filter (Netflix's libvmaf) and its xpsnr filter, with all 24 threads of a Core Ultra 9 285K (PSNR and SSIM: the metric's own CPU time per 1080p and 4K 10-bit frame on one thread, as the decoder sets the speed of a whole run of either); the GPU figures are the app on an RTX 5090 against stock on that CPU, since stock has no GPU version of these metrics. A 1080p and a 4K pair of lossy encodes of Big Buck Bunny (a 4K HDR10 pair for HDR VMAF), times without process start-up. SSIMULACRA2, Butteraugli and ColorVideo VDP are compared with libjxl's tools and stock Vship's Vulkan build. VMAF and VMAF v1 on the GPU come from [libvmaf-fast](https://github.com/4KVCD/libvmaf-fast), SSIMULACRA2, Butteraugli and ColorVideo VDP from [Vship-fast](https://github.com/4KVCD/Vship-fast).
 
 ## Features
 
