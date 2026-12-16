@@ -27,10 +27,10 @@
 namespace vml {
 
 // Which videos' first frames are read (scan_stream_start): every one's, for a
-// video added; only H.264's, for a saved run's details read again (the
-// window's take_read_details), which take only whether it is monochrome.
+// video added; only H.264's and VVC's, for a saved run's details read again (the
+// window's take_read_details), which take only what decides their decoder.
 // Rates are sampled only with every_codec.
-enum class StreamScan { every_codec, h264_only };
+enum class StreamScan { every_codec, h264_and_vvc };
 
 // How a batch's videos are read: the tools (`ffmpeg` empty: no first frames
 // read), and what a file does not record, which whoever adds the video gives

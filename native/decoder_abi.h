@@ -37,8 +37,9 @@ enum Codec {
     CODEC_AV2 = 102, CODEC_PRORES = 103
 };
 
-// A picture's chroma planes: half the luma's columns; half its rows (4:2:0), or as many (4:2:2).
-enum ChromaFormat { CHROMA_420 = 0, CHROMA_422 = 1 };
+// A picture's chroma planes: half the luma's columns and rows (4:2:0), half its columns (4:2:2), or as many of both
+// (4:4:4).
+enum ChromaFormat { CHROMA_420 = 0, CHROMA_422 = 1, CHROMA_444 = 2 };
 
 // What Params does not say of a video that is not 4:2:0 (nvf_open_stream and the GPU's, nvf_open_..._stream).
 struct StreamFormat {

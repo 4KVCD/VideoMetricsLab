@@ -283,10 +283,11 @@ void MainWindow::read_details_of_loaded_run(const ComparisonResult& result) {
         return;
     }
     // Only those details are taken: H.264's first frames are read only for
-    // whether it is monochrome, which runs saved before 2.5 do not say.
+    // whether it is monochrome, or VVC with the palette mode, which the run
+    // file does not say.
     // As the rows' reads end: a "Reading..." shown while this one read is
     // then taken down.
-    start_read(paths, StreamScan::h264_only,
+    start_read(paths, StreamScan::h264_and_vvc,
                {.probed = [this](const Probed& probed) { take_read_details_of_file(probed); },
                 .lane_probed = [this] { on_lane_probed(); }});
 }

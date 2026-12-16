@@ -324,7 +324,9 @@ bool av1_opens_with_shown_key_frame(std::string_view temporal_unit) {
 }
 
 std::vector<std::string> film_grain_scan_command(const std::string& ffmpeg, const VideoInfo& info, bool analysed) {
-    std::vector<std::string> command{ffmpeg, "-nostdin", "-v", "error"};
+    const std::string codec = ascii_lower(info.codec_name);
+    const bool names_header = codec == "vvc" && !analysed;
+    std::vector<std::string> command{ffmpeg, "-nostdin", "-v", names_header ? "info" : "error"};
     const std::vector<std::string> input = info.input_options();
     append(command, input);
     if (!analysed) {
@@ -336,12 +338,28 @@ std::vector<std::string> film_grain_scan_command(const std::string& ffmpeg, cons
                                    "-frames:v", "3"});
     // In MKV and MP4 an H.264, HEVC or VVC stream's NAL units are prefixed by
     // their length, not by start codes; a raw stream already has start codes.
-    const std::string codec = ascii_lower(info.codec_name);
     if (codec != "av1" && !info.is_raw_stream()) {
         command.insert(command.end(), {"-bsf:v", codec + "_mp4toannexb"});
     }
     command.insert(command.end(), {"-f", "data", "pipe:1"});
+    if (names_header) {
+        // A second output of the same run: the first packet's sequence parameter sets alone (NAL type 15), their
+        // fields named at FFmpeg's info level. Nothing else of the stream is parsed, as FFmpeg's parser refuses
+        // some of VVenC's film grain messages.
+        const std::string annex_b = info.is_raw_stream() ? "" : "vvc_mp4toannexb,";
+        command.insert(command.end(), {"-map", "0:V:0", "-c:v", "copy", "-frames:v", "1", "-bsf:v",
+                                       annex_b + "filter_units=pass_types=15,trace_headers", "-f", "null", "-"});
+    }
     return command;
+}
+
+bool palette_in_header_trace(std::string_view trace) {
+    const std::size_t field = trace.rfind("sps_palette_enabled_flag");
+    if (field == std::string_view::npos) {
+        return false;
+    }
+    const std::string_view line = trace.substr(field, trace.find_first_of("\r\n", field) - field);
+    return line.ends_with("= 1");
 }
 
 StreamStart scan_stream_start(const VideoInfo& info, const std::string& ffmpeg, const CancelToken& cancel) {
@@ -384,7 +402,8 @@ StreamStart scan_stream_start(const VideoInfo& info, const std::string& ffmpeg, 
         return {film_grain_in_av1(output.standard_output), false};
     }
     return {film_grain_in_annex_b(output.standard_output, codec),
-            codec == "h264" && h264_monochrome_in_annex_b(output.standard_output)};
+            codec == "h264" && h264_monochrome_in_annex_b(output.standard_output),
+            codec == "vvc" && palette_in_header_trace(output.standard_error)};
 }
 
 }  // namespace vml

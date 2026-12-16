@@ -1,7 +1,7 @@
-// VideoToolbox's 4:2:2 pictures (P210: U and V interleaved, samples in the
-// top bits) against the same picture as FFmpeg's decoder gives it (planar,
-// samples in the low bits): native/software/planar_pictures.h must hand back
-// the same bytes of both.
+// native/software/planar_pictures.h: VideoToolbox's 4:2:2 pictures (P210: U
+// and V interleaved, samples in the top bits) against the same picture as
+// FFmpeg's decoder gives it (planar, samples in the low bits), which must be
+// handed back as the same bytes; and 8-bit and 4:4:4 pictures.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -56,15 +56,9 @@ std::vector<std::uint8_t> handed_back(const Params& p, CroppedPicture crop, int 
     std::vector<std::uint8_t> made, via, out(frame_bytes(p, out_chroma));
     if (out_chroma != crop.chroma && !p.luma_only) {
         PlaneScaler halver;
-        prepare_halver(p, halver);
-        halve_chroma_rows(p, halver, crop, made);
-        for (int c = 1; c <= 2; c++) {
-            crop.plane[c] = made.data() + (c - 1) * made.size() / 2;
-            crop.pitch[c] = (p.crop_w + 1) / 2 * 2;
-            crop.step[c] = 2;
-            crop.shift[c] = 0;
-        }
-        crop.chroma = out_chroma;
+        prepare_halver(p, halver, crop.chroma);
+        make_420_chroma(p, halver, crop, made);
+        crop = with_420_chroma(p, crop, &made);
     }
     if (!is_scaled(p)) {
         convert_planar(p, crop, out.data());
@@ -83,6 +77,51 @@ std::vector<std::uint8_t> handed_back(const Params& p, CroppedPicture crop, int 
         scale_planar(p, scaler, crop, out.data());
     }
     return out;
+}
+
+// The picture's three planes, each `width` x `height` as a 4:4:4 one's: 8-bit samples, or 10-bit ones four times as high.
+template <typename Sample>
+struct EqualSized {
+    std::vector<Sample> planes[3];
+
+    explicit EqualSized(bool same_planes) {
+        std::mt19937 random(5);
+        for (int c = 0; c < 3; c++) {
+            for (int i = 0; i < width * height; i++) {
+                const unsigned value = random() % 256;
+                planes[c].push_back(c > 0 && same_planes ? planes[0][static_cast<std::size_t>(i)]
+                                                         : static_cast<Sample>(value * (sizeof(Sample) == 2 ? 4 : 1)));
+            }
+        }
+    }
+
+    CroppedPicture crop(const Params& p, int chroma) {
+        std::uint8_t* rows[3];
+        for (int c = 0; c < 3; c++) rows[c] = reinterpret_cast<std::uint8_t*>(planes[c].data());
+        constexpr std::ptrdiff_t pitch = width * sizeof(Sample);
+        const std::ptrdiff_t pitches[3] = {pitch, pitch, pitch};
+        return crop_picture(p, rows, pitches, chroma);
+    }
+};
+
+// A whole picture of `bit_depth`, as it is, scaled in `steps`.
+Params whole(int bit_depth, int steps) {
+    Params p{};
+    p.bit_depth = bit_depth;
+    p.width = p.crop_w = width;
+    p.height = p.crop_h = height;
+    p.shift = bit_depth > 8 ? 6 : 0;
+    p.scaler = SCALER_BICUBIC;
+    p.rounding = ROUNDING_X86;
+    if (steps > 0) {
+        p.out_w = 70;
+        p.out_h = 38;
+    }
+    if (steps == 2) {
+        p.via_w = 48;
+        p.via_h = 26;
+    }
+    return p;
 }
 
 }  // namespace
@@ -124,6 +163,36 @@ TEST(PlanarPictures, AP210PictureIsHandedBackAsThePlanarOne) {
                         << "cropped " << cropped << ", scalings " << steps << ", shift " << shift << ", form " << form;
                 }
             }
+        }
+    }
+}
+
+// 4:4:4 handed back as it is: the chroma is scaled as the luma, rounding included, so three equal planes stay equal.
+TEST(PlanarPictures, A444PicturesChromaIsScaledAsItsLuma) {
+    EqualSized<std::uint8_t> picture(true);
+    for (const int steps : {0, 1, 2}) {
+        const Params p = whole(8, steps);
+        const std::vector<std::uint8_t> out = handed_back(p, picture.crop(p, CHROMA_444), CHROMA_444);
+        const auto plane = static_cast<std::ptrdiff_t>(out.size() / 3);
+        const std::vector<std::uint8_t> luma(out.begin(), out.begin() + plane);
+        EXPECT_EQ(std::vector<std::uint8_t>(out.begin() + plane, out.begin() + 2 * plane), luma) << steps;
+        EXPECT_EQ(std::vector<std::uint8_t>(out.begin() + 2 * plane, out.end()), luma) << steps;
+    }
+}
+
+// An 8-bit picture handed back as a 10-bit 4:2:0 one is its samples times four, whatever its chroma was: as the same
+// picture decoded at 10 bits.
+TEST(PlanarPictures, AWidenedPictureIsTheSameAtTenBits) {
+    EqualSized<std::uint8_t> eight(false);
+    EqualSized<std::uint16_t> ten(false);
+    for (const int chroma : {CHROMA_422, CHROMA_444}) {
+        for (const int steps : {0, 1, 2}) {
+            const Params deep = whole(10, steps);
+            Params widened = whole(8, steps);
+            widened.widen = 1;
+            EXPECT_EQ(handed_back(widened, eight.crop(widened, chroma), CHROMA_420),
+                      handed_back(deep, ten.crop(deep, chroma), CHROMA_420))
+                << "chroma " << chroma << ", scalings " << steps;
         }
     }
 }

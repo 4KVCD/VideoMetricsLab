@@ -34,26 +34,26 @@ using namespace frames_parts;
 
 namespace {
 
-// The bit depth and chroma layout of the pixel formats FFmpeg decodes `codec`
-// to that are decoded here: 4:2:0, and ProRes's 4:2:2 (its 4:4:4 has 12
-// bits). Nothing for any other.
-std::optional<std::pair<int, ChromaLayout>> decoded_format(std::string_view codec, std::string_view pix_fmt) {
-    if (pix_fmt == "yuv420p" || pix_fmt == "yuvj420p") {
-        return std::pair(8, ChromaLayout::yuv420);
-    }
-    if (pix_fmt == "yuv420p10le" || pix_fmt == "yuv420p10be") {
-        return std::pair(10, ChromaLayout::yuv420);
-    }
-    if (codec == "prores" && pix_fmt == "yuv422p10le") {
-        return std::pair(10, ChromaLayout::yuv422);
-    }
-    return std::nullopt;
+// The bit depth and chroma layout of the pixel formats that are decoded here: 4:2:0, 4:2:2 and 4:4:4 at 8 and 10
+// bits. Nothing for any other.
+std::optional<std::pair<int, ChromaLayout>> decoded_format(std::string_view pix_fmt) {
+    static const std::map<std::string_view, std::pair<int, ChromaLayout>> formats{
+        {"yuv420p", {8, ChromaLayout::yuv420}},      {"yuvj420p", {8, ChromaLayout::yuv420}},
+        {"yuv420p10le", {10, ChromaLayout::yuv420}}, {"yuv420p10be", {10, ChromaLayout::yuv420}},
+        {"yuv422p", {8, ChromaLayout::yuv422}},      {"yuvj422p", {8, ChromaLayout::yuv422}},
+        {"yuv422p10le", {10, ChromaLayout::yuv422}}, {"yuv444p", {8, ChromaLayout::yuv444}},
+        {"yuvj444p", {8, ChromaLayout::yuv444}},     {"yuv444p10le", {10, ChromaLayout::yuv444}}};
+    const auto found = formats.find(pix_fmt);
+    return found == formats.end() ? std::nullopt : std::optional(found->second);
 }
 
-// The rows of a chroma plane beside `rows` of luma.
-int chroma_rows_of(int rows, ChromaLayout chroma) { return chroma == ChromaLayout::yuv422 ? rows : (rows + 1) / 2; }
+// The rows of a chroma plane beside `rows` of luma, and its columns beside `columns`.
+int chroma_rows_of(int rows, ChromaLayout chroma) { return chroma == ChromaLayout::yuv420 ? (rows + 1) / 2 : rows; }
+int chroma_columns_of(int columns, ChromaLayout chroma) {
+    return chroma == ChromaLayout::yuv444 ? columns : (columns + 1) / 2;
+}
 
-// The scaler FFmpeg converts a pixel format with, whatever scales the pictures: 4:2:2 chroma made 4:2:0.
+// The scaler FFmpeg converts a pixel format with, whatever scales the pictures: other chroma made 4:2:0.
 constexpr std::string_view format_scaler = "bicubic";
 
 // The app's scaling algorithms, as the decoders' filters number them
@@ -308,7 +308,9 @@ unsigned prores_tag(std::string_view profile) {
 
 std::optional<StreamFormat> stream_format(const DecodePlan& plan) {
     const auto number = [](ChromaLayout chroma) {
-        return static_cast<int>(chroma == ChromaLayout::yuv422 ? CHROMA_422 : CHROMA_420);
+        return static_cast<int>(chroma == ChromaLayout::yuv444   ? CHROMA_444
+                                : chroma == ChromaLayout::yuv422 ? CHROMA_422
+                                                                 : CHROMA_420);
     };
     if (plan.chroma == ChromaLayout::yuv420) {
         return std::nullopt;
@@ -326,7 +328,8 @@ std::size_t DecodePlan::frame_bytes() const {
     if (luma_only) {
         return luma;
     }
-    return luma + 2 * ((w + 1) / 2) * static_cast<std::size_t>(chroma_rows_of(rows, out_chroma)) * sample;
+    return luma + 2 * static_cast<std::size_t>(chroma_columns_of(columns, out_chroma)) *
+                      static_cast<std::size_t>(chroma_rows_of(rows, out_chroma)) * sample;
 }
 
 DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop, int shift, bool luma_only,
@@ -337,6 +340,9 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
         throw GpuDecodeUnavailableError((info.codec_name.empty() ? "this codec" : info.codec_name) +
                                         " is decoded by FFmpeg");
     }
+    if (info.vvc_palette) {
+        throw GpuDecodeUnavailableError("VVC with the palette mode is decoded by FFmpeg");
+    }
     const FilmGrainScoring grain = effective_film_grain(info);
     const bool software_only = only_the_app_adds(grain);
     if (info.is_raw_stream() && !decoded_by_the_app(info)) {
@@ -345,10 +351,14 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
         // but VVC, which VVdeC decodes.
         throw GpuDecodeUnavailableError("a raw stream is decoded by FFmpeg");
     }
-    const std::optional<std::pair<int, ChromaLayout>> format = decoded_format(codec, ascii_lower(info.pix_fmt));
+    const std::optional<std::pair<int, ChromaLayout>> format = decoded_format(ascii_lower(info.pix_fmt));
     if (!format) {
         throw GpuDecodeUnavailableError((info.pix_fmt.empty() ? "this pixel format" : info.pix_fmt) +
                                         " is decoded by FFmpeg");
+    }
+    if (ascii_lower(info.color_space) == "gbr") {
+        // RGB in the planes of a 4:4:4 picture: AV2's probe calls it yuv444p, FFmpeg's decoders gbrp
+        throw GpuDecodeUnavailableError("RGB video is decoded by FFmpeg");
     }
     if (info.width <= 0 || info.height <= 0) {
         throw GpuDecodeUnavailableError("the video's size is unknown");
@@ -374,9 +384,12 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
         // FFmpeg's crop filter keeps a 4:2:0 crop on whole chroma samples:
         // its left and top edges move to the even sample at or before them,
         // and an odd width or height loses its last column or row.
-        if (plan.chroma == ChromaLayout::yuv422 && ((crop->y | crop->h) & 1) != 0) {
-            // 4:2:2 has a chroma row for each luma row: FFmpeg cuts the odd ones as asked. No crop the app makes.
-            throw GpuDecodeUnavailableError("an odd crop of 4:2:2 video is cut by FFmpeg");
+        const int cut_as_asked = (plan.chroma != ChromaLayout::yuv420 ? crop->y | crop->h : 0) |
+                                 (plan.chroma == ChromaLayout::yuv444 ? crop->x | crop->w : 0);
+        if ((cut_as_asked & 1) != 0) {
+            // 4:2:2 has a chroma row for each luma row, and 4:4:4 a column for each too: FFmpeg cuts the odd ones
+            // as asked. No crop the app makes.
+            throw GpuDecodeUnavailableError("an odd crop of 4:2:2 or 4:4:4 video is cut by FFmpeg");
         }
         plan.crop_x = crop->x & ~1;
         plan.crop_y = crop->y & ~1;
@@ -433,7 +446,8 @@ std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::st
         const auto [out_w, out_h] = sizes[step + 1];
         const std::array<std::array<int, 3>, 4> filters{{{w, out_w, 0},
                                                          {h, out_h, 1},
-                                                         {(w + 1) / 2, (out_w + 1) / 2, 0},
+                                                         {chroma_columns_of(w, plan.out_chroma),
+                                                          chroma_columns_of(out_w, plan.out_chroma), 0},
                                                          {chroma_rows_of(h, plan.out_chroma),
                                                           chroma_rows_of(out_h, plan.out_chroma), 1}}};
         for (const auto& [from, to, vertical] : filters) {

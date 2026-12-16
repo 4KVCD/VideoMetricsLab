@@ -51,7 +51,9 @@ std::vector<DecodePlan> plan_pair(const VideoInfo& source, const VideoInfo& dist
 
 void widen_to(DecodePlan& plan, const VideoInfo& info, int bit_depth) {
     if (plan.bit_depth < bit_depth) {
-        plan.widen = info.full_range() ? widen_repeat : widen_shift;
+        // FFmpeg repeats full-range luma's top bits only where it copies the planes, 4:2:0's: its scaler, which
+        // makes other chroma 4:2:0, shifts every sample
+        plan.widen = info.full_range() && plan.chroma == ChromaLayout::yuv420 ? widen_repeat : widen_shift;
     }
     if (plan.bit_depth > bit_depth) {
         throw GpuDecodeUnavailableError("the videos are compared at " + std::to_string(bit_depth) +

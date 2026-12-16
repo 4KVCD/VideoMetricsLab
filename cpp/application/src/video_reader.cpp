@@ -23,7 +23,7 @@ namespace {
 // (its rate, where it states none, left for sampled_video_rate: `for_sample`),
 // a raw stream timed at the rules' rate, else at the one it stores, else at
 // none (VideoInfo::frame_rate_unknown); its first frames read, as the rules'
-// scan says, for its film grain and whether it is monochrome H.264
+// scan says, for its film grain and what decides its decoder
 // (scan_stream_start reads a timed stream: a raw stream's after its timing,
 // any other's beside probe_video's reads). Whether it is scored with its film
 // grain is its caller's choice, made after.
@@ -38,8 +38,9 @@ VideoInfo read_video(const std::filesystem::path& path, const ReadRules& rules, 
         return info;
     }
     const auto scans = [&rules](const VideoInfo& video) {
+        const std::string codec = ascii_lower(video.codec_name);
         return !rules.ffmpeg.empty() &&
-               (rules.scan == StreamScan::every_codec || ascii_lower(video.codec_name) == "h264");
+               (rules.scan == StreamScan::every_codec || codec == "h264" || codec == "vvc");
     };
     // Beside the reads that follow the format's (probe_video), each a short program run: the scan, and the
     // timestamps' question. Not for a raw stream, timed first (below), nor AV2, read by the app.
@@ -67,6 +68,7 @@ VideoInfo read_video(const std::filesystem::path& path, const ReadRules& rules, 
         }
         info.film_grain = start->film_grain;
         info.monochrome_h264 = start->monochrome_h264;
+        info.vvc_palette = start->vvc_palette;
     }
     return info;
 }

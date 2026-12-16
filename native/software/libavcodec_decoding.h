@@ -68,9 +68,15 @@ bool error_reported(Decoder *d) {
 // Whether libavcodec's software picture of pixel format `format` is as the
 // video was opened: of its chroma format and bit depth.
 bool expected_format(const Decoder *d, int format) {
-    if (d->format.chroma == CHROMA_422) return format == AV_PIX_FMT_YUV422P10LE;
-    if (d->params.bit_depth > 8) return format == AV_PIX_FMT_YUV420P10LE;
-    return format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P;
+    const bool deep = d->params.bit_depth > 8;
+    switch (d->format.chroma) {
+    case CHROMA_444:
+        return deep ? format == AV_PIX_FMT_YUV444P10LE : format == AV_PIX_FMT_YUV444P || format == AV_PIX_FMT_YUVJ444P;
+    case CHROMA_422:
+        return deep ? format == AV_PIX_FMT_YUV422P10LE : format == AV_PIX_FMT_YUV422P || format == AV_PIX_FMT_YUVJ422P;
+    default:
+        return deep ? format == AV_PIX_FMT_YUV420P10LE : format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P;
+    }
 }
 
 #ifdef _WIN32
@@ -119,8 +125,7 @@ bool deliver_frame(Decoder *d) {
 #endif
         if (!expected) {
             g_av.av_frame_unref(f);
-            d->fail(std::string("a picture is not ") + (d->format.chroma == CHROMA_422 ? "4:2:2" : "4:2:0") +
-                    " at the video's depth");
+            d->fail(std::string("a picture is not ") + chroma_name(d->format.chroma) + " at the video's depth");
             return false;
         }
     }

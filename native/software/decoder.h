@@ -41,7 +41,7 @@ struct Slot {
     Dav1dPicture picture{};
     SplotPicture splot_picture{};
     bool held = false;
-    // A 4:2:2 video's chroma made 4:2:0 when it was decoded (make_chroma)
+    // A 4:2:2 or 4:4:4 video's chroma made 4:2:0 when it was decoded (make_chroma)
     std::vector<uint8_t> chroma;
     // A scaled video's picture, scaled when it was decoded (scale_ahead); the
     // decoder's own picture was let go then.
@@ -56,7 +56,7 @@ enum class Engine { libavcodec, dav1d, splot, videotoolbox, vulkan };
 bool decodes_on_gpu(Engine engine) { return engine == Engine::videotoolbox || engine == Engine::vulkan; }
 
 // What a decoded picture is read for: the caller's download; or, ahead of it on the decoding thread, its scaling, or
-// its 4:2:2 chroma's halving.
+// its chroma made 4:2:0.
 enum class Reading { download, scaling, chroma };
 
 struct Decoder : FrameQueue {
@@ -65,7 +65,7 @@ struct Decoder : FrameQueue {
     long long displayed = 0;  // the pictures given to nvf_pop's queue (error_reported)
     Engine engine = Engine::libavcodec;
     std::vector<unsigned char> extradata;  // AV1: the sequence header, before the first packet
-    PlaneScaler halver;                    // when 4:2:2 chroma is made 4:2:0 (halve_chroma_rows)
+    PlaneScaler halver;                    // when 4:2:2 or 4:4:4 chroma is made 4:2:0 (make_420_chroma)
     PlaneScaler scaler;                    // when the pictures are scaled (in two steps: the first step's)
     // A resolution test's two steps (two_steps): the first's Params (first_step), the second's filters, and the
     // picture between them (scale_via)
@@ -171,18 +171,10 @@ CroppedPicture decoded_crop(Decoder *d, Slot &slot) {
 
 // `picture`, the decoder's crop in `slot`, as it is handed back before any
 // scaling: with the chroma made for it (make_chroma), or none where only the
-// luma of a 4:2:2 video is read.
+// luma of a 4:2:2 or 4:4:4 video is read.
 CroppedPicture with_made_chroma(const Decoder *d, const Slot &slot, CroppedPicture picture) {
     if (d->format.chroma == d->format.out_chroma) return picture;
-    const ptrdiff_t pitch = static_cast<ptrdiff_t>((d->params.crop_w + 1) / 2) * 2;
-    const uint8_t *made = d->makes_chroma() ? slot.chroma.data() : nullptr;
-    picture.plane[1] = made;
-    picture.plane[2] = made ? made + slot.chroma.size() / 2 : nullptr;
-    picture.pitch[1] = picture.pitch[2] = made ? pitch : 0;
-    picture.step[1] = picture.step[2] = 2;
-    picture.shift[1] = picture.shift[2] = 0;
-    picture.chroma = d->format.out_chroma;
-    return picture;
+    return with_420_chroma(d->params, picture, d->makes_chroma() ? &slot.chroma : nullptr);
 }
 
 // Gives `use` the decoder's picture in `slot`, cropped: a software one's;
@@ -225,12 +217,12 @@ Slot *held_slot(Decoder *d, int slot) {
     return held.held ? &held : nullptr;
 }
 
-// The chroma of the 4:2:2 picture in `slot` made 4:2:0 as soon as it is
+// The chroma of the 4:2:2 or 4:4:4 picture in `slot` made 4:2:0 as soon as it is
 // decoded, on the decoding thread, as scale_ahead scales; its luma stays
 // where the decoder put it. False when the picture cannot be read.
 bool make_chroma(Decoder *d, Slot &slot) {
     return read_crop(d, slot, Reading::chroma, [&](const CroppedPicture &crop) {
-        halve_chroma_rows(d->params, d->halver, crop, slot.chroma);
+        make_420_chroma(d->params, d->halver, crop, slot.chroma);
     });
 }
 
@@ -279,12 +271,22 @@ std::optional<CroppedPicture> held_picture(Decoder *d, int slot) {
     return with_made_chroma(d, *held, decoded_crop(d, *held));
 }
 
+// A ChromaFormat's name, and dav1d's and splot's number of it.
+const char *chroma_name(int chroma) {
+    return chroma == CHROMA_444 ? "4:4:4" : chroma == CHROMA_422 ? "4:2:2" : "4:2:0";
+}
+int picture_layout(int chroma) {
+    static_assert(kDav1dI420 == kSplotI420 && kDav1dI422 == kSplotI422 && kDav1dI444 == kSplotI444);
+    return chroma == CHROMA_444 ? kDav1dI444 : chroma == CHROMA_422 ? kDav1dI422 : kDav1dI420;
+}
+
 // What is wrong with a picture of `width` x `height`, `layout` and `depth`
 // for this decoder's video, or nothing.
 std::optional<Failure> picture_wrong(const Decoder *d, int width, int height, int layout, int depth) {
     if (width != d->params.width || height != d->params.height) return wrong_size(width, height, d->params);
-    if (layout != kDav1dI420 || depth != d->params.bit_depth)
-        return Failure{FAILURE_OTHER, "a picture is not 4:2:0 at the video's depth"};
+    if (layout != picture_layout(d->format.chroma) || depth != d->params.bit_depth)
+        return Failure{FAILURE_OTHER,
+                       std::string("a picture is not ") + chroma_name(d->format.chroma) + " at the video's depth"};
     return std::nullopt;
 }
 
@@ -303,12 +305,12 @@ Decoder *allocate_decoder(const Params &params, const StreamFormat &format, Engi
     return d;
 }
 
-// The filters of 4:2:2 chroma made 4:2:0 and of a scaled video, made once:
+// The filters of chroma made 4:2:0 and of a scaled video, made once:
 // in two steps, each step's, and the picture between them. False (why)
 // where the downscale is too large for one step's filters.
 bool prepare_scaling(Decoder *d, std::string &why) {
     const int chroma = d->format.out_chroma;
-    if (d->makes_chroma()) prepare_halver(d->params, d->halver);
+    if (d->makes_chroma()) prepare_halver(d->params, d->halver, d->format.chroma);
     if (!is_scaled(d->params)) return true;
     const bool two = two_steps(d->params);
     if (two) {

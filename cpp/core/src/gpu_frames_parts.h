@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -154,8 +155,8 @@ struct DecoderLibrary {
     decltype(&::nvf_supports_or_unknown) supports_or_unknown = nullptr;
     // The software decoder's: the libraries it decodes with (their handles),
     // and why it cannot use one of them; a slot's picture in place, in
-    // system memory; a video that is not 4:2:0 opened (ProRes's 4:2:2; not
-    // in older builds).
+    // system memory; a video that is not 4:2:0 opened (not in older
+    // builds).
     decltype(&::nvf_set_libraries) set_libraries = nullptr;
     decltype(&::nvf_libraries_error) libraries_error = nullptr;
     decltype(&::nvf_slot_planes) slot_planes = nullptr;
@@ -181,13 +182,17 @@ struct DecoderLibrary {
 // decoder library loaded once, for the life of the process (load_decoder);
 // a decoder library kept loaded, with the libraries it was handed, to the
 // process's very end, for a thread left running in it: not unloaded as the
-// program's statics end (keep_decoder_loaded); a decoder closed on a thread
-// of its own, waited for only so long (close_decoder).
+// program's statics end (keep_decoder_loaded); a decoder opened with a
+// library as `params` and, for a video that is not 4:2:0, `format` say, or
+// nullptr with what the library said in `said` (open_decoder); a decoder
+// closed on a thread of its own, waited for only so long (close_decoder).
 std::string buffer_text(const char* buffer, std::size_t size);
 bool software_decode_off();
 std::filesystem::path library_path(std::string_view backend);
 const DecoderLibrary& load_decoder(std::string_view backend);
 void keep_decoder_loaded(const DecoderLibrary& library);
+void* open_decoder(const DecoderLibrary& library, const Params& params, const std::optional<StreamFormat>& format,
+                   std::string& said);
 bool close_decoder(const DecoderLibrary& library, void* handle);
 
 // The software decoder's libraries: FFmpeg's libavutil and libavcodec with

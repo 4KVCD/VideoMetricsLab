@@ -86,17 +86,19 @@ inline const char *params_problem(const Params &p, bool two_steps_allowed = fals
     return nullptr;
 }
 
-// The rows of a chroma plane beside `rows` of luma, `chroma` a ChromaFormat.
-inline int chroma_rows(int rows, int chroma) { return chroma == CHROMA_422 ? rows : (rows + 1) / 2; }
+// The rows of a chroma plane beside `rows` of luma, and its columns beside `columns`, `chroma` a ChromaFormat.
+inline int chroma_rows(int rows, int chroma) { return chroma == CHROMA_420 ? (rows + 1) / 2 : rows; }
+inline int chroma_columns(int columns, int chroma) { return chroma == CHROMA_444 ? columns : (columns + 1) / 2; }
 
 // The bytes of one picture handed back: the (scaled) crop's luma, then U and V (4:2:0, but for the software
-// decoder's 4:2:2 pictures: `chroma`).
+// decoder's pictures of another ChromaFormat: `chroma`).
 inline size_t frame_bytes(const Params &p, int chroma = CHROMA_420) {
     size_t sample = wide_out(p) ? 2 : 1;
     size_t w = out_width(p), h = out_height(p);
     size_t luma = w * h * sample;
     if (p.luma_only) return luma;
-    return luma + 2 * ((w + 1) / 2) * chroma_rows(out_height(p), chroma) * sample;
+    const size_t cw = chroma_columns(out_width(p), chroma), ch = chroma_rows(out_height(p), chroma);
+    return luma + 2 * cw * ch * sample;
 }
 
 // One row of 16-bit samples shifted from the decoder's alignment to the one
@@ -241,7 +243,7 @@ inline bool prepare_scaler(const Params &p, PlaneScaler &s, int chroma = CHROMA_
     const int ow = out_width(p), oh = out_height(p);
     s.luma_h = plane_filter(p.crop_w, ow, p.scaler, false);
     s.luma_v = plane_filter(p.crop_h, oh, p.scaler, true);
-    s.chroma_h = plane_filter((p.crop_w + 1) / 2, (ow + 1) / 2, p.scaler, false);
+    s.chroma_h = plane_filter(chroma_columns(p.crop_w, chroma), chroma_columns(ow, chroma), p.scaler, false);
     s.chroma_v = plane_filter(chroma_rows(p.crop_h, chroma), chroma_rows(oh, chroma), p.scaler, true);
     if (!(s.luma_h.taps && s.luma_v.taps && s.chroma_h.taps && s.chroma_v.taps)) return false;
     prepare_bands(s);

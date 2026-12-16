@@ -91,13 +91,13 @@ TEST(GrainFeed, FedPicturesAreRawvideoTaggedAsTheFilesFramesAre) {
 // or, for pictures a GPU's decoder was to give, FFmpeg decodes the file (a
 // GpuFeedFailed of a decoding that never started, so the GPU stays trusted).
 TEST(GrainFeed, WhatRawvideoCannotCarryAsTheFileIsIsNotFed) {
-    VideoInfo four_two_two = pq_video("d.mkv");
-    four_two_two.pix_fmt = "yuv422p10le";
-    EXPECT_EQ(feed_input_options(four_two_two), std::nullopt);
-    EXPECT_TRUE(feed_refusal(four_two_two).has_value());
+    VideoInfo twelve_bits = pq_video("d.mkv");
+    twelve_bits.pix_fmt = "yuv422p12le";
+    EXPECT_EQ(feed_input_options(twelve_bits), std::nullopt);
+    EXPECT_TRUE(feed_refusal(twelve_bits).has_value());
     // So too where the feeding itself refuses (Apple's decoder takes no VVC), which for the app's own decoder
     // would be final (FilmGrainRefusal).
-    for (const VideoInfo& video : {four_two_two, pq_video("vvc.mkv")}) {
+    for (const VideoInfo& video : {twelve_bits, pq_video("vvc.mkv")}) {
         try {
             const PictureFeed feed(video, "ffmpeg", "ffprobe", CancelToken(), {}, false, {},
                                    std::string(apple_decoder));

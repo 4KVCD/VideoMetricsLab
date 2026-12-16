@@ -39,13 +39,13 @@ const app_log::Logger logger("vml.grain_feed");
 // VML_FEED=all: every video the app's software decoder takes is fed.
 bool feeding_all() { return platform::environment_variable("VML_FEED").value_or("") == "all"; }
 
-// The pictures fed: the whole picture at its own size, every plane, 10-bit
-// samples in the low bits of 16 (yuv420p10le's layout); a resolution test's
+// The pictures fed: the whole picture at its own size, every plane of its own
+// chroma layout, 10-bit samples in the low bits of 16 (yuv420p10le's layout); a resolution test's
 // scaling is left to FFmpeg's filters, after the feed. Throws
 // GpuDecodeUnavailableError where the software decoder takes no such plan.
 DecodePlan feed_plan(VideoInfo info) {
     info.resample_via.reset();
-    return plan_decode(info, std::nullopt, 6);
+    return plan_decode(info, std::nullopt, 6, false, std::nullopt, std::string(default_scaler), true);
 }
 
 // SmallLuma as picture_feed_task's request carries it.
@@ -62,15 +62,14 @@ SmallLuma small_luma_from(const nlohmann::json& text) {
             text.at("runs").get<std::vector<std::pair<long long, long long>>>(), text.at("from_seeks").get<bool>()};
 }
 
-// rawvideo's name for the plan's pictures: 4:2:0 alone, as the decoder
-// gives them (any other format would be converted on the way, which FFmpeg's
-// own decoding of the file does not do).
+// rawvideo's name for the plan's pictures, as the decoder gives them (any
+// other format would be converted on the way, which FFmpeg's own decoding of
+// the file does not do).
 std::optional<std::string> raw_format(const VideoInfo& info) {
+    static const std::set<std::string, std::less<>> fed{"yuv420p",     "yuv422p",     "yuv444p",
+                                                        "yuv420p10le", "yuv422p10le", "yuv444p10le"};
     const std::string format = ascii_lower(info.pix_fmt);
-    if (format == "yuv420p" || format == "yuv420p10le") {
-        return format;
-    }
-    return std::nullopt;
+    return fed.contains(format) ? std::optional(format) : std::nullopt;
 }
 
 // A colour tag as a decoder option: ffprobe's name of it, renamed where the

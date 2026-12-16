@@ -263,11 +263,30 @@ TEST(FilmGrainDetect, TheScanCopiesTheFirstFramesAsTheirStream) {
     info.codec_name = "vvc";
     info.format_name = "vvc";  // a raw stream has its start codes
     const std::vector<std::string> raw = film_grain_scan_command("ffmpeg", info);
-    EXPECT_EQ(std::count(raw.begin(), raw.end(), "-bsf:v"), 0);
+    EXPECT_EQ(std::count(raw.begin(), raw.end(), "vvc_mp4toannexb"), 0);
+    // Its sequence header named beside it, unless FFmpeg failed so
+    const std::string fields = "filter_units=pass_types=15,trace_headers";
+    EXPECT_EQ(std::count(raw.begin(), raw.end(), fields), 1);
+    info.format_name = "matroska,webm";
+    const std::vector<std::string> vvc = film_grain_scan_command("ffmpeg", info);
+    EXPECT_EQ(std::count(vvc.begin(), vvc.end(), "vvc_mp4toannexb"), 1);
+    EXPECT_EQ(std::count(vvc.begin(), vvc.end(), "vvc_mp4toannexb," + fields), 1);
+    const std::vector<std::string> again = film_grain_scan_command("ffmpeg", info, true);
+    EXPECT_EQ(std::count(again.begin(), again.end(), "null"), 0);
     info.codec_name = "av1";
     info.format_name = "matroska,webm";
     const std::vector<std::string> av1 = film_grain_scan_command("ffmpeg", info);
     EXPECT_EQ(std::count(av1.begin(), av1.end(), "-bsf:v"), 0);
+}
+
+// As FFmpeg 9.0.1 names the field, of the last sequence header; another field's 1 is not it.
+TEST(FilmGrainDetect, VvcsPaletteModeIsFoundInItsHeadersFields) {
+    const std::string off = "[trace_headers @ 01] 618         sps_palette_enabled_flag    0 = 0\n";
+    const std::string on = "[trace_headers @ 01] 618         sps_palette_enabled_flag    1 = 1\r\n";
+    const std::string next = "[trace_headers @ 01] 619         sps_act_enabled_flag        1 = 1\n";
+    EXPECT_FALSE(palette_in_header_trace(""));
+    EXPECT_FALSE(palette_in_header_trace(off + next));
+    EXPECT_TRUE(palette_in_header_trace(off + on + next));
 }
 
 TEST(FilmGrainDetect, OtherCodecsHaveNoneAndAMissingFfmpegLeavesItUnknown) {

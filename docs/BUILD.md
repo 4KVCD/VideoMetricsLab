@@ -85,7 +85,8 @@ The version or commit of each library the scripts build or fetch is in
   FFmpeg's decode's pictures, sample for sample, each video's film grain
   added or left out as it is scored -- and a VVC video scored with its
   H.274 grain with VVdeC (FFmpeg's `libvvdec`), the one decoder here that
-  adds that grain as it should. ProRes 422 it decodes too, on the CPU or, on
+  adds that grain as it should. It takes them in 4:2:0, 4:2:2 and 4:4:4 at 8
+  and 10 bits. ProRes 422 it decodes too, on the CPU or, on
   a graphics card, with FFmpeg's Vulkan decoder (`native/software/vulkan_pictures.h`;
   `VML_VULKAN_PRORES=0` keeps it on the CPU, `1` tries processor graphics
   too), which, unlike the CPU's, does not notice a damaged slice and scores

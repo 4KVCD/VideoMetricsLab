@@ -174,12 +174,13 @@ private:
 
     // The decoder of one video, when `backend`'s can give it in the layout
     // Vship is told: 8-bit planes, or P016's 16-bit samples as they are or
-    // shifted to 10-bit (as FFmpeg converts full-range 10-bit; and ProRes's
-    // 4:2:2), scaled where it is to the size compared at with the
+    // shifted to 10-bit (as FFmpeg converts full-range 10-bit; and 4:2:2 and
+    // 4:4:4), scaled where it is to the size compared at with the
     // comparison's filter. Nothing when FFmpeg decodes the video.
     std::unique_ptr<GpuFrameStream> native_decoder(const VideoPlan& video, const std::string& backend) {
         static const std::map<std::string, int, std::less<>> shifts{
-            {"yuv420p", 0}, {"yuv420p16le", 0}, {"yuv420p10le", 6}, {"yuv422p10le", 6}};
+            {"yuv420p", 0}, {"yuv420p16le", 0}, {"yuv420p10le", 6}, {"yuv422p", 0},
+            {"yuv422p10le", 6}, {"yuv444p", 0}, {"yuv444p10le", 6}};
         std::string reason;  // why FFmpeg decodes it, for the log
         const auto shift = shifts.find(video.image.pixel_format);
         if (shift == shifts.end()) {

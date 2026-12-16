@@ -20,8 +20,8 @@ namespace vml {
 inline constexpr int widen_shift = 1;
 inline constexpr int widen_repeat = 2;
 
-// A picture's chroma planes: half the luma's columns, and half its rows (4:2:0) or all of them (4:2:2).
-enum class ChromaLayout { yuv420, yuv422 };
+// A picture's chroma planes: half the luma's columns and rows (4:2:0), half its columns (4:2:2), or all of both (4:4:4).
+enum class ChromaLayout { yuv420, yuv422, yuv444 };
 
 // How one video is decoded here: its codec and bit depth, the rectangle
 // handed on (FFmpeg's crop, rounded as FFmpeg rounds it), the size it is
@@ -29,7 +29,7 @@ enum class ChromaLayout { yuv420, yuv422 };
 struct DecodePlan {
     std::string codec;  // FFmpeg's name, lower case
     int bit_depth = 8;
-    ChromaLayout chroma = ChromaLayout::yuv420;      // the video's own: 4:2:2 for ProRes alone
+    ChromaLayout chroma = ChromaLayout::yuv420;      // the video's own
     ChromaLayout out_chroma = ChromaLayout::yuv420;  // the pictures': 4:2:0, or the video's own (Vship)
     std::string profile;                             // ffprobe's name for it (ProRes's "HQ")
     int width = 0;  // the video's own size
@@ -73,7 +73,7 @@ struct DecodePlan {
     // The size of the pictures handed back.
     std::pair<int, int> output_size() const { return {out_w ? out_w : crop_w, out_h ? out_h : crop_h}; }
     bool scaled() const { return via_w > 0 || output_size() != std::pair(crop_w, crop_h); }
-    // Whether 4:2:0 chroma is made of the video's 4:2:2, which no plan of the luma alone needs.
+    // Whether 4:2:0 chroma is made of the video's 4:2:2 or 4:4:4, which no plan of the luma alone needs.
     bool makes_chroma() const { return chroma != out_chroma && !luma_only; }
     // The bytes of one picture handed back, its planes packed.
     std::size_t frame_bytes() const;

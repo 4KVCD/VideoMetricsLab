@@ -415,6 +415,9 @@ TEST(Decisions, ASavedVideoTakesOnlyTheProfileReadFromItsFile) {
     read.monochrome_h264 = false;
     EXPECT_FALSE(take_read_details(saved, read));
     EXPECT_TRUE(saved.monochrome_h264);
+    read.vvc_palette = true;  // likewise
+    EXPECT_TRUE(take_read_details(saved, read));
+    EXPECT_TRUE(saved.vvc_palette);
 }
 
 // A saved result's video, its file just read again (its scores were saved for

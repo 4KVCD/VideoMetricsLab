@@ -238,10 +238,8 @@ KeyframeLuma decode_av2_keyframe(const VideoInfo& info, double start, const std:
     }
     // Two slots: the picture is queued by finish, on this thread, before any is taken
     const NativeParams params = native_params(plan, ROUNDING_X86, 0, 2, {});
-    std::array<char, 1024> said{};
-    void* const handle = library.open(&params, said.data(), static_cast<int>(said.size()));
+    void* const handle = open_decoder(library, params, stream_format(plan), why);
     if (handle == nullptr) {
-        why = buffer_text(said.data(), said.size());
         return KeyframeLuma::refused;
     }
     OpenDecoder decoder(library, handle);

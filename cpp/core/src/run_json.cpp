@@ -161,6 +161,9 @@ nlohmann::json video_json(const VideoInfo& info) {
     if (info.monochrome_h264) {  // likewise
         text["monochrome_h264"] = true;
     }
+    if (info.vvc_palette) {  // likewise
+        text["vvc_palette"] = true;
+    }
     if (info.scaled_to) {  // only where set, so that other videos' text stays as it was
         text["scaled_to"] = {info.scaled_to->first, info.scaled_to->second};
     }
@@ -212,6 +215,7 @@ VideoInfo video_from(const nlohmann::json& text) {
     info.coded_at_another_size = text.value("coded_at_another_size", false);
     info.soft_pulldown = text.value("soft_pulldown", false);
     info.monochrome_h264 = text.value("monochrome_h264", false);
+    info.vvc_palette = text.value("vvc_palette", false);
     if (const auto scaled = text.find("scaled_to"); scaled != text.end()) {
         info.scaled_to = std::pair(scaled->at(0).get<int>(), scaled->at(1).get<int>());
     }

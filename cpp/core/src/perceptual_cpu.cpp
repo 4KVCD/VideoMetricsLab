@@ -822,7 +822,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     const auto [width, height] =
         compared_dimensions(source, distorted, options.scale_direction, source_crop, distorted_crop);
     // The pipes' frames take their memory beside the workers', and so do the
-    // GPU feeds' processes: gpu_feed_pictures each, 4:2:0 (feed_format_refusal)
+    // GPU feeds' processes: gpu_feed_pictures each, 4:2:0 (decoder_supports)
     // at 16 bits a sample at most, 3 bytes a pixel.
     std::optional<unsigned long long> free_memory = platform::available_memory();
     unsigned long long pipes = 2 * pipe_frames * rgb48_bytes(width, height);

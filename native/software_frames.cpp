@@ -23,12 +23,12 @@
 // AV2's units, which FFmpeg cannot read, come from the app's own reader.
 //
 // Their pictures are the same as FFmpeg's decode, sample for sample.
-// ProRes's are 4:2:2 (nvf_open_stream; on a Mac whose hardware decodes it,
-// nvf_open_videotoolbox_stream): handed back so (for Vship), as
-// their luma alone, or 4:2:0, their chroma's rows halved as FFmpeg's
-// format filter halves them (halve_chroma_rows). On Windows a graphics card
-// decodes them too, with FFmpeg's Vulkan decoder (nvf_open_vulkan_stream),
-// whose pictures can stay on the GPU (software/vulkan_pictures.h).
+// 4:2:2 and 4:4:4 ones (nvf_open_stream) are handed back so (for Vship), as
+// their luma alone, or 4:2:0, their chroma halved as FFmpeg's format filter
+// halves it (make_420_chroma). 4:2:2 ProRes a Mac's hardware decodes too
+// (nvf_open_videotoolbox_stream), and on Windows a graphics card, with
+// FFmpeg's Vulkan decoder (nvf_open_vulkan_stream), whose pictures can stay
+// on the GPU (software/vulkan_pictures.h).
 //
 // The film grain a stream asks for is as the video is scored (Params::film_grain):
 // left out, its parameters exported; or added, VVC's H.274 by VVdeC (FFmpeg's
@@ -423,11 +423,14 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     return open_decoder(params, StreamFormat{}, software_engine(params->codec), error, error_size);
 }
 
-// open_decoder for a video whose chroma format `format` says: 4:2:2 ProRes,
-// at 10 bits, cropped on even rows as every other.
+// open_decoder for a video whose chroma format `format` says: any codec's in
+// software, 4:2:2 ProRes at 10 bits on the GPU; cropped on even rows and
+// columns as every other.
 static void *open_stream_decoder(const Params *params, const StreamFormat *format, Engine engine, char *error,
                                  int error_size) {
-    const bool known = format->chroma == CHROMA_420 || (params->codec == CODEC_PRORES && params->bit_depth == 10);
+    const bool prores_422 = params->codec == CODEC_PRORES && params->bit_depth == 10 && format->chroma == CHROMA_422;
+    const bool known = format->chroma == CHROMA_420 || prores_422 ||
+                       (!decodes_on_gpu(engine) && (format->chroma == CHROMA_422 || format->chroma == CHROMA_444));
     const bool asked = format->out_chroma == CHROMA_420 || format->out_chroma == format->chroma;
     if (!known || !asked) {
         copy_text(error, error_size, "this chroma format is not decoded here");
@@ -687,8 +690,8 @@ NVF_API int nvf_supports_vulkan(int device, int codec, int bit_depth, int, int, 
 }
 #endif
 
-// Whether `codec` at `bit_depth` is decoded here: 4:2:0 at 8 or 10 bits of
-// a codec the libraries decode (and 10-bit 4:2:2 ProRes: nvf_open_stream), at any size.
+// Whether `codec` at `bit_depth` is decoded here: a codec the libraries decode at 8 or 10 bits, 4:2:0, 4:2:2 or
+// 4:4:4 (nvf_open_stream), at any size.
 NVF_API int nvf_supports(int, int codec, int bit_depth, int width, int height, char *error, int error_size) {
     std::string why;
     if (!decodes(codec, why)) {
@@ -696,7 +699,7 @@ NVF_API int nvf_supports(int, int codec, int bit_depth, int width, int height, c
         return 0;
     }
     if ((bit_depth != 8 && bit_depth != 10) || width <= 0 || height <= 0) {
-        copy_text(error, error_size, "the software decoder takes 8- and 10-bit 4:2:0 video");
+        copy_text(error, error_size, "the software decoder takes 8- and 10-bit video");
         return 0;
     }
     return 1;

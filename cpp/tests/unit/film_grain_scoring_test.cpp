@@ -11,6 +11,8 @@
 
 #include "grain_decoding.h"
 #include "vml/analysis_request.h"
+#include "vml/decode_errors.h"
+#include "vml/decode_plan.h"
 #include "vml/film_grain_detect.h"
 #include "vml/hardware_decoding.h"
 #include "vml/results_summary.h"
@@ -144,6 +146,19 @@ TEST(FilmGrainScoring, EveryDecoderAddsOrLeavesOutTheGrainAsItIsScored) {
         EXPECT_EQ(got.apply_grain, expected.apply_grain);
         EXPECT_EQ(picture_grain_options(expected.info), expected.pictures);
     }
+}
+
+// VVdeC decodes every VVC video but one with the palette mode, which FFmpeg's decoder takes on every route.
+TEST(FilmGrainScoring, VvcWithThePaletteModeIsFfmpegs) {
+    VideoInfo video = grain_video("vvc", "yuv444p10le", 0u);
+    video.width = 1280;
+    video.height = 720;
+    EXPECT_TRUE(decoded_by_the_app(video));
+    EXPECT_NO_THROW(plan_decode(video, std::nullopt));
+    video.vvc_palette = true;
+    EXPECT_FALSE(decoded_by_the_app(video));
+    EXPECT_THROW(plan_decode(video, std::nullopt), GpuDecodeUnavailableError);
+    EXPECT_EQ(video_grain_decoding(video).decoder, nullptr);
 }
 
 // VVdeC's own parse delay for the threads, (threads * 24) >> 4 at most 48;

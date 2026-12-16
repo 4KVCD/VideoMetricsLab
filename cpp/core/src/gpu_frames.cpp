@@ -100,19 +100,8 @@ struct GpuFrameStream::State {
     bool reader_started = false;  // FFmpeg's, as the stream is made; AV2's own as it starts
     std::atomic<bool> closing{false};
 
-    // Opens the decoder as `params` say with `opening`'s library, or returns
-    // nullptr and puts what the library said into `said`.
     void* open(const DecoderLibrary& opening, const NativeParams& params, std::string& said) {
-        if (format && opening.open_stream == nullptr) {
-            said = decoder + " here does not decode 4:2:2 video";
-            return nullptr;
-        }
-        std::array<char, 1024> error{};
-        const int size = static_cast<int>(error.size());
-        void* const opened = format ? opening.open_stream(&params, &*format, error.data(), size)
-                                    : opening.open(&params, error.data(), size);
-        said = opened == nullptr ? buffer_text(error.data(), error.size()) : std::string();
-        return opened;
+        return open_decoder(opening, params, format, said);
     }
 
     // What ended the feeding thread, when it failed.

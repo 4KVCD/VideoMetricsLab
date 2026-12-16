@@ -55,7 +55,8 @@ bool av1_opens_with_shown_key_frame(std::string_view temporal_unit);
 // The FFmpeg command that copies the first frames of `info`'s video out of
 // its file as the stream itself, for the functions above: without FFmpeg's
 // stream analysis (no_stream_analysis), or with it (`analysed`) for a file
-// that fails without.
+// that fails without. Without it, VVC's sequence header is written field by
+// field to standard error too (palette_in_header_trace).
 std::vector<std::string> film_grain_scan_command(const std::string& ffmpeg, const VideoInfo& info,
                                                  bool analysed = false);
 
@@ -65,6 +66,10 @@ std::vector<std::string> film_grain_scan_command(const std::string& ffmpeg, cons
 // giving it grey chroma (128) and NVIDIA's leaving the chroma unset.
 bool h264_monochrome_in_annex_b(std::string_view stream);
 
+// VideoInfo::vvc_palette, from the fields FFmpeg's trace_headers filter names in a VVC stream's sequence header
+// (`trace`: standard error's text): whether the last sps_palette_enabled_flag in it is 1.
+bool palette_in_header_trace(std::string_view trace);
+
 // What a video's first 3 frames say, read from its stream by FFmpeg.
 struct StreamStart {
     // The film grain it describes (FilmGrainKind bits, 0 for none); 0
@@ -73,6 +78,8 @@ struct StreamStart {
     std::optional<unsigned> film_grain;
     // VideoInfo::monochrome_h264; false where it cannot be read.
     bool monochrome_h264 = false;
+    // VideoInfo::vvc_palette; false where it cannot be read.
+    bool vvc_palette = false;
 };
 
 // Reads `info`'s video's first frames (film_grain_scan_command). Throws

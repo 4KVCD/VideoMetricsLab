@@ -381,9 +381,9 @@
    "error": "this codec is decoded by FFmpeg"
   },
   {
-   "name": "4:2:2",
-   "codec_name": "hevc",
-   "pix_fmt": "yuv422p10le",
+   "name": "4:4:0",
+   "codec_name": "vp9",
+   "pix_fmt": "yuv440p10le",
    "width": 1920,
    "height": 1080,
    "crop": null,
@@ -391,7 +391,7 @@
    "luma_only": false,
    "size": null,
    "algorithm": "bicubic",
-   "error": "yuv422p10le is decoded by FFmpeg"
+   "error": "yuv440p10le is decoded by FFmpeg"
   },
   {
    "name": "12-bit",

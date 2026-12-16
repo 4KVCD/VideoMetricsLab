@@ -67,6 +67,13 @@ std::optional<std::string> decoder_unavailable_reason(std::string_view backend) 
     }
 }
 
+// Whether `backend` decodes video of the plan's chroma layout: the software decoder any; the others 4:2:0, and
+// VideoToolbox and FFmpeg's Vulkan decoder ProRes's 4:2:2.
+static bool decodes_chroma(const DecodePlan& plan, std::string_view backend) {
+    return plan.chroma == ChromaLayout::yuv420 || backend == software_decoder ||
+           (plan.codec == "prores" && (backend == apple_decoder || backend == vulkan_decoder));
+}
+
 bool can_hand_over(const DecodePlan& plan, std::string_view backend) {
     const HandOver hand_over = gpu_decoder(backend).hand_over;
     return hand_over == HandOver::always || (hand_over == HandOver::when_unscaled && !plan.scaled() && plan.widen == 0);
@@ -74,7 +81,8 @@ bool can_hand_over(const DecodePlan& plan, std::string_view backend) {
 
 bool vvdec_takes(const DecodePlan& plan) {
     const unsigned grain_not_h274 = plan.film_grain_kinds & ~unsigned(film_grain_h274 | film_grain_h274_model_1);
-    return plan.codec == "vvc" && can_hand_over(plan, vvdec_decoder) && !(plan.film_grain != 0 && grain_not_h274);
+    return plan.codec == "vvc" && decodes_chroma(plan, vvdec_decoder) && can_hand_over(plan, vvdec_decoder) &&
+           !(plan.film_grain != 0 && grain_not_h274);
 }
 
 bool vvdec_chosen(const DecodePlan& plan, bool wanted) {
@@ -146,6 +154,9 @@ std::filesystem::path splot_library_path() {
 std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan, std::string_view backend) {
     if (!decodes_codec(plan.codec, backend)) {
         return {false, plan.codec + " is not decoded by the " + std::string(backend) + " decoder"};
+    }
+    if (!decodes_chroma(plan, backend)) {
+        return {false, "the " + std::string(backend) + " decoder takes 4:2:0 video"};
     }
     if (plan.software_only && backend != software_decoder && backend != vvdec_decoder) {
         return {false, "only VideoMetricsLab's VVC decoders add the H.274 film grain the video is scored with"};

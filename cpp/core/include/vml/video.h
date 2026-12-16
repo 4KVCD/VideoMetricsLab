@@ -173,6 +173,9 @@ struct VideoInfo {
     // chroma unset (AMD's gives it; Intel's and Apple's are not checked).
     // False where its stream was not read, as film_grain is then unknown.
     bool monochrome_h264 = false;
+    // Whether it is VVC that may use the palette mode (film_grain_detect.h's palette_in_header_trace), which VVdeC
+    // does not decode: FFmpeg's decoder then does (decoded_by_the_app). False where its stream was not read.
+    bool vvc_palette = false;
     // Set for a video whose picture size changes partway through (FFmpeg
     // rebuilt its filters for it): the size every one of its frames is
     // scaled to first, so that the whole video is scored at one size

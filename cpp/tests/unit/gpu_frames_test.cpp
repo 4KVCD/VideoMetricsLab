@@ -32,6 +32,7 @@
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/keyframe_listing.h"
+#include "vml/pair_pass.h"
 #include "vml/temp_files.h"
 
 namespace vml {
@@ -754,7 +755,7 @@ TEST(GpuFrames, OnlyTheSoftwareDecoderAddsH274GrainAndThenDecodesRawStreams) {
 }
 
 // ProRes's 10-bit 4:2:2 is decoded here, by the software decoder or Apple's: handed back 4:2:0, or as it is for Vship. Its
-// 12-bit 4:4:4, other codecs' 4:2:2 and a crop that cuts a 4:2:2 picture's odd rows are FFmpeg's.
+// 12-bit 4:4:4 and a crop that cuts a 4:2:2 picture's odd rows are FFmpeg's.
 TEST(GpuFrames, ProResIsDecodedHere) {
     VideoInfo info;
     info.path = "film.mov";
@@ -778,8 +779,39 @@ TEST(GpuFrames, ProResIsDecodedHere) {
     EXPECT_THROW(plan_decode(info, CropBox{0, 141, 1920, 798}), GpuDecodeUnavailableError);
     info.pix_fmt = "yuv444p12le";
     EXPECT_THROW(plan_decode(info, std::nullopt), GpuDecodeUnavailableError);
+}
+
+// Every codec's 4:2:2 and 4:4:4 at 8 and 10 bits is decoded here, on the CPU alone; not RGB in 4:4:4's planes, nor a crop
+// that cuts an odd column of 4:4:4. Full-range 8-bit video compared at 10 bits is widened as FFmpeg widens its chroma
+// layout.
+TEST(GpuFrames, OtherChromaLayoutsAreDecodedHere) {
+    VideoInfo info;
+    info.path = "film.mkv";
+    info.format_name = "matroska,webm";
+    info.width = 1920;
+    info.height = 1080;
+    info.color_range = "pc";
+    constexpr std::size_t luma = 1920 * 1080;
+    for (const char* codec : {"h264", "hevc", "av1", "vp9", "mpeg2video", "ffv1"}) {
+        info.codec_name = codec;
+        info.pix_fmt = "yuv422p";
+        EXPECT_EQ(plan_decode(info, std::nullopt).frame_bytes(), luma * 3 / 2);
+        EXPECT_EQ(plan_decode(info, std::nullopt, 0, false, std::nullopt, "bicubic", true).frame_bytes(), luma * 2);
+        info.pix_fmt = "yuv444p10le";
+        EXPECT_EQ(plan_decode(info, std::nullopt, 6, false, std::nullopt, "bicubic", true).frame_bytes(), luma * 6);
+    }
     info.codec_name = "hevc";
-    info.pix_fmt = "yuv422p10le";
+    EXPECT_FALSE(decoder_supports(0, plan_decode(info, std::nullopt, 6), nvidia_decoder).first);
+    EXPECT_THROW(plan_decode(info, CropBox{101, 0, 1800, 1080}), GpuDecodeUnavailableError);
+    for (const auto& [pix_fmt, widened] : {std::pair{"yuvj420p", widen_repeat}, std::pair{"yuvj422p", widen_shift},
+                                           std::pair{"yuvj444p", widen_shift}}) {
+        info.pix_fmt = pix_fmt;
+        DecodePlan plan = plan_decode(info, std::nullopt, 6);
+        widen_to(plan, info, 10);
+        EXPECT_EQ(plan.widen, widened) << pix_fmt;
+    }
+    info.pix_fmt = "yuv444p";
+    info.color_space = "gbr";
     EXPECT_THROW(plan_decode(info, std::nullopt), GpuDecodeUnavailableError);
 }
 

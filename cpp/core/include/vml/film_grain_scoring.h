@@ -56,8 +56,9 @@ std::optional<bool> film_grain_choice_on_read(std::optional<bool> held, std::opt
 bool only_the_app_adds(const FilmGrainScoring& grain);
 
 // Whether the app's own decoder makes `info`'s pictures wherever a route can
-// take them from it: a codec app_decoders.h lists (VVC, by VVdeC), or a video
-// whose grain only the app adds.
+// take them from it: a codec app_decoders.h lists (VVC, by VVdeC, but not with
+// the palette mode: VideoInfo::vvc_palette), or a video whose grain only the
+// app adds.
 bool decoded_by_the_app(const VideoInfo& info);
 
 // Whether nothing but the app's decoder may make them: a video whose grain
@@ -71,7 +72,8 @@ bool only_the_app_decodes(const VideoInfo& info);
 int decoder_film_grain(const FilmGrainScoring& grain);
 
 // How the app's own decoders decode `info` with its grain as it is scored:
-// grain_decoding.h's rule, which the scoring decoder takes from its plan.
+// grain_decoding.h's rule, which the scoring decoder takes from its plan (a
+// video with vvc_palette has FFmpeg's decoder).
 GrainDecoding video_grain_decoding(const VideoInfo& info);
 
 // The film grain options of an FFmpeg command that shows `info`'s pictures

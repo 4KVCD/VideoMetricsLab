@@ -551,7 +551,8 @@ bool take_read_details(VideoInfo& saved, const VideoInfo& read) {
     }
     const bool changed = (saved.profile.empty() && !read.profile.empty()) ||
                          saved.start_offset != read.start_offset || saved.lead_in != read.lead_in ||
-                         saved.format_name != read.format_name || (read.monochrome_h264 && !saved.monochrome_h264);
+                         saved.format_name != read.format_name || (read.monochrome_h264 && !saved.monochrome_h264) ||
+                         (read.vvc_palette && !saved.vvc_palette);
     if (saved.profile.empty()) {
         saved.profile = read.profile;
     }
@@ -560,6 +561,7 @@ bool take_read_details(VideoInfo& saved, const VideoInfo& read) {
     saved.format_name = read.format_name;
     // Never cleared: a reading that did not scan the stream says false.
     saved.monochrome_h264 = saved.monochrome_h264 || read.monochrome_h264;
+    saved.vvc_palette = saved.vvc_palette || read.vvc_palette;
     return changed;
 }
 

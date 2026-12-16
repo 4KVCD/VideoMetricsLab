@@ -61,7 +61,8 @@ bool only_the_app_adds(const FilmGrainScoring& grain) {
 }
 
 bool decoded_by_the_app(const VideoInfo& info) {
-    return app_decoded_codec(ascii_lower(info.codec_name)) != nullptr || only_the_app_adds(effective_film_grain(info));
+    return (app_decoded_codec(ascii_lower(info.codec_name)) != nullptr && !info.vvc_palette) ||
+           only_the_app_adds(effective_film_grain(info));
 }
 
 bool only_the_app_decodes(const VideoInfo& info) {
@@ -75,7 +76,8 @@ int decoder_film_grain(const FilmGrainScoring& grain) {
 
 GrainDecoding video_grain_decoding(const VideoInfo& info) {
     const FilmGrainScoring grain = effective_film_grain(info);
-    GrainDecoding decoding = grain_decoding(ascii_lower(info.codec_name) == "vvc", decoder_film_grain(grain));
+    GrainDecoding decoding = grain_decoding(ascii_lower(info.codec_name) == "vvc" && !info.vvc_palette,
+                                              decoder_film_grain(grain));
     decoding.only_decoder_adds = only_the_app_adds(grain);
     return decoding;
 }

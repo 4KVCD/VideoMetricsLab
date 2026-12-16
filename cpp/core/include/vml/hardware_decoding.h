@@ -155,8 +155,8 @@ bool h264_profile_unknown(const VideoInfo& video);
 // Gives `saved`, a saved run's details of a video, from `read`, the same file's
 // details read again, what a run file does not keep or may not have: where its
 // pictures start and its container (without them Video Compare seeks to other
-// frames), its profile where it has none, and monochrome_h264 where the
-// reading found it (a run saved before 2.5 has not). True when it changed
+// frames), its profile where it has none, and monochrome_h264 and vvc_palette
+// where the reading found them (a run file has not). True when it changed
 // anything.
 // Only those: the rest stays as the run measured it. Saved scores, which are
 // always for the file as it is, take the whole reading instead
