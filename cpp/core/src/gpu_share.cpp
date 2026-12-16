@@ -13,6 +13,7 @@
 #include "vml/gpu_checks.h"
 #include "vml/gpu_choice.h"
 #include "vml/gpu_cpu_metrics.h"
+#include "vml/hardware_decoding.h"
 #include "vml/isolated.h"
 #include "vml/memory_fit.h"
 #include "vml/metrics.h"
@@ -187,6 +188,16 @@ GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int widt
     cost.memory_mb =
         static_cast<int>(memory_4k * scale + (counted.contains("cvvdp") ? cvvdp_frames_mb(pixels, fps) : 0.0) + 0.5);
     return cost;
+}
+
+int other_chroma_memory_mb(const std::string& pix_fmt, int width, int height) {
+    // Measured on an RTX 5090 (2026-12-16) with 4K 10-bit H.265: VMAF's task 120 MB more for 4:2:2 and 393 for 4:4:4,
+    // SSIMULACRA2's 152 and 463
+    const int at_4k = pix_fmt.find("444p") != std::string::npos   ? 460
+                      : pix_fmt.find("422p") != std::string::npos ? 150
+                                                                  : 0;
+    const int sample_bytes = bit_depth(pix_fmt) > 8 ? 2 : 1;
+    return static_cast<int>(at_4k * (static_cast<double>(width) * height / pixels_4k) * sample_bytes / 2);
 }
 
 int gpu_memory_budget_mb(const std::optional<GpuFreeMemory>& free) {

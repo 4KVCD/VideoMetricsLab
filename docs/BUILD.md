@@ -137,7 +137,10 @@ The version or commit of each library the scripts build or fetch is in
   driver at run time -- NVIDIA's `nvcuda.dll` and `nvcuvid.dll`, Intel's
   oneVPL `libvpl.dll`, AMD's AMF `amfrt64.dll` -- and NVIDIA's conversion
   kernels are PTX in the source, so no CUDA toolkit or SDK is needed to
-  build them. Intel's and AMD's scale pictures with a Direct3D 11 compute
+  build them. They decode 4:2:0 at 8 and 10 bits; NVIDIA's also the 4:2:2 and
+  4:4:4 its GPU says it takes (an RTX 5090: H.264 4:2:2, and H.265 in both),
+  which the software decoder decodes everywhere else. Intel's and AMD's
+  scale pictures with a Direct3D 11 compute
   shader (`native/d3d11_scale.h`), compiled at run time by Windows' own
   `d3dcompiler_47.dll`. They contain nv-codec-headers', oneVPL's and AMF's
   API definitions (all MIT), whose notices are packaged beside them.

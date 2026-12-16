@@ -5,6 +5,7 @@
 // two videos of a comparison are decided separately.
 #pragma once
 
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -66,6 +67,10 @@ struct DecodingCapabilities {
     // for none of its GPUs. Nothing where it is not known (no NVIDIA GPU, no
     // program to ask it in): such H.264 is then decoded in software.
     std::optional<bool> nvidia_decodes_10bit_h264;
+    // The 4:2:2 and 4:4:4 videos a GPU's decoder takes in the app, by its -hwaccel: their codecs and pixel formats
+    // ("hevc yuv422p10le"; full-range 8-bit ones under the plain name). Which, a GPU says itself: an RTX 5090
+    // H.264's 4:2:2 and H.265's both. No entry: none, or not known; the CPU then decodes them in the app.
+    std::map<std::string, std::set<std::string>> other_chroma;
     // Whether FFmpeg's Vulkan decoder takes ProRes 422 here (decoder_choice.h's vulkan_decodes_prores).
     bool vulkan_prores = false;
 
@@ -171,8 +176,10 @@ bool take_read_details(VideoInfo& saved, const VideoInfo& read);
 // lossless 4:2:0 H.264 into other pictures with no error (a 285K's: VMAF
 // 10.90 for 94.34; the 3070's: PSNR 26.23 for 36.49); FFmpeg's D3D11VA
 // refuses that profile. H.264 of no known profile (a video not probed) is
-// taken as 4:4:4. Monochrome H.264 (VideoInfo::monochrome_h264) on none: an
-// RTX 5090's decoder leaves its chroma unset (PSNR 13.68 against its
+// taken as 4:4:4. A video that is not 4:2:0 where the maker's decoder takes it
+// (DecodingCapabilities::other_chroma) and the caller has the app decode it (not
+// MacGpuDecoding::off: FFmpeg is never given a -hwaccel for it). Monochrome
+// H.264 (VideoInfo::monochrome_h264) on none: an RTX 5090's decoder leaves its chroma unset (PSNR 13.68 against its
 // software decoding's grey). ProRes's 10-bit 4:2:2, of a known profile, on
 // Apple's, or on a graphics card by FFmpeg's Vulkan decoder ("vulkan"), for
 // the app's own decoders (ffmpeg_hwaccel).

@@ -340,6 +340,11 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
                 turn_off_vulkan_decoder(error.backend(), error.what(), on_status);
                 return score_plan_unwatched(run, options, plan, on_progress, on_status);
             }
+            if (const std::optional<HardwareDecoding> other =
+                    other_chroma_on_the_cpu(run.decoding, run.source, run.distorted, false)) {
+                logger.info(doing(plan) + ": decoded on the CPU by the app instead (" + error.what() + ")");
+                return score_plan_unwatched(run.with_decoding(*other), options, plan, on_progress, on_status);
+            }
             // FFmpeg decodes the videos.
             logger.info(doing(plan) + ": the videos are decoded by FFmpeg (" + error.what() + ")");
         } catch (const GpuDecodeFailedError& error) {
@@ -348,6 +353,13 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
                 // FFmpeg's slower route
                 fall_back_to_the_cpu(error, "the pass " + doing(plan), logger, on_status);
                 return score_plan_unwatched(run, options, plan, on_progress, on_status);
+            }
+            const std::optional<HardwareDecoding> other =
+                other_chroma_on_the_cpu(run.decoding, run.source, run.distorted, error.gpu_decoder());
+            if (other && error.kind() != DecodeFailure::timestamps_repeat) {
+                say_decoded_on_the_cpu(error, "the pass " + doing(plan), logger, on_status);
+                distrust_failed_decoder(error, on_status);
+                return score_plan_unwatched(run.with_decoding(*other), options, plan, on_progress, on_status);
             }
             // FFmpeg decodes the videos; one whose packets repeat timestamps, in the pair's later passes too
             const std::pair videos(run.source.path, run.distorted.path);

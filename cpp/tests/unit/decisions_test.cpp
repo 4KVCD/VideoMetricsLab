@@ -15,6 +15,7 @@
 #include "test_data.h"
 #include "test_scopes.h"
 #include "vml/crop_detect.h"
+#include "vml/decode_fallback.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_detect.h"
 #include "vml/frame_sync.h"
@@ -347,6 +348,47 @@ TEST(Decisions, MonochromeH264IsDecodedInSoftware) {
     EXPECT_EQ(software_decoding_reason(video, true),
               "it is monochrome H.264: GPU decoders are not known to give its gray chroma (an RTX 5090's leaves it "
               "unset)");
+}
+
+// 4:2:2 and 4:4:4 go to the chosen maker's decoder where it says it takes them, never to another maker's nor where
+// FFmpeg is to decode, and not from H.264's 4:4:4 profiles. Where that decoder then refuses or fails, the pass is
+// made again with those videos on the CPU, and the other where it was unless the GPU was found wrong.
+TEST(Decisions, OtherChromaGoesToADecoderThatTakesIt) {
+    DecodingCapabilities pc;
+    pc.hwaccels = {"cuda", "qsv"};
+    pc.vendors = {GpuVendor::nvidia, GpuVendor::intel};
+    pc.other_chroma = {{"cuda", {"h264 yuv422p", "hevc yuv422p10le"}}, {"qsv", {"hevc yuv444p"}}};
+    const auto picked = [&](const char* codec, const char* pix_fmt, GpuVendor vendor = GpuVendor::automatic,
+                            const char* profile = "High 4:2:2", MacGpuDecoding mac = MacGpuDecoding::deep,
+                            const char* field_order = "progressive") {
+        VideoInfo video;
+        video.codec_name = codec;
+        video.pix_fmt = pix_fmt;
+        video.profile = profile;
+        video.field_order = field_order;
+        video.width = 1920;
+        video.height = 1080;
+        return pick_decode(pc, vendor, video, mac);
+    };
+    EXPECT_EQ(picked("h264", "yuvj422p"), "cuda");
+    EXPECT_EQ(picked("hevc", "yuv422p10le"), "cuda");
+    EXPECT_EQ(picked("hevc", "yuv422p10le", GpuVendor::intel), std::nullopt);
+    EXPECT_EQ(picked("hevc", "yuv444p"), std::nullopt);  // Intel's takes it, but NVIDIA's is chosen
+    EXPECT_EQ(picked("hevc", "yuv444p", GpuVendor::intel), "qsv");
+    EXPECT_EQ(picked("hevc", "yuv422p10le", GpuVendor::nvidia, "Rext", MacGpuDecoding::off), std::nullopt);
+    EXPECT_EQ(picked("h264", "yuv422p", GpuVendor::nvidia, "High 4:4:4 Predictive"), std::nullopt);
+    EXPECT_EQ(picked("h264", "yuv422p", GpuVendor::nvidia, ""), std::nullopt);
+    EXPECT_EQ(picked("h264", "yuv422p", GpuVendor::nvidia, "High 4:2:2", MacGpuDecoding::deep, "tt"), std::nullopt);
+
+    VideoInfo reference, test;
+    reference.pix_fmt = "yuv422p10le";
+    test.pix_fmt = "yuv420p10le";
+    const HardwareDecoding both{"cuda", "cuda"};
+    EXPECT_EQ(other_chroma_on_the_cpu(both, reference, test, false), (HardwareDecoding{std::nullopt, "cuda"}));
+    EXPECT_EQ(other_chroma_on_the_cpu(both, reference, test, true), HardwareDecoding{});
+    EXPECT_EQ(other_chroma_on_the_cpu({std::nullopt, "cuda"}, reference, test, false), std::nullopt);
+    EXPECT_EQ(other_chroma_on_the_cpu(both, test, test, false), std::nullopt);
+    EXPECT_EQ(seek_safe_decoder("qsv", reference), std::nullopt);  // FFmpeg's decoding takes 4:2:0 alone
 }
 
 // A pass says why each video it decoded in software was: VVdeC's for VVC, a

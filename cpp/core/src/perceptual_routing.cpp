@@ -719,7 +719,8 @@ PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const
 }
 
 PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(bool native)>& attempt,
-                                       const StatusCallback& on_status, const CancelToken& cancel, bool native_first) {
+                                       const StatusCallback& on_status, const CancelToken& cancel, bool native_first,
+                                       const std::function<bool(bool gpu_wrong)>& to_the_cpu) {
     bool native = native_first;
     bool input_retried = false;
     std::set<std::string> retried_without;  // the Vulkan decoders the pass was made again without
@@ -751,6 +752,11 @@ PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(
                 // and the other video by the decoder it had (the other GPU decoders stay trusted)
                 fall_back_to_the_cpu(error, "the Vship pass", logger, on_status);
                 retried_without.insert(error.backend());
+                continue;
+            }
+            if (to_the_cpu && error.kind() != DecodeFailure::timestamps_repeat && to_the_cpu(error.gpu_decoder())) {
+                say_decoded_on_the_cpu(error, "the Vship pass", logger, on_status);
+                distrust_failed_decoder(error, on_status);
                 continue;
             }
             // The pass made again decodes the videos through FFmpeg (VVC with the app's VVdeC, open_stream). Unlike

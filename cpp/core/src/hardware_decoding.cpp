@@ -209,14 +209,21 @@ namespace {
 
 const app_log::Logger logger("vml.hardware_decoding");
 
-// NVIDIA's answer to DecodingCapabilities::nvidia_decodes_10bit_h264, asked in
+// What NVIDIA's decoder says of itself: DecodingCapabilities::nvidia_decodes_10bit_h264 and its part of
+// other_chroma.
+struct NvidiaDecoder {
+    std::optional<bool> h264_10bit;
+    std::set<std::string> other_chroma;
+};
+
+// NVIDIA's answers, asked in
 // a process of its own (it loads the GPU's driver), once in this process: it
 // does not change while the process runs. Nothing where there is no program
 // to ask it in, or the probe failed; a cancelled probe is asked again.
-std::optional<bool> ask_nvidia_decodes_10bit_h264() {
+NvidiaDecoder ask_nvidia_decoder() {
     static std::mutex mutex;
     static bool asked = false;
-    static std::optional<bool> answer;
+    static NvidiaDecoder answer;
     const std::lock_guard lock(mutex);  // a second caller waits for the first one's answer
     if (asked || !isolation_program()) {
         return answer;
@@ -224,16 +231,20 @@ std::optional<bool> ask_nvidia_decodes_10bit_h264() {
     try {
         // Its answer is saved with the GPU checks (gpu_check_lasts), as it
         // holds until the GPU or driver changes; a failure to ask is not.
-        answer = run_gpu_check("nvdec-probe", "NVIDIA's decoder probe", nlohmann::json::object(), gpu_probes_token())
-                     .at("h264_10bit")
-                     .get<bool>();
-        logger.info(*answer ? "NVIDIA's decoder decodes H.264 at 10 bits (the RTX 50 series): it takes H.264 deeper "
-                              "than 8 bits and in a lossless 4:4:4 profile too"
-                            : "NVIDIA's decoder does not decode H.264 at 10 bits (an RTX 50 series' does): any H.264 "
-                              "deeper than 8 bits or in a lossless 4:4:4 profile is decoded in software, other H.264 "
-                              "on it");
+        const nlohmann::json said =
+            run_gpu_check("nvdec-probe", "NVIDIA's decoder probe", nlohmann::json::object(), gpu_probes_token());
+        answer = {said.at("h264_10bit").get<bool>(), said.at("other_chroma").get<std::set<std::string>>()};
+        logger.info(*answer.h264_10bit
+                        ? "NVIDIA's decoder decodes H.264 at 10 bits (the RTX 50 series): it takes H.264 deeper "
+                          "than 8 bits and in a lossless 4:4:4 profile too"
+                        : "NVIDIA's decoder does not decode H.264 at 10 bits (an RTX 50 series' does): any H.264 "
+                          "deeper than 8 bits or in a lossless 4:4:4 profile is decoded in software, other H.264 "
+                          "on it");
+        logger.info(answer.other_chroma.empty()
+                        ? "NVIDIA's decoder takes 4:2:0 video alone here: the CPU decodes 4:2:2 and 4:4:4"
+                        : "NVIDIA's decoder takes 4:2:2 or 4:4:4 video too: " + join(answer.other_chroma, ", "));
     } catch (const Cancelled&) {
-        return std::nullopt;
+        return {};
     } catch (const std::exception& error) {
         logger.info(std::string("NVIDIA's decoder could not be asked what H.264 it decodes (") + error.what() +
                     "): any H.264 deeper than 8 bits or in a lossless 4:4:4 profile is decoded in software");
@@ -242,7 +253,7 @@ std::optional<bool> ask_nvidia_decodes_10bit_h264() {
     return answer;
 }
 
-// DecodingCapabilities::vulkan_prores, asked as ask_nvidia_decodes_10bit_h264 asks.
+// DecodingCapabilities::vulkan_prores, asked as ask_nvidia_decoder asks.
 bool ask_vulkan_decodes_prores() {
     static std::mutex mutex;
     static bool asked = false;
@@ -300,11 +311,11 @@ DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
     DecodingCapabilities capabilities;
     capabilities.vendors = detected_gpu_vendors();
     // NVIDIA's decoder is asked while FFmpeg lists its -hwaccel methods.
-    std::future<std::optional<bool>> nvidia;
+    std::future<NvidiaDecoder> nvidia;
     if (std::find(capabilities.vendors.begin(), capabilities.vendors.end(), GpuVendor::nvidia) !=
         capabilities.vendors.end()) {
         try {
-            nvidia = std::async(std::launch::async, ask_nvidia_decodes_10bit_h264);
+            nvidia = std::async(std::launch::async, ask_nvidia_decoder);
         } catch (const std::system_error&) {
             // No thread for it: not known.
         }
@@ -366,7 +377,11 @@ DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
         }
     }
     if (nvidia.valid()) {
-        capabilities.nvidia_decodes_10bit_h264 = nvidia.get();
+        NvidiaDecoder says = nvidia.get();
+        capabilities.nvidia_decodes_10bit_h264 = says.h264_10bit;
+        if (!says.other_chroma.empty()) {
+            capabilities.other_chroma["cuda"] = std::move(says.other_chroma);
+        }
     }
     if (vulkan_prores.valid()) {
         capabilities.vulkan_prores = vulkan_prores.get();
@@ -602,6 +617,43 @@ bool grain_needs_software_decoding(const VideoInfo& video, const std::string& hw
     return hwaccel == "videotoolbox";
 }
 
+namespace {
+
+// The pixel format DecodingCapabilities::other_chroma names an 8- or 10-bit 4:2:2 or 4:4:4 video by; nothing for any
+// other video.
+std::optional<std::string> other_chroma_format(const VideoInfo& video) {
+    std::string format = ascii_lower(video.pix_fmt);
+    if (format.starts_with("yuvj")) {
+        format.erase(3, 1);
+    }
+    static const std::set<std::string, std::less<>> formats{"yuv422p", "yuv422p10le", "yuv444p", "yuv444p10le"};
+    return formats.contains(format) ? std::optional(format) : std::nullopt;
+}
+
+// Whether its file says it is interlaced, as much broadcast and camera 4:2:2 is: the app's GPU decoders take
+// progressive video alone.
+bool said_interlaced(const VideoInfo& video) {
+    return !video.field_order.empty() && video.field_order != "progressive" && video.field_order != "unknown";
+}
+
+// pick_decode for a video of other_chroma_format's `format`, which only the app decodes on a GPU. H.264's 4:4:4
+// profiles, or one not known, may hold lossless pictures, which no decoder was found to take in these layouts.
+std::optional<std::string> pick_other_chroma(const DecodingCapabilities& capabilities, GpuVendor vendor,
+                                             const VideoInfo& video, const std::string& format, MacGpuDecoding mac) {
+    if (mac == MacGpuDecoding::off || is_odd_size(video.width, video.height) || said_interlaced(video) ||
+        h264_444_profile(video) || h264_profile_unknown(video)) {
+        return std::nullopt;
+    }
+    const std::optional<std::string> hwaccel =
+        pick_hwaccel(capabilities, vendor, video.codec_name, MacGpuDecoding::on);
+    const auto takes = hwaccel ? capabilities.other_chroma.find(*hwaccel) : capabilities.other_chroma.end();
+    const bool taken = takes != capabilities.other_chroma.end() &&
+                       takes->second.contains(ascii_lower(video.codec_name) + " " + format);
+    return taken && !grain_needs_software_decoding(video, *hwaccel) ? hwaccel : std::nullopt;
+}
+
+}  // namespace
+
 std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                        const VideoInfo& video, MacGpuDecoding mac) {
     if (is_prores_422(video)) {
@@ -613,6 +665,9 @@ std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities,
         }
         // Else Apple's alone, where the caller has it decode any video: 10 bits are deep (MacGpuDecoding)
         return pick_hwaccel(capabilities, vendor, video.codec_name, MacGpuDecoding::on);
+    }
+    if (const std::optional<std::string> format = other_chroma_format(video)) {
+        return pick_other_chroma(capabilities, vendor, video, *format, mac);
     }
     std::optional<std::string> hwaccel =
         pick_decode(capabilities, vendor, video.codec_name, video.pix_fmt, video.width, video.height, mac);
@@ -634,6 +689,11 @@ std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities,
     return hwaccel;
 }
 
+// Why a video no rule keeps from a GPU's decoder has none.
+static std::string no_decoder_here(const VideoInfo& info) {
+    return "no GPU decoder here for " + info.codec_name + (other_chroma_format(info) ? " in " + info.pix_fmt : "");
+}
+
 std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gpu_decode, MacGpuDecoding mac) {
     if (!gpu_decode) {
         return "GPU decoding is off";
@@ -644,8 +704,12 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
     if (is_prores_422(info)) {
         return std::nullopt;
     }
+    if (other_chroma_format(info) && !is_odd_size(info.width, info.height)) {
+        // Which of the others a GPU's decoder takes is its own answer (no_decoder_here)
+        return said_interlaced(info) ? std::optional<std::string>("it is interlaced " + info.pix_fmt) : std::nullopt;
+    }
     if (!downloads_from_gpu(info.pix_fmt, info.width, info.height)) {
-        return "GPU decoding takes 4:2:0 at 8 or 10 bits and an even size, not " + info.pix_fmt + " at " +
+        return "GPU decoding takes 8 or 10 bits and an even size, not " + info.pix_fmt + " at " +
                std::to_string(info.width) + "x" + std::to_string(info.height);
     }
     if (!gpu_decodes_exactly(info.codec_name)) {
@@ -697,7 +761,7 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
 }
 
 std::string software_decoding_reason(const VideoInfo& info, bool gpu_decode, MacGpuDecoding mac) {
-    return software_decoding_rule(info, gpu_decode, mac).value_or("no GPU decoder here for " + info.codec_name);
+    return software_decoding_rule(info, gpu_decode, mac).value_or(no_decoder_here(info));
 }
 
 SoftwareDecodingWhy software_decoding_why(const std::optional<HardwareDecoding>& plan, const VideoInfo& source,
@@ -721,7 +785,7 @@ SoftwareDecodingWhy software_decoding_why(const std::optional<HardwareDecoding>&
         if (gpu_decoding_failure) {
             return "the GPU's video decoding failed in this run (" + *gpu_decoding_failure + ")";
         }
-        return "no GPU decoder here for " + video.codec_name;
+        return no_decoder_here(video);
     };
     if (!plan) {
         return {};
@@ -745,7 +809,7 @@ std::optional<std::string> ffmpeg_hwaccel(const std::optional<std::string>& hwac
 }
 
 std::optional<std::string> seek_safe_decoder(const std::optional<std::string>& gpu_decoder, const VideoInfo& video) {
-    if (gpu_decoder != "qsv") {
+    if (gpu_decoder != "qsv" || !downloads_from_gpu(video.pix_fmt, video.width, video.height)) {
         return ffmpeg_hwaccel(gpu_decoder, video);
     }
     const GpuDecoder* d3d11va = decoder_of_hwaccel("d3d11va");

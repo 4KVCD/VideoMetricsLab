@@ -125,6 +125,10 @@ int decoder_device(std::string_view backend, int device);
 // DecodingCapabilities).
 bool nvidia_decodes_10bit_h264();
 
+// The 4:2:2 and 4:4:4 videos NVIDIA's decoder of the GPU CUDA decodes on takes, as DecodingCapabilities::other_chroma
+// names them; none where its library cannot say. Throws as nvidia_decodes_10bit_h264 does where it cannot be asked.
+std::vector<std::string> nvidia_other_chroma();
+
 // Whether FFmpeg's Vulkan decoder decodes ProRes 422 on the GPU VMAF runs on:
 // a graphics card whose Vulkan has what it needs. Not processor graphics,
 // where it was not measured to be faster than the CPU's decoder (a Core Ultra

@@ -137,6 +137,11 @@ struct RunFrames {
         return {environment, source, distorted, source_crop, distorted_crop, width, height, depth, total_frames,
                 decoding, stop, engine, vship};
     }
+    // The same run with the videos decoded otherwise (other_chroma_on_the_cpu).
+    RunFrames with_decoding(const HardwareDecoding& other) const {
+        return {environment, source, distorted, source_crop, distorted_crop, width, height, depth, total_frames,
+                other, cancel, engine, vship};
+    }
 };
 
 // Thrown where an FFmpeg run would score only metrics FFmpeg cannot score

@@ -90,8 +90,8 @@ inline const char *params_problem(const Params &p, bool two_steps_allowed = fals
 inline int chroma_rows(int rows, int chroma) { return chroma == CHROMA_420 ? (rows + 1) / 2 : rows; }
 inline int chroma_columns(int columns, int chroma) { return chroma == CHROMA_444 ? columns : (columns + 1) / 2; }
 
-// The bytes of one picture handed back: the (scaled) crop's luma, then U and V (4:2:0, but for the software
-// decoder's pictures of another ChromaFormat: `chroma`).
+// The bytes of one picture handed back: the (scaled) crop's luma, then U and V (4:2:0, but for the pictures of
+// another ChromaFormat that nvf_open_stream's decoders keep so: `chroma`).
 inline size_t frame_bytes(const Params &p, int chroma = CHROMA_420) {
     size_t sample = wide_out(p) ? 2 : 1;
     size_t w = out_width(p), h = out_height(p);

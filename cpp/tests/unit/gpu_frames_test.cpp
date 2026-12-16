@@ -781,9 +781,9 @@ TEST(GpuFrames, ProResIsDecodedHere) {
     EXPECT_THROW(plan_decode(info, std::nullopt), GpuDecodeUnavailableError);
 }
 
-// Every codec's 4:2:2 and 4:4:4 at 8 and 10 bits is decoded here, on the CPU alone; not RGB in 4:4:4's planes, nor a crop
-// that cuts an odd column of 4:4:4. Full-range 8-bit video compared at 10 bits is widened as FFmpeg widens its chroma
-// layout.
+// Every codec's 4:2:2 and 4:4:4 at 8 and 10 bits is decoded here, on the CPU or where a GPU takes it; not RGB in
+// 4:4:4's planes, nor a crop that cuts an odd column of 4:4:4. Full-range 8-bit video compared at 10 bits is
+// widened as FFmpeg widens its chroma layout.
 TEST(GpuFrames, OtherChromaLayoutsAreDecodedHere) {
     VideoInfo info;
     info.path = "film.mkv";
@@ -801,7 +801,7 @@ TEST(GpuFrames, OtherChromaLayoutsAreDecodedHere) {
         EXPECT_EQ(plan_decode(info, std::nullopt, 6, false, std::nullopt, "bicubic", true).frame_bytes(), luma * 6);
     }
     info.codec_name = "hevc";
-    EXPECT_FALSE(decoder_supports(0, plan_decode(info, std::nullopt, 6), nvidia_decoder).first);
+    EXPECT_FALSE(decoder_supports(0, plan_decode(info, std::nullopt, 6), amd_decoder).first);
     EXPECT_THROW(plan_decode(info, CropBox{101, 0, 1800, 1080}), GpuDecodeUnavailableError);
     for (const auto& [pix_fmt, widened] : {std::pair{"yuvj420p", widen_repeat}, std::pair{"yuvj422p", widen_shift},
                                            std::pair{"yuvj444p", widen_shift}}) {

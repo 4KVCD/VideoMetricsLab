@@ -5,6 +5,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -15,6 +16,7 @@
 #include "vml/ffmpeg_run.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_frames.h"
+#include "vml/hardware_decoding.h"
 #include "vml/run_errors.h"
 
 namespace vml {
@@ -32,6 +34,11 @@ void fall_back_to_the_cpu(const GpuDecodeFailedError& error, std::string_view wh
 // The Vulkan decoder `decoder` turned off for the run (turn_off_vvdec, turn_off_vulkan_prores), for `reason`.
 void turn_off_vulkan_decoder(std::string_view decoder, const std::string& reason, const StatusCallback& on_status);
 
+// The same of another GPU's decoder whose video the app's CPU decoder takes next (other_chroma_on_the_cpu): logged
+// and said.
+void say_decoded_on_the_cpu(const GpuDecodeFailedError& error, std::string_view where, const app_log::Logger& log,
+                            const StatusCallback& on_status);
+
 // Another of the app's decoders failed partway: logged as `failed` ("Decoding in the Vship pass failed") on the
 // pass's `log`; where it says the packets repeat timestamps, the pair `repeating` (source, test video) refused
 // the app's decoding (refuse_app_decoding; nullptr: not noted); and said (decoder_fallback). The pass is then made
@@ -40,6 +47,13 @@ void turn_off_vulkan_decoder(std::string_view decoder, const std::string& reason
 void fall_back_to_ffmpeg(const GpuDecodeFailedError& error, std::string_view failed, const app_log::Logger& log,
                          const StatusCallback& on_status,
                          const std::pair<std::filesystem::path, std::filesystem::path>* repeating = nullptr);
+
+// What a pass whose decoders refused or failed is made again with, where `decoding` has a GPU decode a video that is
+// not 4:2:0: that video on the app's CPU decoder, which takes every such one, rather than FFmpeg's slower pipes; both
+// videos where the GPU's decoder was found wrong (`gpu_wrong`: GpuDecodeFailedError::gpu_decoder). Nothing where it
+// has none: FFmpeg's then.
+std::optional<HardwareDecoding> other_chroma_on_the_cpu(const HardwareDecoding& decoding, const VideoInfo& source,
+                                                        const VideoInfo& distorted, bool gpu_wrong);
 
 // A pass run in a process of its own, `attempt(vvdec_used)`, that decoded with one of the app's Vulkan decoders
 // (vvdec-vulkan where it sets vvdec_used, FFmpeg's where the run's plan `decoding` has it) and then failed or crashed (a

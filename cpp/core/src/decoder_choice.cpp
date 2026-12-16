@@ -67,10 +67,10 @@ std::optional<std::string> decoder_unavailable_reason(std::string_view backend) 
     }
 }
 
-// Whether `backend` decodes video of the plan's chroma layout: the software decoder any; the others 4:2:0, and
-// VideoToolbox and FFmpeg's Vulkan decoder ProRes's 4:2:2.
+// Whether `backend` may decode video of the plan's chroma layout: the software decoder any; NVIDIA's what its GPU
+// says (decoder_supports asks it); the others 4:2:0, and VideoToolbox and FFmpeg's Vulkan decoder ProRes's 4:2:2.
 static bool decodes_chroma(const DecodePlan& plan, std::string_view backend) {
-    return plan.chroma == ChromaLayout::yuv420 || backend == software_decoder ||
+    return plan.chroma == ChromaLayout::yuv420 || backend == software_decoder || backend == nvidia_decoder ||
            (plan.codec == "prores" && (backend == apple_decoder || backend == vulkan_decoder));
 }
 
@@ -176,11 +176,12 @@ std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan
     // A decoder's yes holds while the process runs, and asking costs: AMD's opens a decoder session and Windows' own
     // an MFT each time, NVIDIA's builds its CUDA context the first time (70-90 ms on an RTX 5090). Each video's pass
     // asks for both of its videos. A no is asked again, as a driver's passing failure may give one.
-    using Question = std::tuple<std::string, int, std::string, int, int, int>;
+    using Question = std::tuple<std::string, int, std::string, int, ChromaLayout, int, int>;
     static std::mutex asked_mutex;
     static std::set<Question> answered_yes;
     const int library_device = decoder_device(backend, device);
-    const Question question{std::string(backend), library_device, plan.codec, plan.bit_depth, plan.width, plan.height};
+    const Question question{std::string(backend), library_device, plan.codec, plan.bit_depth,
+                            plan.chroma,          plan.width,     plan.height};
     {
         const std::lock_guard lock(asked_mutex);
         if (answered_yes.contains(question)) {
@@ -188,13 +189,21 @@ std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan
         }
     }
     std::array<char, 512> error{};
-    const int ok = library->supports(library_device, find_codec(plan.codec)->number, plan.bit_depth, plan.width,
-                                     plan.height, error.data(), static_cast<int>(error.size()));
-    if (ok != 0) {
+    const int codec = find_codec(plan.codec)->number, size = static_cast<int>(error.size());
+    bool ok = false;
+    if (plan.chroma == ChromaLayout::yuv420 || backend != nvidia_decoder) {
+        ok = library->supports(library_device, codec, plan.bit_depth, plan.width, plan.height, error.data(), size) != 0;
+    } else if (library->supports_stream == nullptr) {
+        return {false, "this build of the nvidia decoder takes 4:2:0 video"};
+    } else {
+        ok = library->supports_stream(library_device, codec, plan.bit_depth, native_chroma(plan.chroma), plan.width,
+                                      plan.height, error.data(), size) == 1;
+    }
+    if (ok) {
         const std::lock_guard lock(asked_mutex);
         answered_yes.insert(question);
     }
-    return {ok != 0, buffer_text(error.data(), error.size())};
+    return {ok, buffer_text(error.data(), error.size())};
 }
 
 int decoder_device(std::string_view backend, int device) {
@@ -228,6 +237,36 @@ bool nvidia_decodes_10bit_h264() {
         throw GpuDecodeUnavailableError(buffer_text(error.data(), error.size()));
     }
     return answer == 1;
+}
+
+std::vector<std::string> nvidia_other_chroma() {
+    const std::optional<int> device = chosen_cuda_device();
+    if (!device) {
+        throw GpuDecodeUnavailableError("the GPU chosen is not one CUDA lists");
+    }
+    const DecoderLibrary& library = load_decoder(nvidia_decoder);
+    std::vector<std::string> takes;
+    if (library.supports_stream == nullptr) {
+        return takes;
+    }
+    for (const char* codec : {"h264", "hevc"}) {
+        for (const ChromaLayout chroma : {ChromaLayout::yuv422, ChromaLayout::yuv444}) {
+            for (const int depth : {8, 10}) {
+                std::array<char, 512> error{};
+                const int answer =
+                    library.supports_stream(*device, find_codec(codec)->number, depth, native_chroma(chroma), 1920, 1080,
+                                            error.data(), static_cast<int>(error.size()));
+                if (answer < 0) {
+                    throw GpuDecodeUnavailableError(buffer_text(error.data(), error.size()));
+                }
+                if (answer == 1) {
+                    takes.push_back(std::string(codec) + (chroma == ChromaLayout::yuv422 ? " yuv422p" : " yuv444p") +
+                                    (depth == 10 ? "10le" : ""));
+                }
+            }
+        }
+    }
+    return takes;
 }
 
 bool vulkan_decodes_prores() {

@@ -6,16 +6,18 @@
 // its container: cpp/core/src/gpu_frames.cpp) with their timestamps. NVIDIA's
 // parser (nvcuvid) finds the pictures in them, the decoder decodes them, and
 // each picture, in display order, is converted by a small kernel from the
-// decoder's NV12/P016 surface into a slot of a pool in GPU memory: the luma,
-// then the U and V planes, each packed (pitch = width). From there a slot is
-// copied, by the GPU's copy engines, into a page-locked buffer of Vship's
-// (nvf_download) or into a libvmaf picture on the GPU (nvf_copy_luma).
+// decoder's surface (NV12/P016; NV16/P216 for 4:2:2, three planes for 4:4:4)
+// into a slot of a pool in GPU memory: the luma, then the U and V planes, each
+// packed (pitch = width). From there a slot is copied, by the GPU's copy
+// engines, into a page-locked buffer of Vship's (nvf_download) or into a
+// libvmaf picture on the GPU (nvf_copy_luma).
 //
 // The conversions are exact: the samples are moved, never computed, except
 // for a right shift by 6 that turns P016's 10-bit samples (in the top bits)
 // into the low-bit layout of yuv420p10le, which is what FFmpeg's own
 // conversion does (checked frame by frame against FFmpeg). A picture scaled
-// here is FFmpeg's scale filter's to the sample too (scale/scale_filter.h).
+// here is FFmpeg's scale filter's to the sample too (scale/scale_filter.h), and
+// so is 4:2:0 chroma made of 4:2:2 or 4:4:4 (make_420_chroma).
 //
 // Everything runs in the device's primary CUDA context: Vship (CUDA runtime)
 // and libvmaf use that one too, so their memory and this pool are one address
@@ -221,6 +223,7 @@ constexpr unsigned kOutputEventFlags = CU_EVENT_BLOCKING_SYNC | CU_EVENT_DISABLE
 
 struct Decoder : FrameQueue {
     Params params{};
+    StreamFormat format{};  // the video's chroma and that of the pictures handed back: 4:2:0 but for nvf_open_stream
     Info info{};
     std::vector<unsigned char> extradata;
     CUdevice device = 0;
@@ -250,18 +253,31 @@ struct Decoder : FrameQueue {
     struct StepFilters {
         DeviceFilter luma_h, luma_v, chroma_h, chroma_v;
     } steps[2];
+    DeviceFilter halver_h, halver_v;  // make_420_chroma's
     CUdeviceptr scratch = 0;
-    CUdeviceptr via = 0;  // two steps: the picture between them, laid out as the pictures handed back
+    CUdeviceptr via = 0;   // two steps: the picture between them, laid out as the pictures handed back
+    CUdeviceptr made = 0;  // the 4:2:0 chroma made of a picture that is then scaled
     int out_w = 0, out_h = 0;
     CUvideoctxlock lock = nullptr;
     CUvideoparser parser = nullptr;
     CUvideodecoder decoder = nullptr;
     CUdeviceptr pool = 0;
-    size_t frame_bytes = 0, luma_bytes = 0, chroma_bytes = 0;
+    size_t frame_bytes = 0;
     int bytes_per_sample = 1;
     int surface_height = 0;
 
     std::deque<int> free_slots;
+
+    // Whether 4:2:0 chroma is made of the video's 4:2:2 or 4:4:4.
+    bool makes_chroma() const { return !params.luma_only && format.out_chroma != format.chroma; }
+    int planes() const { return params.luma_only ? 1 : 3; }
+    // A plane (0 luma, 1 U, 2 V) of the pictures handed back: its samples, its bytes, and where it starts in a slot.
+    int plane_width(int plane) const { return plane ? chroma_columns(out_w, format.out_chroma) : out_w; }
+    int plane_height(int plane) const { return plane ? chroma_rows(out_h, format.out_chroma) : out_h; }
+    size_t plane_bytes(int plane) const {
+        return static_cast<size_t>(plane_width(plane)) * plane_height(plane) * (wide_out(params) ? 2 : 1);
+    }
+    size_t plane_offset(int plane) const { return plane ? plane_bytes(0) + (plane - 1) * plane_bytes(1) : 0; }
 
     bool check(CUresult result, const char *what) {
         if (result == CUDA_SUCCESS) return true;
@@ -338,11 +354,19 @@ void record_format(Decoder *d, const CUVIDEOFORMAT &format, int depth) {
     d->info.progressive = format.progressive_sequence;
 }
 
-// Why a video of `format` is not decoded here for `params`, or nothing.
-std::optional<Failure> unsupported(const CUVIDEOFORMAT &format, int depth, const Params &params) {
+// NVIDIA's number of a ChromaFormat.
+cudaVideoChromaFormat chroma_format(int chroma) {
+    return chroma == CHROMA_444   ? cudaVideoChromaFormat_444
+           : chroma == CHROMA_422 ? cudaVideoChromaFormat_422
+                                  : cudaVideoChromaFormat_420;
+}
+
+// Why a video of `format` is not decoded here for `d`'s parameters, or nothing.
+std::optional<Failure> unsupported(const CUVIDEOFORMAT &format, int depth, const Decoder &d) {
+    const Params &params = d.params;
     char text[256];
-    if (format.chroma_format != cudaVideoChromaFormat_420)
-        return Failure{FAILURE_FILE_UNSUITED, "the video is not 4:2:0"};
+    if (format.chroma_format != chroma_format(d.format.chroma))
+        return Failure{FAILURE_FILE_UNSUITED, "the video's chroma is not laid out as its file says"};
     if (depth != params.bit_depth || format.bit_depth_chroma_minus8 != format.bit_depth_luma_minus8) {
         snprintf(text, sizeof text, "the video decodes at %d bits, not %d", depth, params.bit_depth);
         return Failure{FAILURE_FILE_UNSUITED, text};
@@ -364,7 +388,9 @@ std::optional<Failure> unsupported(const CUVIDEOFORMAT &format, int depth, const
 }
 
 // The decoder's pictures: 16-bit samples for a video deeper than 8 bits.
-cudaVideoSurfaceFormat surface_format(int depth) {
+cudaVideoSurfaceFormat surface_format(int depth, int chroma) {
+    if (chroma == CHROMA_444) return depth > 8 ? cudaVideoSurfaceFormat_YUV444_16Bit : cudaVideoSurfaceFormat_YUV444;
+    if (chroma == CHROMA_422) return depth > 8 ? cudaVideoSurfaceFormat_P216 : cudaVideoSurfaceFormat_NV16;
     return depth > 8 ? cudaVideoSurfaceFormat_P016 : cudaVideoSurfaceFormat_NV12;
 }
 
@@ -376,7 +402,7 @@ bool fits_decoder_caps(Decoder *d, const CUVIDEOFORMAT &format, int depth) {
     caps.eChromaFormat = format.chroma_format;
     caps.nBitDepthMinus8 = format.bit_depth_luma_minus8;
     if (!d->check(g_driver.cuvidGetDecoderCaps(&caps), "Asking the GPU's decoder what it supports")) return false;
-    if (!caps.bIsSupported || !(caps.nOutputFormatMask & (1 << surface_format(depth)))
+    if (!caps.bIsSupported || !(caps.nOutputFormatMask & (1 << surface_format(depth, d->format.chroma)))
         || format.coded_width > caps.nMaxWidth || format.coded_height > caps.nMaxHeight
         || (format.coded_width >> 4) * (format.coded_height >> 4) > caps.nMaxMBCount
         || format.coded_width < caps.nMinWidth || format.coded_height < caps.nMinHeight) {
@@ -410,7 +436,7 @@ int create_decoder(Decoder *d, const CUVIDEOFORMAT &format, int depth) {
     create.display_area.top = 0;
     create.display_area.right = static_cast<short>(format.coded_width);
     create.display_area.bottom = static_cast<short>(format.coded_height);
-    create.OutputFormat = surface_format(depth);
+    create.OutputFormat = surface_format(depth, d->format.chroma);
     create.DeinterlaceMode = cudaVideoDeinterlaceMode_Weave;
     create.ulTargetWidth = format.coded_width;
     create.ulTargetHeight = format.coded_height;
@@ -440,7 +466,7 @@ int CUDAAPI on_sequence(void *user, CUVIDEOFORMAT *format) {
         return d->info.decode_surfaces;
     }
     record_format(d, *format, depth);  // also for a video then refused
-    if (const std::optional<Failure> why = unsupported(*format, depth, d->params)) {
+    if (const std::optional<Failure> why = unsupported(*format, depth, *d)) {
         d->fail(*why);
         return 0;
     }
@@ -466,119 +492,174 @@ bool launch(Decoder *d, CUfunction kernel, CUdeviceptr src, unsigned src_pitch, 
                     "Converting a picture");
 }
 
-// Where a scaling step reads its picture (w x h): the planes, the bytes
-// between rows (`pitch`) and between samples (`step`), and their samples:
-// 16-bit (`wide`) ones shifted right by `shift` to their value; 8-bit ones of
-// the decoder's picture (`decoded`) widened first as Params::widen says.
-struct StepInput {
-    CUdeviceptr y, u, v;
-    unsigned luma_pitch, chroma_pitch, luma_step, chroma_step;
-    unsigned wide, shift;
-    bool decoded;
-    unsigned w, h;
+// Where a plane is read (w x h samples): the bytes between rows (`pitch`) and
+// between samples (`step`), and its samples: 16-bit (`wide`) ones shifted right
+// by `shift` to their value; 8-bit ones widened first as `widen` says
+// (scale_filter.h's Widen).
+struct PlaneInput {
+    CUdeviceptr address = 0;
+    unsigned pitch = 0, step = 0;
+    unsigned wide = 0, shift = 0;
+    unsigned widen = WIDEN_NONE;
+    unsigned w = 0, h = 0;
 };
 
-// One plane through the two scaling passes: `src` (w x h samples, `step`
-// bytes apart in rows `pitch` bytes apart, as `in` says) to `dst` (ow x oh,
-// packed, 16-bit samples shifted left by `out_shift`), 8-bit samples widened
-// first as `widen` says (scale_filter.h's Widen), `simd` the plane's
-// simd_rows.
-bool scale(Decoder *d, const StepInput &in, CUdeviceptr src, unsigned pitch, unsigned step, unsigned w, unsigned h,
-           CUdeviceptr dst, unsigned ow, unsigned oh, unsigned out_shift, const Decoder::DeviceFilter &fh,
-           const Decoder::DeviceFilter &fv, unsigned widen, int simd) {
+struct PictureInput {
+    PlaneInput plane[3];  // Y, U, V
+};
+
+// The crop's planes in the decoder's picture at `surface`, rows `pitch` bytes
+// apart: the luma, then U and V interleaved (4:2:0, 4:2:2) or each in a plane
+// of its own (4:4:4). 10-bit samples are in the top bits of 16.
+PictureInput decoded_picture(const Decoder *d, CUdeviceptr surface, unsigned pitch) {
     const Params &p = d->params;
-    unsigned wide = in.wide, in_shift = in.shift;
-    unsigned out_wide = wide_out(p);
+    const int chroma = d->format.chroma;
+    const unsigned bps = d->bytes_per_sample;
+    const size_t surface_plane = static_cast<size_t>(pitch) * d->surface_height;
+    PictureInput in;
+    for (int c = 0; c < 3; c++) {
+        PlaneInput &plane = in.plane[c];
+        const bool interleaved = c > 0 && chroma != CHROMA_444;
+        const int x = c ? chroma_columns(p.crop_x, chroma) : p.crop_x;
+        const int y = c ? chroma_rows(p.crop_y, chroma) : p.crop_y;
+        plane.pitch = pitch;
+        plane.step = interleaved ? 2 * bps : bps;
+        plane.address = surface + (interleaved ? surface_plane + (c - 1) * bps : c * surface_plane)
+                        + static_cast<size_t>(y) * pitch + static_cast<size_t>(x) * plane.step;
+        plane.wide = bps > 1;
+        plane.shift = bps > 1 ? 6 : 0;
+        plane.widen = plane_widen(p, c > 0);
+        plane.w = c ? chroma_columns(p.crop_w, chroma) : p.crop_w;
+        plane.h = c ? chroma_rows(p.crop_h, chroma) : p.crop_h;
+    }
+    return in;
+}
+
+// A plane this decoder made at `address`: packed, as deep as the pictures
+// handed back, samples in the low bits.
+PlaneInput made_plane(const Params &p, CUdeviceptr address, unsigned w, unsigned h) {
+    PlaneInput plane;
+    plane.address = address;
+    plane.wide = wide_out(p);
+    plane.step = plane.wide ? 2 : 1;
+    plane.pitch = w * plane.step;
+    plane.w = w;
+    plane.h = h;
+    return plane;
+}
+
+// One plane through the two scaling passes to `dst` (ow x oh, packed, 16-bit
+// samples shifted left by `out_shift`), `simd` the plane's simd_rows.
+bool scale(Decoder *d, const PlaneInput &in, CUdeviceptr dst, unsigned ow, unsigned oh, unsigned out_shift,
+           const Decoder::DeviceFilter &fh, const Decoder::DeviceFilter &fv, int simd) {
+    PlaneInput src = in;  // the kernels' arguments are given by address
+    unsigned out_wide = wide_out(d->params);
     unsigned row_shift = out_wide ? 9 : 7;  // to swscale's 15-bit intermediate
     unsigned scratch_pitch = ow * 2, out_pitch = ow * (out_wide ? 2 : 1);
     CUdeviceptr scratch = d->scratch;
-    void *h_args[] = {&src, &pitch, &step, &wide, &in_shift, &w, &scratch, &scratch_pitch, &ow, &h,
-                      const_cast<CUdeviceptr *>(&fh.starts), const_cast<CUdeviceptr *>(&fh.weights),
-                      const_cast<unsigned *>(&fh.taps), &widen, &row_shift};
-    void *v_args[] = {&scratch, &scratch_pitch, &h, &dst, &out_pitch, &out_wide, &out_shift, &simd, &ow, &oh,
+    void *h_args[] = {&src.address, &src.pitch, &src.step, &src.wide, &src.shift, &src.w, &scratch, &scratch_pitch, &ow,
+                      &src.h, const_cast<CUdeviceptr *>(&fh.starts), const_cast<CUdeviceptr *>(&fh.weights),
+                      const_cast<unsigned *>(&fh.taps), &src.widen, &row_shift};
+    void *v_args[] = {&scratch, &scratch_pitch, &src.h, &dst, &out_pitch, &out_wide, &out_shift, &simd, &ow, &oh,
                       const_cast<CUdeviceptr *>(&fv.starts), const_cast<CUdeviceptr *>(&fv.weights),
                       const_cast<unsigned *>(&fv.taps)};
     const Driver &cu = g_driver;
-    return d->check(cu.cuLaunchKernel(d->hpass, (ow + kBlockX - 1) / kBlockX, (h + kBlockY - 1) / kBlockY, 1,
+    return d->check(cu.cuLaunchKernel(d->hpass, (ow + kBlockX - 1) / kBlockX, (src.h + kBlockY - 1) / kBlockY, 1,
                                       kBlockX, kBlockY, 1, 0, d->decode_stream, h_args, nullptr), "Scaling a picture")
            && d->check(cu.cuLaunchKernel(d->vpass, (ow + kBlockX - 1) / kBlockX, (oh + kBlockY - 1) / kBlockY, 1,
                                          kBlockX, kBlockY, 1, 0, d->decode_stream, v_args, nullptr),
                        "Scaling a picture");
 }
 
+// How far the samples handed back are shifted left: P016's layout where
+// Params::shift is 0.
+unsigned out_shift_of(const Params &p) { return p.bit_depth > 8 && p.shift == 0 ? 6 : 0; }
+
 // A picture (`in`) scaled with one step's filters to `dst` (ow x oh, planes
 // packed as the pictures handed back), 16-bit samples shifted left by
-// `out_shift`.
-bool scale_step(Decoder *d, const Decoder::StepFilters &f, const StepInput &in, CUdeviceptr dst, unsigned ow,
+// `out_shift`. Widened 8-bit pictures are widened before they are scaled, as
+// FFmpeg's format filter widens them in front of its scale filter. Chroma kept
+// 4:2:2 or 4:4:4 is rounded as the luma, with whose rows it is made.
+bool scale_step(Decoder *d, const Decoder::StepFilters &f, const PictureInput &in, CUdeviceptr dst, unsigned ow,
                 unsigned oh, unsigned out_shift) {
-    const Params &p = d->params;
-    // Widened 8-bit pictures are widened before they are scaled, as
-    // FFmpeg's format filter widens them in front of its scale filter.
-    const unsigned luma_widen = in.decoded ? plane_widen(p, false) : WIDEN_NONE;
-    const unsigned chroma_widen = in.decoded ? plane_widen(p, true) : WIDEN_NONE;
-    if (!scale(d, in, in.y, in.luma_pitch, in.luma_step, in.w, in.h, dst, ow, oh, out_shift, f.luma_h, f.luma_v,
-               luma_widen, simd_rows(p, oh, false))) {
-        return false;
+    const int chroma = d->format.out_chroma;
+    const size_t out_bps = wide_out(d->params) ? 2 : 1;
+    for (int c = 0; c < d->planes(); c++) {
+        const unsigned w = c ? chroma_columns(ow, chroma) : ow, h = c ? chroma_rows(oh, chroma) : oh;
+        if (!scale(d, in.plane[c], dst, w, h, out_shift, c ? f.chroma_h : f.luma_h, c ? f.chroma_v : f.luma_v,
+                   simd_rows(d->params, oh, c > 0 && chroma == CHROMA_420))) {
+            return false;
+        }
+        dst += static_cast<size_t>(w) * h * out_bps;
     }
-    if (p.luma_only) return true;
-    const size_t out_bps = wide_out(p) ? 2 : 1;
-    const unsigned cw = (in.w + 1) / 2, ch = (in.h + 1) / 2, ocw = (ow + 1) / 2, och = (oh + 1) / 2;
-    const CUdeviceptr u = dst + static_cast<size_t>(ow) * oh * out_bps, v = u + static_cast<size_t>(ocw) * och * out_bps;
-    const int simd = simd_rows(p, oh, true);
-    return scale(d, in, in.u, in.chroma_pitch, in.chroma_step, cw, ch, u, ocw, och, out_shift, f.chroma_h,
-                 f.chroma_v, chroma_widen, simd)
-           && scale(d, in, in.v, in.chroma_pitch, in.chroma_step, cw, ch, v, ocw, och, out_shift, f.chroma_h,
-                    f.chroma_v, chroma_widen, simd);
+    return true;
 }
 
-// The decoder's picture (NV12/P010: the luma at `luma`, U and V interleaved
-// at `chroma`, rows `pitch` bytes apart) scaled to `dst`: in one step, or in
-// two through d->via, whose samples are kept as yuv420p10le's or yuv420p's,
-// as FFmpeg's picture between its two scale filters.
-bool scale_picture(Decoder *d, CUdeviceptr luma, CUdeviceptr chroma, unsigned pitch, CUdeviceptr dst) {
+// The picture `in` scaled to `dst`: in one step, or in two through d->via,
+// whose samples are kept in the low bits, as FFmpeg's picture between its two
+// scale filters.
+bool scale_picture(Decoder *d, const PictureInput &in, CUdeviceptr dst) {
     const Params &p = d->params;
-    const unsigned bps = d->bytes_per_sample;
-    const unsigned out_shift = p.bit_depth > 8 && p.shift == 0 ? 6 : 0;  // P016's layout when shift is 0
-    // NV12/P010: U and V interleaved, 10-bit samples in the top bits.
-    StepInput decoded{};
-    decoded.y = luma;
-    decoded.u = chroma;
-    decoded.v = chroma + bps;
-    decoded.luma_pitch = decoded.chroma_pitch = pitch;
-    decoded.luma_step = bps;
-    decoded.chroma_step = 2 * bps;
-    decoded.wide = bps > 1;
-    decoded.shift = bps > 1 ? 6 : 0;
-    decoded.decoded = true;
-    decoded.w = p.crop_w;
-    decoded.h = p.crop_h;
-    if (!two_steps(p)) return scale_step(d, d->steps[0], decoded, dst, d->out_w, d->out_h, out_shift);
-    // The picture between the steps: planes packed, samples in the low bits.
-    const unsigned out_bps = wide_out(p) ? 2 : 1;
-    const unsigned vw = p.via_w, vh = p.via_h, vcw = (vw + 1) / 2, vch = (vh + 1) / 2;
-    StepInput via{};
-    via.y = d->via;
-    via.u = d->via + static_cast<size_t>(vw) * vh * out_bps;
-    via.v = via.u + static_cast<size_t>(vcw) * vch * out_bps;
-    via.luma_pitch = vw * out_bps;
-    via.chroma_pitch = vcw * out_bps;
-    via.luma_step = via.chroma_step = out_bps;
-    via.wide = out_bps > 1;
-    via.shift = 0;
-    via.decoded = false;
-    via.w = vw;
-    via.h = vh;
-    return scale_step(d, d->steps[0], decoded, d->via, vw, vh, 0)
+    const unsigned out_shift = out_shift_of(p);
+    if (!two_steps(p)) return scale_step(d, d->steps[0], in, dst, d->out_w, d->out_h, out_shift);
+    const int chroma = d->format.out_chroma;
+    const unsigned vcw = chroma_columns(p.via_w, chroma), vch = chroma_rows(p.via_h, chroma);
+    const size_t out_bps = wide_out(p) ? 2 : 1;
+    const CUdeviceptr u = d->via + static_cast<size_t>(p.via_w) * p.via_h * out_bps;
+    const CUdeviceptr v = u + static_cast<size_t>(vcw) * vch * out_bps;
+    const PictureInput via{{made_plane(p, d->via, p.via_w, p.via_h), made_plane(p, u, vcw, vch),
+                            made_plane(p, v, vcw, vch)}};
+    return scale_step(d, d->steps[0], in, d->via, p.via_w, p.via_h, 0)
            && scale_step(d, d->steps[1], via, dst, d->out_w, d->out_h, out_shift);
 }
 
-bool widen(Decoder *d, CUdeviceptr src, unsigned pitch, unsigned step, CUdeviceptr dst, unsigned w, unsigned h,
-           unsigned repeat) {
-    unsigned dst_pitch = w * 2;
-    void *args[] = {&src, &pitch, &step, &dst, &dst_pitch, &w, &h, &repeat};
-    return d->check(g_driver.cuLaunchKernel(d->widen8, (w + kBlockX - 1) / kBlockX, (h + kBlockY - 1) / kBlockY, 1,
+// The 4:2:0 chroma of the 4:2:2 or 4:4:4 crop `in`, U then V, packed at `dst`:
+// its rows halved, and 4:4:4's columns, with swscale's bicubic filter, as
+// FFmpeg's format filter does after the crop and before any scaling (the
+// software decoder's make_420_chroma, to the sample).
+bool make_420_chroma(Decoder *d, const PictureInput &in, CUdeviceptr dst, unsigned out_shift) {
+    const Params &p = d->params;
+    const unsigned w = chroma_columns(p.crop_w, CHROMA_420), h = chroma_rows(p.crop_h, CHROMA_420);
+    const size_t plane_bytes = static_cast<size_t>(w) * h * (wide_out(p) ? 2 : 1);
+    const int simd = simd_rows(p, p.crop_h, true);
+    return scale(d, in.plane[1], dst, w, h, out_shift, d->halver_h, d->halver_v, simd)
+           && scale(d, in.plane[2], dst + plane_bytes, w, h, out_shift, d->halver_h, d->halver_v, simd);
+}
+
+// A plane of the decoder's picture to `dst`, packed: as it is (its 10-bit
+// samples shifted as Params::shift says), or widened to 16-bit samples.
+bool copy_plane(Decoder *d, const PlaneInput &in, CUdeviceptr dst) {
+    if (in.widen == WIDEN_NONE) {
+        return launch(d, in.wide ? d->plane16 : d->plane8, in.address, in.pitch, in.step, dst,
+                      in.w * (in.wide ? 2 : 1), in.w, in.h, d->params.shift);
+    }
+    PlaneInput src = in;
+    unsigned dst_pitch = in.w * 2, repeat = in.widen == WIDEN_REPEAT;
+    void *args[] = {&src.address, &src.pitch, &src.step, &dst, &dst_pitch, &src.w, &src.h, &repeat};
+    return d->check(g_driver.cuLaunchKernel(d->widen8, (in.w + kBlockX - 1) / kBlockX, (in.h + kBlockY - 1) / kBlockY, 1,
                                             kBlockX, kBlockY, 1, 0, d->decode_stream, args, nullptr),
                     "Converting a picture");
+}
+
+// The decoder's picture at `surface` converted into the slot at `dst`: cropped,
+// its chroma made 4:2:0 where that is asked, scaled where it is.
+bool convert_picture(Decoder *d, CUdeviceptr surface, unsigned pitch, CUdeviceptr dst) {
+    const Params &p = d->params;
+    PictureInput in = decoded_picture(d, surface, pitch);
+    if (!is_scaled(p)) {
+        const int copied = d->makes_chroma() ? 1 : d->planes();
+        for (int c = 0; c < copied; c++) {
+            if (!copy_plane(d, in.plane[c], dst + d->plane_offset(c))) return false;
+        }
+        return !d->makes_chroma() || make_420_chroma(d, in, dst + d->plane_offset(1), out_shift_of(p));
+    }
+    if (d->makes_chroma()) {
+        if (!make_420_chroma(d, in, d->made, 0)) return false;
+        const unsigned w = chroma_columns(p.crop_w, CHROMA_420), h = chroma_rows(p.crop_h, CHROMA_420);
+        in.plane[1] = made_plane(p, d->made, w, h);
+        in.plane[2] = made_plane(p, d->made + static_cast<size_t>(in.plane[1].pitch) * h, w, h);
+    }
+    return scale_picture(d, in, dst);
 }
 
 int CUDAAPI on_display(void *user, CUVIDPARSERDISPINFO *display) {
@@ -622,33 +703,7 @@ int CUDAAPI on_display(void *user, CUVIDPARSERDISPINFO *display) {
         return 0;
     }
 
-    const Params &p = d->params;
-    const unsigned bps = d->bytes_per_sample;
-    CUdeviceptr dst = d->pool + static_cast<size_t>(slot) * d->frame_bytes;
-    CUdeviceptr luma = surface + static_cast<size_t>(p.crop_y) * pitch + static_cast<size_t>(p.crop_x) * bps;
-    CUdeviceptr chroma = surface + static_cast<size_t>(pitch) * d->surface_height
-                         + static_cast<size_t>(p.crop_y / 2) * pitch + static_cast<size_t>(p.crop_x / 2) * 2 * bps;
-    const unsigned chroma_w = (p.crop_w + 1) / 2, chroma_h = (p.crop_h + 1) / 2;
-    bool ok;
-    if (is_scaled(p)) {
-        ok = scale_picture(d, luma, chroma, pitch, dst);
-    } else if (p.widen) {
-        ok = widen(d, luma, pitch, 1, dst, p.crop_w, p.crop_h, p.widen == 2);
-        if (ok && !p.luma_only) {
-            CUdeviceptr u = dst + d->luma_bytes, v = u + d->chroma_bytes;
-            ok = widen(d, chroma, pitch, 2, u, chroma_w, chroma_h, 0) && widen(d, chroma + 1, pitch, 2, v, chroma_w, chroma_h, 0);
-        }
-    } else if (bps == 1) {
-        ok = launch(d, d->plane8, luma, pitch, 1, dst, p.crop_w, p.crop_w, p.crop_h, 0);
-    } else {
-        ok = launch(d, d->plane16, luma, pitch, 2, dst, p.crop_w * 2, p.crop_w, p.crop_h, p.shift);
-    }
-    if (ok && !p.luma_only && !is_scaled(p) && !p.widen) {
-        CUdeviceptr u = dst + d->luma_bytes, v = u + d->chroma_bytes;
-        CUfunction kernel = bps == 1 ? d->plane8 : d->plane16;
-        ok = launch(d, kernel, chroma, pitch, 2 * bps, u, chroma_w * bps, chroma_w, chroma_h, p.shift)
-             && launch(d, kernel, chroma + bps, pitch, 2 * bps, v, chroma_w * bps, chroma_w, chroma_h, p.shift);
-    }
+    bool ok = convert_picture(d, surface, pitch, d->pool + static_cast<size_t>(slot) * d->frame_bytes);
     // The surface may only be unmapped once the kernels have read it.
     ok = ok && d->check(cu.cuEventRecord(d->decode_event, d->decode_stream), "Converting a picture")
          && d->check(cu.cuEventSynchronize(d->decode_event), "Converting a picture");
@@ -677,12 +732,15 @@ void destroy(Decoder *d) {
         if (d->pool) cu.cuMemFree(d->pool);
         if (d->scratch) cu.cuMemFree(d->scratch);
         if (d->via) cu.cuMemFree(d->via);
-        for (Decoder::StepFilters &s : d->steps) {
-            for (Decoder::DeviceFilter *f : {&s.luma_h, &s.luma_v, &s.chroma_h, &s.chroma_v}) {
+        if (d->made) cu.cuMemFree(d->made);
+        const auto free_filters = [&cu](std::initializer_list<Decoder::DeviceFilter *> filters) {
+            for (const Decoder::DeviceFilter *f : filters) {
                 if (f->starts) cu.cuMemFree(f->starts);
                 if (f->weights) cu.cuMemFree(f->weights);
             }
-        }
+        };
+        for (Decoder::StepFilters &s : d->steps) free_filters({&s.luma_h, &s.luma_v, &s.chroma_h, &s.chroma_v});
+        free_filters({&d->halver_h, &d->halver_v});
         if (d->module) cu.cuModuleUnload(d->module);
         if (d->decode_event) cu.cuEventDestroy(d->decode_event);
         for (CUevent event : d->spare_events) cu.cuEventDestroy(event);
@@ -705,46 +763,60 @@ void destroy(Decoder *d) {
 
 // ------------------------------------------------- nvf_open, step by step
 
-// The decoder's parameters `p` (its sequence header kept apart), and the
-// pictures it hands back: their size and bytes.
-void describe_output(Decoder *d, const Params &p) {
+// The decoder's parameters `p` (its sequence header kept apart) and the
+// video's chroma, and the pictures it hands back: their size and bytes.
+void describe_output(Decoder *d, const Params &p, const StreamFormat &format) {
     d->params = p;
+    d->format = format;
     if (p.extradata && p.extradata_size > 0) d->extradata.assign(p.extradata, p.extradata + p.extradata_size);
     d->params.extradata = nullptr;
     d->bytes_per_sample = p.bit_depth > 8 ? 2 : 1;  // in the decoder's picture
     d->out_w = out_width(p);
     d->out_h = out_height(p);
-    const size_t out_sample = wide_out(p) ? 2 : 1;  // in the pictures handed back
-    d->luma_bytes = static_cast<size_t>(d->out_w) * d->out_h * out_sample;
-    d->chroma_bytes = p.luma_only ? 0 : static_cast<size_t>((d->out_w + 1) / 2) * ((d->out_h + 1) / 2) * out_sample;
-    d->frame_bytes = d->luma_bytes + 2 * d->chroma_bytes;
+    d->frame_bytes = frame_bytes(p, format.out_chroma);
 }
 
-// A scaled video's steps (one, or two through via_w x via_h), from the
-// crop to the output, and each step's filters: luma along and down, then
-// chroma. The rows between a step's passes are its output width by its
-// input height; `scratch_samples`: the largest step's. Nothing for a video
-// not scaled; false (why) where a downscale is too large for one step's
-// filters.
-bool scaling_filters(const Params &p, std::vector<std::vector<Filter>> &filters, size_t &scratch_samples,
-                     std::string &why) {
+// The tables of every filter the decoder's pictures go through, and the rows
+// between a filter's two passes (its output width by its input height): the
+// largest one's samples.
+struct Filters {
+    std::vector<std::vector<Filter>> steps;  // scaling's, each step's: luma along and down, then chroma
+    std::vector<Filter> halver;              // make_420_chroma's, along and down
+    size_t scratch_samples = 0;
+
+    bool any() const { return !steps.empty() || !halver.empty(); }
+};
+
+// The filters of the 4:2:0 chroma made, and of a scaled video's steps (one, or
+// two through via_w x via_h), from the crop to the output. False (why) where a
+// downscale is too large for one step's filters.
+bool make_filters(const Decoder &d, Filters &filters, std::string &why) {
+    const Params &p = d.params;
+    if (d.makes_chroma()) {
+        const int w = chroma_columns(p.crop_w, d.format.chroma), h = chroma_rows(p.crop_h, d.format.chroma);
+        const int made_w = chroma_columns(p.crop_w, CHROMA_420), made_h = chroma_rows(p.crop_h, CHROMA_420);
+        filters.halver = {plane_filter(w, made_w, SCALER_BICUBIC, false), plane_filter(h, made_h, SCALER_BICUBIC, true)};
+        filters.scratch_samples = static_cast<size_t>(made_w) * h;
+    }
     if (!is_scaled(p)) return true;
+    const int chroma = d.format.out_chroma;
     std::vector<std::pair<int, int>> sizes{{p.crop_w, p.crop_h}};
     if (two_steps(p)) sizes.emplace_back(p.via_w, p.via_h);
-    sizes.emplace_back(out_width(p), out_height(p));
+    sizes.emplace_back(d.out_w, d.out_h);
     for (size_t i = 0; i + 1 < sizes.size(); i++) {
         const auto [w, h] = sizes[i];
         const auto [ow, oh] = sizes[i + 1];
-        filters.push_back({plane_filter(w, ow, p.scaler, false), plane_filter(h, oh, p.scaler, true),
-                           plane_filter((w + 1) / 2, (ow + 1) / 2, p.scaler, false),
-                           plane_filter((h + 1) / 2, (oh + 1) / 2, p.scaler, true)});
-        for (const Filter &f : filters.back()) {
+        filters.steps.push_back(
+            {plane_filter(w, ow, p.scaler, false), plane_filter(h, oh, p.scaler, true),
+             plane_filter(chroma_columns(w, chroma), chroma_columns(ow, chroma), p.scaler, false),
+             plane_filter(chroma_rows(h, chroma), chroma_rows(oh, chroma), p.scaler, true)});
+        for (const Filter &f : filters.steps.back()) {
             if (!f.taps) {
                 why = LEFT_TO_FFMPEG_DOWNSCALE;
                 return false;
             }
         }
-        scratch_samples = std::max(scratch_samples, static_cast<size_t>(ow) * h);
+        filters.scratch_samples = std::max(filters.scratch_samples, static_cast<size_t>(ow) * h);
     }
     return true;
 }
@@ -800,34 +872,49 @@ CUresult load_kernels(Decoder *d) {
     return result;
 }
 
-// scaling_filters' tables in GPU memory, the rows between the passes
-// (swscale's 15-bit intermediate) and, in two steps, the picture between
-// them. The decoder's context is current.
-CUresult upload_filters(Decoder *d, const std::vector<std::vector<Filter>> &filters, size_t scratch_samples) {
+// One filter's tables in GPU memory.
+CUresult upload_filter(const Filter &f, Decoder::DeviceFilter &on_gpu) {
+    const Driver &cu = g_driver;
+    on_gpu.taps = static_cast<unsigned>(f.taps);
+    CUresult result = cu.cuMemAlloc(&on_gpu.starts, f.starts.size() * sizeof(int32_t));
+    if (result == CUDA_SUCCESS) result = cu.cuMemAlloc(&on_gpu.weights, f.weights.size() * sizeof(int16_t));
+    if (result == CUDA_SUCCESS)
+        result = cu.cuMemcpyHtoD(on_gpu.starts, f.starts.data(), f.starts.size() * sizeof(int32_t));
+    if (result == CUDA_SUCCESS)
+        result = cu.cuMemcpyHtoD(on_gpu.weights, f.weights.data(), f.weights.size() * sizeof(int16_t));
+    return result;
+}
+
+// make_filters' tables in GPU memory, the rows between the passes (swscale's
+// 15-bit intermediate), in two steps the picture between them, and the chroma
+// made of a picture that is then scaled. The decoder's context is current.
+CUresult upload_filters(Decoder *d, const Filters &filters) {
     const Driver &cu = g_driver;
     const Params &p = d->params;
+    const size_t out_sample = wide_out(p) ? 2 : 1;
     CUresult result = CUDA_SUCCESS;
-    for (size_t s = 0; s < filters.size() && result == CUDA_SUCCESS; s++) {
-        Decoder::StepFilters &on_gpu = d->steps[s];
-        Decoder::DeviceFilter *targets[4] = {&on_gpu.luma_h, &on_gpu.luma_v, &on_gpu.chroma_h, &on_gpu.chroma_v};
-        for (int i = 0; i < 4 && result == CUDA_SUCCESS; i++) {
-            const Filter &f = filters[s][i];
-            Decoder::DeviceFilter &t = *targets[i];
-            t.taps = static_cast<unsigned>(f.taps);
-            result = cu.cuMemAlloc(&t.starts, f.starts.size() * sizeof(int32_t));
-            if (result == CUDA_SUCCESS) result = cu.cuMemAlloc(&t.weights, f.weights.size() * sizeof(int16_t));
-            if (result == CUDA_SUCCESS)
-                result = cu.cuMemcpyHtoD(t.starts, f.starts.data(), f.starts.size() * sizeof(int32_t));
-            if (result == CUDA_SUCCESS)
-                result = cu.cuMemcpyHtoD(t.weights, f.weights.data(), f.weights.size() * sizeof(int16_t));
+    const auto upload = [&result](const std::vector<Filter> &from, std::initializer_list<Decoder::DeviceFilter *> to) {
+        const Filter *f = from.data();
+        for (Decoder::DeviceFilter *on_gpu : to) {
+            if (result == CUDA_SUCCESS) result = upload_filter(*f++, *on_gpu);
         }
+    };
+    for (size_t s = 0; s < filters.steps.size(); s++) {
+        Decoder::StepFilters &on_gpu = d->steps[s];
+        upload(filters.steps[s], {&on_gpu.luma_h, &on_gpu.luma_v, &on_gpu.chroma_h, &on_gpu.chroma_v});
     }
-    if (result == CUDA_SUCCESS) result = cu.cuMemAlloc(&d->scratch, scratch_samples * sizeof(int16_t));
+    if (!filters.halver.empty()) upload(filters.halver, {&d->halver_h, &d->halver_v});
+    if (result == CUDA_SUCCESS) result = cu.cuMemAlloc(&d->scratch, filters.scratch_samples * sizeof(int16_t));
     if (result == CUDA_SUCCESS && two_steps(p)) {
-        const size_t vw = p.via_w, vh = p.via_h;
-        const size_t chroma = p.luma_only ? 0 : 2 * ((vw + 1) / 2) * ((vh + 1) / 2);
-        const size_t out_sample = wide_out(p) ? 2 : 1;  // laid out as the pictures handed back
-        result = cu.cuMemAlloc(&d->via, (vw * vh + chroma) * out_sample);
+        const int chroma = d->format.out_chroma;  // laid out as the pictures handed back
+        const size_t luma = static_cast<size_t>(p.via_w) * p.via_h;
+        const size_t plane = static_cast<size_t>(chroma_columns(p.via_w, chroma)) * chroma_rows(p.via_h, chroma);
+        result = cu.cuMemAlloc(&d->via, (luma + (p.luma_only ? 0 : 2 * plane)) * out_sample);
+    }
+    if (result == CUDA_SUCCESS && d->makes_chroma() && is_scaled(p)) {
+        const size_t plane =
+            static_cast<size_t>(chroma_columns(p.crop_w, CHROMA_420)) * chroma_rows(p.crop_h, CHROMA_420);
+        result = cu.cuMemAlloc(&d->made, 2 * plane * out_sample);
     }
     return result;
 }
@@ -844,8 +931,7 @@ CUresult allocate_pool(Decoder *d) {
 
 // Everything the decoder needs on the GPU, in its context, each step named
 // in the failure's text. False (why) where a step failed.
-bool prepare_on_gpu(Decoder *d, const std::vector<std::vector<Filter>> &filters, size_t scratch_samples,
-                    std::string &why) {
+bool prepare_on_gpu(Decoder *d, const Filters &filters, std::string &why) {
     const char *step = "Starting CUDA";
     CUresult result;
     {
@@ -855,9 +941,9 @@ bool prepare_on_gpu(Decoder *d, const std::vector<std::vector<Filter>> &filters,
             step = "Loading the GPU conversion kernels";
             result = load_kernels(d);
         }
-        if (result == CUDA_SUCCESS && is_scaled(d->params)) {
+        if (result == CUDA_SUCCESS && filters.any()) {
             step = "Preparing the scaling filters";
-            result = upload_filters(d, filters, scratch_samples);
+            result = upload_filters(d, filters);
         }
         if (result == CUDA_SUCCESS) {
             step = "Allocating GPU memory for the decoded pictures";
@@ -911,30 +997,39 @@ bool start_parser(Decoder *d, std::string &why) {
 
 // --------------------------------------------------------------------- API
 
-// A decoder for one video, or null with the reason in `error`.
-NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
+// nvf_open for a video whose chroma `format` says, handed back as it is or
+// 4:2:0: a decoder, or null with the reason in `error`.
+NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, char *error, int error_size) {
     if (!load_driver()) {
         copy_text(error, error_size, g_driver_error);
         return nullptr;
     }
     const Params &p = *params;
-    if (const char *problem = params_problem(p, true)) {
+    const char *problem = params_problem(p, true);
+    if (!problem && format->out_chroma != format->chroma && format->out_chroma != CHROMA_420)
+        problem = "invalid decoder parameters";
+    if (problem) {
         copy_text(error, error_size, problem);
         return nullptr;
     }
     Decoder *d = new Decoder();
-    describe_output(d, p);
-    std::vector<std::vector<Filter>> filters;
-    size_t scratch_samples = 0;
+    describe_output(d, p, *format);
+    Filters filters;
     std::string why;
-    if (!(scaling_filters(p, filters, scratch_samples, why) && start_cuda(d, why) &&
-          prepare_on_gpu(d, filters, scratch_samples, why) && start_parser(d, why))) {
+    if (!(make_filters(*d, filters, why) && start_cuda(d, why) && prepare_on_gpu(d, filters, why) &&
+          start_parser(d, why))) {
         copy_text(error, error_size, why);
         d->failed = true;  // lets the kept context go (destroy): a CUDA step may have failed
         destroy(d);
         return nullptr;
     }
     return d;
+}
+
+// A decoder for one 4:2:0 video, or null with the reason in `error`.
+NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
+    const StreamFormat format{};
+    return nvf_open_stream(params, &format, error, error_size);
 }
 
 // Decodes one packet (a whole picture); its pictures reach nvf_pop in
@@ -1057,26 +1152,21 @@ NVF_API int nvf_copy_planes(void *handle, int slot, const unsigned long long *ad
     const Driver &cu = g_driver;
     ContextScope scope(d);
     const size_t sample = wide_out(d->params) ? 2 : 1;
-    const size_t widths[3] = {static_cast<size_t>(d->out_w), static_cast<size_t>((d->out_w + 1) / 2),
-                              static_cast<size_t>((d->out_w + 1) / 2)};
-    const size_t heights[3] = {static_cast<size_t>(d->out_h), static_cast<size_t>((d->out_h + 1) / 2),
-                               static_cast<size_t>((d->out_h + 1) / 2)};
-    CUdeviceptr src = d->pool + static_cast<size_t>(slot) * d->frame_bytes;
+    const CUdeviceptr picture = d->pool + static_cast<size_t>(slot) * d->frame_bytes;
     bool ok = true;
-    for (int plane = 0; plane < (d->params.luma_only ? 1 : 3) && ok; plane++) {
+    for (int plane = 0; plane < d->planes() && ok; plane++) {
         if (addresses[plane]) {
             CUDA_MEMCPY2D copy{};
             copy.srcMemoryType = CU_MEMORYTYPE_DEVICE;
-            copy.srcDevice = src;
-            copy.srcPitch = widths[plane] * sample;
+            copy.srcDevice = picture + d->plane_offset(plane);
+            copy.srcPitch = d->plane_width(plane) * sample;
             copy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
             copy.dstDevice = static_cast<CUdeviceptr>(addresses[plane]);
             copy.dstPitch = static_cast<size_t>(pitches[plane]);
             copy.WidthInBytes = copy.srcPitch;
-            copy.Height = heights[plane];
+            copy.Height = d->plane_height(plane);
             ok = d->check(cu.cuMemcpy2DAsync(&copy, d->output_stream), "Copying a picture on the GPU");
         }
-        src += widths[plane] * sample * heights[plane];
     }
     ok = ok && d->wait_for_output(d->output_stream, "Copying a picture on the GPU");
     return ok ? 0 : NVF_ERROR;
@@ -1090,26 +1180,21 @@ NVF_API int nvf_download_planes(void *handle, int slot, void *const *planes, con
     const Driver &cu = g_driver;
     ContextScope scope(d);
     const size_t sample = wide_out(d->params) ? 2 : 1;
-    const size_t widths[3] = {static_cast<size_t>(d->out_w), static_cast<size_t>((d->out_w + 1) / 2),
-                              static_cast<size_t>((d->out_w + 1) / 2)};
-    const size_t heights[3] = {static_cast<size_t>(d->out_h), static_cast<size_t>((d->out_h + 1) / 2),
-                               static_cast<size_t>((d->out_h + 1) / 2)};
-    CUdeviceptr src = d->pool + static_cast<size_t>(slot) * d->frame_bytes;
+    const CUdeviceptr picture = d->pool + static_cast<size_t>(slot) * d->frame_bytes;
     bool ok = true;
-    for (int plane = 0; plane < (d->params.luma_only ? 1 : 3) && ok; plane++) {
+    for (int plane = 0; plane < d->planes() && ok; plane++) {
         if (planes[plane]) {
             CUDA_MEMCPY2D copy{};
             copy.srcMemoryType = CU_MEMORYTYPE_DEVICE;
-            copy.srcDevice = src;
-            copy.srcPitch = widths[plane] * sample;
+            copy.srcDevice = picture + d->plane_offset(plane);
+            copy.srcPitch = d->plane_width(plane) * sample;
             copy.dstMemoryType = CU_MEMORYTYPE_HOST;
             copy.dstHost = planes[plane];
             copy.dstPitch = static_cast<size_t>(pitches[plane]);
             copy.WidthInBytes = copy.srcPitch;
-            copy.Height = heights[plane];
+            copy.Height = d->plane_height(plane);
             ok = d->check(cu.cuMemcpy2DAsync(&copy, d->download_stream), "Copying a picture from the GPU");
         }
-        src += widths[plane] * sample * heights[plane];
     }
     ok = ok && d->wait_for_output(d->download_stream, "Copying a picture from the GPU");
     return ok ? 0 : NVF_ERROR;
@@ -1201,11 +1286,12 @@ NVF_API int nvf_error(void *handle, char *out, int size) {
 
 NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
 
-// nvf_supports, with a no of the GPU's decoder told from a failure to ask it
-// (no driver, CUDA not starting), which a later try may answer: 1, 0 or -1,
-// with the reason in `error` for the last two. NVIDIA's library alone has it.
-NVF_API int nvf_supports_or_unknown(int device, int codec, int bit_depth, int width, int height, char *error,
-                                    int error_size) {
+// Whether device `device`'s decoder can decode `codec` with ChromaFormat
+// `chroma` at `bit_depth` and this size: 1, 0 where it says no, or -1 where it
+// could not be asked (no driver, CUDA not starting), which a later try may
+// answer; the reason in `error` for the last two.
+NVF_API int nvf_supports_stream(int device, int codec, int bit_depth, int chroma, int width, int height, char *error,
+                                int error_size) {
     if (!load_driver()) {
         copy_text(error, error_size, g_driver_error);
         return -1;
@@ -1221,7 +1307,7 @@ NVF_API int nvf_supports_or_unknown(int device, int codec, int bit_depth, int wi
     }
     CUVIDDECODECAPS caps{};
     caps.eCodecType = static_cast<cudaVideoCodec>(codec);
-    caps.eChromaFormat = cudaVideoChromaFormat_420;
+    caps.eChromaFormat = chroma_format(chroma);
     caps.nBitDepthMinus8 = bit_depth - 8;
     result = cu.cuCtxPushCurrent(context);
     if (result == CUDA_SUCCESS) {
@@ -1234,9 +1320,8 @@ NVF_API int nvf_supports_or_unknown(int device, int codec, int bit_depth, int wi
         copy_text(error, error_size, "Asking the GPU's decoder what it supports failed: " + cuda_error(result));
         return -1;
     }
-    cudaVideoSurfaceFormat surface = bit_depth > 8 ? cudaVideoSurfaceFormat_P016 : cudaVideoSurfaceFormat_NV12;
-    if (!caps.bIsSupported || !(caps.nOutputFormatMask & (1 << surface))) {
-        copy_text(error, error_size, "this GPU's decoder does not decode this codec at this bit depth");
+    if (!caps.bIsSupported || !(caps.nOutputFormatMask & (1 << surface_format(bit_depth, chroma)))) {
+        copy_text(error, error_size, "this GPU's decoder does not decode this codec at this bit depth and chroma");
         return 0;
     }
     if (static_cast<unsigned>(width) > caps.nMaxWidth || static_cast<unsigned>(height) > caps.nMaxHeight
@@ -1248,8 +1333,13 @@ NVF_API int nvf_supports_or_unknown(int device, int codec, int bit_depth, int wi
     return 1;
 }
 
-// Whether device `device`'s decoder can decode `codec` 4:2:0 at `bit_depth`
-// and this size: 1, or 0 with the reason in `error`.
+// nvf_supports_stream for 4:2:0 video.
+NVF_API int nvf_supports_or_unknown(int device, int codec, int bit_depth, int width, int height, char *error,
+                                    int error_size) {
+    return nvf_supports_stream(device, codec, bit_depth, CHROMA_420, width, height, error, error_size);
+}
+
+// The same: 1, or 0 with the reason in `error`.
 NVF_API int nvf_supports(int device, int codec, int bit_depth, int width, int height, char *error, int error_size) {
     return nvf_supports_or_unknown(device, codec, bit_depth, width, height, error, error_size) == 1;
 }

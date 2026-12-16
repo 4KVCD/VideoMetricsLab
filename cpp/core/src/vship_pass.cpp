@@ -214,10 +214,16 @@ private:
                 try {
                     return open_decoder(video, decode, backend);
                 } catch (const GpuDecodeUnavailableError& error) {
-                    if (backend != vulkan_decoder) {
+                    if (backend == software_decoder || decode.chroma == ChromaLayout::yuv420) {
                         throw;
                     }
-                    turn_off_vulkan_prores(error.what(), on_status_);
+                    // The app's CPU decoder takes every video that is not 4:2:0
+                    if (backend == vulkan_decoder) {
+                        turn_off_vulkan_prores(error.what(), on_status_);
+                    } else {
+                        logger.info("Vship: the " + video.label + " is decoded on the CPU instead (" +
+                                    error.what() + ")");
+                    }
                     return open_decoder(video, decode, std::string(software_decoder));
                 }
             } catch (const GpuDecodeUnavailableError& error) {
@@ -604,11 +610,20 @@ nlohmann::json request_json(const PerceptualRequest& request, const PassPlan& pl
 PerceptualTaskOutput score_vship_pass(const PerceptualRequest& request, const PassPlan& plan,
                                       const ProgressCallback& on_progress, const StatusCallback& on_status,
                                       const CancelToken& cancel) {
+    PassPlan planned = plan;
     return remade_vship_pass(
-        [&](bool native) { return VshipPass(request, plan, native, on_progress, on_status, cancel).run(); },
+        [&](bool native) { return VshipPass(request, planned, native, on_progress, on_status, cancel).run(); },
         on_status, cancel,
         !app_decoding_refused(request.source.path, request.distorted.path) &&
-            !packets_repeat_timestamps(request.environment.ffprobe, request.source.path, request.distorted.path));
+            !packets_repeat_timestamps(request.environment.ffprobe, request.source.path, request.distorted.path),
+        [&](bool gpu_wrong) {
+            const std::optional<HardwareDecoding> other =
+                other_chroma_on_the_cpu(planned.decoding, request.source, request.distorted, gpu_wrong);
+            if (other) {
+                planned.decoding = *other;
+            }
+            return other.has_value();
+        });
 }
 
 // One attempt of run_vship_pass in a process of its own, `vvdec_used` set where it opened vvdec-vulkan.

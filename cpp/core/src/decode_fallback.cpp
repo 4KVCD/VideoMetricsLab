@@ -30,6 +30,16 @@ void fall_back_to_the_cpu(const GpuDecodeFailedError& error, std::string_view wh
     turn_off_vulkan_decoder(error.backend(), error.what(), on_status);
 }
 
+void say_decoded_on_the_cpu(const GpuDecodeFailedError& error, std::string_view where, const app_log::Logger& log,
+                            const StatusCallback& on_status) {
+    const std::string instead = "on the CPU";
+    log.warning("The GPU's decoder failed in " + std::string(where) + "; decoding " + instead +
+                " instead: " + error.what());
+    if (on_status) {
+        on_status(other_decoder_status(error, instead));
+    }
+}
+
 void fall_back_to_ffmpeg(const GpuDecodeFailedError& error, std::string_view failed, const app_log::Logger& log,
                          const StatusCallback& on_status,
                          const std::pair<std::filesystem::path, std::filesystem::path>* repeating) {
@@ -40,6 +50,19 @@ void fall_back_to_ffmpeg(const GpuDecodeFailedError& error, std::string_view fai
     if (on_status) {
         on_status(other_decoder_status(error, "through FFmpeg"));
     }
+}
+
+std::optional<HardwareDecoding> other_chroma_on_the_cpu(const HardwareDecoding& decoding, const VideoInfo& source,
+                                                        const VideoInfo& distorted, bool gpu_wrong) {
+    const bool of_source = decoding.source && !downloads_from_gpu(source.pix_fmt, source.width, source.height);
+    const bool of_test = decoding.distorted && !downloads_from_gpu(distorted.pix_fmt, distorted.width, distorted.height);
+    if (!of_source && !of_test) {
+        return std::nullopt;
+    }
+    if (gpu_wrong) {
+        return HardwareDecoding{};
+    }
+    return HardwareDecoding{of_source ? std::nullopt : decoding.source, of_test ? std::nullopt : decoding.distorted};
 }
 
 bool retry_alone_on_gpu(const CancelToken& cancel, const std::vector<std::string>& metrics,

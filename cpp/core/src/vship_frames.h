@@ -156,8 +156,8 @@ using Planes = std::vector<std::array<const std::uint8_t*, 3>>;  // each slot's 
 class DeviceSlots {
 public:
     // Nothing for a decoder that does not copy its pictures on the GPU (the software decoder, Intel's, AMD's not
-    // handing over), and, logged, where Vship's build has no such memory, the video is not 4:2:0 (the decoders copy
-    // 4:2:0 planes only), or the memory cannot be made or the decoder cannot import it: the video's frames then go
+    // handing over), and, logged, where Vship's build has no such memory, the pictures are RGB (the decoders copy
+    // YUV's planes), or the memory cannot be made or the decoder cannot import it: the video's frames then go
     // through pinned memory. `label` is the video's, for the log.
     static std::unique_ptr<DeviceSlots> open(const VshipLibrary& library, GpuFrameStream& decoder,
                                              const VshipImageFormat& image, const VshipImageFormat::Layout& layout,
@@ -188,8 +188,8 @@ public:
             library.shared_device_info == nullptr || library.compute_handler_from_device == nullptr) {
             return "this Vship cannot take frames in GPU memory";
         }
-        if (image.family == 1 || image.subw != 1 || image.subh != 1) {
-            return "it is not 4:2:0";
+        if (image.family == 1) {
+            return "it is RGB";
         }
         return std::nullopt;
     }

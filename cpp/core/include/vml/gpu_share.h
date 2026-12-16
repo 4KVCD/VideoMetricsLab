@@ -59,6 +59,10 @@ inline constexpr int gpu_pass_memory_cap_mb = 6144;
 GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int width, int height, bool heavy_cpu,
                       double fps = 0, bool deep = true);
 
+// What a GPU's decoder holds more, in each task that decodes it, of a 4:2:2 or 4:4:4 video (`pix_fmt`) than of the
+// 4:2:0 one gpu_task_cost counts; 0 for any other.
+int other_chroma_memory_mb(const std::string& pix_fmt, int width, int height);
+
 // The GPU's free memory, in bytes.
 struct GpuFreeMemory {
     std::uint64_t bytes = 0;

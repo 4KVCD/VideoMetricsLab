@@ -306,16 +306,17 @@ unsigned prores_tag(std::string_view profile) {
     return value;
 }
 
+int native_chroma(ChromaLayout chroma) {
+    return static_cast<int>(chroma == ChromaLayout::yuv444   ? CHROMA_444
+                            : chroma == ChromaLayout::yuv422 ? CHROMA_422
+                                                             : CHROMA_420);
+}
+
 std::optional<StreamFormat> stream_format(const DecodePlan& plan) {
-    const auto number = [](ChromaLayout chroma) {
-        return static_cast<int>(chroma == ChromaLayout::yuv444   ? CHROMA_444
-                                : chroma == ChromaLayout::yuv422 ? CHROMA_422
-                                                                 : CHROMA_420);
-    };
     if (plan.chroma == ChromaLayout::yuv420) {
         return std::nullopt;
     }
-    return StreamFormat{number(plan.chroma), number(plan.out_chroma), prores_tag(plan.profile)};
+    return StreamFormat{native_chroma(plan.chroma), native_chroma(plan.out_chroma), prores_tag(plan.profile)};
 }
 
 }  // namespace frames_parts

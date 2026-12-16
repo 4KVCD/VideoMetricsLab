@@ -71,11 +71,13 @@ inline constexpr Codec codecs[] = {
 // (note_column_rounding), as the check starts FFmpeg twice; that of a plan which
 // scaling_refusal let through (plan_rounding); a plan as the
 // decoders' libraries take it (native_params), with what that does not say of one
-// that is not 4:2:0 (stream_format; nothing for the others); ProRes's codec tag,
+// that is not 4:2:0 (stream_format; nothing for the others); a layout as a
+// ChromaFormat (native_chroma); ProRes's codec tag,
 // which QuickTime names its profile by, from ffprobe's name of that (prores_tag):
 // as FFmpeg has it, the first letter in the lowest byte, 0 for a name not known
 // (the software decoder then takes 10 bits, as FFmpeg's does).
 const Codec* find_codec(std::string_view name);
+int native_chroma(ChromaLayout chroma);
 std::optional<Rounding> ffmpeg_column_rounding(const std::string& ffmpeg, const std::string& algorithm,
                                                const CancelToken& cancel = CancelToken());
 void note_column_rounding(const std::string& ffmpeg, const std::string& algorithm, Rounding rounding);

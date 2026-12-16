@@ -138,6 +138,9 @@ TEST(GpuShare, MemoryFollowsSizeAndFreeMemory) {
     EXPECT_EQ(at_4k(false, {"cambi", "ciede2000"}).memory_mb,
               at_4k(false, {"cambi"}).memory_mb + at_4k(false, {"ciede2000"}).memory_mb -
                   at_4k(false, {"ms_ssim"}).memory_mb);
+    EXPECT_EQ(other_chroma_memory_mb("yuv444p10le", 3840, 2160), 460);
+    EXPECT_EQ(other_chroma_memory_mb("yuvj422p", 1920, 1080), 18);  // half for 8 bits, a quarter of 4K
+    EXPECT_EQ(other_chroma_memory_mb("yuv420p10le", 3840, 2160), 0);
     const auto cvvdp_at = [](double fps) { return gpu_task_cost(true, {"cvvdp"}, 3840, 2160, false, fps).memory_mb; };
     EXPECT_EQ(cvvdp_at(60) - cvvdp_at(24), 1898);  // ten more frames of 190 MB
     EXPECT_EQ(cvvdp_at(0), cvvdp_at(60));

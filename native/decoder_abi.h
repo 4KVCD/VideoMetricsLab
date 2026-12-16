@@ -168,9 +168,13 @@ int nvf_slot_texture(void *decoder, int slot, void **texture, unsigned *width, u
 // Intel's and AMD's: why the pictures were scaled on the CPU
 int nvf_scale_note(void *decoder, char *out, int size);
 
-// The software decoder's: nvf_open for a video of another chroma format than 4:2:0 (StreamFormat), the libraries
-// it decodes with, a slot's picture where it is, files read here
+// The software decoder's and NVIDIA's: nvf_open for a video of another chroma format than 4:2:0 (StreamFormat);
+// NVIDIA's: nvf_supports_or_unknown for one (`chroma`: ChromaFormat)
 void *nvf_open_stream(const Params *params, const StreamFormat *format, char *error, int error_size);
+int nvf_supports_stream(int device, int codec, int bit_depth, int chroma, int width, int height, char *error,
+                        int error_size);
+
+// The software decoder's: the libraries it decodes with, a slot's picture where it is, files read here
 int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *splot);
 int nvf_libraries_error(char *out, int size);
 int nvf_set_demuxer(void *avutil, void *avcodec, void *avformat, char *error, int error_size);
