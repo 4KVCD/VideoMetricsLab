@@ -16,9 +16,9 @@
   "meson_about": "Builds dav1d on Windows; the Mac uses Homebrew's",
   "meson_version": "1.12.1",
 
-  "splot_about": "Its main branch on 2026-12-08, after 0.3.0",
+  "splot_about": "Its main branch on 2026-12-16, after 0.9.0",
   "splot_url": "https://github.com/splotlabs/splot.git",
-  "splot_commit": "9936d78c842093b41e0b15d62ee27968faf62159",
+  "splot_commit": "417c8654e3a13308c7e25cf65b7956443c55cdbf",
 
   "libvmaf_fast_about": "The release fetch_libvmaf_fast.ps1 installs; the SHA-256 is its Windows archive's",
   "libvmaf_fast_url": "https://github.com/4KVCD/libvmaf-fast.git",
