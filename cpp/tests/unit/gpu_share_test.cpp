@@ -189,17 +189,19 @@ TEST(GpuShare, TheLedgerFollowsTheHeaviestTask) {
     EXPECT_FALSE(take({"ssimulacra2"}));  // 60 beside 70
 }
 
-// A task alone always starts; whether the memory free was enough for it is told, for VMAF's to leave SSIMULACRA2 to a
-// pass after it (JobRun::run_task).
-TEST(GpuShare, ATaskAloneIsToldWhetherItFitsTheFreeMemory) {
+// A task alone always starts; the memory that was left for it is told, for VMAF's to leave Vship's metrics to passes
+// after it (JobRun::run_task).
+TEST(GpuShare, ATaskIsToldTheMemoryLeftForIt) {
     const int video = 0;
     GpuCost both = at_4k(false, {"vmaf"});
     both.memory_mb += at_4k(true, {"ssimulacra2"}).memory_mb;
     GpuLedger large(&free_8_gb);
-    EXPECT_TRUE(large.try_take(both, &video, gpu_pass_capacity)->fits());
+    EXPECT_GE(large.try_take(both, &video, gpu_pass_capacity)->room_mb(), both.memory_mb);
     GpuLedger small(+[]() -> std::optional<GpuFreeMemory> { return GpuFreeMemory{std::uint64_t{3} << 30, true}; });
-    EXPECT_FALSE(small.try_take(both, &video, gpu_pass_capacity)->fits());
-    EXPECT_TRUE(small.try_take(at_4k(false, {"vmaf"}), &video, gpu_pass_capacity)->fits());
+    const GpuCost vmaf = at_4k(false, {"vmaf"});
+    const std::optional<GpuShare> first = small.try_take(vmaf, &video, gpu_pass_capacity);
+    EXPECT_EQ(first->room_mb(), (3 << 10) - gpu_memory_reserve_mb);
+    EXPECT_EQ(small.try_take({1, 1}, &video, gpu_pass_capacity)->room_mb(), first->room_mb() - vmaf.memory_mb);
 }
 
 // A task that failed beside others runs again alone, once; one that ran alone does not. While it waits and runs,
@@ -313,14 +315,14 @@ TEST(GpuShare, TasksAreArrangedForSharedPasses) {
               gpu_task_cost(true, {"cvvdp"}, 3840, 2160, false, 24, false).memory_mb);
 }
 
-// SSIMULACRA2 joins VMAF's task, whose pass then decodes the videos for both, where that pass can score it, it is all
-// Vship has to score on the GPU and the two fit a pass; else it stays a task of Vship's, beside VMAF's.
-TEST(GpuShare, Ssimulacra2JoinsVmafsTaskWhereItsPassCanScoreIt) {
+// Vship's metrics join VMAF's task, whose pass then decodes the videos once for all, where that pass can score them;
+// else they stay tasks of Vship's, beside VMAF's.
+TEST(GpuShare, VshipsMetricsJoinVmafsTaskWhereItsPassCanScoreThem) {
     MetricTask vmaf{TaskKind::gpu_vmaf, {"vmaf"}};
     vmaf.feeds_vship = true;
-    const auto arranged = [](const MetricTask& first, const Keys& vship, int capacity) {
+    const auto arranged = [](const MetricTask& first, const Keys& vship, int capacity, bool cvvdp_joins = true) {
         return share_vmafs_pass(arrange_gpu_tasks({first, {TaskKind::perceptual, vship}}, false, 3840, 2160),
-                                capacity, 3840, 2160);
+                                capacity, cvvdp_joins, 3840, 2160);
     };
     const std::vector<MetricTask> joined = arranged(vmaf, {"ssimulacra2"}, gpu_pass_capacity);
     ASSERT_EQ(joined.size(), 2u);
@@ -334,19 +336,33 @@ TEST(GpuShare, Ssimulacra2JoinsVmafsTaskWhereItsPassCanScoreIt) {
     EXPECT_FALSE(ledger.try_take(at_4k(false, {"ms_ssim", "cambi"}), &joined, gpu_pass_capacity));
     EXPECT_TRUE(ledger.try_take(at_4k(false, {"ms_ssim"}), &joined, gpu_pass_capacity));
     // Vship's own pass stands by, for what VMAF's leaves of it.
-    EXPECT_TRUE(joined[1].stands_by && joined[1].metric_keys.empty());
+    EXPECT_TRUE(joined[1].metric_keys.empty());
+    EXPECT_EQ(joined[1].stands_by_for, Keys{"ssimulacra2"});
     EXPECT_EQ(joined[1].gpu_cost.weight, 70);
 
-    MetricTask four = vmaf;  // 70 beside 70
-    four.metric_keys = {"vmaf", "vmaf_neg", "vmaf_v1", "vmaf_hdr"};
+    // All of them, each with a task that stands by: what runs beside the heaviest (Butteraugli, 150) is the rest.
+    const std::vector<MetricTask> all = arranged(vmaf, {"ssimulacra2", "butteraugli", "cvvdp"}, gpu_pass_capacity);
+    ASSERT_EQ(all.size(), 4u);
+    EXPECT_EQ(all[0].vship_beside, (Keys{"ssimulacra2", "butteraugli", "cvvdp"}));
+    EXPECT_EQ(all[0].gpu_cost.heaviest(), 150);
+    EXPECT_EQ(all[0].gpu_cost.beside, 20 + 70 + 105);
+    EXPECT_EQ(all[2].stands_by_for, Keys{"butteraugli"});
+    const std::vector<MetricTask> without_cvvdp = arranged(vmaf, {"ssimulacra2", "cvvdp"}, gpu_pass_capacity, false);
+    EXPECT_EQ(without_cvvdp[0].vship_beside, Keys{"ssimulacra2"});
+    EXPECT_FALSE(without_cvvdp[2].stands_by());
+
     MetricTask cannot = vmaf;
     cannot.feeds_vship = false;
     for (const std::vector<MetricTask>& apart :
-         {arranged(cannot, {"ssimulacra2"}, gpu_pass_capacity), arranged(four, {"ssimulacra2"}, gpu_pass_capacity),
-          arranged(vmaf, {"ssimulacra2"}, gpu_pass_alone),
-          arranged(vmaf, {"ssimulacra2", "cvvdp"}, gpu_pass_capacity)}) {
-        EXPECT_TRUE(apart.size() > 1 && apart[0].vship_beside.empty() && !apart[1].stands_by);
+         {arranged(cannot, {"ssimulacra2"}, gpu_pass_capacity), arranged(vmaf, {"ssimulacra2"}, gpu_pass_alone)}) {
+        EXPECT_TRUE(apart.size() > 1 && apart[0].vship_beside.empty() && !apart[1].stands_by());
     }
+
+    // CVVDP widens a range in frames to whole seconds, and scores the frames that a subsampled pass skips.
+    VmafOptions options;
+    EXPECT_TRUE(vmafs_pass_has_cvvdps_frames(options));
+    options.n_subsample = 2;
+    EXPECT_FALSE(vmafs_pass_has_cvvdps_frames(options));
 }
 
 }  // namespace

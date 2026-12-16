@@ -253,7 +253,7 @@ std::optional<VshipPart> vship_part(VshipWish& wish, const GpuPlan& plan, const 
     } else if (const std::optional<std::string> small = too_small_problem(wish.keys, plan.width, plan.height)) {
         wish.refuse(*small);
     } else {
-        return VshipPart{wish.keys, *device};
+        return VshipPart{wish.keys, *device, wish.cvvdp};
     }
     return std::nullopt;
 }

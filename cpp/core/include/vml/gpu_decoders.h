@@ -91,8 +91,8 @@ struct GpuDecoder {
     bool streams_share_no_memory = false;  // two of its streams may download at the same time (downloads_at_once)
     bool scales_in_two_steps = false;      // a resolution test's scaling down and back up
     // VMAF's engine and Vship score its pictures in one process on this maker's GPU, each as alone, to the last bit:
-    // the two-library test (branch test/two-libraries) and a run of the app showed it. Where not yet, SSIMULACRA2 keeps
-    // a pass of its own beside VMAF's (GpuAnswers::vship_beside).
+    // the two-library test (branch test/two-libraries) and a run of the app showed it. Where not yet, Vship's
+    // metrics keep passes of their own beside VMAF's (GpuAnswers::vship_beside).
     bool feeds_two_libraries = false;
     // 8- and 10-bit 4:2:2 and 4:4:4 video, ProRes 422 too, as far as its library says it takes it
     // (nvf_supports_stream); and the isolated task that asks a PC's GPU which (other_chroma_decoded).

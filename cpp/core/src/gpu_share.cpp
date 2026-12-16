@@ -284,8 +284,8 @@ std::optional<GpuShare> GpuLedger::try_take(const GpuCost& cost, const void* own
     for (GpuShare::Held& held : held_) {
         held.shared = held.shared || beside_others;
     }
-    const bool fits = load_.memory_mb + cost.memory_mb <= memory_budget_mb_;
-    const auto held = held_.insert(held_.end(), GpuShare::Held{cost, beside_others, false, fits});
+    const int room_mb = memory_budget_mb_ - load_.memory_mb;
+    const auto held = held_.insert(held_.end(), GpuShare::Held{cost, beside_others, false, room_mb});
     ++load_.tasks;
     load_.weight += cost.weight;
     load_.memory_mb += cost.memory_mb;

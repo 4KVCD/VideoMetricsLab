@@ -35,13 +35,16 @@ struct MetricTask {
     // (plan_tasks's share_decode), and shown as the CPU's metrics; HDR VMAF,
     // whose features the GPU calculates there, as the GPU's.
     std::vector<std::string> cpu_beside{};
-    // Of the GPU's task's metric_keys: SSIMULACRA2, where share_vmafs_pass has VMAF's pass score it with Vship from
-    // the pictures it decodes (GpuPlan::vship). Where that pass cannot after all, the task that stands by scores it.
+    // Of the GPU's task's metric_keys: Vship's, which share_vmafs_pass has VMAF's pass score from the pictures it
+    // decodes (GpuPlan::vship). Where that pass cannot after all, the tasks that stand by score them.
     std::vector<std::string> vship_beside{};
-    // Vship's own pass for what VMAF's task leaves of its vship_beside: without metrics until then, and not queued
-    // before VMAF's task has ended (JobRun::leave_to_vships_pass, queue_vships_pass).
-    bool stands_by = false;
-    // Of the GPU's task: its pass may score SSIMULACRA2 so (plan_tasks's share_vship, GpuAnswers::vship_beside).
+    // Of a task of Vship's whose metrics VMAF's task has in its vship_beside: those metrics. It scores what VMAF's
+    // leaves of them: without metrics until then, and not queued before VMAF's task has ended
+    // (JobRun::leave_to_vships_passes, queue_vships_passes).
+    std::vector<std::string> stands_by_for{};
+    int memory_beside_mb = 0;  // the GPU memory they take in VMAF's task
+    bool stands_by() const { return !stands_by_for.empty(); }
+    // Of the GPU's task: its pass may score Vship's metrics so (plan_tasks's share_vship, GpuAnswers::vship_beside).
     bool feeds_vship = false;
     // Of a CPU task: its VMAF, NEG or v1 runs on the CPU, so the metrics that follow VMAF's place (CAMBI,
     // CIEDE2000, VMAF YUV's U and V, HDR VMAF's features) do too, also in the tasks split from it (plan_tasks).
@@ -75,9 +78,9 @@ struct MetricTask {
 // unset (each run then asks the check itself), `vship` true. `vmaf`: what scores VMAF here (gpu_vmaf_backend), where
 // already asked; unset, plan_tasks asks the check itself (plan_gpu_answers leaves it so: a failed check the window
 // asks again, forget_failed_gpu_vmaf_probe, then reaches the plan). `vship_beside`: whether VMAF's pass may score
-// SSIMULACRA2 beside VMAF (MetricTask::feeds_vship): the Vulkan engine scores VMAF here, and Vship-fast has a GPU of a
+// Vship's metrics beside VMAF (MetricTask::feeds_vship): the Vulkan engine scores VMAF here, and Vship-fast has a GPU of a
 // maker whose GPUs take both libraries in one process (GpuDecoder::feeds_two_libraries: NVIDIA and Intel so far). Where
-// not, SSIMULACRA2 keeps a task of its own beside VMAF's.
+// not, they keep tasks of their own beside VMAF's.
 struct GpuAnswers {
     std::optional<EnginePlace> engine;
     bool vship = true;
@@ -140,12 +143,17 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs);
 std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int width, int height,
                                           double fps = 0, bool deep = true);
 
-// `tasks`, arranged so, with SSIMULACRA2 in VMAF's task, whose pass then decodes the videos for both: where that pass
-// can score it (MetricTask::feeds_vship), it is all that Vship has to score on the GPU, and the two tasks would share
-// the GPU within the run's pass `capacity` (gpu_admits). Vship's own task then stands by. `width`, `height`, `deep`: as
-// above.
-std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, int capacity, int width, int height,
-                                         bool deep = true);
+// `tasks`, arranged so, with Vship's metrics in VMAF's task, whose pass then decodes the videos once for all: where
+// that pass can score them (MetricTask::feeds_vship) and the GPU shares its passes (`capacity` is not
+// gpu_pass_alone). CVVDP, which scores every frame and whole seconds, only where VMAF's pass decodes those too
+// (`cvvdp_joins`: vmafs_pass_has_cvvdps_frames). Vship's own tasks then stand by; what the GPU's memory does not
+// take leaves as the pass starts (JobRun::run_task). `width`, `height`, `deep`: as above.
+std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, int capacity, bool cvvdp_joins, int width,
+                                         int height, bool deep = true);
+
+// Whether a pass of VMAF's decodes and scores every frame that CVVDP scores: all of them (no subsampling), of the
+// whole video or of a range in seconds. A range in frames or milliseconds, CVVDP widens to whole seconds.
+bool vmafs_pass_has_cvvdps_frames(const VmafOptions& options);
 
 // The Y plane, with its scores as calculated, of each PSNR YUV, PSNR YUV
 // (MSE) and SSIM YUV in `asked` that `saved` has (its plane's or its plain

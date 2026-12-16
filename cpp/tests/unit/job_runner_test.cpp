@@ -1338,7 +1338,8 @@ VmafJob job_with_vship_beside() {
 // VMAF's scores are sent first and stand, the run says why, and each metric ends with its scores or its reason. So
 // too where the GPU has too little memory for both: VMAF's pass is then not asked.
 TEST(JobRunner, WhatVmafsPassLeavesOfVshipsHasAPassAfterIt) {
-    const VmafJob job = job_with_vship_beside();
+    VmafJob job = job_with_vship_beside();
+    job.cvvdp.resize_to_display = true;
     struct Ran {
         int vship_passes = 0;
         std::vector<std::string> beside;  // what VMAF's pass was asked to score beside it
@@ -1387,6 +1388,7 @@ TEST(JobRunner, WhatVmafsPassLeavesOfVshipsHasAPassAfterIt) {
                                .to_cpu = {"vmaf"}});
                 }
                 ran.beside = options.vship_beside;
+                EXPECT_TRUE(options.cvvdp_beside.same_as(job.cvvdp));  // the display chosen goes with the metrics
                 return vmaf();
             },
             [&](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks& hooks,
@@ -1481,6 +1483,49 @@ TEST(JobRunner, WhatVmafsPassLeavesOfVshipsHasAPassAfterIt) {
     EXPECT_EQ(in_turn.shared, "runs | GPU metrics 1 of 2: VMAF v0.6.1   10.0% (5.0 fps, 0:00:18 remaining)");
     EXPECT_EQ(in_turn.own, "Starting | GPU metrics 2 of 2: SSIMULACRA2");
     EXPECT_TRUE(in_turn.result.has_metric("vmaf") && in_turn.result.has_metric("ssimulacra2"));
+}
+
+// Where the GPU's memory does not take all of Vship's metrics beside VMAF, the one that takes the most leaves first, to
+// a pass of its own after VMAF's, and the others stay.
+TEST(JobRunner, TheMetricThatTakesTheMostMemoryLeavesVmafsPassFirst) {
+    VmafJob job = job_with_vship_beside();
+    job.metric_keys = {"vmaf", "ssimulacra2", "butteraugli"};
+    job.tasks[1].metric_keys = {"ssimulacra2", "butteraugli"};
+    for (VideoInfo* video : {&job.source_info, &job.distorted_info}) {
+        video->width = 1920;
+        video->height = 1080;
+        video->pix_fmt = "yuv420p10le";
+    }
+    const std::vector<MetricTask> tasks = share_vmafs_pass(arrange_gpu_tasks(job.tasks, false, 1920, 1080),
+                                                           gpu_pass_capacity, true, 1920, 1080);
+    struct Apart {  // as in the app, whose scorers have processes of their own: the free memory is read only then
+        Apart() { set_isolation_program(platform::executable_path()); }
+        ~Apart() { set_isolation_program(std::nullopt); }
+    } const apart;
+    // Just too little for all
+    const test::ScopedVariable memory("VML_GPU_MEMORY_BUDGET_MB",
+                                      std::to_string(tasks[0].gpu_cost.memory_mb + gpu_memory_reserve_mb - 50));
+    std::vector<std::string> beside;
+    std::vector<std::vector<std::string>> own_passes;
+    Reported reported;
+    run_jobs(
+        {job}, reported.events(),
+        [&beside](const VmafJob&, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
+                  const CancelToken&) {
+            beside = options.vship_beside;
+            return result_with({{"vmaf", {0, 1}}, {"ssimulacra2", {0, 1}}});
+        },
+        [&own_passes](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks&,
+                      const CancelToken&) {
+            own_passes.push_back(keys);
+            return output_with({{"butteraugli", {0, 1}}}, 2);
+        },
+        false, gpu_pass_capacity, CancelToken());
+    EXPECT_EQ(beside, std::vector<std::string>{"ssimulacra2"});
+    EXPECT_EQ(own_passes, (std::vector<std::vector<std::string>>{{"butteraugli"}}));
+    ASSERT_EQ(reported.finished.size(), 1u);
+    EXPECT_EQ(reported.finished.at(0).metric_results.keys(),
+              (std::vector<std::string>{"vmaf", "ssimulacra2", "butteraugli"}));
 }
 
 // After the hand-over the two are tasks of their own: where VMAF's pictures are found wrong as Vship's pass ends, VMAF

@@ -1,7 +1,9 @@
 // GPU passes of mixed metrics. A video's GPU tasks (VMAF's family, each Vship metric, the Vulkan engine's metrics)
 // run at the same time while the weights (each metric's GPU time per frame) beside the heaviest fit gpu_pass_capacity,
 // and their memory the pass's budget. Each task keeps its own process, decoders and fallbacks, so its scores are those
-// it has alone; only the waits between them go.
+// it has alone; only the waits between them go. Where VMAF's pass can score Vship's metrics, all are one task instead
+// (share_vmafs_pass), as far as the memory goes: each video is then decoded once. RTX 5090, 1822 pairs, 8 threads,
+// VMAF, NEG, v1, PSNR, SSIM, XPSNR, SSIMULACRA2, Butteraugli and CVVDP: 10.63 -> 9.41 s at 1080p, 26.71 -> 23.79 at 4K.
 //
 // The weights are each metric's GPU time per frame on an RTX 3070 (a typical GPU: 8 GB, one NVDEC) at 3840x1608, 100
 // being 12.4 ms, rounded to 5. They scale about alike at every size. A light task spends much of its time waiting for
@@ -29,7 +31,7 @@ namespace vml {
 struct GpuCost {
     int weight = 0;     // its metrics' GPU time, on the weights' scale
     int memory_mb = 0;  // the GPU memory it is estimated to hold
-    int beside = 0;     // of `weight`, what runs beside its heaviest scorer (VMAF beside SSIMULACRA2, in one pass)
+    int beside = 0;     // of `weight`, what runs beside its heaviest scorer (VMAF beside Butteraugli, in one pass)
 
     int heaviest() const { return weight - beside; }
 };
@@ -131,8 +133,8 @@ public:
         ~Bound();
     };
 
-    // Whether the GPU had the memory free that the task costs, as it started. One alone starts without, too.
-    bool fits() const { return held_->fits; }
+    // The GPU memory that was left for the task as it started. One alone starts with less than it costs, too.
+    int room_mb() const { return held_->room_mb; }
 
     // Gives the share back now (once).
     void reset();
@@ -143,7 +145,7 @@ private:
         GpuCost cost;
         bool shared = false;   // another task ran beside it at some point
         bool retried = false;  // it has run again alone once (gpu_retry_alone)
-        bool fits = true;
+        int room_mb = 0;
     };
     GpuShare(GpuLedger* ledger, std::list<Held>::iterator held) : ledger_(ledger), held_(held) {}
 

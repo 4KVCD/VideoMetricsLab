@@ -432,7 +432,10 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
     const PassPair pair = pair_from(request);
     // The parent's Cancel asks this process to stop where the pass holds GPU state, else ends it (ChildGpu).
     const CancelToken& cancel = isolated_stop_token();
-    VshipWish vship{plan.vship ? plan.vship->keys : std::vector<std::string>{}, {}};
+    VshipWish vship;
+    if (plan.vship) {
+        vship = {plan.vship->keys, plan.vship->cvvdp, {}};
+    }
     // The plan was made in the parent, with the metrics that follow VMAF's place already placed.
     const RunFrames run{pair.environment, pair.source, pair.distorted, pair.crops.first, pair.crops.second,
                         plan.width,       plan.height, plan.bit_depth, request.at("total_frames").get<long long>(),
@@ -612,7 +615,7 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
     const long long first_frame = range.start;
 
     const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, distorted.pix_fmt}));
-    VshipWish vship{options.vship_beside, {}};
+    VshipWish vship{options.vship_beside, options.cvvdp_beside, {}};
     const RunFrames run{environment, source,         distorted, source_crop, distorted_crop, width,
                         height,      depth,          decoded_frames, decoding, cancel,         engine,
                         &vship};

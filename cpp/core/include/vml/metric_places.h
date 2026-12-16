@@ -46,7 +46,7 @@ bool shares_decode(const VideoInfo& source, const VideoInfo& test, const VmafOpt
 // (plan_tasks's share_vship), as far as it is known before the run: no resolution test; both videos decoded in the app,
 // in a form that is the same for both libraries (vmaf_form_refusal), by decoders that feed both
 // (GpuDecoder::feeds_two_libraries: not vvdec-vulkan, checked on an RTX 5090 alone). On this PC's decoders
-// (`capabilities`). False where it cannot be told: SSIMULACRA2 then has a pass of its own.
+// (`capabilities`). False where it cannot be told: Vship's metrics then have passes of their own.
 bool feeds_vship(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
                  const DecodingCapabilities& capabilities);
 

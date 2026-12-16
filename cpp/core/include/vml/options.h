@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "vml/compared_range.h"
+#include "vml/cvvdp.h"
 #include "vml/metrics.h"
 #include "vml/option_values.h"
 #include "vml/range_seek.h"
@@ -190,6 +191,7 @@ struct VmafOptions {
     // it decodes (MetricTask::vship_beside). A wish: the result has their scores, or why one has none in its
     // metric_failures. It is none of requested_metrics().
     std::vector<std::string> vship_beside;
+    CvvdpSettings cvvdp_beside;  // the display CVVDP models there (VmafJob::cvvdp)
     // Each video's lead. Frames stay the reference's: the range, the
     // scores, the graphs and the frames shown (frame_range.h's with_leads,
     // FrameComparison). At most one is above 0 as content alignment sets

@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "vml/cvvdp.h"
 #include "vml/libvmaf_cpu.h"
 #include "vml/vmaf_hdr.h"
 #include "vml/vship.h"
@@ -71,6 +72,7 @@ inline void from_json(const nlohmann::json& json, PlanRoute& route) {
 struct VshipPart {
     std::vector<std::string> keys;
     VshipDevice device;
+    CvvdpSettings cvvdp;  // the display CVVDP models
 };
 
 // What a run scores outside FFmpeg, and how: VMAF, NEG and VMAF v1 on the GPU, or PSNR, SSIM and XPSNR with libvmaf's

@@ -287,8 +287,12 @@ TEST(GpuVmaf, APlanIsReadAsItWasWritten) {
     EXPECT_TRUE(plan_from(plan_json(plan)).speed_on_cpu && !plan_from(plan_json(plan)).hdr.speed_on_cpu);
     plan.hdr.speed_on_cpu = true;
     EXPECT_TRUE(plan_from(plan_json(plan)).hdr.speed_on_cpu);
-    plan.vship = VshipPart{{"ssimulacra2"}, {"vulkan", "a GPU", 0, "5.1.2", GpuVendor::nvidia}};
+    CvvdpSettings display;
+    display.display.peak_luminance = 1500;
+    display.resize_to_display = true;
+    plan.vship = VshipPart{{"cvvdp"}, {"vulkan", "a GPU", 0, "5.1.2", GpuVendor::nvidia}, display};
     EXPECT_EQ(plan_json(plan_from(plan_json(plan))), plan_json(plan));
+    EXPECT_TRUE(plan_from(plan_json(plan)).vship->cvvdp.same_as(display));
 }
 
 // A VMAF pass keeps its pictures on the GPU beside nothing or beside metrics that take them there (VMAF YUV's U and

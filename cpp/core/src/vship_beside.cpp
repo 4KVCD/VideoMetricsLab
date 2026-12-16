@@ -24,7 +24,7 @@ VshipWork::VshipWork(const RunEnvironment& environment, const VmafOptions& optio
               .distorted = pair.distorted,
               .options = options,
               .backends = {},
-              .cvvdp = {}},
+              .cvvdp = part.cvvdp},
       plan{part.keys, part.device, pair.source_crop, pair.distorted_crop, {}, VshipBuild::fast} {}
 
 VshipBeside::VshipBeside(VshipWork& work, const PairRequest& pair, GpuFrameStream& source, GpuFrameStream& test,
@@ -63,6 +63,10 @@ void VshipBeside::open(const PairRequest& pair, bool in_memory) {
     frames_ = plan_frames(work_.request, work_.plan.keys);
     if (frames_.range.decode_start < next_frame_) {
         throw VshipUnavailableError("VMAF's pass begins after the first frame");
+    }
+    const std::optional<long long> end = frames_.range.decode_end;
+    if (pair.range.decode_end && (!end || *end > *pair.range.decode_end)) {
+        throw VshipUnavailableError("VMAF's pass ends before the last frame");
     }
     make_slots(in_memory);
     std::array<VshipScorers::Slots, 2> slots;

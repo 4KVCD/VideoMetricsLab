@@ -405,8 +405,14 @@ is calculated on the CPU, not on another GPU, so a GPU kept free (one that is
 encoding, say) stays free. The choice takes effect when the app is next
 started; the command line's `--gpu` chooses for one run.
 
-A video's GPU metrics run side by side while they fit what a typical GPU (an
-RTX 3070) has room for: light ones beside a heavy one (VMAF beside
+On an NVIDIA GPU, VMAF, SSIMULACRA2, Butteraugli and CVVDP are calculated in
+one pass, which decodes each video once; their scores come together, at its end.
+Where the GPU has too little free memory for all, those that need the most are
+calculated after it, each in a pass of its own. So are they for some videos (4:2:2
+and 4:4:4, say) and CVVDP for a range in frames or milliseconds.
+
+GPU metrics that do not share a pass run side by side while they fit what a
+typical GPU (an RTX 3070) has room for: light ones beside a heavy one (VMAF beside
 SSIMULACRA2, Butteraugli or CVVDP, say), not two heavy ones. Settings >
 Metrics > GPU metrics > **Calculate more GPU metrics at the same time** lets
 twice as much share the GPU (SSIMULACRA2 beside Butteraugli or CVVDP, say). It

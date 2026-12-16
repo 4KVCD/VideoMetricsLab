@@ -103,6 +103,7 @@ ParsedScores parse_log(const std::filesystem::path& log_path, double fps,
 // calculated in a pass of Vship's own.
 struct VshipWish {
     std::vector<std::string> keys;
+    CvvdpSettings cvvdp;  // the display CVVDP models
     PerceptualTaskOutput output;
 
     bool refused() const { return !output.failures.empty(); }

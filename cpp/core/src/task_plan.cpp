@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
-#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,7 +11,9 @@
 
 #include "job_parts.h"
 #include "task_plan_parts.h"
+#include "vml/append.h"
 #include "vml/chroma_vmaf.h"
+#include "vml/compared_range.h"
 #include "vml/crop_detect.h"
 #include "vml/device.h"
 #include "vml/ffmpeg_run.h"
@@ -542,29 +543,35 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
     return arranged;
 }
 
-std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, int capacity, int width, int height,
-                                         bool deep) {
-    const auto is_vships = [](const MetricTask& task) { return task.kind == TaskKind::perceptual; };
+std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, int capacity, bool cvvdp_joins, int width,
+                                         int height, bool deep) {
     const auto vmaf = std::ranges::find_if(tasks, [](const MetricTask& task) { return task.feeds_vship; });
-    const auto vship = std::ranges::find_if(tasks, is_vships);
-    if (vmaf == tasks.end() || std::ranges::count_if(tasks, is_vships) != 1 ||
-        vship->metric_keys != std::vector<std::string>{"ssimulacra2"}) {
+    if (vmaf == tasks.end() || capacity == gpu_pass_alone || vmaf->gpu_cost.weight >= gpu_runs_alone_weight) {
         return tasks;
     }
-    GpuCost& cost = vmaf->gpu_cost;
-    const GpuLoad vmaf_running{1, cost.weight, cost.memory_mb, &tasks, cost.weight};
-    if (!gpu_admits(vmaf_running, vship->gpu_cost, &tasks, std::numeric_limits<int>::max(), capacity)) {
-        return tasks;  // the memory is asked for as the pass starts (GpuShare::fits)
-    }
-    cost.beside = std::min(cost.weight, vship->gpu_cost.weight);
-    cost.weight += vship->gpu_cost.weight;
     // One process: its decoders and its device are there once.
-    cost.memory_mb +=
-        vship->gpu_cost.memory_mb - gpu_task_cost(true, {}, width, height, false, 0, deep).memory_mb;
-    vmaf->vship_beside = std::exchange(vship->metric_keys, {});
-    vmaf->metric_keys.insert(vmaf->metric_keys.end(), vmaf->vship_beside.begin(), vmaf->vship_beside.end());
-    vship->stands_by = true;
+    const int process_mb = gpu_task_cost(true, {}, width, height, false, 0, deep).memory_mb;
+    GpuCost& cost = vmaf->gpu_cost;
+    int heaviest = cost.weight;
+    for (MetricTask& vship : tasks) {
+        if (vship.kind != TaskKind::perceptual || (contains(vship.metric_keys, "cvvdp") && !cvvdp_joins)) {
+            continue;
+        }
+        vship.memory_beside_mb = vship.gpu_cost.memory_mb - process_mb;
+        vship.stands_by_for = std::exchange(vship.metric_keys, {});
+        append(vmaf->vship_beside, vship.stands_by_for);
+        append(vmaf->metric_keys, vship.stands_by_for);
+        heaviest = std::max(heaviest, vship.gpu_cost.weight);
+        cost.weight += vship.gpu_cost.weight;
+        cost.memory_mb += vship.memory_beside_mb;
+        cost.beside = cost.weight - heaviest;
+    }
     return tasks;
+}
+
+bool vmafs_pass_has_cvvdps_frames(const VmafOptions& options) {
+    const ComparedRange range = options.compared_range();
+    return options.n_subsample == 1 && (range.whole() || range.in_seconds());
 }
 
 }  // namespace vml

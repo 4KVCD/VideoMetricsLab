@@ -122,7 +122,8 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
             task.gpu_cost.memory_mb += task.gpu_cost.memory_mb > 0 ? more : 0;
         }
     }
-    return share_vmafs_pass(std::move(tasks), gpu_capacity, width, height, deep);
+    return share_vmafs_pass(std::move(tasks), gpu_capacity, vmafs_pass_has_cvvdps_frames(job.options), width, height,
+                            deep);
 }
 
 long long pixels_of(const VideoInfo& video) { return static_cast<long long>(video.width) * video.height; }
@@ -187,7 +188,7 @@ JobRun::JobRun(Scheduler& scheduler, std::size_t index, const VmafJob& job)
                 estimate_total_frames(job.source_info, job.options,
                                       job.options.resample_test ? nullptr : &job.distorted_info)) {
     finished_tasks_ = static_cast<std::size_t>(std::ranges::count_if(
-        plan_, [](const MetricTask& task) { return task.stands_by; }));  // until it is queued (queue_vships_pass)
+        plan_, [](const MetricTask& task) { return task.stands_by(); }));  // until queued (queue_vships_passes)
 }
 
 bool JobRun::vmaf_family_on_gpu(std::size_t task) const {
@@ -227,7 +228,7 @@ std::string JobRun::task_name(std::size_t task) const {
 std::string JobRun::describe() const {
     std::string calculating;
     for (std::size_t task = 0; task < tasks_.size(); ++task) {
-        if (!plan_[task].stands_by) {
+        if (!plan_[task].stands_by()) {
             calculating += (calculating.empty() ? "" : "; ") + task_name(task);
         }
     }
@@ -352,6 +353,7 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
     }
     options.vmaf_on_gpu = vmaf_family_on_gpu(task);
     options.vship_beside = plan_[task].vship_beside;
+    options.cvvdp_beside = job_.cvvdp;
     ComparisonResult result = scheduler_.runner(
         job_, options,
         [this, task](long long current, long long total, double fps) { report_progress(task, current, total, fps); },
@@ -511,46 +513,60 @@ bool JobRun::make_wrong_tasks_again(std::size_t ended) {
     return !wrong.empty();
 }
 
-void JobRun::leave_to_vships_pass(std::size_t task, ComparisonResult* output, std::string why, Restart restart) {
-    MetricTask& planned = plan_[task];
-    std::vector<std::string> left;
-    for (const std::string& key : planned.vship_beside) {
-        if (output != nullptr && output->has_metric(key)) {
-            continue;
-        }
-        left.push_back(key);
-        if (output != nullptr) {
-            if (auto reason = output->metric_failures.extract(key)) {
-                why = std::move(reason.mapped());
+void JobRun::leave_to_vships_passes(std::size_t task, ComparisonResult* output, const std::string& why,
+                                    Restart restart) {
+    for (std::size_t own = 0; own < plan_.size(); ++own) {
+        std::vector<std::string> left;
+        std::string reason = why;
+        for (const std::string& key : plan_[own].stands_by_for) {
+            if (output != nullptr && output->has_metric(key)) {
+                continue;
+            }
+            if (output != nullptr) {
+                if (auto failure = output->metric_failures.extract(key)) {
+                    reason = std::move(failure.mapped());
+                }
+            }
+            if (contains(plan_[task].vship_beside, key)) {  // else it has left before
+                left.push_back(key);
             }
         }
+        if (!left.empty()) {
+            leave_to(task, own, left, reason, restart);
+        }
     }
-    const auto vships = std::ranges::find_if(plan_, [](const MetricTask& other) { return other.stands_by; });
-    if (vships == plan_.end()) {
-        return;
+}
+
+void JobRun::leave_what_does_not_fit(std::size_t task, int room_mb) {
+    while (plan_[task].gpu_cost.memory_mb > room_mb && !plan_[task].vship_beside.empty()) {
+        // Of the tasks that stand by and have nothing yet
+        const auto beside_mb = [](const MetricTask& other) {
+            return other.stands_by() && other.metric_keys.empty() ? other.memory_beside_mb : -1;
+        };
+        const auto most = std::ranges::max_element(plan_, {}, beside_mb);
+        leave_to(task, static_cast<std::size_t>(most - plan_.begin()), most->stands_by_for,
+                 "the GPU has too little free memory for all in one", Restart::none);
     }
-    if (output != nullptr) {  // those it has left before
-        std::erase_if(output->metric_failures,
-                      [&vships](const auto& failure) { return contains(vships->metric_keys, failure.first); });
+}
+
+void JobRun::leave_to(std::size_t task, std::size_t own, const std::vector<std::string>& keys, const std::string& why,
+                      Restart restart) {
+    MetricTask& planned = plan_[task];
+    for (std::vector<std::string>* from : {&planned.metric_keys, &planned.vship_beside}) {
+        std::erase_if(*from, [&keys](const std::string& key) { return contains(keys, key); });
     }
-    if (left.empty()) {
-        return;
-    }
-    for (std::vector<std::string>* keys : {&planned.metric_keys, &planned.vship_beside}) {
-        std::erase_if(*keys, [&left](const std::string& key) { return contains(left, key); });
-    }
+    planned.gpu_cost.memory_mb -= plan_[own].memory_beside_mb;  // for when the task is made again
     tasks_[task].pass_clock.rename(planned.metric_keys);
-    vships->metric_keys = left;
-    const auto own = static_cast<std::size_t>(vships - plan_.begin());
-    tell_state([&](StateWriter& video) { video.leaves_to(task, own, left, restart); });
-    logger.info(name() + ": " + metric_labels(left, " and ") + " gets a pass of its own, after VMAF's: " +
+    append(plan_[own].metric_keys, keys);
+    tell_state([&](StateWriter& video) { video.leaves_to(task, own, keys, restart); });
+    logger.info(name() + ": " + metric_labels(keys, " and ") + " gets a pass of its own, after VMAF's: " +
                 std::string(without_full_stop(why)));
 }
 
-void JobRun::queue_vships_pass() {
+void JobRun::queue_vships_passes() {
     for (std::size_t task = 0; task < plan_.size(); ++task) {
-        if (plan_[task].stands_by && !plan_[task].metric_keys.empty()) {
-            plan_[task].stands_by = false;
+        if (plan_[task].stands_by() && !plan_[task].metric_keys.empty()) {
+            plan_[task].stands_by_for.clear();
             again_.push_back(task);
             --finished_tasks_;
         }
@@ -665,7 +681,7 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
     const std::lock_guard lock(mutex_);
     TaskState& state = tasks_[task];
     if (status.kind == StatusKind::gpu_vmaf_failed) {
-        leave_to_vships_pass(task, nullptr, status.text, Restart::error);  // Vship's stay on the GPU
+        leave_to_vships_passes(task, nullptr, status.text, Restart::error);  // Vship's stay on the GPU
     }
     begin_another_attempt(task, status);
     tell_state([&](StateWriter& video) { video.says(task, status); });
@@ -714,11 +730,11 @@ void JobRun::name_pass(std::size_t task, const std::vector<std::string>& keys, b
     open_pass(task, keys);
 }
 
-bool JobRun::run_task(std::size_t task, bool fits_gpu) {
+bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
     {
         const std::lock_guard lock(mutex_);
-        if (!fits_gpu) {  // the two libraries' scorers together: one after the other they take less
-            leave_to_vships_pass(task, nullptr, "the GPU has too little free memory for both", Restart::none);
+        if (gpu_room_mb) {
+            leave_what_does_not_fit(task, *gpu_room_mb);
         }
         open_pass(task, plan_[task].metric_keys);
         tell_state([&](StateWriter& video) { video.takes(task); });
@@ -768,11 +784,11 @@ bool JobRun::run_task(std::size_t task, bool fits_gpu) {
     const std::lock_guard lock(mutex_);
     TaskState& state = tasks_[task];
     if (!error || (!holds<Cancelled>(error) && failure_cause(error) == FailureCause::other)) {
-        leave_to_vships_pass(task, output ? &*output : nullptr,
-                             error ? "VMAF failed: " + failure_of(error).first : std::string(), Restart::error);
+        leave_to_vships_passes(task, output ? &*output : nullptr,
+                               error ? "VMAF failed: " + failure_of(error).first : std::string(), Restart::error);
     }
     if (plan_[task].feeds_vship) {
-        queue_vships_pass();
+        queue_vships_passes();
     }
     // An FFmpeg or VMAF task's frames are its result's: its last progress report comes before its end. A perceptual
     // task's passes have told their scores themselves (report_pass)
