@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VideoMetricsLab – 19 video quality metrics on any GPU: VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, CVVDP, MS-SSIM, CAMBI</title>
-<meta name="description" content="VideoMetricsLab is a free app for Windows and macOS for measuring and comparing video quality: 19 metrics including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, accelerated on NVIDIA, AMD, Intel and Apple GPUs, with frame-exact A/B playback.">
+<title>VideoMetricsLab – 19 Video Quality Metrics on Any GPU (VMAF, SSIMULACRA2, Butteraugli, CVVDP)</title>
+<meta name="description" content="VideoMetricsLab is a free, open-source C++ app for Windows and macOS that calculates 19 video quality metrics—including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM, and XPSNR—accelerated on NVIDIA, AMD, Intel, and Apple GPUs with 120 fps 4K HDR A/B playback.">
 <meta name="google-site-verification" content="khz6kFVBMw_XA6MR3O0ZY50uRV8lDeD94mxHsrn5VeI">
 <link rel="canonical" href="https://4kvcd.github.io/VideoMetricsLab/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="VideoMetricsLab – video quality metrics on any GPU">
-<meta property="og:description" content="Measure and compare video encodes: 19 metrics including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR on NVIDIA, AMD, Intel and Apple GPUs.">
+<meta property="og:title" content="VideoMetricsLab – 19 Video Quality Metrics on Any GPU">
+<meta property="og:description" content="Measure and compare video encodes 2x–15x faster on CPU and 10x–37x faster on GPU: 19 exact metrics on NVIDIA, AMD, Intel, and Apple GPUs, plus 120 fps 4K HDR frame-exact A/B playback.">
 <meta property="og:url" content="https://4kvcd.github.io/VideoMetricsLab/">
 <meta property="og:image" content="https://4kvcd.github.io/VideoMetricsLab/img/v3.0-dark/02-metric-graphs.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -26,169 +26,977 @@
   "url": "https://4kvcd.github.io/VideoMetricsLab/",
   "downloadUrl": "https://github.com/4KVCD/VideoMetricsLab/releases/latest",
   "codeRepository": "https://github.com/4KVCD/VideoMetricsLab",
-  "description": "A free app for Windows and macOS for measuring and comparing video quality: 19 metrics including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, accelerated on NVIDIA, AMD, Intel and Apple GPUs."
+  "description": "Free, open-source C++ app for Windows and macOS for measuring and comparing video quality: 19 metrics including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM, and XPSNR, accelerated on NVIDIA, AMD, Intel, and Apple GPUs."
 }
 </script>
 <style>
 :root {
-  --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --card: #f6f8fa; --line: #d1d9e0;
-  --accent: #0969da; --accent-fg: #ffffff;
+  --bg: #ffffff;
+  --bg-subtle: #f6f8fa;
+  --card: #ffffff;
+  --card-alt: #f6f8fa;
+  --fg: #111827;
+  --muted: #4b5563;
+  --line: #e5e7eb;
+  --line-strong: #d1d5db;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --accent-fg: #ffffff;
+  --green: #059669;
+  --green-soft: rgba(5, 150, 105, 0.12);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.12);
+  --radius: 12px;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --card: #151b23; --line: #3d444d;
-    --accent: #4493f8; --accent-fg: #0d1117;
+  :root:not([data-theme="light"]) {
+    --bg: #0b0f17;
+    --bg-subtle: #111827;
+    --card: #131a26;
+    --card-alt: #182132;
+    --fg: #f3f4f6;
+    --muted: #9ca3af;
+    --line: #232e42;
+    --line-strong: #334155;
+    --accent: #3b82f6;
+    --accent-hover: #60a5fa;
+    --accent-soft: rgba(59, 130, 246, 0.16);
+    --accent-fg: #ffffff;
+    --green: #34d399;
+    --green-soft: rgba(52, 211, 153, 0.14);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.55);
   }
 }
+:root[data-theme="dark"] {
+  --bg: #0b0f17;
+  --bg-subtle: #111827;
+  --card: #131a26;
+  --card-alt: #182132;
+  --fg: #f3f4f6;
+  --muted: #9ca3af;
+  --line: #232e42;
+  --line-strong: #334155;
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.16);
+  --accent-fg: #ffffff;
+  --green: #34d399;
+  --green-soft: rgba(52, 211, 153, 0.14);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--fg);
-  font: 16px/1.6 -apple-system, "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif; }
-main { max-width: 960px; margin: 0 auto; padding: 32px 16px 64px; }
-h1 { font-size: 2.4rem; margin: 0 0 8px; letter-spacing: -0.02em; }
-h2 { font-size: 1.5rem; margin: 48px 0 12px; }
-h3 { font-size: 1.1rem; margin: 24px 0 6px; }
-p.lead { font-size: 1.15rem; color: var(--muted); margin: 0 0 24px; }
-a { color: var(--accent); }
-.buttons { display: flex; flex-wrap: wrap; gap: 12px; margin: 24px 0 8px; }
-.button { display: inline-block; padding: 10px 20px; border-radius: 8px; font-weight: 600;
-  text-decoration: none; border: 1px solid var(--line); color: var(--fg); background: var(--card); }
-.button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
-.note { color: var(--muted); font-size: 0.9rem; }
-.news { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; margin: 32px 0; }
-.news h2 { margin: 0 0 8px; font-size: 1.2rem; }
-ul { padding-left: 1.3em; }
-li { margin: 4px 0; }
-figure { margin: 24px 0; }
-figure img { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; display: block; }
-figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 6px; }
-ul.metric-list li { margin-bottom: 6px; }
-footer { border-top: 1px solid var(--line); margin-top: 56px; padding-top: 16px; color: var(--muted); font-size: 0.9rem; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* Navigation */
+header.nav {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  border-bottom: 1px solid var(--line);
+}
+.nav-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.brand {
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--fg);
+  letter-spacing: -0.02em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.brand:hover { text-decoration: none; }
+.version-pill {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  font-size: 0.92rem;
+}
+.nav-links a { color: var(--muted); font-weight: 500; }
+.nav-links a:hover { color: var(--fg); text-decoration: none; }
+.nav-actions { display: flex; align-items: center; gap: 10px; }
+.theme-btn {
+  background: var(--card-alt);
+  border: 1px solid var(--line);
+  color: var(--fg);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.theme-btn:hover { border-color: var(--line-strong); }
+
+/* Layout */
+.container { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+section { padding: 64px 0; }
+section.alt { background: var(--bg-subtle); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+
+/* Hero */
+.hero {
+  padding: 64px 0 56px;
+  text-align: center;
+  background: radial-gradient(ellipse 80% 50% at 50% -10%, var(--accent-soft), transparent 70%);
+}
+.hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-bottom: 20px;
+  box-shadow: var(--shadow-sm);
+}
+.hero-badge strong { color: var(--accent); }
+.hero h1 {
+  font-size: clamp(2.2rem, 5vw, 3.4rem);
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  margin: 0 auto 16px;
+  max-width: 820px;
+}
+.hero p.lead {
+  font-size: clamp(1.05rem, 2vw, 1.22rem);
+  color: var(--muted);
+  max-width: 720px;
+  margin: 0 auto 28px;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 22px;
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 0.96rem;
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: var(--fg);
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.btn:hover { text-decoration: none; transform: translateY(-1px); border-color: var(--accent); }
+.btn.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+.btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.sm { padding: 7px 14px; font-size: 0.86rem; border-radius: 8px; }
+.meta-line {
+  font-size: 0.88rem;
+  color: var(--muted);
+  max-width: 680px;
+  margin: 0 auto 36px;
+}
+.hero-shot {
+  max-width: 1000px;
+  margin: 0 auto;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+  background: #0d1117;
+}
+.hero-shot img { width: 100%; height: auto; display: block; }
+
+/* Stat strip */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-top: 36px;
+  text-align: left;
+}
+.stat {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  box-shadow: var(--shadow-sm);
+}
+.stat-num {
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+  line-height: 1.2;
+}
+.stat-label { font-size: 0.88rem; color: var(--muted); margin-top: 4px; }
+
+/* Section headers */
+.section-head { margin-bottom: 28px; max-width: 760px; }
+.section-head h2 {
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  letter-spacing: -0.025em;
+  margin: 0 0 8px;
+}
+.section-head p { color: var(--muted); margin: 0; font-size: 1.02rem; }
+
+/* What's new card */
+.release-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 24px 28px;
+  box-shadow: var(--shadow-sm);
+}
+.release-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.release-top h2 { margin: 0; font-size: 1.35rem; }
+.release-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px 24px;
+  padding-left: 1.2em;
+  margin: 0;
+}
+.release-grid li { margin: 0; color: var(--muted); }
+.release-grid li strong { color: var(--fg); }
+
+/* Tables */
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.93rem;
+}
+th, td {
+  padding: 12px 16px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+th {
+  background: var(--card-alt);
+  font-weight: 600;
+  font-size: 0.84rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+tr:last-child td { border-bottom: none; }
+tbody tr:hover { background: color-mix(in srgb, var(--accent-soft) 35%, transparent); }
+.speed {
+  display: inline-block;
+  font-weight: 700;
+  color: var(--green);
+  background: var(--green-soft);
+  padding: 2px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.fps-detail { color: var(--muted); font-size: 0.86rem; display: block; margin-top: 2px; }
+.chip {
+  display: inline-block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--card-alt);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.chip.gpu { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.note { color: var(--muted); font-size: 0.88rem; margin-top: 12px; }
+
+/* Feature cards */
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+}
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 22px 24px;
+  box-shadow: var(--shadow-sm);
+}
+.card h3 { margin: 0 0 12px; font-size: 1.12rem; letter-spacing: -0.01em; }
+.card ul { margin: 0; padding-left: 1.15em; }
+.card li { margin: 8px 0; color: var(--muted); font-size: 0.94rem; }
+.card li strong { color: var(--fg); }
+
+/* Screenshot gallery */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.tab-btn {
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tab-btn:hover { border-color: var(--line-strong); color: var(--fg); }
+.tab-btn.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+.gallery-panel { display: none; }
+.gallery-panel.active { display: block; }
+.gallery-panel figure { margin: 0; }
+.gallery-panel img {
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+  display: block;
+}
+.gallery-panel figcaption {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+/* Code block & quick install */
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 20px;
+}
+pre.cli-code {
+  margin: 0;
+  padding: 18px 20px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: #0d1117;
+  color: #e6edf3;
+  font: 0.86rem/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  overflow-x: auto;
+  box-shadow: var(--shadow-sm);
+}
+pre.cli-code .cm { color: #8b949e; }
+pre.cli-code .kw { color: #79c0ff; }
+pre.cli-code .str { color: #a5d6ff; }
+
+/* Lightbox */
+.zoomable { cursor: zoom-in; }
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(5, 8, 15, 0.9);
+  backdrop-filter: blur(6px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  cursor: zoom-out;
+}
+.lightbox.open { display: flex; }
+.lightbox img {
+  max-width: 96vw;
+  max-height: 92vh;
+  border-radius: 10px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7);
+}
+.lightbox-close {
+  position: fixed;
+  top: 16px;
+  right: 20px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Final CTA band */
+.cta-band {
+  text-align: center;
+  background: radial-gradient(ellipse 70% 80% at 50% 100%, var(--accent-soft), transparent 70%);
+}
+.cta-band h2 { font-size: clamp(1.6rem, 3vw, 2.2rem); margin: 0 0 10px; letter-spacing: -0.025em; }
+.cta-band p { color: var(--muted); max-width: 600px; margin: 0 auto 24px; }
+
+/* Footer */
+footer {
+  border-top: 1px solid var(--line);
+  padding: 36px 0 48px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+.footer-links { display: flex; flex-wrap: wrap; gap: 18px; }
+.footer-links a { color: var(--muted); }
+.footer-links a:hover { color: var(--fg); }
+
+/* Responsive */
+@media (max-width: 900px) {
+  .stats { grid-template-columns: repeat(2, 1fr); }
+  .grid-3, .grid-2 { grid-template-columns: 1fr; }
+  .release-grid { grid-template-columns: 1fr; }
+  .nav-links { display: none; }
+}
+@media (max-width: 520px) {
+  .stats { grid-template-columns: 1fr; }
+  section { padding: 44px 0; }
+}
 </style>
 </head>
 <body>
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="#">VideoMetricsLab <span class="version-pill">v3.2</span></a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#whats-new">What's New</a>
+      <a href="#benchmarks">Benchmarks</a>
+      <a href="#metrics">19 Metrics</a>
+      <a href="#features">Features</a>
+      <a href="#screenshots">Screenshots</a>
+    </nav>
+    <div class="nav-actions">
+      <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle color theme">Theme</button>
+      <a class="btn primary sm" href="https://github.com/4KVCD/VideoMetricsLab/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
+
 <main>
-<h1>VideoMetricsLab</h1>
-<p class="lead">Video quality metrics on any GPU, and frame-exact A/B comparison of your encodes.</p>
+  <section class="hero">
+    <div class="container">
+      <div class="hero-badge"><strong>v3.2 Released</strong> &middot; Native 4:2:2 / 4:4:4 / ProRes decoding &amp; AVX-512 speedups</div>
+      <h1>19 Video Quality Metrics on Any GPU, With Frame-Exact A/B Playback</h1>
+      <p class="lead">Measure and compare video encodes 2x–15x faster on CPU and 10x–37x faster on GPU across VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM, and XPSNR—on NVIDIA, AMD, Intel, and Apple GPUs.</p>
+      <div class="buttons">
+        <a class="btn primary" href="https://github.com/4KVCD/VideoMetricsLab/releases/latest">Download v3.2 (Windows &amp; macOS)</a>
+        <a class="btn" href="https://github.com/4KVCD/VideoMetricsLab">View on GitHub</a>
+        <a class="btn" href="https://github.com/4KVCD/VideoMetricsLab/releases/tag/v3.2">Release Notes</a>
+      </div>
+      <p class="meta-line">Free &amp; open source (MIT) &middot; Native C++ app for Windows 10/11 (x64) &amp; macOS 14.4+ (Apple Silicon) &middot; Requires FFmpeg 9+ (auto-downloaded on Windows).</p>
 
-<p>VideoMetricsLab is a free app for Windows and macOS for measuring and comparing video quality. Add a source
-and any number of encodes, and it calculates up to 19 metrics in one run, among them VMAF, HDR VMAF, SSIMULACRA2,
-Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, accelerated on NVIDIA, AMD, Intel and
-Apple GPUs. Per-frame graphs and the Worst Frames tab show exactly where each encode falls behind,
-and frame-exact playback switches instantly between the source and each encode, so you can see the differences
-the scores point to. It's built for anyone tuning encoders, comparing codecs or settings, or checking a release
-before it ships.</p>
+      <div class="hero-shot">
+        <img class="zoomable" src="img/v3.0-dark/02-metric-graphs.png" width="3500" height="2013" alt="VideoMetricsLab Metric Graphs showing per-frame VMAF curves, distribution statistics, and signed per-frame delta between encodes">
+      </div>
 
-<div class="buttons">
-  <a class="button primary" href="https://github.com/4KVCD/VideoMetricsLab/releases/latest">Download for Windows or macOS</a>
-  <a class="button" href="https://github.com/4KVCD/VideoMetricsLab">Source code on GitHub</a>
+      <div class="stats">
+        <div class="stat">
+          <div class="stat-num">19 Metrics</div>
+          <div class="stat-label">VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, CVVDP, MS-SSIM, CAMBI, CIEDE2000 &amp; more</div>
+        </div>
+        <div class="stat">
+          <div class="stat-num">10x–37x Faster</div>
+          <div class="stat-label">Typical GPU speedups over stock CPU (2x–15x on CPU via SIMD; CIEDE2000 up to 126x)</div>
+        </div>
+        <div class="stat">
+          <div class="stat-num">All 4 GPU Makers</div>
+          <div class="stat-label">NVIDIA, AMD, Intel, and Apple Silicon—with hardware decoding</div>
+        </div>
+        <div class="stat">
+          <div class="stat-num">100% Exact Scores</div>
+          <div class="stat-label">Matches official implementations with zero accuracy shortcuts</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="whats-new" style="padding-top: 16px;">
+    <div class="container">
+      <div class="release-card">
+        <div class="release-top">
+          <h2>What's New in v3.2</h2>
+          <a href="https://github.com/4KVCD/VideoMetricsLab/releases/tag/v3.2">Read full v3.2 changelog &rarr;</a>
+        </div>
+        <ul class="release-grid">
+          <li><strong>Native &amp; GPU 4:2:2, 4:4:4, and ProRes 422 decoding:</strong> Up to 3–4x faster than external FFmpeg pipes, with hardware decoding on NVIDIA, Intel, AMD (Vulkan), and Apple Silicon.</li>
+          <li><strong>Major CPU SIMD &amp; AVX-512 speedups:</strong> Up to 4x faster CIEDE2000, 2.7x faster PSNR-HVS-M, ~2x faster VMAF &amp; CAMBI, 43–64% faster Butteraugli, and up to 46% less CPU on XPSNR.</li>
+          <li><strong>Major GPU &amp; AV2 speedups:</strong> Up to 3.6–5.4x faster GPU CAMBI, 94% faster SSIMULACRA2 on Apple Silicon, 34–90% faster HDR VMAF, and 62% faster AV2 decoding.</li>
+          <li><strong>Faster workflow &amp; better UX:</strong> Up to 12.6x faster late-range seeking, background black-bar detection, redesigned per-video progress lines, smarter update notices, and automatic shifted-crop detection.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="benchmarks" class="alt">
+    <div class="container">
+      <div class="section-head">
+        <h2>Faster Than FFmpeg's libvmaf Filter</h2>
+        <p>Measured on a 4K HDR10 HEVC pair (3840&times;2160) on a typical gaming PC (RTX 3070 + Core i7-10700), producing identical scores.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Workload</th>
+              <th>vs. FFmpeg Default</th>
+              <th>vs. FFmpeg (16 Threads)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>VMAF</strong></td>
+              <td>
+                <span class="speed">&gt;70x GPU</span> <span class="fps-detail">3.4 &rarr; 239 fps (decoder-limited)</span>
+                <span class="speed" style="margin-top:6px;">7x CPU</span> <span class="fps-detail">3.4 &rarr; 23.8 fps</span>
+              </td>
+              <td>
+                <span class="speed">&gt;11x GPU</span> <span class="fps-detail">21.6 &rarr; 239 fps (decoder-limited)</span>
+              </td>
+            </tr>
+            <tr>
+              <td><strong>VMAF + PSNR + SSIM + MS-SSIM</strong></td>
+              <td>
+                <span class="speed">236x GPU</span> <span class="fps-detail">0.5 &rarr; 119 fps</span>
+                <span class="speed" style="margin-top:6px;">21x CPU</span> <span class="fps-detail">0.5 &rarr; 10.4 fps</span>
+              </td>
+              <td>
+                <span class="speed">30x GPU</span> <span class="fps-detail">4.0 &rarr; 119 fps</span>
+                <span class="speed" style="margin-top:6px;">2.6x CPU</span> <span class="fps-detail">4.0 &rarr; 10.4 fps</span>
+              </td>
+            </tr>
+            <tr>
+              <td><strong>XPSNR</strong></td>
+              <td><span class="fps-detail">Multithreaded by default in FFmpeg</span></td>
+              <td><span class="speed">&gt;6.9x</span> <span class="fps-detail">35 &rarr; 243 fps (decoder-limited)</span></td>
+            </tr>
+            <tr>
+              <td><strong>PSNR</strong></td>
+              <td><span class="fps-detail">Multithreaded by default in FFmpeg</span></td>
+              <td><span class="speed">&gt;2.2x</span> <span class="fps-detail">116 &rarr; 251 fps (decoder-limited)</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">Measured with v3.1.1 against FFmpeg (libvmaf) once started; v3.2 CPU scoring is even faster. "Decoder-limited" means the RTX 3070's single hardware decoder (shared by both videos) is saturated—the metric itself is faster than shown.</p>
+    </div>
+  </section>
+
+  <section id="metrics">
+    <div class="container">
+      <div class="section-head">
+        <h2>All 19 Metrics — Optimized for Every CPU and GPU</h2>
+        <p>Score any number of test encodes in one run. Every CPU metric is SIMD-optimized (AVX2, AVX-512, NEON) and GPU metrics use custom Vulkan shaders across NVIDIA, AMD, Intel, and Apple GPUs. YUV metrics can also display separate Y, U, and V columns.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th>Runs On</th>
+              <th>CPU vs. Stock</th>
+              <th>GPU vs. Stock</th>
+              <th>How It's Accelerated</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>VMAF v0.6.1</strong> &amp; <strong>VMAF NEG</strong></td>
+              <td><span class="chip gpu">CPU &amp; GPU</span></td>
+              <td><span class="speed">2.0–2.1x</span></td>
+              <td><span class="speed">10.3–14.4x</span> <span class="fps-detail">3.2–4.4x vs. libvmaf CUDA</span></td>
+              <td>Custom exact-integer Vulkan shaders + direct GPU decoder handover + shared NEG/multi-model features; AVX2/AVX-512/NEON SIMD on CPU</td>
+            </tr>
+            <tr>
+              <td><strong>VMAF v1</strong></td>
+              <td><span class="chip gpu">CPU &amp; GPU</span></td>
+              <td><span class="speed">2.0–2.1x</span></td>
+              <td><span class="speed">9.6–15.6x</span></td>
+              <td>All features (ADM3, motion3, CAMBI, SpEED) ported to Vulkan across all 4 GPU makers; faster SpEED solver &amp; SIMD on CPU</td>
+            </tr>
+            <tr>
+              <td><strong>HDR VMAF</strong></td>
+              <td><span class="chip gpu">CPU &amp; GPU</span></td>
+              <td><span class="speed">1.5x</span></td>
+              <td><span class="speed">13.8x</span></td>
+              <td>GPU-side PQ/HDR color conversion + Vulkan feature shaders + direct decoder handover; fused NEON conversion on Apple Silicon</td>
+            </tr>
+            <tr>
+              <td><strong>VMAF YUV (6:1:1)</strong></td>
+              <td><span class="chip gpu">CPU &amp; GPU</span></td>
+              <td>&mdash;</td>
+              <td>&mdash;</td>
+              <td>Single shared Vulkan context across Y, U, and V with direct GPU decoder copies (no stock implementation)</td>
+            </tr>
+            <tr>
+              <td><strong>SSIMULACRA2</strong></td>
+              <td><span class="chip gpu">CPU &amp; GPU</span></td>
+              <td><span class="speed">1.8–2.7x</span></td>
+              <td><span class="speed">Up to 1.6x</span></td>
+              <td>Optimized Vulkan compute shaders + direct VRAM handover + shared pass with VMAF; multithreaded in-app C++ CPU engine (no external tools)</td>
+            </tr>
+            <tr>
+              <td><strong>Butteraugli</strong></td>
+              <td><span class="chip gpu">CPU &amp; GPU</span></td>
+              <td><span class="speed">1.8–2.7x</span></td>
+              <td><span class="speed">1.75–2.5x</span></td>
+              <td>Optimized Vulkan shaders + direct VRAM handover + shared pass with VMAF; parallelized 3-norm &amp; vectorized CPU passes (up to 3.2 GB less RAM)</td>
+            </tr>
+            <tr>
+              <td><strong>ColorVideo VDP</strong></td>
+              <td><span class="chip gpu">GPU Only</span></td>
+              <td>&mdash;</td>
+              <td><span class="speed">1.6–2.4x</span></td>
+              <td>Optimized Vulkan compute shaders + direct VRAM handover + single-pass sharing alongside VMAF</td>
+            </tr>
+            <tr>
+              <td><strong>MS-SSIM</strong> &amp; <strong>MS-SSIM YUV</strong></td>
+              <td><span class="chip gpu">CPU &amp; GPU</span></td>
+              <td><span class="speed">4.2–4.7x</span></td>
+              <td><span class="speed">25.3–36.8x</span></td>
+              <td>Custom multi-scale Vulkan shaders + direct GPU decoder handover; AVX2/AVX-512/NEON SIMD + shared helper threads on CPU</td>
+            </tr>
+            <tr>
+              <td><strong>CAMBI</strong></td>
+              <td><span class="chip gpu">CPU &amp; GPU</span></td>
+              <td><span class="speed">4.7–5.1x</span></td>
+              <td><span class="speed">9.0–11.8x</span></td>
+              <td>Rewritten Vulkan shaders with GPU-side pooling &amp; Apple/Intel-tuned passes; run-length SIMD column counting on CPU</td>
+            </tr>
+            <tr>
+              <td><strong>CIEDE2000</strong></td>
+              <td><span class="chip gpu">CPU &amp; GPU</span></td>
+              <td><span class="speed">13.4–14.8x</span></td>
+              <td><span class="speed">100–126x</span></td>
+              <td>Custom Vulkan color-difference shader + direct GPU decoder handover; AVX2/AVX-512/NEON SIMD + identical-pixel skipping on CPU</td>
+            </tr>
+            <tr>
+              <td><strong>XPSNR</strong></td>
+              <td><span class="chip">CPU</span></td>
+              <td><span class="speed">7.4–7.9x</span></td>
+              <td>&mdash;</td>
+              <td>Ported in-app with AVX2/AVX-512/NEON SIMD; shares GPU VMAF's decode instead of decoding videos a second time</td>
+            </tr>
+            <tr>
+              <td><strong>PSNR-HVS-M (8:1:1)</strong></td>
+              <td><span class="chip">CPU</span></td>
+              <td><span class="speed">3.6–5.0x</span></td>
+              <td>&mdash;</td>
+              <td>Custom AVX2/AVX-512/NEON SIMD kernels scaled cleanly across CPU threads</td>
+            </tr>
+            <tr>
+              <td><strong>SSIM</strong> &amp; <strong>SSIM YUV (6:1:1)</strong></td>
+              <td><span class="chip">CPU</span></td>
+              <td><span class="speed">6.3–10.2x</span></td>
+              <td>&mdash;</td>
+              <td>Custom AVX2/AVX-512/NEON SIMD kernels; shares GPU VMAF's decode (18% less CPU on letterboxed films)</td>
+            </tr>
+            <tr>
+              <td><strong>PSNR</strong>, <strong>PSNR YUV (6:1:1)</strong> &amp; <strong>avg. dB</strong></td>
+              <td><span class="chip">CPU</span></td>
+              <td><span class="speed">1.2–1.7x</span></td>
+              <td>&mdash;</td>
+              <td>Custom AVX2/AVX-512/NEON SIMD kernels; shares GPU VMAF's decode (supports both avg. MSE and avg. dB)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">v3.2 speedups measured on an RTX 5090 + Core Ultra 9 285K (24 threads) on 1080p &amp; 4K Big Buck Bunny (4K HDR10 for HDR VMAF) against FFmpeg 9.0.1's filters, libjxl tools, and stock Vship Vulkan. Powered by <a href="https://github.com/4KVCD/libvmaf-fast">libvmaf-fast</a> and <a href="https://github.com/4KVCD/Vship-fast">Vship-fast</a>.</p>
+    </div>
+  </section>
+
+  <section id="features" class="alt">
+    <div class="container">
+      <div class="section-head">
+        <h2>Built for Real Encoding Workflows</h2>
+        <p>Everything you need to tune encoders, compare codecs, verify releases, and automate quality pipelines—in one fast native C++ app.</p>
+      </div>
+      <div class="grid-3">
+        <div class="card">
+          <h3>Native Decoding &amp; Alignment</h3>
+          <ul>
+            <li><strong>Hardware &amp; in-app decoding:</strong> H.264, HEVC, AV1, VP9, VVC, AV2, ProRes 422, 4:2:2 &amp; 4:4:4 (8/10-bit), raw <code>.266</code>/<code>.265</code>/<code>.yuv</code> streams, plus an experimental GPU VVC decoder on Windows.</li>
+            <li><strong>Automatic video alignment:</strong> GPU-accelerated content matching automatically aligns videos with different lengths, start offsets, different releases, or short clips cut from a full film.</li>
+            <li><strong>Smart black-bar &amp; shifted-crop detection:</strong> HandBrake-accurate auto detection (with automatic shifted-crop alignment), Source-only mode, or manual crops.</li>
+            <li><strong>Film grain &amp; resolution tests:</strong> Score VVC, AV1, and AFGS1 film grain on or off, and run custom resolution tests up to <strong>27x faster</strong> than FFmpeg.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>120 fps 4K HDR Video Compare</h3>
+          <ul>
+            <li><strong>Instant A/B switching:</strong> Hold <strong>S</strong> to toggle seamlessly between the reference and any encode at up to 120 fps in 4K HDR, with 25%–800% zoom on pure black.</li>
+            <li><strong>True HDR &amp; film grain:</strong> Native HDR10/HLG playback on HDR displays, real-time VVC film-grain synthesis, and up to 7.1 surround audio with Bluetooth latency sync.</li>
+            <li><strong>Looping &amp; frame stepping:</strong> Frame-exact seeking, persistent loop ranges (in frames or milliseconds), and metric-aware worst-frame markers on the timeline.</li>
+            <li><strong>Batch &amp; native-res still exports:</strong> Save side-by-side PNG frame pairs at multiple timestamps or each video's native resolution via GUI or <code>vml-cli stills</code>.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Worst Frames &amp; Weak Segments</h3>
+          <ul>
+            <li><strong>Dedicated Worst Frames tab:</strong> Pinpoints each encode's 10, 25, or 50 worst dips and weakest stretches on an interactive graph and sortable lists.</li>
+            <li><strong>Custom weak-segment profiles:</strong> Define your own score thresholds or use built-in presets for animation, CGI, grainy film, HDR, and low-bitrate previews.</li>
+            <li><strong>One-click visual inspection:</strong> Double-click any worst frame or weak segment to jump straight to that exact frame in Video Compare.</li>
+            <li><strong>Worst-frame stepping:</strong> Step through a chosen metric's worst frames or weak segments (<code>W</code>) right inside Video Compare.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Graphs, Bitrate &amp; BD-rate</h3>
+          <ul>
+            <li><strong>Per-frame Metric Graphs:</strong> Persistent per-video colors (with color-blind palette), floating pointer-dodging readout, 2-video difference graphs, and right-click jump to Video Compare.</li>
+            <li><strong>Instant range stats:</strong> Shift+drag across any graph or enter millisecond/frame bounds to see mean, median, lows, and thresholds for just that range.</li>
+            <li><strong>Bitrate Viewer:</strong> Inspect video-only bitrate by frame, second, or GOP with I/P/B frame markers—without running any metrics.</li>
+            <li><strong>Built-in BD-rate calculator:</strong> Measure exact bitrate savings at equal quality across every metric from scored runs or CSV/JSON files, including partial-range encodes.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Extensive CLI for Scripts &amp; AI Agents</h3>
+          <ul>
+            <li><strong>Full headless parity:</strong> Batch multi-reference runs (<code>--batch</code>), <code>bitrate</code>, <code>bdrate</code>, <code>align</code>, <code>stills</code>, <code>report</code>, and <code>saved</code> cache management.</li>
+            <li><strong>Quality gates &amp; tuning:</strong> Fail pipelines automatically with <code>--require "vmaf&gt;=95"</code> or <code>--fail-on-segments</code>, find bitrates/CRFs with <code>target</code>, and compare runs with <code>diff</code>.</li>
+            <li><strong>Built for automation &amp; agents:</strong> Machine-readable <code>describe</code> schema and <code>inspect</code> probe, up-front flag validation, stable exit/error codes, <code>--progress jsonl</code>, and JSON Schemas for every output.</li>
+            <li><strong>Timeouts &amp; comparison lists:</strong> Save/run reusable comparison lists (<code>--save-list</code> / <code>--list</code>), set run/video timeouts, and score raw <code>.yuv</code>/bitstream files.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Saved Results, Exports &amp; Modern UI</h3>
+          <ul>
+            <li><strong>Fast SQLite Saved Results:</strong> Lists 100,000 saved comparisons in ~12 s, survives moved/renamed/remuxed files, and includes <strong>Relocate files</strong> and <strong>Health Reports</strong>.</li>
+            <li><strong>One-click exports &amp; alerts:</strong> Bundle scores, graphs, worst frames, and weak segments as CSV/JSON/ZIP (optionally auto-exported after each run), with Discord, Telegram, Pushover, Slack, Gotify, ntfy, Pushbullet, or webhook notifications.</li>
+            <li><strong>VML Modern UI:</strong> 9 light/dark themes, custom accent colors, 20 languages, customizable keyboard shortcuts (<code>F1</code> cheat sheet), and full screen-reader accessibility.</li>
+            <li><strong>Crash-isolated &amp; fast C++:</strong> Native C++ app with isolated GPU worker processes so driver issues never crash the window.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="screenshots">
+    <div class="container">
+      <div class="section-head">
+        <h2>Inside VideoMetricsLab</h2>
+        <p>Explore all seven tabs of the VML Modern interface. Click any screenshot to zoom in.</p>
+      </div>
+      <div class="tabs" role="tablist" aria-label="App screenshots">
+        <button class="tab-btn active" type="button" data-tab="videos" role="tab" aria-selected="true">Videos</button>
+        <button class="tab-btn" type="button" data-tab="graphs" role="tab" aria-selected="false">Metric Graphs</button>
+        <button class="tab-btn" type="button" data-tab="worst" role="tab" aria-selected="false">Worst Frames</button>
+        <button class="tab-btn" type="button" data-tab="compare" role="tab" aria-selected="false">Video Compare</button>
+        <button class="tab-btn" type="button" data-tab="bitrate" role="tab" aria-selected="false">Bitrate Viewer</button>
+        <button class="tab-btn" type="button" data-tab="bdrate" role="tab" aria-selected="false">BD-rate</button>
+        <button class="tab-btn" type="button" data-tab="saved" role="tab" aria-selected="false">Saved Results</button>
+      </div>
+
+      <div class="gallery-panel active" data-panel="videos">
+        <figure>
+          <img class="zoomable" src="img/v3.0-dark/01-videos.png" width="3500" height="2013" loading="lazy" alt="Videos tab with H.264, HEVC, AV1, and VVC test encodes and metric scores">
+          <figcaption><strong>Videos:</strong> Configure each encode independently, inspect codec and bitrate details, and calculate up to 19 metrics in one run.</figcaption>
+        </figure>
+      </div>
+      <div class="gallery-panel" data-panel="graphs">
+        <figure>
+          <img class="zoomable" src="img/v3.0-dark/02-metric-graphs.png" width="3500" height="2013" loading="lazy" alt="Metric Graphs showing per-frame VMAF curves, statistics, and signed delta">
+          <figcaption><strong>Metric Graphs:</strong> Compare per-frame curves and distribution statistics, with a floating readout showing each encode's score and signed delta.</figcaption>
+        </figure>
+      </div>
+      <div class="gallery-panel" data-panel="worst">
+        <figure>
+          <img class="zoomable" src="img/v3.0-dark/06-worst-frames.png" width="3500" height="2013" loading="lazy" alt="Worst Frames tab showing lowest-scoring frames and weak stretches">
+          <figcaption><strong>Worst Frames:</strong> Pinpoint each encode's worst frames and weak stretches, then double-click any row to inspect it in Video Compare.</figcaption>
+        </figure>
+      </div>
+      <div class="gallery-panel" data-panel="compare">
+        <figure>
+          <img class="zoomable" src="img/v3.0-dark/03-video-compare.jpg" width="3500" height="2013" loading="lazy" alt="Frame-exact Video Compare switching between source and encode">
+          <figcaption><strong>Video Compare:</strong> Hold S to switch instantly between the reference and any encode during 120 fps 4K HDR playback, or step frame by frame.</figcaption>
+        </figure>
+      </div>
+      <div class="gallery-panel" data-panel="bitrate">
+        <figure>
+          <img class="zoomable" src="img/v3.0-dark/04-bitrate-viewer.png" width="3500" height="2013" loading="lazy" alt="Bitrate Viewer plotting video-only bitrate by frame">
+          <figcaption><strong>Bitrate Viewer:</strong> Inspect video-only bitrate by frame, second, or GOP with I/P/B frame markers—no metric calculation required.</figcaption>
+        </figure>
+      </div>
+      <div class="gallery-panel" data-panel="bdrate">
+        <figure>
+          <img class="zoomable" src="img/v3.0-dark/05-bd-rate.png" width="3500" height="2013" loading="lazy" alt="BD-rate tab comparing x265 against x264 across four clips">
+          <figcaption><strong>BD-rate:</strong> Measure how much bitrate one encoder saves over another at equal quality across every metric, from scored runs or CSV/JSON files.</figcaption>
+        </figure>
+      </div>
+      <div class="gallery-panel" data-panel="saved">
+        <figure>
+          <img class="zoomable" src="img/v3.0-dark/07-saved-results.png" width="3500" height="2013" loading="lazy" alt="Saved Results tab listing scored comparisons">
+          <figcaption><strong>Saved Results:</strong> Browse, reopen, export, relocate, or audit every comparison you've ever scored without re-adding the video files.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="cli-install" class="alt">
+    <div class="container">
+      <div class="section-head">
+        <h2>Quick Start: GUI &amp; Command Line</h2>
+        <p>Run interactively in the desktop app, or automate encoding pipelines and quality gates with <code>vml-cli</code>.</p>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Install (Windows &amp; macOS)</h3>
+          <ul>
+            <li><strong>Windows 10 / 11 (x64):</strong> Download and extract the zip from <a href="https://github.com/4KVCD/VideoMetricsLab/releases/latest">Releases</a> and run <code>VideoMetricsLab.exe</code>. If FFmpeg 9+ isn't on <code>PATH</code>, the app offers to download a SHA-256–verified build automatically.</li>
+            <li><strong>macOS 14.4+ (Apple Silicon):</strong> Install FFmpeg via <code>brew install ffmpeg-full</code>, extract the zip, and open <code>VideoMetricsLab.app</code> (first launch: <em>System Settings &gt; Privacy &amp; Security &gt; Open Anyway</em>).</li>
+            <li><strong>Optional GPU:</strong> Any NVIDIA, AMD, Intel, or Apple GPU unlocks Vulkan metric acceleration and hardware decoding.</li>
+          </ul>
+        </div>
+        <div>
+<pre class="cli-code"><span class="cm"># Score multiple encodes with a quality gate &amp; JSON output</span>
+<span class="kw">vml-cli</span> compare source.mkv encode_*.mkv \
+  -m vmaf,ssimulacra2,cvvdp --require <span class="str">"vmaf&gt;=95"</span> --json results.json
+
+<span class="cm"># Check alignment or inspect video metadata before scoring</span>
+<span class="kw">vml-cli</span> align source.mkv clip.mkv
+<span class="kw">vml-cli</span> inspect source.mkv --json
+
+<span class="cm"># Machine-readable CLI schema for scripts &amp; AI agents</span>
+<span class="kw">vml-cli</span> describe</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta-band">
+    <div class="container">
+      <h2>Ready to Measure Your Encodes Faster?</h2>
+      <p>Free, open source under the MIT license, and built in native C++ for Windows and macOS.</p>
+      <div class="buttons">
+        <a class="btn primary" href="https://github.com/4KVCD/VideoMetricsLab/releases/latest">Download VideoMetricsLab v3.2</a>
+        <a class="btn" href="https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/USER_GUIDE.md">Read the User Guide</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Enlarged screenshot">
+  <button class="lightbox-close" id="lightboxClose" type="button">Close (Esc)</button>
+  <img id="lightboxImg" src="" alt="">
 </div>
-<p class="note">Windows 10 or 11 (x64), or macOS 14.4 or later on Apple silicon. Needs FFmpeg 9 or newer with
-libvmaf: on Windows the app offers to download it, on macOS it is installed separately. Free and open source, under the MIT licence.</p>
-
-<section class="news">
-<h2>New in v3.2</h2>
-<p>v3.2 is a big performance update that speeds up most metrics on the GPU and CPU, adds extensive SIMD and AVX-512
-optimizations for most CPU metrics, decodes ProRes, 4:2:2 and 4:4:4 videos natively, on the GPU where possible, starts
-runs faster, adds a new status line, and fixes 34 bugs. See the
-<a href="https://github.com/4KVCD/VideoMetricsLab/releases/tag/v3.2">release notes</a>.</p>
-</section>
-
-<h2>Extensive CPU and GPU optimizations on all metrics on NVIDIA, AMD, Intel, and Apple</h2>
-<p>19 metrics, each calculated for any number of test videos in one run, on the GPU where it can, or on the CPU if you choose. Every CPU metric is SIMD optimized (AVX2 on x86, many with AVX-512 too, NEON on ARM), and the GPU versions are custom-written and optimized in Vulkan, for NVIDIA, AMD, Intel and Apple GPUs alike.</p>
-<ul class="metric-list">
-<li><strong>VMAF v0.6.1</strong>, Netflix's perceptual quality score, with models for standard and 4K viewing. Up to <strong>2.0x to 2.1x</strong> faster on CPU, <strong>10.3x to 14.4x</strong> faster on GPU compared to stock implementation, and <strong>3.2x to 4.4x</strong> faster than libvmaf's CUDA on NVIDIA.</li>
-<li><strong>VMAF NEG</strong>, VMAF that doesn't reward sharpening or contrast boosts. The same speed-ups as VMAF.</li>
-<li><strong>VMAF v1</strong>, Netflix's newer VMAF, including models for standard, phone, 4K and HFR viewing. Up to <strong>2.0x to 2.1x</strong> faster on CPU, <strong>9.6x to 15.6x</strong> faster on GPU compared to stock implementation.</li>
-<li><strong>HDR VMAF</strong>, Netflix's VMAF for HDR10 video, including models for standard, phone, 4K and HFR viewing. Up to <strong>1.5x</strong> faster on CPU, <strong>13.8x</strong> faster on GPU compared to stock implementation.</li>
-<li><strong>PSNR</strong> of the luma, and <strong>PSNR YUV</strong> of the Y, U and V planes weighted 6:1:1, by their mean error or their mean dB. Up to <strong>1.2x to 1.7x</strong> faster on CPU compared to stock implementation.</li>
-<li><strong>SSIM</strong> of the luma, and <strong>SSIM YUV</strong> of the Y, U and V planes weighted 6:1:1. Up to <strong>6.3x to 10.2x</strong> faster on CPU compared to stock implementation, which has no SSIM YUV.</li>
-<li><strong>XPSNR</strong>, PSNR weighted by how busy each part of the picture is. Up to <strong>7.4x to 7.9x</strong> faster on CPU compared to stock implementation.</li>
-<li><strong>SSIMULACRA2</strong>, a perceptual score made for modern codecs' artifacts, from the JPEG XL team. Up to <strong>1.8x to 2.7x</strong> faster on CPU than libjxl's tools, with far less memory, and up to <strong>1.6x</strong> faster on GPU than Vship.</li>
-<li><strong>Butteraugli</strong>, a perceptual distance: how visible the worst differences are. Up to <strong>1.8x to 2.7x</strong> faster on CPU than libjxl's tools, <strong>1.75x to 2.5x</strong> faster on GPU than Vship.</li>
-<li><strong>ColorVideo VDP</strong>, how visible the differences are on the display you choose, in color and HDR, scored for the displays you pick or automatically HDR or SDR to match the video. GPU only, <strong>1.6x to 2.4x</strong> faster than Vship.</li>
-<li><strong>MS-SSIM</strong>, SSIM at several scales. Up to <strong>4.2x to 4.7x</strong> faster on CPU, <strong>25.3x to 36.8x</strong> faster on GPU compared to stock implementation.</li>
-<li><strong>MS-SSIM YUV</strong>, MS-SSIM of the Y, U and V planes, weighted 6:1:1, on CPU and GPU (no stock implementation).</li>
-<li><strong>PSNR-HVS-M</strong>, PSNR weighted by what the eye sees and what detail masks. Up to <strong>3.6x to 5.0x</strong> faster on CPU compared to stock implementation.</li>
-<li><strong>CAMBI</strong>, Netflix's banding measure, of the test video alone. Up to <strong>4.7x to 5.1x</strong> faster on CPU, <strong>9.0x to 11.8x</strong> faster on GPU compared to stock implementation.</li>
-<li><strong>CIEDE2000</strong>, the color difference ΔE. Up to <strong>13.4x to 14.8x</strong> faster on CPU, <strong>100x to 126x</strong> faster on GPU compared to stock implementation.</li>
-<li><strong>VMAF YUV</strong>, VMAF of the Y, U and V planes, weighted 6:1:1, on CPU and GPU (no stock implementation).</li>
-</ul>
-<p class="note">The YUV metrics can show their separate Y, U and V scores in columns of their own.</p>
-
-<h2>Features</h2>
-
-<h3>Scoring</h3>
-<ul>
-<li>Film grain scored as viewers see it, or without it: VVC, AV1 and AFGS1 grain, at any bit depth.</li>
-<li>Resolution tests: how a video scores scaled down and back up, at any size, with your choice of scaling algorithm, up to <strong>27x</strong> faster than with FFmpeg's libvmaf on the CPU.</li>
-<li>VMAF and VMAF v1 on the GPU with <a href="https://github.com/4KVCD/libvmaf-fast">libvmaf-fast</a>, SSIMULACRA2, Butteraugli and ColorVideo VDP with <a href="https://github.com/4KVCD/Vship-fast">Vship-fast</a>, and stock Vship for any video you choose or when Vship-fast fails, on Vulkan, HIP (AMD) or CUDA (NVIDIA).</li>
-<li>GPU video decoding, with software decoding for the rest: VVC with Fraunhofer's VVdeC, <strong>1.4x-2.3x</strong> faster than FFmpeg's VVC decoder, AV2 with splot, <strong>3x-4x</strong> faster than dav2d at 10 bits, and an experimental GPU VVC decoder on Windows, which hands its pictures to the GPU metrics without a trip through system memory.</li>
-</ul>
-
-<h3>Compare and inspect</h3>
-<ul>
-<li>Frame-exact playback that switches instantly between the source and each encode (hold <strong>S</strong>), with zoom, at up to 120 fps in 4K HDR, in HDR on an HDR display, with film grain shown as it is scored and the soundtrack, up to 7.1.</li>
-<li>Metric curves, statistics and per-frame scores (per second for ColorVideo VDP), with each metric's best and worst results highlighted.</li>
-<li>Statistics for any range of frames: Shift+drag across a graph.</li>
-<li>Bitrate by frame, second or GOP, with each frame's type (I, P or B).</li>
-<li>A difference graph for 2 videos' scores and bitrate.</li>
-<li>Worst Frames: each encode's worst frames and weak stretches on a graph and in lists you can sort, with weak-segment rules of your own and presets for animation, grainy film, HDR and more; a double-click shows any of them in Video Compare.</li>
-<li>BD-rate calculation: how much bitrate one encoder saves over another at the same quality.</li>
-</ul>
-
-<h3>Workflow</h3>
-<ul>
-<li>Black bars found the way HandBrake finds them, or entered by hand, and resolution mismatches handled automatically.</li>
-<li>Results saved and reloaded automatically, found again after a video is renamed, moved or remuxed; a metric added later is the only one calculated.</li>
-<li>A Saved Results tab lists every comparison you have scored, to open, export or delete without adding the videos again.</li>
-<li>Metric scores for any range of a video, in seconds or frames, instantly if the video has already been scored.</li>
-<li>One-click saves on every graph, table and list, and one Export button for everything (results, per-frame scores, graphs, worst frames) as CSV or JSON, in a .zip file or a folder, also after every run if you like.</li>
-<li>A notification when a run ends: Pushover, Discord, Gotify, ntfy, Pushbullet, Slack, Telegram or a webhook.</li>
-<li>A redesigned window in nine light and dark looks with an accent color of your own, keyboard shortcuts for the main actions, full keyboard and screen-reader use, in 20 languages.</li>
-<li>Drag and drop videos, sort and reorder the list and the metric columns.</li>
-<li>Raw video files such as .266 open directly, with their frame rate read from the stream.</li>
-<li>A command line, <code>VideoMetricsLab-cli</code>, for scripts: comparisons, bitrate and BD-rate, quality gates that fail a run below a score, <code>target</code> to find the bitrate or CRF that reaches a score, saved results, JSON progress and exit codes a script can act on. It also reads raw video streams and .yuv files.</li>
-<li>A native C++ app.</li>
-</ul>
-
-<h2>Screenshots</h2>
-<figure>
-<img src="img/v3.0-dark/01-videos.png" width="3500" height="2013" loading="lazy" alt="VideoMetricsLab's Videos tab with H.264, HEVC, AV1 and VVC test encodes, their scores in every metric, and the Film grain option">
-<figcaption>Videos: configure each test encode, inspect its codec and bitrate, and calculate many metrics in one run.</figcaption>
-</figure>
-<figure>
-<img src="img/v3.0-dark/02-metric-graphs.png" width="3500" height="2013" loading="lazy" alt="Per-frame VMAF graph, statistics and per-frame delta for two test encodes">
-<figcaption>Metric graphs: per-frame curves and statistics, with both encodes' values and their difference at the same moment.</figcaption>
-</figure>
-<figure>
-<img src="img/v3.0-dark/06-worst-frames.png" width="3500" height="2013" loading="lazy" alt="Worst Frames tab with the VVC encode's lowest-scoring frames and weak stretches on a graph and in lists">
-<figcaption>Worst Frames: each encode's worst frames and weak stretches, to step through in Video Compare.</figcaption>
-</figure>
-<figure>
-<img src="img/v3.0-dark/03-video-compare.jpg" width="3500" height="2013" loading="lazy" alt="Frame-exact Video Compare view switching between the source and an encode">
-<figcaption>Video Compare: switch instantly between the source and each encode during playback, or step to an exact frame.</figcaption>
-</figure>
-<figure>
-<img src="img/v3.0-dark/04-bitrate-viewer.png" width="3500" height="2013" loading="lazy" alt="Bitrate Viewer showing two test encodes' bitrate by frame">
-<figcaption>Bitrate Viewer: bitrate by frame, second or GOP, without calculating any metric.</figcaption>
-</figure>
-<figure>
-<img src="img/v3.0-dark/05-bd-rate.png" width="3500" height="2013" loading="lazy" alt="BD-rate tab with x265 against x264 on four test clips, and one clip's rate curves">
-<figcaption>BD-rate: how much bitrate one encoder saves over another at the same quality, for every metric.</figcaption>
-</figure>
-<figure>
-<img src="img/v3.0-dark/07-saved-results.png" width="3500" height="2013" loading="lazy" alt="Saved Results tab listing the scored comparisons of the four test encodes">
-<figcaption>Saved Results: every comparison you have scored, to open, export or delete without adding the videos again.</figcaption>
-</figure>
 
 <footer>
-VideoMetricsLab by 4KVCD ·
-<a href="https://github.com/4KVCD/VideoMetricsLab">GitHub</a> ·
-<a href="https://github.com/4KVCD/VideoMetricsLab/releases">Releases</a> ·
-<a href="https://github.com/4KVCD/VideoMetricsLab/blob/master/CHANGELOG.md">Changelog</a> ·
-<a href="https://github.com/4KVCD/VideoMetricsLab/discussions">Discussions</a> ·
-MIT licence
+  <div class="container footer-inner">
+    <div>VideoMetricsLab by <strong>4KVCD</strong> &middot; MIT License</div>
+    <div class="footer-links">
+      <a href="https://github.com/4KVCD/VideoMetricsLab">GitHub</a>
+      <a href="https://github.com/4KVCD/VideoMetricsLab/releases/latest">Download</a>
+      <a href="https://github.com/4KVCD/VideoMetricsLab/blob/master/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/4KVCD/VideoMetricsLab/blob/master/docs/USER_GUIDE.md">User Guide</a>
+      <a href="https://github.com/4KVCD/VideoMetricsLab/discussions">Discussions</a>
+    </div>
+  </div>
 </footer>
-</main>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var toggle = document.getElementById('themeToggle');
+  var saved = localStorage.getItem('vml-theme');
+  if (saved === 'light' || saved === 'dark') root.setAttribute('data-theme', saved);
+  function label() {
+    var dark = root.getAttribute('data-theme') === 'dark' ||
+      (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+    toggle.textContent = dark ? 'Light' : 'Dark';
+  }
+  label();
+  toggle.addEventListener('click', function () {
+    var dark = root.getAttribute('data-theme') === 'dark' ||
+      (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+    var next = dark ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    localStorage.setItem('vml-theme', next);
+    label();
+  });
+
+  var btns = document.querySelectorAll('.tab-btn');
+  var panels = document.querySelectorAll('.gallery-panel');
+  btns.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var id = btn.getAttribute('data-tab');
+      btns.forEach(function (b) {
+        var on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      panels.forEach(function (p) {
+        p.classList.toggle('active', p.getAttribute('data-panel') === id);
+      });
+    });
+  });
+
+  var lb = document.getElementById('lightbox');
+  var lbImg = document.getElementById('lightboxImg');
+  function closeLb() { lb.classList.remove('open'); }
+  document.querySelectorAll('img.zoomable').forEach(function (img) {
+    img.addEventListener('click', function () {
+      lbImg.src = img.src;
+      lbImg.alt = img.alt;
+      lb.classList.add('open');
+    });
+  });
+  lb.addEventListener('click', closeLb);
+  document.getElementById('lightboxClose').addEventListener('click', closeLb);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeLb(); });
+})();
+</script>
 </body>
 </html>
