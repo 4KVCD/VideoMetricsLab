@@ -2,98 +2,101 @@
 
 ## v3.2
 
-v3.2 is a big performance update that speeds up most metrics on the GPU and CPU, adds extensive SIMD and AVX-512 optimizations for most CPU metrics, decodes ProRes, 4:2:2 and 4:4:4 videos natively, on the GPU where possible, starts runs faster, adds a new status line, and fixes 34 bugs.
+v3.2 adds native in-app and GPU decoding for 4:2:2, 4:4:4, and ProRes 422 video, speeds up most CPU metrics with new SIMD and AVX-512 code (including up to 4x faster CIEDE2000 and ~2x faster VMAF and CAMBI), and brings major GPU speedups (up to 5x faster CAMBI, 94% faster SSIMULACRA2 on Apple Silicon, and 62% faster AV2 decoding). It also cuts startup, range-seeking, black-bar detection, and bitrate-scanning times, adds a redesigned per-video progress display, smarter update notifications, automatic shifted-crop detection, and fixes a wide range of bugs.
 
-### New
-- **New status line:** a running video shows its progress, time left and speed, what the CPU and GPU are each working on, and which decoder it uses.
-- **ProRes, 4:2:2 and 4:4:4 videos are decoded in the app,** on the GPU where it can, instead of through FFmpeg. Resolution tests of these videos now have every metric.
-- **Stronger update notices:** "Update recommended" if you're more than 3 versions behind, "Important update" if your version got an urgent fix.
+### Performance and decoding
 
-### Performance
-**GPU metrics** (RTX 3070 unless noted)
-- **VMAF, SSIMULACRA2, Butteraugli and CVVDP share one pass** on NVIDIA and Apple GPUs, so each video is decoded once instead of up to four times: all four together are 13% faster at 1080p (14.8 -> 13.1 s) and 11% at 4K (30.2 -> 27.2 s) for a minute of video on an RTX 5090. VMAF with SSIMULACRA2 alone is 22% faster at 1080p and 39% at 4K on long videos, 46-50% on clips of 10-20 seconds. The scores now appear together when the pass is done. If the GPU is short of memory, the heaviest metrics get a pass of their own.
-- **4:2:2 and 4:4:4 videos:** VMAF is about 3-4x as fast at 4K (H.265 4:2:2 on an RTX 5090: 11.1 -> 2.8 s for 600 frames). NVIDIA, Intel and Apple GPUs decode them where the hardware can, the app's own CPU decoders do the rest.
-- **ProRes 422:** VMAF is over 4x as fast at 4K (RTX 5090: 10.0 -> 2.3 s for 600 frames). NVIDIA and AMD graphics cards decode it with a Vulkan decoder, Macs with their ProRes engine.
-- **HDR VMAF:** 34% faster at 4K (143 -> 192 fps). The HDR conversion needs fewer GPU steps.
-- **SSIMULACRA2:** about 2x as fast at 4K on a Mac (M1 Pro), 18-20% faster on AMD (Radeon 780M). Its shaders read pixels and blur more efficiently.
-- **CAMBI:** 3-5x as fast on a Mac, 50-67% faster on Intel graphics. Its filtering and pixel counting were rewritten, with special versions for Apple and Intel GPUs.
-- **VMAF v1:** 13-19% faster on Intel graphics. It skips parts of the picture that don't count, and integrated GPUs read frames without copying them first.
-- **VMAF on a Mac:** 14% faster at 4K (M1 Pro). Its VIF step now reads wider blocks of the picture at once.
-- **CIEDE2000 and MS-SSIM YUV** now run on the GPU at every video size.
+- **In-app and GPU decoding for 4:2:2 and 4:4:4 video:** 8-bit and 10-bit 4:2:2 and 4:4:4 videos (H.264, HEVC, AV1, VP9, VVC, AV2, MPEG-2, and FFV1) are now decoded directly inside the app instead of piped through external FFmpeg processes, making CPU-decoded VMAF 74–109% faster at 4K60 with ~1 GB less RAM. Hardware decoding is now used on supported GPUs:
+  - **NVIDIA:** Hardware decoding for H.264 4:2:2 and HEVC 4:2:2/4:4:4 with GPU chroma conversion (another 47–118% faster for VMAF on an RTX 5090; 4K60 HEVC 4:2:2 VMAF + SSIMULACRA2 drops from 18.0 s in v3.1.1 to 4.3 s).
+  - **Intel:** Hardware decoding for HEVC 4:2:2 and 4:4:4, cutting CPU time to roughly a quarter (38 → 7 CPU s for 4K60 VMAF on a Core Ultra 9 285K).
+  - **macOS:** VideoToolbox hardware decoding for HEVC 4:2:2 and 4:4:4, sharply reducing CPU usage on Apple Silicon.
+- **In-app and GPU decoding for ProRes 422:** ProRes Proxy, LT, 422, and HQ are now decoded directly inside the app (70–74% faster than external FFmpeg pipes on CPU alone) and GPU-accelerated where available:
+  - **Windows and Linux discrete GPUs (NVIDIA and AMD):** Hardware-accelerated via Vulkan compute-shader decoding with direct GPU handover (up to 2.3x faster than CPU decoding at 4K60 on an RTX 5090: VMAF 5.25 → 2.14 s; VMAF + SSIMULACRA2 9.71 → 4.85 s). Integrated GPUs stay on the CPU decoder.
+  - **macOS:** Uses Apple's VideoToolbox hardware ProRes engine directly inside the app.
+- **Major CPU metric speedups (SIMD: AVX2, AVX-512, NEON):** Every major CPU metric is faster with identical scores (whole-run numbers on an i7-10700 unless noted):
+  - **CIEDE2000:** 3.5–4.0x faster (1080p: 27 → 110 fps; 4K: 8 → 28 fps) via AVX2 SIMD and skipping identical pixels, plus another 5–13% less CPU time with AVX-512.
+  - **PSNR-HVS-M:** Up to 2.7x faster per thread with AVX2 (84–169% faster on a Core Ultra 9 285K), with further gains on AVX-512.
+  - **CAMBI:** ~2x faster (1080p: 232 → 458 fps; 4K: 55 → 115 fps) via faster pooling and run-length column counting, and up to 10% less CPU time on Apple Silicon via NEON.
+  - **VMAF and VMAF NEG:** 90–96% faster (1080p: 77 → 147 fps; 4K: 18 → 35 fps; VMAF + NEG together 17.3 → 9.1 s at 1080p and 18.5 → 9.8 s at 4K) via AVX2/AVX-512 SIMD and sharing common features when multiple VMAF models run together.
+  - **Butteraugli:** 43–64% faster (1080p: 7.6 → 12.5 fps; 4K: 1.5 → 2.15 fps) via parallelized 3-norm summation, vectorized half-resolution passes, and improved blur/ring handling; 26–36% faster at 4K on Apple M1 Pro.
+  - **XPSNR:** 18–34% less CPU time with AVX2, and 35–46% less CPU time with AVX-512.
+  - **SSIM and MS-SSIM:** Up to 23% less CPU time with AVX-512 (Zen 4, Zen 5, and newer Xeons), plus small improvements on all CPUs.
+  - **VMAF v1:** 9–12% faster (1080p: 137 → 149 fps; 4K: 34.3 → 38.5 fps) via a faster SpEED solver (up to 2.6x faster at 1080p) and NEON decimation on ARM.
+  - **HDR VMAF:** ~33% less CPU time for HDR color conversion on Apple Silicon via fused NEON passes, and 100–400 MB less committed memory on all CPUs.
+- **Major GPU metric speedups:** Rewritten and consolidated Vulkan compute shaders make nearly every GPU metric faster with identical scores:
+  - **CAMBI:** Up to 3.6x faster on NVIDIA (2.15 → 0.60 ms/frame at 3840x1608 on an RTX 5090), 2x faster on Intel integrated graphics (57.8 → 29.2 ms), and 4–5.4x faster on Apple Silicon (19.6 → 4.8 ms at 3840x1608; 37.8 → 7.0 ms at 4K on an M1 Pro) by keeping pooling on the GPU.
+  - **SSIMULACRA2:** 94% faster on Apple Silicon (62.6 → 32.2 ms at 4K on an M1 Pro) and 18–20% faster on AMD Radeon 780M.
+  - **HDR VMAF:** 34% faster at 4K on an RTX 3070 (143 → 192 fps), 1.9x faster GPU time on an RTX 5090 (2.04 → 1.08 ms at 3840x1608), 46% faster on Intel integrated graphics (51.9 → 35.5 ms), 30% faster on AMD Radeon 780M (10.55 → 8.11 s), and SpEED chroma now runs on the GPU on Apple Silicon.
+  - **VMAF v1:** 38% faster GPU time on an RTX 5090 (0.78 → 0.56 ms at 3840x1608), 47% faster on Intel integrated graphics (19.6 → 13.3 ms), 13% faster on AMD integrated graphics when CPU-decoded, and 11–18% faster on Apple Silicon with SpEED chroma moved to the GPU.
+  - **VMAF YUV (chroma):** 4.2x faster for U/V alone on an RTX 3070 (3.76 → 0.89 ms at 3840x1608) by consolidating into one GPU context and copying directly from the decoder. Odd-resolution VMAF YUV, MS-SSIM YUV, and CIEDE2000 now run on the GPU instead of falling back to the CPU.
+  - **VMAF (Apple Silicon):** 24% faster GPU time at 4K on an M1 Pro (13.2 → 10.7 ms/frame) using wider Vulkan tiles.
+  - **MS-SSIM and MS-SSIM YUV:** 4–9% faster GPU time on NVIDIA and Intel GPUs.
+- **Faster AV2 decoding:** AV2 decoding is 62% faster at 1080p (612 → 993 fps on 8 threads; peak memory increases from ~550 MB to ~1,000 MB).
+- **Faster range seeking, startup, black-bar detection, and bitrate scanning:**
+  - **Range seeking:** Ranged runs (`--frames` / time ranges) now seek directly to the start of the range for AV1 (including with film grain), VVC and HEVC with film grain (when the landing keyframe carries its own grain parameters), and MKV files without a header frame count—up to 12.6x faster for late ranges in VVC films (131.5 → 10.4 s). Seek proofs are now computed once per run and shared across passes.
+  - **Black-bar detection:** In the GUI, black-bar detection now runs in the background as soon as videos are added when set to Auto, so results are often ready before you start a run. AV1, VVC, and AV2 keyframe previews now decode in-process (VVC detection 2.5–3.5x faster), and clips where multiple preview timestamps share a keyframe decode that segment once instead of repeatedly (up to 4.5x faster on short 4K clips).
+  - **Startup and bitrate scanning:** Startup checks (video probing, FFmpeg verification, GPU checks, and pre-warming the next scoring process) now overlap in parallel, cutting short-run startup time by 15–47% (1–2 s faster on typical runs). Whole-file and range packet reads now run directly inside the app instead of spawning `ffprobe`, making Bitrate Viewer and CLI bitrate scans 25–56% faster.
+  - **Lower memory for reference fingerprinting:** Saved-score runs now reuse existing reference fingerprints instead of re-decoding five frames with FFmpeg, and new references limit fingerprint decoding to 4 threads per frame (cutting peak RAM roughly in half on high-core CPUs).
+- **Shared GPU passes and smarter metric scheduling:** VMAF, SSIMULACRA2, Butteraugli, and CVVDP can now share a single GPU pass on NVIDIA and Apple GPUs so each video is decoded once (including for 4:2:2, 4:4:4, and ProRes 422), spilling the heaviest metrics into follow-up passes if free VRAM is tight (now measured against actual system-wide GPU memory on Windows, and up to 75% of available unified memory on macOS instead of a fixed 6 GB cap). Light GPU metrics can also run alongside heavy ones, and slow CPU metrics now get their own pass so they no longer hold up GPU VMAF.
+  - On an RTX 3070, VMAF + SSIMULACRA2, VMAF + CVVDP, and VMAF + Butteraugli are 19–50% faster (with startup; 11–39% faster on long videos), and default metrics are 6–21% faster overall (3–4% on long videos; 12–13% on an RTX 5090, and 17–37% for 4:2:2, 4:4:4, and ProRes 422).
+- **Broader GPU decoding by default:** macOS now defaults to VideoToolbox GPU decoding for all supported codecs and bit depths (except interlaced H.264, which VideoToolbox rejects) to minimize CPU usage. Video alignment also decodes both videos on the GPU from 720p upward (above 720p on Intel, all sizes on macOS), cutting CPU usage roughly in half.
+- **Smoother Video Compare playback on macOS:** Metal frame pacing now holds frames for their proper display refresh duration on 120 Hz ProMotion displays (cutting wrong-duration frames from 21–56% down to ~0.3–4%), and Metal scaling no longer blocks frame presentation.
 
-**CPU metrics** (i7-10700 unless noted)
-- **VMAF:** about 1.9x as fast (1080p: 77 -> 147 fps, 4K: 18 -> 35 fps), with faster AVX2 code. New AVX-512 code adds about 23% on CPUs that support it.
-- **VMAF and VMAF NEG together:** about 1.9x as fast. The work they share is done only once.
-- **CIEDE2000:** 4x as fast at 1080p (27 -> 110 fps), 3.5x at 4K (8 -> 28 fps), with new AVX2 and NEON code. New AVX-512 code adds about 13%.
-- **CAMBI:** about 2x as fast (1080p: 232 -> 458 fps, 4K: 55 -> 115 fps). New AVX2 and NEON code handles areas of the same color in one step.
-- **XPSNR:** about 20% less CPU time at 1080p and usually 8-35% less at 4K, with faster AVX2 code (AMD Zen 3 to 5, newer Intel CPUs), and 35-46% less with AVX-512 (Ryzen 7 8845HS). A run often is not shorter, as decoding the video is the limit.
-- **SSIM and MS-SSIM:** up to 23% less CPU time on CPUs with AVX-512 (Ryzen 7000 and newer, recent Xeons). MS-SSIM runs 6-24% faster, depending on the number of threads (Ryzen 7 8845HS).
-- **Butteraugli:** 64% faster at 1080p, 43% at 4K. It combines several steps and spreads more of its work across CPU threads.
-- **VMAF v1:** 9% faster at 1080p, 12% at 4K, from faster AVX2 code.
-- **PSNR-HVS:** about 2.5x as fast per CPU thread with new AVX2 code, 4.5x on a Mac with NEON.
-- **Slow CPU metrics no longer hold up VMAF on the GPU,** because they now decode the videos separately. With MS-SSIM on the CPU at 4K, VMAF is done after 2.4 s instead of 12 s (150 frames).
+### New features
 
-**Everything else**
-- **Runs start about 1-1.5 s faster:** a single 1080p frame takes 1.9 instead of 3.2 s with the default metrics. Startup checks run at the same time, and scoring processes start ahead of time.
-- **Less CPU use:** the GPU now decodes every video it can, also on a Mac and when VML lines up two videos (lining up two 1080p videos on an RTX 5090: 13.9 -> 5.2 s of CPU time). On a Mac, PSNR or SSIM alone on 8-bit 1080p video can take longer.
-- **AV2 videos** are decoded 62% faster at 1080p (612 -> 993 fps on a Core Ultra 9 285K), with more memory (about 1 GB instead of 0.55 GB).
-- **Scoring a range deep inside a video starts sooner,** now also for AV1 and for VVC with film grain. VML jumps close to the range instead of decoding from the beginning.
-- **Black bars** are found in the background as soon as you add videos. The search is about 3x as fast for VVC, because only keyframes are decoded, and 75% faster for some 4K HEVC videos, because previews are decoded in parallel.
-- **A short clip from deep inside a film** is found in seconds instead of up to about 20 minutes. VML searches the film's keyframes first instead of every frame.
-- **Exporting many graphs** no longer freezes the window: 11 clips take 23 s instead of about 2 minutes. The graphs are drawn in the background.
-- **The first run on a new reference** uses about half the memory for the fingerprint VML later recognizes the video by.
+- **Redesigned per-video progress display:** Each active video now shows an overall progress bar, percentage (which never moves backward), and time remaining across all of its passes, along with dedicated live lines for CPU metrics, GPU metrics, and the decoder used for the reference and test video. The CLI uses the same unified progress model, with a clean single-line status on terminals and per-pass entries in `--progress jsonl`.
+- **Smarter update notifications:** Versions more than 3 releases behind now show a yellow **Update recommended** badge listing the missed releases and their summaries, while versions that have a newer point-release bug fix show a red **Important update** badge. Update checks now run completely off the UI thread with an 8-second timeout, so slow networks or Windows proxy lookups never delay startup or shutdown.
+- **Automatic detection of slightly shifted crops (by @jakejackson):** When an encode is cropped to the right dimensions but offset by a few pixels from the reference's picture (for example, leaving a thin strip of black bar on one edge), the app now detects the shift automatically, logs a warning, and compares only the overlapping picture area instead of silently producing ruined scores.
+- **Pause Video Compare when hidden on macOS:** Hiding the app with `Cmd+H` now pauses Video Compare playback and audio, matching minimize behavior.
 
 ### Bug fixes (9 by @jakejackson)
-**Wrong scores (recalculate these videos)**
-- AV1 videos whose bit depth changes partway, decoded on NVIDIA (since v2.4).
-- VMAF on the CPU for some narrow videos: 10-bit under 546 pixels wide on Windows, 8-bit under 552 wide on a Mac. The GPU was always right.
-- After changing the scaling algorithm, scores made with the old one could be shown (since v2.4).
-- An encode cropped a few lines differently from the source's black bars was compared shifted by those lines, with far too low scores.
-- CVVDP of a frame range was wrong when the test video starts later in the reference (since v3.1).
-- After choosing another reference, a video could be compared with the wrong frames of it.
-- With "Recognize scored test videos even after they're remuxed" on, AV1 and WMV files that list a cover picture first could show another encode's scores.
 
-**Runs and saved scores**
-- AMD: a run could hang at the end of a video, and VMAF v1 could fall back to slower decoding.
-- With two graphics cards, SSIMULACRA2, Butteraugli and CVVDP could wait forever.
-- Rare crash while searching for black bars in VVC videos.
-- VVC videos that use palette mode (screen recordings) failed to score or play.
-- Canceling lost the scores of passes already finished, for example SSIMULACRA2 while Butteraugli ran on the CPU.
-- A power cut could leave empty score or settings files.
-- AMD: HEVC videos cut from a longer one, for example with mkvmerge, could fall back to much slower decoding.
-- AV2 videos of another length than the reference could not be lined up with it (since v3.1).
-- Scores of videos that start later in the reference were not found again and were recalculated (since v3.1).
-- When the GPU's decoder failed partway, the video was calculated again twice instead of once.
-- The speed history behind time-left estimates was wiped when speeds.json was briefly locked, for example by antivirus.
+**Accuracy and data integrity**
+- Fixed scaled comparisons reusing saved scores from a different scaling algorithm (such as showing Lanczos scores when Bicubic was selected) and migrated misfiled score folders back to their correct algorithm.
+- Fixed AV1 videos whose bit depth changes mid-stream (8-bit to 10-bit) producing severely corrupted scores on NVIDIA GPUs.
+- Fixed VVC videos using palette mode failing to score; the app now detects palette mode up front and routes those files to FFmpeg since the built-in VVC decoder does not support it.
+- Fixed CPU VMAF and ADM-based metrics giving wrong scores on narrow 10-bit videos (widths of `32n+1` or `32n+2` up to 514 px) and on ARM CPUs for 8-bit widths divisible by 8 but not 16.
+- Fixed GPU VVC decoding applying film grain from skipped leading frames to the first frame after a seek or open-GOP cut, and stopped retaining film-grain metadata in memory for the entire duration of a film.
+- Fixed saved CVVDP scores for a sub-range of a video with a reference lead scoring the wrong timestamps, and fixed whole-video comparisons with a reference lead failing to reuse their saved per-frame scores.
+- Fixed videos whose embedded cover image is listed before the video stream being misidentified by their cover art when remux recognition is enabled, or reporting wrong frame counts and sizes.
+- Fixed a power loss or crash during a save potentially leaving an empty `settings.json` or empty saved-score files behind, and prevented unreadable or locked `settings.json` and `speeds.json` files from wiping out existing settings or speed history (including refusing Profile Import when settings could not be opened, by @jakejackson).
+- Fixed closing a second window (or running `vml-cli settings import` alongside an open window) overwriting settings changed in the first window, and prevented saving Settings from clobbering unknown settings written by newer versions.
+- Fixed `vml-cli` allowing an output file that is a hard link to an input video to overwrite the input (by @jakejackson), and rejected commands where two output options point to the same file.
+- Fixed cancelling a run mid-way discarding already-completed CPU SSIMULACRA2 scores while Butteraugli was running, and fixed a failing secondary CPU perceptual metric discarding an already-finished metric's score.
 
-**Video Compare**
-- Jumping shows the right frame in .ts, HEVC and 3D HEVC videos, and in H.264 videos on a Mac.
-- Closing a video no longer takes many seconds while the CPU is busy.
-- Mac: smoother playback, and hiding the app pauses the video.
-- "Next worst" no longer goes past the end of a shorter video.
-- A frame or time typed during playback is no longer overwritten, and Enter jumps to it.
-- A drop-down closed with Esc or a click elsewhere gives the keys back to the tab, so holding S shows the source again.
+**Decoding, GPU stability, and cancellation**
+- Fixed cancelling a GPU pass (via Cancel, Ctrl+C, or timeouts) abruptly terminating the process and triggering NVIDIA driver error Event 153 on some GPUs (such as the RTX 3070). Passes now shut down cleanly, and cancelling no longer hangs waiting for slow exits or leaves suspended `ffmpeg`/`ffprobe` processes behind on Windows.
+- Fixed VMAF v1 failing immediately on AMD GPUs when one video was GPU-decoded and the other was software-decoded, and fixed open-GOP HEVC range seeks returning frames out of order on AMD AMF.
+- Fixed AMD and Windows hardware decoders hanging indefinitely if a decoder stalls, and fixed several AMD Vulkan handover synchronization and memory bugs on device loss or allocation failure.
+- Fixed a startup hang on multi-GPU systems when the first GPU's Vulkan device cannot be initialized during GPU metric checks.
+- Fixed closing the Intel GPU decoder and Video Compare's native player stalling for 5–70+ seconds while the CPU is under heavy load.
+- Fixed a mid-run GPU decoder failure wasting an extra pass before falling back to the CPU, and fixed a transient GPU failure leaving VMAF v1 stuck on the CPU until restart.
+- Fixed CAMBI failing to initialize on the GPU leaving broken passes active for other metrics in the same Vulkan context.
+- Fixed opening multiple VVC decoders concurrently (such as during black-bar detection) occasionally crashing with a double-free.
+- Fixed mid-stream bit-depth or color-tag changes being misreported as resolution ("picture size") changes.
+- Fixed overwriting a video under the same filename while the app is open reusing stale cached decoder and timestamp facts from the old file, and fixed Windows symbolic links using the link's timestamp instead of the target file's.
 
-**Window, settings and command line**
-- Two open windows no longer undo each other's settings, and a damaged settings file is kept and reported.
-- A menu or dialog answered late could change the wrong videos.
-- Saved Results: Delete works again after a failed delete, and Reports no longer stop at a damaged file.
-- Metric Graphs: with many videos, the box under the mouse left some videos' scores out.
-- Command line: two outputs to the same file are refused instead of one overwriting the other.
-- Command line: an output that is a hard link to an input video is refused instead of overwriting the video.
-- F5 with a reference that can't be read no longer starts a run with the previous reference.
-- Import profiles is refused when settings.json couldn't be opened, instead of the profiles being lost at the next start.
-- With subsampling, a short range between two sampled frames was refused even for XPSNR alone, which scores every frame.
-- With subsampling, "frames compared" and the results file gave a wrong number of frames, sometimes past the video's end.
+**Video alignment and ranges**
+- Fixed finding a clip cut from deep inside a long film (past 30 s) taking up to ~20 minutes by decoding the whole film instead of locating it in seconds.
+- Fixed video alignment failing on AV2 videos of different lengths, and fixed switching the reference video leaving old frame leads attached to test rows.
+- Fixed ranged comparisons with subsampling refusing metrics that always score every frame (such as XPSNR) when the range falls between subsampling intervals (by @jakejackson), and fixed `settings.compared_frames` in JSON results reporting frames past the end of the range or video (by @jakejackson).
+- Fixed multi-display `--cvvdp-display` runs on aligned or lead-offset videos failing on additional displays or omitting the scored range's bitrate.
+- Fixed a comparison file with a time-based range keeping its old range if a new reference was chosen before the first finished loading.
 
-### Code improvements
-v3.2 includes a major refactoring of VML's code, with over 160 refactoring changes. It makes new features easier to add and bugs easier to find:
-- **Large files split by topic:** only 3 files still have more than 2,000 lines, down from 15. Decoding, scoring, saved scores, the command line and Metric Graphs were reorganized the most.
-- **Metrics are defined in one place:** what a metric is called and what calculates it now sit in one list. If a new metric is missing something, the build or a test fails, instead of VML showing a wrong score.
-- **Duplicated code removed:** for example, the GPU metrics now open their videos through the same code.
-- **Clearer internal states:** what a running video is doing is now a defined state instead of text that other code had to search. The new status line is built on this.
-- **Cleanup:** unused code and outdated comments were removed.
-- **Faster testing:** the full scoring test takes 1.4 minutes instead of 5.9 (RTX 5090), with 45 targeted cases instead of 80.
+**Video Compare, graphs, exports, and UI**
+- Fixed Video Compare overwriting a frame number or timestamp while you are typing it during playback, and fixed closing a Video Compare dropdown with `Esc` trapping keyboard shortcuts (both by @jakejackson).
+- Fixed Video Compare seeks in MPEG-TS files landing on the wrong keyframe or ending playback, HEVC seeks briefly showing a frame from before the seek, open-GOP H.264 seeks on macOS showing wrong frames, HEVC/VVC end-of-sequence NAL units misaligning later frames, and raw 3D (MV-HEVC) streams seeking to half the requested frame number.
+- Fixed Video Compare audio tracks that start late allocating gigabytes of silence or crashing the app.
+- Fixed Video Compare native playback not rescaling properly when moving the window between monitors with different DPI scaling, and fixed `Next worst` trying to jump past the end of a newly added shorter video.
+- Fixed `Save as...` in Video Compare, Metric Graphs, Worst Frames, and the Bitrate Viewer saving the live state after the dialog closed instead of what was shown when you clicked Save, and fixed exporting graphs freezing the window.
+- Fixed Metric Graphs' floating readout covering too much of the plot with many metrics, hiding all videos on short windows, truncating wide scores, or showing unshortened filenames on the difference line.
+- Fixed typing a time into one end of a graph range shifting the other end, and fixed inaccurate tooltips/legends (PSNR YUV infinity note, PSNR-HVS-M infinity tooltip, Worst Frames legend colors, and a false whole-file bitrate warning on ranged BD-rate runs).
+- Fixed `Saved Results > Reports` and `vml-cli saved audit` crashing on a single corrupted score file, and fixed `Delete...` leaving half-deleted folders or staying disabled after an error.
+- Fixed `F5` starting a run when the typed reference path could not be read (by @jakejackson), importing a `Test both` run file losing its variant type, and `vml-cli compare --list` failing when a comparison file requests VMAF YUV without VMAF.
+- Fixed `vml-cli devices` reporting CPU instead of GPU for CAMBI, CIEDE2000, MS-SSIM, and HDR VMAF when the GPU engine calculates them, and fixed `--json FILE` not being written if stdout closed early.
+- Fixed settings saves and FFmpeg path checks blocking the UI thread, and fixed screen readers (VoiceOver, Narrator) not triggering the Pause button or checkable appearance/plot controls.
+- Fixed custom themes (Dim, Paper, Desert, Mocha, Joker, Nitrate, Phosphor) not applying their own colors to hints, badges, and the FFmpeg banner, and fixed quick second clicks on Health Report / Report Card column headers not reversing the sort order.
+- Fixed macOS `Locate ffmpeg` resolving Homebrew symlinks to versioned Cellar paths that break after Homebrew updates, fixed an intermittent macOS `Bad address` error when launching `ffmpeg`, fixed a per-frame memory leak in Metal scaling, and fixed a rare macOS crash when closing Video Compare during window notifications.
 
 ## v3.1.1
 
