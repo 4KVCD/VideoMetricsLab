@@ -2,7 +2,7 @@
 
 **19 video quality metrics on any GPU—2x–15x faster on CPU and 10x–37x faster on GPU—with 120 fps 4K HDR frame-exact A/B playback.**
 
-[Download v3.2 (Windows & macOS)](https://github.com/4KVCD/VideoMetricsLab/releases/latest) · [Website](https://4kvcd.github.io/VideoMetricsLab/) · [User Guide](docs/USER_GUIDE.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/4KVCD/VideoMetricsLab/discussions)
+[Download v3.2 (Windows & macOS)](https://github.com/4KVCD/VideoMetricsLab/releases/latest) · [Website](https://4kvcd.github.io/VideoMetricsLab/) · [User Guide](docs/USER_GUIDE.md) · [CLI Reference](docs/CLI.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/4KVCD/VideoMetricsLab/discussions)
 
 VideoMetricsLab is a free, open-source native C++ app for Windows and macOS that calculates up to 19 exact video quality metrics—including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM, and XPSNR—accelerated on NVIDIA, AMD, Intel, and Apple GPUs with zero accuracy shortcuts.
 
@@ -203,6 +203,7 @@ Build the distributable with `./scripts/build_release.ps1`. See the
 ## Documentation
 
 [User Guide](docs/USER_GUIDE.md) ·
+[CLI Reference](docs/CLI.md) ·
 [Troubleshooting](docs/TROUBLESHOOTING.md) ·
 [Known Issues](docs/KNOWN_ISSUES.md) ·
 [Architecture](docs/ARCHITECTURE.md) ·

@@ -1,62 +1,31 @@
-# Known limitations
+# Known Limitations
 
-What the app does not do, or does not do well yet. Behavior can differ from one
-GPU, display, driver and media format to another; Windows is the most tested
-platform.
+Current platform, hardware, and format limitations in VideoMetricsLab. Behavior can vary across GPUs, drivers, displays, and media containers; Windows is the primary tested platform.
 
-## Scores
+## Scoring & Metrics
 
-- Another program loading the GPU very heavily can make its video decoder give
-  wrong pictures without any error (seen on an RTX 5090). When the app's own
-  decoder notices, the run is scored again with its decoding on the CPU, and
-  the rest of the run decodes there too (a note says so). FFmpeg's GPU
-  decoding does not notice: it decodes raw streams (`.264`, `.265`), videos
-  of an odd size and formats the app does not decode itself. Avoid scoring
-  while another program saturates the GPU, or turn GPU decoding off.
-- CVVDP has no CPU version: without a GPU that can calculate it, it is left
-  out and the other metrics are scored.
-- XPSNR of videos of more than 8 bits is calculated by the app alone (FFmpeg's
-  `xpsnr` filter reads such pictures wrongly at some widths). Where the app
-  cannot (a frame rate that is not constant, more than 12 bits, an odd size
-  above 2048x1152, a resolution test on FFmpeg's route), XPSNR fails with that
-  reason while the other metrics are kept.
-- XPSNR alone scores every frame, whatever the subsampling.
-- Quality bands outside VMAF are rules of thumb, not standardized equivalents.
+- **Heavy concurrent GPU load:** Another program saturating the GPU can cause hardware video decoders to output corrupted frames without reporting an error (observed on RTX 5090). VideoMetricsLab's built-in decoders detect this and automatically restart on the CPU with a note, but external FFmpeg GPU decoding (used for raw bitstreams, odd resolutions, and unsupported formats) cannot detect it. Avoid scoring while another app saturates the GPU, or disable GPU decoding.
+- **CVVDP is GPU-only:** CVVDP has no CPU fallback. Without a compatible GPU, CVVDP is skipped while all other selected metrics run normally.
+- **>8-bit XPSNR edge cases:** Because FFmpeg's `xpsnr` filter misreads >8-bit video at certain widths, VideoMetricsLab always computes >8-bit XPSNR internally. For inputs the internal path cannot handle (VFR, >12-bit, odd dimensions above 2048×1152, or FFmpeg-route resolution tests), XPSNR fails with an explanation while other metrics succeed.
+- **XPSNR subsampling:** XPSNR always scores every frame regardless of the subsampling setting.
+- **Non-VMAF quality bands:** Threshold bands shown in graphs for non-VMAF metrics are calibrated heuristics, not standardized equivalents of VMAF scores.
 
-## Lining up videos
+## Auto-Alignment
 
-- By itself the app lines up by content only a test video whose length differs
-  from the reference's, at the same constant frame rate. One of the same length
-  whose frames don't match (one dropped, one repeated) is scored frame by frame
-  as it is.
-- A raw stream (`.264`, `.265`) can't be lined up: put it in an MKV or MP4
-  first.
-- A clip from deep inside a long video can end as "Not sure how these line
-  up". Type roughly where it starts in the reference as the reference's
-  **Lead**, as a time: the app then looks there.
+- **Same-duration mismatches:** Automatic content alignment only triggers when test and reference durations differ (at the same constant frame rate). Two videos of the same duration with dropped or duplicated frames are scored frame-for-frame as-is.
+- **Raw bitstreams:** Containerless streams (`.264`, `.265`, etc.) cannot be auto-aligned; mux them into MKV or MP4 first.
+- **Clips deep inside long videos:** Very short clips cut from deep inside a long film may report *"Not sure how these line up"*. Enter an approximate start time in the reference's **Lead** field (e.g., `42:00`) so alignment searches around that timestamp.
 
-## Decoding and playback
+## Decoding & Playback
 
-- What the GPU decodes, and whether playback keeps up, depends on the GPU, its
-  driver and the video. On a Mac, VVC is decoded on the CPU, and a pair of 4K
-  HEVC videos of 8 bits at 120 fps shows some frames twice (10 bits plays at
-  120).
-- Video Compare shows HDR10 and HLG in HDR on Windows with Windows HDR on, and
-  on a Mac's HDR display; elsewhere they are tone-mapped to SDR. How HDR looks
-  depends on the video's metadata and the display's settings. Where the app
-  cannot play a video itself, FFmpeg's programs play it, without all of this.
-- While other programs keep the CPU full (an encode, a build), the GPU's driver
-  can take seconds to end a video's decoding: a pause between two steps of a
-  run, or when the app is closed after playing. Scores are not affected.
-- In a video joined from several without encoding it again, a frame sought
-  after a join can be a few frames off.
+- **Hardware & platform differences:** Hardware decode support and real-time playback speed depend on your GPU, driver, and codec. On macOS, VVC always decodes on the CPU, and playing two 4K 8-bit 120 fps HEVC streams simultaneously may repeat frames (10-bit plays smoothly at 120 fps).
+- **HDR presentation:** Video Compare outputs native HDR10/HLG on Windows (when Windows HDR is enabled) and on macOS HDR displays; on other setups it tone-maps to SDR. Visual appearance depends on stream metadata and display settings. Streams that fall back to FFmpeg playback do not support native HDR presentation.
+- **Driver shutdown delay under heavy CPU load:** When other applications keep the CPU at 100% (such as an active encode or build), GPU drivers can take several seconds to release a decoder—causing brief pauses between passes or on app close. Scores are unaffected.
+- **Concatenated files:** Seeking past a splice point in a stream-copied concatenation of multiple files can land a few frames off.
 
-## Files
+## Files & Distribution
 
-- On Windows, a score can fail to be saved where the saved scores' folder makes
-  its path longer than 260 characters.
-- The Windows programs are not signed and the Mac app is not notarized, so the
-  system warns at the first start. Check where a download comes from rather
-  than going past a warning you do not trust.
+- **Windows MAX_PATH (260 characters):** Saving results can fail if the cache folder path plus filename exceeds 260 characters.
+- **Unsigned binaries:** Windows releases are unsigned and macOS builds are not notarized, triggering first-run OS warnings. Always verify you downloaded from the official GitHub Releases page before proceeding (see [Troubleshooting](TROUBLESHOOTING.md#windows-smartscreen-or-macos-gatekeeper-warning)).
 
-See [release checks](RELEASING.md) for what is validated before shipping.
+See [Release Checklist](RELEASING.md) for what is validated before every release.

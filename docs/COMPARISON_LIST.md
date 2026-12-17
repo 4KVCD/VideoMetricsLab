@@ -1,103 +1,65 @@
-# Comparison lists
+# Comparison Lists (`.comparison.json`)
 
-A comparison list is a file that says what is compared and how each
-comparison is measured. `compare --save-list FILE` writes the list of what
-a command compares; `compare --list FILE` compares what a list holds, in
-place of REFERENCE, TEST and the options that say how videos are measured.
-The same list gives the same comparisons on any computer, with any saved
-settings.
+A comparison list is a portable JSON recipe describing **what** to compare and **how** each comparison is measured. Running the same list produces identical comparisons on any machine, regardless of local GUI settings.
 
 ```powershell
-# Plan once, with every option, and save what is compared:
+# Save a comparison recipe with all options resolved
 .\VideoMetricsLab-cli.exe compare ref.mkv x265\*.mkv -m vmaf,psnr,cvvdp --frames 0-999 `
-    --scale-to both --cvvdp-display "65-inch 4K HDR TV, 1000 nits, living room" --save-list x265.comparison.json
-# Compare it again later, or on another computer:
+    --scale-to both --cvvdp-display "65-inch 4K HDR TV, 1000 nits, living room" `
+    --save-list x265.comparison.json
+
+# Run the exact same comparisons later or on another PC
 .\VideoMetricsLab-cli.exe compare --list x265.comparison.json --json x265.json
 ```
 
-## What a list holds, and what it does not
+## What a list stores vs. what stays local
 
-A list holds, for each comparison, its test video and how it is measured:
-the metrics, the VMAF models, the subsampling, the scaler and which video is
-scaled, the range compared, the black bars and crops, a resolution test's
-width, the film grain choice and the CVVDP display. The variants a command
-makes are entries of their own: the other scaling direction (`--scale-to
-both`), the film grain twin (`--film-grain both`), CVVDP on each further
-display (`--cvvdp-display`), and each resolution test.
+- **Stored in the list (the recipe):** Reference video, test videos, metrics, VMAF models, subsampling, scaling direction/algorithm, frame/time range, leads, black-bar/crop settings, resolution tests, film grain choice, and CVVDP display presets. Secondary variants (`--scale-to both`, `--film-grain both`, extra `--cvvdp-display` entries, and `--resolution-test`) are saved as explicit entries.
+- **Controlled at runtime (not in the list):** Execution hardware and outputs—threads, GPU choice, GPU decoding, VVC decoder, CPU/GPU metric switches, Vship backend, raw-input format hints (`--colour`, `--fps`, `--size`, `--pix-fmt`), output paths (`--json`, `--csv`, etc.), timeouts, cache flags, and quality gates.
+- Passing recipe options (`-m`, `--model*`, `--black-bars`, `--source-crop`, `--test-crop`, `--scale-to`, `--scaler`, `--resolution-test`, `--duration`, `--range`, `--frames`, `--film-grain`, `--cvvdp-display`, `--cvvdp-fill`, `--subsample`, `--batch`, `--save-list`) alongside `--list` is rejected with exit code `2`.
 
-Where and with what the comparisons run is not in the list. It comes from
-the command that runs the list and its settings: threads, GPU decoding and
-which GPU, the VVC decoder, CPU or GPU for each metric, and Vship's build.
-So these options are given with `--list`, as are those that say how videos
-are read (`--colour`, `--fps`, `--size`, `--pix-fmt`), what is written
-(`--json`, `--csv`, `--frames-json` and the others) and how the run goes
-(`--recalculate`, `--timeout`, the quality gates). The options a list holds
-are refused with it: `-m`, `--model`, `--model-v1`, `--model-hdr`,
-`--black-bars`, `--source-crop`, `--test-crop`, `--scale-to`, `--scaler`,
-`--resolution-test`, `--duration`, `--range`, `--frames`, `--film-grain`,
-`--cvvdp-display`, `--cvvdp-fill`, `--subsample`, `--batch` and
-`--save-list`.
+`--save-list` writes the file right after media probing (before scoring starts), so cancelled or failed runs still leave a valid recipe. Unreadable test videos are recorded as plain entries so `--list` rejects them consistently. Paths are stored as absolute paths; relative paths in a hand-edited list resolve from the list file's directory. `--save-list` cannot be combined with `--batch`.
 
-`--save-list` writes the list after the videos are read and before they are
-compared, so a run that is cancelled or fails still leaves it. A test video
-that could not be read is written as a plain entry: compared from the list,
-it is refused again. Paths are written absolute; a path in a list that is
-not absolute is taken from the list's folder. `--save-list` is not used
-with `--batch`.
+## Using comparison lists in the GUI
 
-## In the window
+On the **Videos** tab, click **Comparison file**:
 
-The Videos tab's **Comparison file** button saves and opens the same files.
-**Save comparison...** writes the reference and every row of the list, ticked
-or not, each with the options, metrics, film grain choice and CVVDP display
-it has, in the table's order; `compare --list` then compares exactly them,
-and finds the scores the window saved. It waits until the videos are read,
-as a video's film grain choice is only known then. A row the file cannot
-hold is left out and named: one with no metrics ticked, a variant whose video
-was removed, and a row imported from a run file that the command line would
-not compare as it was. **Open comparison...** replaces the reference and the
-rows with a file's (the window's or `--save-list`'s), reads the videos, and
-adds the variants and resolution tests once their videos are read. Where and
-with what it runs is this computer's, as with `--list`.
+- **Save comparison...** waits for media probing to finish (so film grain status is known), then saves the reference and all rows (ticked or unticked) in table order, preserving per-row options, film grain choices, and CVVDP displays. Rows that cannot be represented (no metrics ticked, orphaned variants, or incompatible imported run files) are skipped and listed.
+- **Open comparison...** replaces the current reference and test list with the file's entries, probes the media, and restores variants and resolution tests using this PC's hardware settings.
 
-A list that cannot be read, or says what this version cannot compare,
-ends the command with exit code 4 and the code `list_unreadable` before
-anything is read or run; the message says what is wrong and where.
+Unreadable or unsupported lists exit the CLI with code `4` (`list_unreadable`) before starting any work.
 
-## The file
+## File schema (`comparison-list-1`)
 
-The file is JSON, led by `app`, `version`, `commit` and `format`
-(`"comparison-list-1"`) as every file the app writes
-([The results file](RESULTS_JSON.md#the-format-of-each-file)). Its schema is
-[`schemas/comparison-list.schema.json`](schemas/comparison-list.schema.json).
-Every field of an entry is written, defaults included, so that a later
-version's defaults do not change what a list compares. A field the format
-does not have is refused rather than ignored.
+Every field is written explicitly (including defaults) so future default changes never alter a saved list. Unknown fields are rejected. Schema: [`schemas/comparison-list.schema.json`](schemas/comparison-list.schema.json).
+
+### Top-level keys
 
 | Key | Meaning |
 | --- | --- |
-| `reference` | The reference video. |
-| `reference_film_grain` | `"with"` or `"without"`: the film grain choice the reference is read with, where it has one. |
-| `metrics_named` | Whether the metrics were named (`-m`): a metric named that cannot be calculated for a video is then a failure, else a note. |
-| `entries` | The comparisons, in the order they are compared (below). |
+| `app`, `version`, `commit`, `format` | Standard header (`format: "comparison-list-1"`). |
+| `reference` | Reference video path. |
+| `reference_film_grain` | `"with"` or `"without"` (when applicable). |
+| `metrics_named` | `true` if metrics were explicitly requested (`-m`): unsupported metrics fail rather than logging a note. |
+| `entries` | Ordered array of comparison entries (below). |
 
-Each entry:
+### Entry keys
 
 | Key | Meaning |
 | --- | --- |
-| `id` | The entry's number, which the entries after it link to. |
-| `video` | The test video's file (a resolution test's: the reference). |
-| `other_direction` | `true`: the other scaling direction of the entry before it of the same video. |
-| `film_grain_twin_of` | The `id` of the entry it is the film grain twin of: the same video, with the other choice. |
-| `cvvdp_display_of` | The `id` of the entry whose CVVDP it scores on another display: its metrics are `["cvvdp"]`. |
-| `metrics` | The metrics' keys, as `-m` takes them. |
-| `model`, `model_v1`, `model_hdr` | The VMAF models, as `--model`, `--model-v1` and `--model-hdr` name them; `model` may be a model file's path. |
-| `subsample` | `--subsample`: every Nth frame. |
-| `scaler`, `scale_to` | `--scaler`, and `--scale-to`'s `test` or `reference`. |
-| `range` | `start`, `end` and `unit` (`seconds`, `frames` or `milliseconds`); `end` 0 is the videos' end, both 0 the whole videos. |
-| `lead_frames` | Optional: `source` and `test`, the frames passed over at the start of the reference and of the test video before the two are paired (the Options panel's **Lead**, `--source-lead`, `--test-lead`; a pair lined up at an offset has one). The range counts the reference's frames. Left out: no lead. |
-| `lead_seconds` | Optional: `source` or `test` (one of them), a lead given as a time, in seconds (`--source-lead 8:00` is `{"source": 480}`): where the test video starts in the reference (or the reference in the test video), roughly. The pair is lined up by content around it when the list runs, as the command line does. As on the command line, it goes with no `lead_frames`, no range (`range` of the whole videos) and no `resolution_test`. Left out: no lead given as a time; a row lined up already keeps the `lead_frames` and `range` found instead. |
-| `black_bars`, `source_crop`, `test_crop` | `--black-bars` (`manual` where crops are given), and the crops as `top:bottom:left:right`. |
-| `resolution_test` | A resolution test's `width` and `scaler`. |
-| `cvvdp` | `{"automatic": true, "fill": ...}`: the display that suits each video; or `{"preset": NAME, "settings": {...}}`: the display, as the app's CVVDP presets save it. |
-| `film_grain` | `"with"` or `"without"`, where the video has a film grain choice. |
+| `id` | Entry ID referenced by dependent variant entries. |
+| `video` | Test video path (or reference path for a resolution test). |
+| `other_direction` | `true` for the opposite scaling direction of the preceding entry. |
+| `film_grain_twin_of` | `id` of the primary entry when scoring the opposite film grain setting. |
+| `cvvdp_display_of` | `id` of the primary entry when scoring CVVDP on an additional display (`metrics: ["cvvdp"]`). |
+| `metrics` | Array of CLI metric keys. |
+| `model`, `model_v1`, `model_hdr` | VMAF model choices (`model` may be a custom model file path). |
+| `subsample` | Every *N*-th frame. |
+| `scaler`, `scale_to` | Resampling algorithm and target (`"test"` or `"reference"`). |
+| `range` | `{start, end, unit}` (`seconds`, `frames`, or `milliseconds`; `end: 0` means end of video). |
+| `lead_frames` | Optional `{source, test}` exact frame leads; range stays in reference frame numbers. |
+| `lead_seconds` | Optional `{source}` or `{test}` approximate time lead (seconds) for ±30 s content alignment at runtime (mutually exclusive with `lead_frames`, custom `range`, and `resolution_test`). |
+| `black_bars`, `source_crop`, `test_crop` | Black-bar mode (`auto`, `source`, `none`, `manual`) and `top:bottom:left:right` crops. |
+| `resolution_test` | `{width, scaler}` for a resolution test. |
+| `cvvdp` | `{"automatic": true, "fill": ...}` or `{"preset": NAME, "settings": {...}}`. |
+| `film_grain` | `"with"` or `"without"` (when applicable). |

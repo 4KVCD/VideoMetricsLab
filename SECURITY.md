@@ -1,32 +1,19 @@
-# Security policy
+# Security Policy
 
-## Scope and support
+## Scope and Support
 
-This is an actively developed desktop application. There is no long-term
-support branch or guaranteed response time. Reports should identify the exact
-commit or release and whether the issue reproduces on the current code.
+VideoMetricsLab is an actively developed desktop application with no long-term support branches or guaranteed response SLA. When reporting an issue, include the exact release or commit hash and confirm whether it reproduces on the latest build.
 
-Media parsing uses native libraries and external tools. Keep the app, FFmpeg
-and GPU drivers up to date. Do not treat the app as a sandbox
-for hostile files, and do not run it as administrator for ordinary use.
+Media probing and decoding rely on native libraries and external tools (FFmpeg, GPU drivers). Keep VideoMetricsLab, FFmpeg, and your graphics drivers up to date. Do not treat the application as a sandbox for untrusted or hostile media files, and do not run it as an administrator for normal use.
 
-## Private reporting
+## Reporting a Vulnerability
 
-Use the repository's **Security → Report a vulnerability** option if enabled.
-If it is unavailable, use a private contact method explicitly listed by a
-maintainer on their GitHub profile. There is no dedicated security inbox yet.
-Do not put exploit details, private videos or secrets in public issues.
+- Use GitHub's **Security → Report a vulnerability** feature on this repository if available.
+- If private advisory reporting is unavailable, contact the maintainer through a private channel listed on their GitHub profile.
+- **Do not** post exploit details, private media, or credentials in public issues or discussions.
 
-Include affected versions, impact, reproduction steps, and a minimal safe
-sample if you can share one. Coordinate public disclosure with maintainers.
+Please include affected versions, impact, reproduction steps, and a minimal safe sample if shareable, and coordinate public disclosure with the maintainer.
 
-## Privacy of diagnostics
+## Privacy of Diagnostics
 
-Saved results and logs may contain absolute paths, filenames, hardware details
-and source metadata. Inspect and redact attachments before uploading them.
-Do not share your entire cache or settings directory by default.
-
-## Before opening this repository publicly
-
-Maintainers should enable GitHub private vulnerability reporting and secret
-scanning where available, and provide a monitored private contact route.
+Saved results, logs, and exported JSON/CSV files may contain absolute file paths, filenames, hardware details, and media metadata. Review and redact attachments before sharing them publicly, and never upload your entire `~/.videometricslab/` cache or settings folder.

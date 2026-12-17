@@ -1,93 +1,48 @@
-# Release checklist
+# Release Checklist
 
-## Release validation
+End-to-end validation and publishing steps for a VideoMetricsLab release.
 
-1. Select a clean commit and record its hash. Keep individual bug fixes in
-   separate commits.
-2. Publish libvmaf-fast first. The app is developed with a build of the
-   fork's latest commit (`scripts/build_libvmaf_fast_local.ps1`); a release
-   takes a release of it. Release libvmaf-fast from that commit, after its
-   own checks (its `fast/scripts/package.ps1`), then set the new version and
-   the archive's SHA-256 in `scripts/pins.json` (`libvmaf_fast_release`), run
-   `scripts/fetch_libvmaf_fast.ps1` and commit what it installs.
-   `scripts/build_release.ps1` refuses a local build (`release` false in
-   `resources/tools/libvmaf/libvmaf-fast.json`).
-3. Update splot (the AV2 decoder) to the latest commit of its master branch:
-   set `splot_commit` in `scripts/pins.json` to that commit, run
-   `scripts/build_splot.ps1` and commit what it installs
-   (the Mac session rebuilds with `build_splot_macos.sh`). Then score an AV2
-   pair, which must decode without errors.
-4. Build with `scripts/build_release.ps1` ([BUILD.md](BUILD.md)), without
-   `-AllowLocalLibvmaf`. Its self-test must report no failure, and only the
-   warnings the PC explains (another GPU maker's decoder, say).
-5. Run the tests, Release and Debug (`ctest --preset windows-release`,
-   `windows-debug`, from `cpp`); the window in each look, on the screen, as
-   Qt's test platform has no dark (`vml_appearance_tests` with
-   `VML_TEST_ON_SCREEN=1`); the CI workflow on GitHub (Actions > CI > Run
-   workflow); and, on a PC of each GPU maker, the package's self-test
-   (step 4). Record FFmpeg's version and each GPU's driver.
-6. Run the golden suite (`cpp/README.md`) with the new build against a run
-   of the last release's package, and once more with `--seed-app` set to
-   that package's `vml-cli`, so that the new build reads the scores the last
-   release saved. Every case must be the same, or differ only where a
-   change made on purpose says why. Run it too on the Mac and on a PC of
-   each other GPU maker at hand (on an Intel integrated GPU, with
-   `--without cvvdp`), and hold each to the NVIDIA run with `golden.py
-   parity` (`cpp/README.md`): a difference `parity_exceptions.json` does
-   not explain blocks the release like a failing case, and the gaps it
-   lists as still to build go in the release report.
-7. Test every metric, including SSIMULACRA2 and Butteraugli through both the
-   Vship-fast GPU path and the CPU engines. After updating
-   Vship-fast, compare its SSIMULACRA2, Butteraugli and CVVDP against the
-   build it replaces and against libjxl, on an NVIDIA and an Intel GPU: a
-   build that scores one wrongly is not bundled. Check saved-result round-trip,
-   backend-specific cache reuse, still comparison and independent bitrate
-   analysis. On an NVIDIA GPU, compare a long run (30 minutes of 4K) with
-   Performance > VMAF compute set to GPU and to CPU: every metric but VMAF
-   and NEG identical, those within 0.002 per frame (libvmaf's GPU and CPU
-   code round ADM and motion differently; official Netflix CUDA, without
-   the fixes libvmaf-fast carries, was off by up to 0.13 at cuts). After updating
-   libvmaf-fast, run the golden suite's GPU VMAF cases on a PC of each GPU
-   maker; changes to libvmaf, its pull
-   requests or the Vulkan engine are made in libvmaf-fast, which runs its
-   own checks before each release.
-8. Test Video Compare's playback on a PC of each GPU maker: H.264, HEVC,
-   AV1, VP9, VVC (with H.274 and AFGS1 film grain) and ProRes, a raw `.266`
-   stream, HDR on an HDR display and tone mapped on an SDR one, the
-   soundtrack, seeking, neighbour switching, and holding and releasing the
-   source.
-9. Launch the extracted zip from another folder on a PC without Visual
-   Studio: it carries Microsoft's C++ runtime, and must start and pass its
-   self-test there. Check that it finds an external FFmpeg, and asks for one
-   when there is none.
-10. Audit the exact bundled components, preserve their notices, and satisfy
-   applicable source and relinking obligations ([THIRD_PARTY.md](THIRD_PARTY.md)):
-   Qt 6.12.0 under the LGPL 3 and its translations under the BSD 3-Clause
-   licence (`licenses/`), Microsoft's C++ runtime, FFmpeg's libraries with
-   VVdeC, dav1d, libvmaf-fast and Vship, and the notices of the code
-   compiled into the programs (nlohmann/json, miniz, Highway, and libjxl's
-   and skcms's for the CPU engines).
-11. Update the changelog, choose a version/tag, and write release notes with
-    known issues, requirements and tested hardware. Do not invent a release
-    version from the development commit count. List under bug fixes only
-    bugs a released version had: trace each fix to the change that caused
-    the bug, and leave out any fix of a bug made and caught while the new
-    version was in development, as no user of a released version met it.
-    Open the notes with a paragraph that says in short what the version
-    brings, before any list: the app shows it to those whose version is far
-    behind ("What you've missed"). Number a release X.Y.Z only when it fixes
-    an important bug of X.Y: everyone on that X.Y is told so ("Important
-    update"), and sent to the newest release, so that must have the fix too
-    where an X.(Y+1) is out already.
-12. Compute a SHA-256 checksum for each final zip using `Get-FileHash -Algorithm SHA256`
-    (`shasum -a 256` on the Mac).
-13. Upload both packages and their checksums to a GitHub Release only after
-    approval, under exactly these names: `VideoMetricsLab-windows.zip` and
-    `VideoMetricsLab-macos-arm64.zip` (what `scripts/build_release.ps1` and
-    `scripts/build_release_macos.sh` make). The app's update check offers a
-    release only when it has the package for the user's system, by that name, so
-    publish the release (as Latest) only after both have finished uploading.
+## 1. Freeze & Update Bundled Dependencies
 
-The CI workflow checks code and offscreen tests, not GPU correctness or complete
-binary licensing. A source upload and a redistributable Windows release are
-different deliverables. Never include real user caches or settings in either.
+1. **Select a clean commit:** Record the exact commit hash. Keep individual bug fixes in separate commits.
+2. **Publish `libvmaf-fast` first:** Official releases cannot ship a local development build (`build_release.ps1` rejects `release: false` in `resources/tools/libvmaf/libvmaf-fast.json`).
+   - Run `libvmaf-fast`'s own checks (`fast/scripts/package.ps1`) and publish its GitHub release.
+   - Update `libvmaf_fast_release` and its SHA-256 in `scripts/pins.json`.
+   - Run `scripts/fetch_libvmaf_fast.ps1` and commit the installed files.
+3. **Update `splot` (AV2 decoder):** Update `splot_commit` in `scripts/pins.json` to the latest `master` commit, run `scripts/build_splot.ps1` (macOS: `scripts/build_splot_macos.sh`), commit the binaries, and verify an AV2 pair decodes cleanly.
+
+## 2. Build & Automated Verification
+
+4. **Build the release package:** Run `scripts/build_release.ps1` (without `-AllowLocalLibvmaf`; see [BUILD.md](BUILD.md)). Confirm `--self-test` reports zero failures and only expected platform warnings (e.g., another GPU vendor's decoder).
+5. **Run unit tests, UI checks & CI:**
+   - Run `ctest --preset windows-release` and `ctest --preset windows-debug` from `cpp/`.
+   - Run `vml_appearance_tests` on-screen (`VML_TEST_ON_SCREEN=1`) to verify both light and dark looks.
+   - Trigger GitHub Actions CI (**Actions > CI > Run workflow**) and verify it passes.
+   - Run `--self-test` on each GPU vendor (NVIDIA, AMD, Intel, Apple Silicon) and record FFmpeg and GPU driver versions.
+6. **Run the golden suite & cross-vendor parity:**
+   - Run `golden.py` ([cpp/README.md](../cpp/README.md)) against the previous release's package, and a second time with `--seed-app` set to the previous release's `vml-cli` to verify cache backward compatibility. Every case must match unless an intentional change is documented.
+   - Run on macOS, AMD, and Intel (`--without cvvdp` on Intel iGPU) and verify route parity against Windows NVIDIA using `golden.py parity`. Any unexplained difference outside `parity_exceptions.json` blocks the release.
+
+## 3. Manual & Hardware Validation
+
+7. **Verify all metrics & GPU/CPU parity:**
+   - Test all 19 metrics, including SSIMULACRA2 and Butteraugli on both Vship-fast GPU and CPU engines.
+   - After updating `Vship-fast`, verify SSIMULACRA2, Butteraugli, and CVVDP against the previous build and `libjxl` on both NVIDIA and Intel GPUs.
+   - Verify saved-result round-trip, backend-specific cache reuse, still comparison, and independent Bitrate Viewer runs.
+   - On NVIDIA, compare a 30-minute 4K run with **VMAF compute** on GPU vs. CPU: all non-VMAF metrics must be identical, and VMAF/NEG within 0.002 per frame.
+8. **Test Video Compare playback (all GPU vendors):** Verify H.264, HEVC, AV1, VP9, VVC (H.274 and AFGS1 film grain), ProRes, raw `.266`, native HDR and SDR tone-mapping, audio sync, seeking, encode switching, and hold-to-compare (`S`).
+9. **Test clean-machine portability:** Extract the Windows zip on a machine without Visual Studio installed. Verify it launches, passes `--self-test`, detects external FFmpeg, and prompts cleanly when FFmpeg is absent.
+
+## 4. Licensing, Notes & Publishing
+
+10. **Audit third-party notices:** Verify all bundled components, versions, hashes, and licenses in [THIRD_PARTY.md](THIRD_PARTY.md) (Qt 6.12.0 LGPL 3 + BSD 3-Clause translations, MSVC runtime, FFmpeg libraries + VVdeC, dav1d, splot, libvmaf-fast, Vship, nlohmann/json, miniz, Highway, libjxl/skcms).
+11. **Write changelog & release notes:**
+    - Choose the release version/tag (never derive versions from commit counts). Use patch numbers (`X.Y.Z`) only for important bug fixes to `X.Y`—this triggers the red **Important update** banner for users on `X.Y` (and if `X.(Y+1)` already exists, it must include the fix too).
+    - Open with a concise 1-sentence summary before any headings or lists (displayed in the in-app *"What you've missed"* dialog).
+    - Under bug fixes, list only bugs present in a previously released version (exclude bugs introduced and fixed during the current development cycle).
+12. **Generate SHA-256 checksums:**
+    - Windows: `Get-FileHash -Algorithm SHA256 VideoMetricsLab-windows.zip`
+    - macOS: `shasum -a 256 VideoMetricsLab-macos-arm64.zip`
+13. **Upload & publish:** Upload both archives and checksums under the exact filenames `VideoMetricsLab-windows.zip` and `VideoMetricsLab-macos-arm64.zip` (required by the in-app update checker). Mark the release as **Latest** only after both platform packages have finished uploading.
+
+> **Note:** GitHub Actions CI checks compilation and offscreen unit tests only—not GPU correctness or binary licensing. Never include real user caches or settings in a source archive or release zip.
