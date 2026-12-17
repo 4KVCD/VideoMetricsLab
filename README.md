@@ -1,61 +1,88 @@
 # VideoMetricsLab
 
-Calculate up to 19 video quality metrics, among them VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, on NVIDIA, AMD, Intel and Apple GPUs. Compare encodes with frame-exact playback that switches between the source and each encode instantly to easily spot differences.
+**19 video quality metrics on any GPU—2x–15x faster on CPU and 10x–37x faster on GPU—with 120 fps 4K HDR frame-exact A/B playback.**
 
-VideoMetricsLab v3.2 is a big performance update that speeds up most metrics on the GPU and CPU, adds extensive SIMD and AVX-512 optimizations for most CPU metrics, decodes ProRes, 4:2:2 and 4:4:4 videos natively, on the GPU where possible, starts runs faster, adds a new status line, and fixes 34 bugs. See the [changelog](CHANGELOG.md).
+[Download v3.2 (Windows & macOS)](https://github.com/4KVCD/VideoMetricsLab/releases/latest) · [Website](https://4kvcd.github.io/VideoMetricsLab/) · [User Guide](docs/USER_GUIDE.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/4KVCD/VideoMetricsLab/discussions)
 
-## Extensive CPU and GPU optimizations on all metrics on NVIDIA, AMD, Intel, and Apple
+VideoMetricsLab is a free, open-source native C++ app for Windows and macOS that calculates up to 19 exact video quality metrics—including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM, and XPSNR—accelerated on NVIDIA, AMD, Intel, and Apple GPUs with zero accuracy shortcuts.
 
-19 metrics, each calculated for any number of test videos in one run, on the GPU where it can, or on the CPU if you choose. Every CPU metric is SIMD optimized (AVX2 on x86, many with AVX-512 too, NEON on ARM), and the GPU versions are custom-written and optimized in Vulkan, for NVIDIA, AMD, Intel and Apple GPUs alike. All metrics give the same output as the original implementation with no shortcuts that change scores slightly for speed.
+## What's New in v3.2
 
-- **VMAF v0.6.1**, Netflix's perceptual quality score, with models for standard and 4K viewing. Up to **2.0x to 2.1x** faster on CPU, **10.3x to 14.4x** faster on GPU compared to stock implementation, and **3.2x to 4.4x** faster than libvmaf's CUDA on NVIDIA.
-- **VMAF NEG**, VMAF that doesn't reward sharpening or contrast boosts. The same speed-ups as VMAF.
-- **VMAF v1**, Netflix's newer VMAF, including models for standard, phone, 4K and HFR viewing. Up to **2.0x to 2.1x** faster on CPU, **9.6x to 15.6x** faster on GPU compared to stock implementation.
-- **HDR VMAF**, Netflix's VMAF for HDR10 video, including models for standard, phone, 4K and HFR viewing. Up to **1.5x** faster on CPU, **13.8x** faster on GPU compared to stock implementation.
-- **PSNR** of the luma, and **PSNR YUV** of the Y, U and V planes weighted 6:1:1, by their mean error or their mean dB. Up to **1.2x to 1.7x** faster on CPU compared to stock implementation.
-- **SSIM** of the luma, and **SSIM YUV** of the Y, U and V planes weighted 6:1:1. Up to **6.3x to 10.2x** faster on CPU compared to stock implementation, which has no SSIM YUV.
-- **XPSNR**, PSNR weighted by how busy each part of the picture is. Up to **7.4x to 7.9x** faster on CPU compared to stock implementation.
-- **SSIMULACRA2**, a perceptual score made for modern codecs' artifacts, from the JPEG XL team. Up to **1.8x to 2.7x** faster on CPU than libjxl's tools, with far less memory, and up to **1.6x** faster on GPU than Vship.
-- **Butteraugli**, a perceptual distance: how visible the worst differences are. Up to **1.8x to 2.7x** faster on CPU than libjxl's tools, **1.75x to 2.5x** faster on GPU than Vship.
-- **ColorVideo VDP**, how visible the differences are on the display you choose, in color and HDR, scored for the displays you pick or automatically HDR or SDR to match the video. GPU only, **1.6x to 2.4x** faster than Vship.
-- **MS-SSIM**, SSIM at several scales. Up to **4.2x to 4.7x** faster on CPU, **25.3x to 36.8x** faster on GPU compared to stock implementation.
-- **MS-SSIM YUV**, MS-SSIM of the Y, U and V planes, weighted 6:1:1, on CPU and GPU (no stock implementation).
-- **PSNR-HVS-M**, PSNR weighted by what the eye sees and what detail masks. Up to **3.6x to 5.0x** faster on CPU compared to stock implementation.
-- **CAMBI**, Netflix's banding measure, of the test video alone. Up to **4.7x to 5.1x** faster on CPU, **9.0x to 11.8x** faster on GPU compared to stock implementation.
-- **CIEDE2000**, the color difference ΔE. Up to **13.4x to 14.8x** faster on CPU, **100x to 126x** faster on GPU compared to stock implementation.
-- **VMAF YUV**, VMAF of the Y, U and V planes, weighted 6:1:1, on CPU and GPU (no stock implementation).
+- **Native & GPU 4:2:2, 4:4:4, and ProRes 422 decoding:** Up to 3–4x faster than external FFmpeg pipes, with hardware decoding on NVIDIA, Intel, AMD (Vulkan), and Apple Silicon.
+- **Major CPU SIMD & AVX-512 speedups:** Up to 4x faster CIEDE2000, 2.7x faster PSNR-HVS-M, ~2x faster VMAF & CAMBI, 43–64% faster Butteraugli, and up to 46% less CPU time on XPSNR.
+- **Major GPU & AV2 speedups:** Up to 3.6–5.4x faster GPU CAMBI, 94% faster SSIMULACRA2 on Apple Silicon, 34–90% faster HDR VMAF, and 62% faster AV2 decoding.
+- **Faster workflow & better UX:** Up to 12.6x faster late-range seeking, background black-bar detection, redesigned per-video progress lines, smarter update notices, and automatic shifted-crop detection.
 
-The YUV metrics can show their separate Y, U and V scores in columns of their own. Stock implementation: FFmpeg 9.0.1's libvmaf filter (Netflix's libvmaf) and its xpsnr filter, with all 24 threads of a Core Ultra 9 285K (PSNR and SSIM: the metric's own CPU time per 1080p and 4K 10-bit frame on one thread, as the decoder sets the speed of a whole run of either); the GPU figures are the app on an RTX 5090 against stock on that CPU, since stock has no GPU version of these metrics. A 1080p and a 4K pair of lossy encodes of Big Buck Bunny (a 4K HDR10 pair for HDR VMAF), times without process start-up. SSIMULACRA2, Butteraugli and ColorVideo VDP are compared with libjxl's tools and stock Vship's Vulkan build. VMAF and VMAF v1 on the GPU come from [libvmaf-fast](https://github.com/4KVCD/libvmaf-fast), SSIMULACRA2, Butteraugli and ColorVideo VDP from [Vship-fast](https://github.com/4KVCD/Vship-fast).
+See the full [changelog](CHANGELOG.md).
+
+## Faster Than FFmpeg's libvmaf Filter
+
+Measured on a 4K HDR10 HEVC pair (3840×2160) on a typical gaming PC (RTX 3070 + Core i7-10700), producing identical scores:
+
+| Workload | vs. FFmpeg Default | vs. FFmpeg (16 Threads) |
+|---|---|---|
+| **VMAF** | **>70x GPU** (3.4 → 239 fps, decoder-limited)<br>**7x CPU** (3.4 → 23.8 fps) | **>11x GPU** (21.6 → 239 fps, decoder-limited) |
+| **VMAF + PSNR + SSIM + MS-SSIM** | **236x GPU** (0.5 → 119 fps)<br>**21x CPU** (0.5 → 10.4 fps) | **30x GPU** (4.0 → 119 fps)<br>**2.6x CPU** (4.0 → 10.4 fps) |
+| **XPSNR** | *Multithreaded by default in FFmpeg* | **>6.9x** (35 → 243 fps, decoder-limited) |
+| **PSNR** | *Multithreaded by default in FFmpeg* | **>2.2x** (116 → 251 fps, decoder-limited) |
+
+*Measured with v3.1.1 against FFmpeg (libvmaf) once started; v3.2 CPU scoring is even faster. "Decoder-limited" means the RTX 3070's single hardware decoder (shared by both videos) is saturated—the metric itself is faster than shown.*
+
+## All 19 Metrics — Optimized for Every CPU and GPU
+
+Score any number of test encodes in one run. Every CPU metric is SIMD-optimized (AVX2, AVX-512, NEON) and GPU metrics use custom Vulkan shaders across NVIDIA, AMD, Intel, and Apple GPUs. All metrics match the official reference output with no shortcuts. YUV metrics can also display separate Y, U, and V columns.
+
+| Metric | Runs On | CPU vs. Stock | GPU vs. Stock | How It's Accelerated |
+|---|---|---|---|---|
+| **VMAF v0.6.1** & **VMAF NEG** | CPU & GPU | **2.0–2.1x** | **10.3–14.4x** *(3.2–4.4x vs. libvmaf CUDA)* | Custom exact-integer Vulkan shaders + direct GPU decoder handover + shared NEG/multi-model features; AVX2/AVX-512/NEON SIMD on CPU |
+| **VMAF v1** | CPU & GPU | **2.0–2.1x** | **9.6–15.6x** | All features (ADM3, motion3, CAMBI, SpEED) ported to Vulkan across all 4 GPU makers; faster SpEED solver & SIMD on CPU |
+| **HDR VMAF** | CPU & GPU | **1.5x** | **13.8x** | GPU-side PQ/HDR color conversion + Vulkan feature shaders + direct decoder handover; fused NEON conversion on Apple Silicon |
+| **VMAF YUV (6:1:1)** | CPU & GPU | — | — | Single shared Vulkan context across Y, U, and V with direct GPU decoder copies (no stock implementation) |
+| **SSIMULACRA2** | CPU & GPU | **1.8–2.7x** | **Up to 1.6x** | Optimized Vulkan compute shaders + direct VRAM handover + shared pass with VMAF; multithreaded in-app C++ CPU engine (no external tools) |
+| **Butteraugli** | CPU & GPU | **1.8–2.7x** | **1.75–2.5x** | Optimized Vulkan shaders + direct VRAM handover + shared pass with VMAF; parallelized 3-norm & vectorized CPU passes (up to 3.2 GB less RAM) |
+| **ColorVideo VDP** | GPU Only | — | **1.6–2.4x** | Optimized Vulkan compute shaders + direct VRAM handover + single-pass sharing alongside VMAF |
+| **MS-SSIM** & **MS-SSIM YUV** | CPU & GPU | **4.2–4.7x** | **25.3–36.8x** | Custom multi-scale Vulkan shaders + direct GPU decoder handover; AVX2/AVX-512/NEON SIMD + shared helper threads on CPU |
+| **CAMBI** | CPU & GPU | **4.7–5.1x** | **9.0–11.8x** | Rewritten Vulkan shaders with GPU-side pooling & Apple/Intel-tuned passes; run-length SIMD column counting on CPU |
+| **CIEDE2000** | CPU & GPU | **13.4–14.8x** | **100–126x** | Custom Vulkan color-difference shader + direct GPU decoder handover; AVX2/AVX-512/NEON SIMD + identical-pixel skipping on CPU |
+| **XPSNR** | CPU | **7.4–7.9x** | — | Ported in-app with AVX2/AVX-512/NEON SIMD; shares GPU VMAF's decode instead of decoding videos a second time |
+| **PSNR-HVS-M (8:1:1)** | CPU | **3.6–5.0x** | — | Custom AVX2/AVX-512/NEON SIMD kernels scaled cleanly across CPU threads |
+| **SSIM** & **SSIM YUV (6:1:1)** | CPU | **6.3–10.2x** | — | Custom AVX2/AVX-512/NEON SIMD kernels; shares GPU VMAF's decode (18% less CPU on letterboxed films) |
+| **PSNR**, **PSNR YUV (6:1:1)** & **avg. dB** | CPU | **1.2–1.7x** | — | Custom AVX2/AVX-512/NEON SIMD kernels; shares GPU VMAF's decode (supports both avg. MSE and avg. dB) |
+
+*v3.2 speedups measured on an RTX 5090 + Core Ultra 9 285K (24 threads) on 1080p & 4K lossy encodes of Big Buck Bunny (4K HDR10 for HDR VMAF), excluding startup, against FFmpeg 9.0.1's libvmaf and xpsnr filters (PSNR/SSIM: per-thread CPU time, as decoding limits whole runs), libjxl tools, and stock Vship Vulkan. Powered by [libvmaf-fast](https://github.com/4KVCD/libvmaf-fast) and [Vship-fast](https://github.com/4KVCD/Vship-fast).*
 
 ## Features
 
-**Scoring**
-- Film grain scored as viewers see it, or without it: VVC, AV1 and AFGS1 grain, at any bit depth.
-- Resolution tests: how a video scores scaled down and back up, at any size, with your choice of scaling algorithm, up to **27x** faster than with FFmpeg's libvmaf on the CPU.
-- Stock Vship for any video you choose or when Vship-fast fails, on Vulkan, HIP (AMD) or CUDA (NVIDIA).
-- GPU video decoding, with software decoding for the rest: VVC with Fraunhofer's VVdeC, **1.4x-2.3x** faster than FFmpeg's VVC decoder, AV2 with splot, **3x-4x** faster than dav2d at 10 bits, and an experimental GPU VVC decoder on Windows, which hands its pictures to the GPU metrics without a trip through system memory.
+**Native Decoding & Alignment**
+- **Hardware & in-app decoding:** H.264, HEVC, AV1, VP9, VVC, AV2, ProRes 422, 4:2:2 & 4:4:4 (8/10-bit), raw `.266`/`.265`/`.yuv` streams, plus an experimental GPU VVC decoder on Windows.
+- **Automatic video alignment:** GPU-accelerated content matching automatically aligns videos with different lengths, start offsets, different releases, or short clips cut from a full film.
+- **Smart black-bar & shifted-crop detection:** HandBrake-accurate auto detection (with automatic shifted-crop alignment), Source-only mode, or manual crops.
+- **Film grain & resolution tests:** Score VVC, AV1, and AFGS1 film grain on or off, and run custom resolution tests up to **27x faster** than FFmpeg.
 
-**Compare and inspect**
-- Frame-exact playback that switches instantly between the source and each encode (hold **S**), with zoom, at up to 120 fps in 4K HDR, in HDR on an HDR display, with film grain shown as it is scored and the soundtrack, up to 7.1.
-- Metric curves, statistics and per-frame scores (per second for ColorVideo VDP), with each metric's best and worst results highlighted.
-- Statistics for any range of frames: Shift+drag across a graph.
-- Bitrate by frame, second or GOP, with each frame's type (I, P or B).
-- A difference graph for 2 videos' scores and bitrate.
-- Worst Frames: each encode's worst frames and weak stretches on a graph and in lists you can sort, with weak-segment rules of your own and presets for animation, grainy film, HDR and more; a double-click shows any of them in Video Compare.
-- BD-rate calculation: how much bitrate one encoder saves over another at the same quality.
+**120 fps 4K HDR Video Compare**
+- **Instant A/B switching:** Hold **S** to toggle seamlessly between the reference and any encode at up to 120 fps in 4K HDR, with 25%–800% zoom on pure black.
+- **True HDR & film grain:** Native HDR10/HLG playback on HDR displays, real-time VVC film-grain synthesis, and up to 7.1 surround audio with Bluetooth latency sync.
+- **Looping, frame stepping & stills:** Frame-exact seeking, persistent loop ranges (frames or milliseconds), metric-aware worst-frame markers, and batch/native-resolution PNG still exports (`vml-cli stills`).
 
-**Workflow**
-- Black bars found the way HandBrake finds them, or entered by hand, and resolution mismatches handled automatically.
-- Results saved and reloaded automatically, found again after a video is renamed, moved or remuxed; a metric added later is the only one calculated.
-- A Saved Results tab lists every comparison you have scored, to open, export or delete without adding the videos again.
-- Metric scores for any range of a video, in seconds or frames, instantly if the video has already been scored.
-- One-click saves on every graph, table and list, and one Export button for everything (results, per-frame scores, graphs, worst frames) as CSV or JSON, in a .zip file or a folder, also after every run if you like.
-- A notification when a run ends: Pushover, Discord, Gotify, ntfy, Pushbullet, Slack, Telegram or a webhook.
-- A redesigned window in nine light and dark looks with an accent color of your own, keyboard shortcuts for the main actions, full keyboard and screen-reader use, in 20 languages.
-- Drag and drop videos, sort and reorder the list and the metric columns.
-- Raw video files such as .266 open directly, with their frame rate read from the stream.
-- A command line, `VideoMetricsLab-cli`, for scripts: comparisons, bitrate and BD-rate, quality gates that fail a run below a score, `target` to find the bitrate or CRF that reaches a score, saved results, JSON progress and exit codes a script can act on. It also reads raw video streams and .yuv files.
-- A native C++ app.
+**Worst Frames & Weak Segments**
+- **Dedicated Worst Frames tab:** Pinpoints each encode's 10, 25, or 50 worst dips and weakest stretches on an interactive graph and sortable lists.
+- **Custom weak-segment profiles:** Define your own score thresholds or use built-in presets for animation, CGI, grainy film, HDR, and low-bitrate previews.
+- **Instant visual inspection:** Double-click any worst frame or weak segment to jump straight to that frame in Video Compare, or step through them directly in Video Compare (`W` toggles frames vs. weak segments).
+
+**Metric Graphs, Bitrate Viewer & BD-rate**
+- **Per-frame Metric Graphs:** Persistent per-video colors (with color-blind palette), floating pointer-dodging readout, 2-video difference graphs, Shift+drag frame-range stats, and right-click jump to Video Compare.
+- **Bitrate Viewer:** Inspect video-only bitrate by frame, second, or GOP with I/P/B frame markers—without running any metrics.
+- **Built-in BD-rate calculator:** Measure exact bitrate savings at equal quality across every metric from scored runs or CSV/JSON files, including partial-range encodes.
+
+**Extensive CLI (`vml-cli`) for Scripts & AI Agents**
+- **Full headless parity:** Batch multi-reference runs (`--batch`), `bitrate`, `bdrate`, `align`, `stills`, `report`, and `saved` cache management.
+- **Quality gates & tuning:** Fail pipelines automatically with `--require "vmaf>=95"` or `--fail-on-segments`, find bitrates/CRFs with `target`, and compare runs with `diff`.
+- **Built for automation & agents:** Machine-readable `describe` schema and `inspect` probe, up-front flag validation, stable exit/error codes, `--progress jsonl`, reusable comparison lists (`--save-list`/`--list`), and JSON Schemas for every output.
+
+**Saved Results, Exports, Alerts & Modern UI**
+- **Fast SQLite Saved Results:** Lists 100,000 saved comparisons in ~12 s, survives moved/renamed/remuxed files, and includes **Relocate files** and **Health Reports**.
+- **One-click exports & alerts:** Bundle scores, graphs, worst frames, and weak segments as CSV/JSON/ZIP (optionally auto-exported after each run), with Discord, Telegram, Pushover, Slack, Gotify, ntfy, Pushbullet, or webhook notifications.
+- **VML Modern UI:** 9 light/dark themes, custom accent colors, 20 languages, customizable keyboard shortcuts (`F1` cheat sheet), full screen-reader accessibility, and crash-isolated GPU worker processes.
 
 ## Videos
 
@@ -106,13 +133,28 @@ Every comparison you have scored, to open, export or delete without adding the v
 
 ## Quick start
 
+### Desktop app
 1. Select a reference video.
 2. Add one or more test videos.
 3. Choose the metrics to calculate.
 4. Click **Calculate metrics**.
 
-Results appear in the video table and Metric Graphs tab as each test finishes.
-Video Compare and Bitrate Viewer can also be used without calculating metrics.
+Results appear in the video table and Metric Graphs tab as each test finishes. Video Compare and Bitrate Viewer can also be used without calculating metrics.
+
+### Command line (`vml-cli`)
+
+```bash
+# Score multiple encodes with a quality gate and JSON output
+vml-cli compare source.mkv encode_*.mkv \
+  -m vmaf,ssimulacra2,cvvdp --require "vmaf>=95" --json results.json
+
+# Check alignment or inspect video metadata before scoring
+vml-cli align source.mkv clip.mkv
+vml-cli inspect source.mkv --json
+
+# Machine-readable CLI schema for scripts and AI agents
+vml-cli describe
+```
 
 For detailed instructions, see the [User Guide](docs/USER_GUIDE.md).
 
