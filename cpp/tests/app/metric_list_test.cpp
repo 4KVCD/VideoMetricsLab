@@ -82,7 +82,7 @@ TEST(MetricList, PanelCountsTheMetricsShownAndKeepsThePlanesApart) {
     EXPECT_TRUE(label_with("Specialized (9) · 0 shown"));
     ASSERT_NE(list.box("cambi"), nullptr);
     EXPECT_EQ(list.box("psnr_yuv_y"), nullptr);  // a plane is no metric of the list
-    EXPECT_TRUE(list.box("cambi")->toolTip().contains("24 is the most"));
+    EXPECT_TRUE(list.box("cambi")->toolTip().contains("24 = maximum observed"));
 
     QSignalSpy ticks(&list, &MetricList::ticks_changed);
     QSignalSpy planes(&list, &MetricList::planes_toggled);
@@ -287,9 +287,9 @@ TEST(MetricList, TheTablesColumnsAreInTheRegistrysOrder) {
 TEST(MetricList, PlanesTipsAreTheirMetrics) {
     const QString tip = metric_tip("ssim_yuv_u");
     EXPECT_TRUE(tip.startsWith("SSIM U: the U plane alone, calculated with SSIM YUV (6:1:1).")) << tip.toStdString();
-    EXPECT_TRUE(tip.contains("MSU's codec comparisons"));
-    EXPECT_FALSE(tip.contains("VideoMetricsLab's bands"));
-    EXPECT_TRUE(metric_tip("ssim_yuv").contains("VideoMetricsLab's bands"));
+    EXPECT_TRUE(tip.contains("MSU codec comparisons"));
+    EXPECT_FALSE(tip.contains("VideoMetricsLab bands"));
+    EXPECT_TRUE(metric_tip("ssim_yuv").contains("VideoMetricsLab bands"));
 }
 
 // In the window: showing a metric with the panel shows its column and saves

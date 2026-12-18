@@ -457,82 +457,82 @@ For all subcommands (`compare`, `bitrate`, `bdrate`, `saved`, `report`, `align`,
 <summary>Complete CLI exit codes reference</summary>
 
 Before each command's own precedence order, every command checks in this order:
-a command that does not parse (2: an option or value it does not take, or one of its rules broken), then the --settings file not read, for a command that takes one (4), then an output that names one of its inputs or another output (2).
+invalid CLI syntax or arguments (2: unknown option, bad value, or conflicting options), then an unreadable --settings file (4), then an output path colliding with an input or another output (2).
 
 | Command | Code | When |
 | --- | --- | --- |
-| `compare` | 0 | every video got every metric asked for that applies to it |
-| `compare` | 1 | a video failed or lost a metric, or a file asked for could not be written |
-| `compare` | 2 | a wrong command: options that do not fit, FFmpeg that cannot be used, or a --log-file that cannot be opened; nothing is compared |
-| `compare` | 3 | a quality gate failed: every score asked for is there, but a test video misses a --require bar or has a weak segment with --fail-on-segments |
-| `compare` | 4 | an input could not be read: the reference, a test video or a pattern that finds no file (the other videos are still compared), or the --batch list, the --list file or the --settings file (nothing is compared) |
-| `compare` | 124 | --timeout cancelled the run, or --video-timeout stopped a video |
-| `compare` | 130 | cancelled with Ctrl+C (or Ctrl+Break, the console window closed, or the end of the standard input with --cancel-on-stdin-eof) |
-| `devices` | 0 | every metric's place said |
-| `devices` | 1 | the JSON could not be written |
-| `devices` | 2 | a wrong command, or FFmpeg cannot be used (what it found is still said) |
+| `compare` | 0 | all videos completed every applicable metric |
+| `compare` | 1 | a video or metric failed, or an output file could not be written |
+| `compare` | 2 | invalid CLI arguments, unusable FFmpeg, or unwritable --log-file (nothing compared) |
+| `compare` | 3 | quality gate failed (a video missed a --require threshold or triggered --fail-on-segments) |
+| `compare` | 4 | unreadable input: reference, test video, empty glob (other videos still run), --batch, --list, or --settings file |
+| `compare` | 124 | cancelled by --timeout or stopped by --video-timeout |
+| `compare` | 130 | cancelled by Ctrl+C, Ctrl+Break, console close, or stdin EOF (--cancel-on-stdin-eof) |
+| `devices` | 0 | reported active devices and metric routing |
+| `devices` | 1 | JSON output could not be written |
+| `devices` | 2 | invalid CLI arguments or unusable FFmpeg (detected devices are still printed) |
 | `devices` | 4 | the --settings file could not be read |
-| `devices` | 130 | cancelled with Ctrl+C |
-| `bitrate` | 0 | every video read |
-| `bitrate` | 1 | a file could not be written |
-| `bitrate` | 2 | a wrong command: ffprobe that cannot be used, --difference without two videos, or a raw stream that stores no frame rate without --fps |
-| `bitrate` | 4 | a video could not be read (a pattern that finds no file, a raw YUV file, which has no packets, or a file FFmpeg cannot read; the others are still given), or the --settings file could not be read |
-| `bitrate` | 130 | cancelled with Ctrl+C |
-| `bdrate` | 0 | both files read (a metric only one of them has is n/a) |
-| `bdrate` | 1 | the results could not be written |
-| `bdrate` | 2 | a wrong command, or a --group-by column the anchor file does not have |
-| `bdrate` | 4 | a file could not be read, neither file has a metric's scores, or the files share no sequence |
-| `saved` | 0 | done |
-| `saved` | 1 | a file could not be written; show: a comparison's saved scores could not be read, or --stills with FFmpeg that cannot be used; delete: one could not be deleted; rebuild: the index could not be made; relocate: none was rewritten (with --dry-run, none would be), or one could not be |
-| `saved` | 2 | a wrong command: an ID to delete that is too short or begins more than one comparison's (nothing is deleted), an item to show that is neither an ID nor a path, or --segments that cannot be used |
-| `saved` | 4 | an item names no saved comparison (the other items are still shown or deleted); relocate: no comparison has a file under FROM; or the --settings file could not be read |
-| `report` | 0 | every run file reported |
-| `report` | 1 | a file could not be written, or --stills with FFmpeg that cannot be used |
-| `report` | 2 | a wrong command, or --segments that cannot be used |
-| `report` | 4 | a pattern finds no file, a run file could not be read, or the --settings file could not be read |
-| `target` | 0 | every sequence has an answer, extrapolated or not |
-| `target` | 1 | a sequence has no answer, or the results could not be written |
-| `target` | 2 | a wrong command, or a --by column no file has |
-| `target` | 4 | a file could not be read, no file has scores of the metric, or no encode is of --sequence |
-| `diff` | 0 | the runs compared |
-| `diff` | 1 | the results could not be written |
-| `diff` | 2 | a wrong command, or --segments that cannot be used |
-| `diff` | 4 | a run could not be read, or the --settings file could not be read |
-| `align` | 0 | they line up, from the start or at an offset |
-| `align` | 1 | anything else (drift, not sure, no match), a pair that cannot be lined up (not a pair, a raw stream), the check failed, or the JSON could not be written |
-| `align` | 2 | a wrong command, or FFmpeg cannot be used |
-| `align` | 4 | a video could not be read, or the --settings file could not be read |
-| `align` | 130 | cancelled with Ctrl+C |
-| `stills` | 0 | every pair saved |
-| `stills` | 1 | a pair could not be saved (those before it stay), the folder could not be made, or the videos are not a pair or do not line up |
-| `stills` | 2 | a wrong command: a time that is not one, past the frames compared or before the test video's first frame, an --at-file that cannot be read, leads that leave no frames, or FFmpeg that cannot be used; no pair is saved |
-| `stills` | 4 | a video could not be read, or the --settings file could not be read |
-| `stills` | 130 | cancelled with Ctrl+C |
-| `inspect` | 0 | every video read |
-| `inspect` | 1 | the facts could not be written |
-| `inspect` | 2 | a wrong command, or FFmpeg cannot be used |
-| `inspect` | 4 | a video could not be read (the others are still given), or the --settings file could not be read |
-| `inspect` | 130 | cancelled with Ctrl+C |
-| `describe` | 0 | described |
-| `describe` | 1 | the JSON could not be written |
-| `describe` | 2 | a wrong command |
-| `settings` | 0 | done |
-| `settings` | 1 | a file could not be written; import: the settings could not be saved |
-| `settings` | 2 | a wrong command (an option its action does not take, more than one FILE but for profiles, import with --no-settings); import: a profile whose name is taken here with other rules, without --on-conflict (nothing is imported) |
-| `settings` | 4 | FILE cannot be imported, NAME is no profile, or the --settings file could not be read |
+| `devices` | 130 | cancelled by Ctrl+C |
+| `bitrate` | 0 | all videos analyzed |
+| `bitrate` | 1 | output file could not be written |
+| `bitrate` | 2 | invalid CLI arguments, unusable ffprobe, --difference without two videos, or raw stream without --fps |
+| `bitrate` | 4 | unreadable video (empty glob, raw YUV with no packets, or FFmpeg read error; others still run), or the --settings file could not be read |
+| `bitrate` | 130 | cancelled by Ctrl+C |
+| `bdrate` | 0 | both files read (metrics present in only one file show n/a) |
+| `bdrate` | 1 | results could not be written |
+| `bdrate` | 2 | invalid CLI arguments or missing --group-by column in anchor file |
+| `bdrate` | 4 | unreadable file, no metric scores found, or no shared sequences |
+| `saved` | 0 | completed successfully |
+| `saved` | 1 | output write error; show: unreadable cache or unusable FFmpeg for --stills; delete: deletion failed; rebuild: index build failed; relocate: no paths rewritten (or none would be in --dry-run) or rewrite failed |
+| `saved` | 2 | invalid CLI arguments, ambiguous/too-short delete ID (nothing deleted), invalid show item, or bad --segments |
+| `saved` | 4 | no matching saved comparison (other items still run); relocate: no paths under FROM; or the --settings file could not be read |
+| `report` | 0 | all run files reported |
+| `report` | 1 | output write error or unusable FFmpeg for --stills |
+| `report` | 2 | invalid CLI arguments or bad --segments |
+| `report` | 4 | empty glob, unreadable run file, or the --settings file could not be read |
+| `target` | 0 | all sequences answered (interpolated or extrapolated) |
+| `target` | 1 | one or more sequences had no answer, or results could not be written |
+| `target` | 2 | invalid CLI arguments or missing --by column |
+| `target` | 4 | unreadable file, no scores for the metric, or no encodes for --sequence |
+| `diff` | 0 | runs compared |
+| `diff` | 1 | results could not be written |
+| `diff` | 2 | invalid CLI arguments or bad --segments |
+| `diff` | 4 | unreadable run, or the --settings file could not be read |
+| `align` | 0 | videos align (from frame 0 or at an offset) |
+| `align` | 1 | drift, uncertain, no match, non-alignable pair (e.g., raw stream), check failed, or JSON write error |
+| `align` | 2 | invalid CLI arguments or unusable FFmpeg |
+| `align` | 4 | unreadable video, or the --settings file could not be read |
+| `align` | 130 | cancelled by Ctrl+C |
+| `stills` | 0 | all frame pairs saved |
+| `stills` | 1 | save failed (earlier pairs kept), output folder creation failed, or videos are not comparable / do not align |
+| `stills` | 2 | invalid timestamp, out-of-range time, unreadable --at-file, leads leaving zero frames, or unusable FFmpeg (no pairs saved) |
+| `stills` | 4 | unreadable video, or the --settings file could not be read |
+| `stills` | 130 | cancelled by Ctrl+C |
+| `inspect` | 0 | all videos inspected |
+| `inspect` | 1 | output could not be written |
+| `inspect` | 2 | invalid CLI arguments or unusable FFmpeg |
+| `inspect` | 4 | unreadable video (others still run), or the --settings file could not be read |
+| `inspect` | 130 | cancelled by Ctrl+C |
+| `describe` | 0 | specification printed or written |
+| `describe` | 1 | JSON output could not be written |
+| `describe` | 2 | invalid CLI arguments |
+| `settings` | 0 | completed successfully |
+| `settings` | 1 | output write error; import: settings could not be saved |
+| `settings` | 2 | invalid CLI arguments (incompatible option, extra FILE, import with --no-settings) or profile conflict without --on-conflict (nothing imported) |
+| `settings` | 4 | unreadable import FILE, unknown profile NAME, or the --settings file could not be read |
 
 | Command | Where more than one applies |
 | --- | --- |
 | `compare` | 130, then 124, 4, 1, 3 |
 | `devices` | 1, then 2 |
-| `bitrate` | 2 (a raw stream without --fps, found once the videos are read), then 4, then 1 |
+| `bitrate` | 2 (raw stream without --fps, detected after reading), then 4, then 1 |
 | `bdrate` | 4, then 2, then 1 |
-| `saved` | 2, then 4, then 1; with no item read, 4 |
-| `report` | 2, then 4, then 1; with no run file read, 4 |
-| `target` | the first it finds, in this order: a file not read or no scores of the metric (4), a --by column (2), --sequence (4), then 1 |
+| `saved` | 2, then 4, then 1 (4 if no item could be read) |
+| `report` | 2, then 4, then 1 (4 if no run file could be read) |
+| `target` | first error encountered: unreadable file or missing metric (4), missing --by column (2), missing --sequence (4), then 1 |
 | `diff` | 4, then 2, then 1 |
-| `align` | the first it finds, in this order: FFmpeg (2), a video not read (4), then 1 |
-| `stills` | the first it finds, in this order: the times (2), the folder (1), FFmpeg (2), a video not read (4), a time past the frames or leads that leave none (2), a pair not saved (1) |
+| `align` | first error encountered: FFmpeg (2), unreadable video (4), then 1 |
+| `stills` | first error encountered: timestamps (2), output folder (1), FFmpeg (2), unreadable video (4), out-of-range time or leads (2), save error (1) |
 | `inspect` | 4, then 1 |
 | `settings` | 4, then 1 |
 

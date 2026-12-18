@@ -25,9 +25,8 @@ struct CommandExitCodes {
 // Global pre-command checks evaluated before any subcommand's own precedence
 // (exported by `describe` and checked by describe_test).
 inline constexpr std::string_view exit_codes_order_before =
-    "a command that does not parse (2: an option or value it does not take, or one of its rules broken), then the "
-    "--settings file not read, for a command that takes one (4), then an output that names one of its inputs or "
-    "another output (2)";
+    "invalid CLI syntax or arguments (2: unknown option, bad value, or conflicting options), then an unreadable "
+    "--settings file (4), then an output path colliding with an input or another output (2)";
 
 // Returns exit code definitions for all commands in top-level help order.
 std::span<const CommandExitCodes> exit_codes();

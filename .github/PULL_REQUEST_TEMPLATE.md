@@ -4,18 +4,18 @@ What changed and why? Link relevant issues.
 
 ## Verification
 
-- [ ] A test for each fix where one would catch the bug coming back; one bug fix per commit
-- [ ] The unit tests pass, Release and Debug (or failures/skips explained below)
-- [ ] Persistence and cache behavior considered
-- [ ] Documentation updated where behavior changes
-- [ ] No private media, secrets, user settings or result caches included
+- [ ] Added a regression test for each bug fix (when feasible); one bug fix per commit
+- [ ] Release and Debug unit tests pass (or failures/skips explained below)
+- [ ] Persistence and cache compatibility considered
+- [ ] Documentation updated for behavior changes
+- [ ] No private media, secrets, user settings, or result caches included
 
 Tests run, hardware used, and checks not performed:
 
 ## UI changes
 
-Include shareable before/after screenshots when relevant.
+Include shareable before/after screenshots in light and dark mode when relevant.
 
-- [ ] Checked in light and dark (`vml_appearance_tests` with `VML_UI_SNAPSHOTS` saves every tab in each)
-- [ ] New controls have their role where one fits (docs/ARCHITECTURE.md, "The window's interface")
-- [ ] A new or changed export follows docs/ARCHITECTURE.md, "Exports" (a quick grab of what is shown, or the archive)
+- [ ] Checked in light and dark mode (`vml_appearance_tests` with `VML_UI_SNAPSHOTS`)
+- [ ] New controls use standard theme roles (`docs/ARCHITECTURE.md`, "The window's interface")
+- [ ] New or changed exports follow `docs/ARCHITECTURE.md`, "Exports" (card quick save or archive export)

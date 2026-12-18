@@ -194,44 +194,44 @@ Code kinds group issues for automated handling:
 
 | Code | Kind | Where | Meaning |
 | --- | --- | --- | --- |
-| `no_match` | input | `error_code` | A pattern found no file. |
-| `unreadable` | input | `error_code` | FFmpeg could not read the video (no such file, or not a video). |
-| `no_metric` | request | `error_code` | None of the metrics asked for can be calculated for the video. Each metric's own code in `failed_metric_codes` says why (`no_gpu`, `needs_every_frame`, ...). |
-| `not_comparable` | request | `error_code` | The two videos cannot be compared as asked: their lengths differ with `--align` off (with `--align on`, that is `not_aligned`), their frame rates differ, the range or leads are outside them, or a custom model file is missing, say. |
-| `not_aligned` | alignment | `error_code` | Its length differs from the reference's and, lined up by content (`--align on`), it does not line up from the start: offset, drifting, not sure or not found (`alignment` says which), or the check failed or was stopped. |
-| `run_failed` | scoring | `error_code` | The video's run failed as a whole, for a cause without a code of its own (`cut_short`, `decode_failed`): FFmpeg not usable or failing (a video FFmpeg could not decode among them), a setting refused at run time, a GPU failing with no fallback left. A video cut short is `run_failed` too where something else fails first: black-bar detection that finds no pictures in it, or a range wholly past its end. `error` says which. |
-| `cut_short` | input | `error_code` | A video's pictures end long before the length its file states, so it was not compared: it may have been cut short when it was made or copied. With a range, fewer frames came back than the range holds, which a variable frame rate or a decoder that drops frames can cause too. Also where both videos run to their ends but fewer frames were compared than the frame counts both files state: no picture could be decoded for some of them, so one of the files may be damaged. `error` says how many frames could be compared. |
-| `decode_failed` | input | `error_code` | VideoMetricsLab's own decoder, the only route left for the video's pictures (film grain FFmpeg cannot add, or a codec FFmpeg does not decode), began decoding them and failed: `error` says what it said. Where it failed otherwise (its process crashed or did not start), or failed while finding black bars, the video is `run_failed`. |
-| `timed_out` | limit | `error_code`, `failed_metric_codes`, `metric_status` | `--video-timeout` stopped the video's run: what it had not finished. |
-| `reference_unreadable` | input | `error_code` | The reference could not be read. |
-| `no_test_video` | request | `error_code` | `--batch`: the reference's rows find only it. |
-| `batch_unreadable` | input | `error_code` | The `--batch` list could not be read. |
-| `list_unreadable` | input | `error_code` | The `--list` file could not be read, or says what this version cannot compare. |
-| `settings_unreadable` | input | `error_code` | The `--settings` file could not be read, or the profile's own settings.json is there but could not be opened. |
-| `calculation_failed` | scoring | `failed_metric_codes`, `metric_status`, `error_code` | The metric failed while it was calculated. |
-| `needs_every_frame` | request | `failed_metric_codes` | CVVDP asked for with `--subsample` above 1. |
-| `no_gpu` | hardware | `failed_metric_codes` | A metric calculated on the GPU only, and no GPU for it. |
-| `not_planned` | not run | `metric_status` | Not run: no task was planned to calculate it. |
-| `no_saved_score` | not run | `metric_status` | Window only, not run: a video shown from saved scores that has none for the metric. |
-| `hdr_vmaf_colours` | not applicable | `metric_status` | Not applicable: HDR VMAF scores PQ (HDR10) video, with colours libvmaf converts, only. |
-| `hdr_vmaf_resolution_test` | not applicable | `metric_status` | Not applicable: HDR VMAF is not calculated in resolution tests. |
-| `aligned_by_content` | note | `note_codes` | Its length differs from the reference's, it lines up from the start (`alignment`), and its common length was compared. |
-| `gpu_fallback` | note | `note_codes` | A GPU metric fell back, to the CPU or to stock Vship; or GPU decoding was turned off for the rest of the run after a GPU decoder failed, and the videos were decoded on the CPU. |
-| `decoder_fallback` | note | `note_codes` | The app's own decoder (a GPU decoder, its software decoder or vvdec-vulkan) failed on the video once it was reading it, and the pass decoded it another way: through FFmpeg, or VVC with the app's VVdeC on the CPU. The decoder may have failed, its pictures may have failed its checks, or it may have refused what it found (interlaced video on the GPU, an error in the stream). The note says why. A decoder that declines a video before reading it (none for the codec, say) gives no note: FFmpeg decoding it is the usual path. |
-| `wrong_scores_saved` | note | `note_codes` | The GPU's decoder was found wrong after scores of its pictures were saved, and their file could not be deleted, as another program may have it open: the note names the metrics. Calculate them again (`--recalculate`), as they would be taken for good. |
-| `metric_left_out` | note | `note_codes` | A metric ticked by default in the app cannot be calculated, and was left out. |
-| `not_applicable` | not applicable, note | `note_codes`, `metric_status` | A metric does not apply to the videos (its `metric_status` says why, with a more precise code such as `hdr_vmaf_colours` where there is one). |
-| `colours_taken` | note | `note_codes` | A video with no colour tags is read with the other video's. |
-| `colours_guessed` | note | `note_codes` | A video's colours were guessed (no tags, and none to take). |
-| `film_grain_unknown` | note | `note_codes` | Whether a video has film grain could not be found out. |
-| `film_grain_left_out` | note | `note_codes` | A video's film grain was left out of its score. |
-| `sdr_display` | note | `note_codes` | HDR video, CVVDP modelled the app's default SDR display. |
-| `near_miss_crop` | note | `note_codes` | The two videos' pictures were a few lines apart, and one was scaled to the other. |
-| `shifted_crop` | note | `note_codes` | The test video was cut a few lines off the reference's picture when it was encoded (keeping lines of its black bars, lacking lines of its picture): only the picture both show was compared. |
-| `frame_counts` | note | `note_codes` | Fewer frames were compared than the videos' length should have (`frame_sync` says more). |
-| `resolution_test_width` | note | `note_codes` | A `--resolution-test` width is tested at another one: made even and kept within the widths the reference can have. |
-| `long_cpu_run` | note | `note_codes` | SSIMULACRA2 or Butteraugli is calculated on the CPU (no GPU for them) over more than 10 minutes of video: many hours. The window asks first; the command line goes on. |
-| `bitrate_unreadable` | note | `note_codes` | A video's or its reference's bitrate could not be read for its statistics (`bitrate` is null); the note says why. Its scores stand. |
+| `no_match` | input | `error_code` | Glob pattern matched no files. |
+| `unreadable` | input | `error_code` | FFmpeg could not read the video (missing file or unsupported/corrupt media). |
+| `no_metric` | request | `error_code` | None of the requested metrics can run on this video (see `failed_metric_codes` for per-metric reasons). |
+| `not_comparable` | request | `error_code` | Videos cannot be compared as requested (mismatched duration with `--align off`, mismatched frame rate, out-of-bounds range/lead, or missing custom model). |
+| `not_aligned` | alignment | `error_code` | Duration differs from the reference and content alignment (`--align on`) did not align cleanly (drift, uncertain, no match, or check cancelled/failed; see `alignment`). |
+| `run_failed` | scoring | `error_code` | Video scoring failed as a whole without a more specific code (e.g., FFmpeg failure, runtime setting rejection, or GPU failure with no fallback; see `error`). |
+| `cut_short` | input | `error_code` | Decoded frames ended well before the stated duration, fewer frames returned than the range required, or fewer frames were compared than stored frame counts (possible truncated or damaged file). |
+| `decode_failed` | input | `error_code` | VideoMetricsLab's built-in decoder (required for film grain or AV2) failed during decoding (see `error`). |
+| `timed_out` | limit | `error_code`, `failed_metric_codes`, `metric_status` | Stopped by `--video-timeout` before completing. |
+| `reference_unreadable` | input | `error_code` | Reference video could not be read. |
+| `no_test_video` | request | `error_code` | `--batch`: rows for this reference matched only the reference itself. |
+| `batch_unreadable` | input | `error_code` | `--batch` CSV file could not be read. |
+| `list_unreadable` | input | `error_code` | `--list` file could not be read or uses features unsupported by this version. |
+| `settings_unreadable` | input | `error_code` | `--settings` file or profile `settings.json` could not be read. |
+| `calculation_failed` | scoring | `failed_metric_codes`, `metric_status`, `error_code` | Metric calculation failed during the run. |
+| `needs_every_frame` | request | `failed_metric_codes` | CVVDP requested with `--subsample` > 1. |
+| `no_gpu` | hardware | `failed_metric_codes` | GPU-only metric requested with no compatible GPU available. |
+| `not_planned` | not run | `metric_status` | Not run: no task was planned for this metric. |
+| `no_saved_score` | not run | `metric_status` | GUI only, not run: video loaded from cache has no saved score for this metric. |
+| `hdr_vmaf_colours` | not applicable | `metric_status` | Not applicable: HDR VMAF only supports PQ (HDR10) video. |
+| `hdr_vmaf_resolution_test` | not applicable | `metric_status` | Not applicable: HDR VMAF is not run for resolution tests. |
+| `aligned_by_content` | note | `note_codes` | Duration differed from the reference; auto-aligned by content and scored over the common range. |
+| `gpu_fallback` | note | `note_codes` | A GPU metric fell back to CPU or stock Vship, or GPU decoding was disabled for the rest of the run after a decoder error. |
+| `decoder_fallback` | note | `note_codes` | An in-process decoder failed or rejected the stream mid-read (e.g., interlaced GPU video or stream error) and fell back to FFmpeg or CPU VVdeC. |
+| `wrong_scores_saved` | note | `note_codes` | A GPU decoder produced bad frames after scores were cached and the cache file was locked; re-run with `--recalculate`. |
+| `metric_left_out` | note | `note_codes` | A default-enabled metric could not run on this video and was skipped. |
+| `not_applicable` | not applicable, note | `note_codes`, `metric_status` | Metric does not apply to these videos (see `metric_status` for the specific code). |
+| `colours_taken` | note | `note_codes` | Untagged video inherited colour metadata from the other video. |
+| `colours_guessed` | note | `note_codes` | Neither video had colour tags; default colour metadata was assumed. |
+| `film_grain_unknown` | note | `note_codes` | Could not determine whether the stream contains film grain synthesis. |
+| `film_grain_left_out` | note | `note_codes` | Stream film grain was excluded from scoring. |
+| `sdr_display` | note | `note_codes` | HDR video was scored with CVVDP using the default SDR display. |
+| `near_miss_crop` | note | `note_codes` | Cropped dimensions differed by a few lines; one video was scaled to match. |
+| `shifted_crop` | note | `note_codes` | Test video was cropped at a shifted offset relative to the reference; only the overlapping picture area was compared. |
+| `frame_counts` | note | `note_codes` | Fewer frames were compared than expected from duration (see `frame_sync`). |
+| `resolution_test_width` | note | `note_codes` | `--resolution-test` width was adjusted to an even value within the reference's valid bounds. |
+| `long_cpu_run` | note | `note_codes` | CPU SSIMULACRA2 or Butteraugli over >10 minutes of video (will take hours; GUI prompts first, CLI proceeds). |
+| `bitrate_unreadable` | note | `note_codes` | Bitrate stats could not be read (`bitrate` is `null`); metric scores are unaffected. |
 
 **Additional command-specific codes:**
 - `bitrate`: `no_match`, `unreadable`, `no_packets` (raw YUV; kind `input`).

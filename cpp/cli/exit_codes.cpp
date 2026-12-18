@@ -10,127 +10,115 @@ namespace {
 #define VML_SETTINGS_FILE "the --settings file could not be read"
 
 constexpr ExitCodeFact compare[] = {
-    {0, "every video got every metric asked for that applies to it"},
-    {1, "a video failed or lost a metric, or a file asked for could not be written"},
-    {2, "a wrong command: options that do not fit, FFmpeg that cannot be used, or a --log-file that cannot be "
-        "opened; nothing is compared"},
-    {3, "a quality gate failed: every score asked for is there, but a test video misses a --require bar or has "
-        "a weak segment with --fail-on-segments"},
-    {4, "an input could not be read: the reference, a test video or a pattern that finds no file (the other "
-        "videos are still compared), or the --batch list, the --list file or the --settings file (nothing is "
-        "compared)"},
-    {124, "--timeout cancelled the run, or --video-timeout stopped a video"},
-    {130, "cancelled with Ctrl+C (or Ctrl+Break, the console window closed, or the end of the standard input with "
-          "--cancel-on-stdin-eof)"},
+    {0, "all videos completed every applicable metric"},
+    {1, "a video or metric failed, or an output file could not be written"},
+    {2, "invalid CLI arguments, unusable FFmpeg, or unwritable --log-file (nothing compared)"},
+    {3, "quality gate failed (a video missed a --require threshold or triggered --fail-on-segments)"},
+    {4, "unreadable input: reference, test video, empty glob (other videos still run), --batch, --list, or "
+        "--settings file"},
+    {124, "cancelled by --timeout or stopped by --video-timeout"},
+    {130, "cancelled by Ctrl+C, Ctrl+Break, console close, or stdin EOF (--cancel-on-stdin-eof)"},
 };
 constexpr ExitCodeFact devices[] = {
-    {0, "every metric's place said"},
-    {1, "the JSON could not be written"},
-    {2, "a wrong command, or FFmpeg cannot be used (what it found is still said)"},
+    {0, "reported active devices and metric routing"},
+    {1, "JSON output could not be written"},
+    {2, "invalid CLI arguments or unusable FFmpeg (detected devices are still printed)"},
     {4, VML_SETTINGS_FILE},
-    {130, "cancelled with Ctrl+C"},
+    {130, "cancelled by Ctrl+C"},
 };
 constexpr ExitCodeFact bitrate[] = {
-    {0, "every video read"},
-    {1, "a file could not be written"},
-    {2, "a wrong command: ffprobe that cannot be used, --difference without two videos, or a raw stream that "
-        "stores no frame rate without --fps"},
-    {4, "a video could not be read (a pattern that finds no file, a raw YUV file, which has no packets, or a file "
-        "FFmpeg cannot read; the others are still given), or " VML_SETTINGS_FILE},
-    {130, "cancelled with Ctrl+C"},
+    {0, "all videos analyzed"},
+    {1, "output file could not be written"},
+    {2, "invalid CLI arguments, unusable ffprobe, --difference without two videos, or raw stream without --fps"},
+    {4, "unreadable video (empty glob, raw YUV with no packets, or FFmpeg read error; others still run), or "
+        VML_SETTINGS_FILE},
+    {130, "cancelled by Ctrl+C"},
 };
 constexpr ExitCodeFact bdrate[] = {
-    {0, "both files read (a metric only one of them has is n/a)"},
-    {1, "the results could not be written"},
-    {2, "a wrong command, or a --group-by column the anchor file does not have"},
-    {4, "a file could not be read, neither file has a metric's scores, or the files share no sequence"},
+    {0, "both files read (metrics present in only one file show n/a)"},
+    {1, "results could not be written"},
+    {2, "invalid CLI arguments or missing --group-by column in anchor file"},
+    {4, "unreadable file, no metric scores found, or no shared sequences"},
 };
 constexpr ExitCodeFact saved[] = {
-    {0, "done"},
-    {1, "a file could not be written; show: a comparison's saved scores could not be read, or --stills with "
-        "FFmpeg that cannot be used; delete: one could not be deleted; rebuild: the index could not be made; "
-        "relocate: none was rewritten (with --dry-run, none would be), or one could not be"},
-    {2, "a wrong command: an ID to delete that is too short or begins more than one comparison's (nothing is "
-        "deleted), an item to show that is neither an ID nor a path, or --segments that cannot be used"},
-    {4, "an item names no saved comparison (the other items are still shown or deleted); relocate: no comparison "
-        "has a file under FROM; or " VML_SETTINGS_FILE},
+    {0, "completed successfully"},
+    {1, "output write error; show: unreadable cache or unusable FFmpeg for --stills; delete: deletion failed; "
+        "rebuild: index build failed; relocate: no paths rewritten (or none would be in --dry-run) or rewrite failed"},
+    {2, "invalid CLI arguments, ambiguous/too-short delete ID (nothing deleted), invalid show item, or bad --segments"},
+    {4, "no matching saved comparison (other items still run); relocate: no paths under FROM; or " VML_SETTINGS_FILE},
 };
 constexpr ExitCodeFact report[] = {
-    {0, "every run file reported"},
-    {1, "a file could not be written, or --stills with FFmpeg that cannot be used"},
-    {2, "a wrong command, or --segments that cannot be used"},
-    {4, "a pattern finds no file, a run file could not be read, or " VML_SETTINGS_FILE},
+    {0, "all run files reported"},
+    {1, "output write error or unusable FFmpeg for --stills"},
+    {2, "invalid CLI arguments or bad --segments"},
+    {4, "empty glob, unreadable run file, or " VML_SETTINGS_FILE},
 };
 constexpr ExitCodeFact target[] = {
-    {0, "every sequence has an answer, extrapolated or not"},
-    {1, "a sequence has no answer, or the results could not be written"},
-    {2, "a wrong command, or a --by column no file has"},
-    {4, "a file could not be read, no file has scores of the metric, or no encode is of --sequence"},
+    {0, "all sequences answered (interpolated or extrapolated)"},
+    {1, "one or more sequences had no answer, or results could not be written"},
+    {2, "invalid CLI arguments or missing --by column"},
+    {4, "unreadable file, no scores for the metric, or no encodes for --sequence"},
 };
 constexpr ExitCodeFact diff[] = {
-    {0, "the runs compared"},
-    {1, "the results could not be written"},
-    {2, "a wrong command, or --segments that cannot be used"},
-    {4, "a run could not be read, or " VML_SETTINGS_FILE},
+    {0, "runs compared"},
+    {1, "results could not be written"},
+    {2, "invalid CLI arguments or bad --segments"},
+    {4, "unreadable run, or " VML_SETTINGS_FILE},
 };
 constexpr ExitCodeFact align[] = {
-    {0, "they line up, from the start or at an offset"},
-    {1, "anything else (drift, not sure, no match), a pair that cannot be lined up (not a pair, a raw stream), "
-        "the check failed, or the JSON could not be written"},
-    {2, "a wrong command, or FFmpeg cannot be used"},
-    {4, "a video could not be read, or " VML_SETTINGS_FILE},
-    {130, "cancelled with Ctrl+C"},
+    {0, "videos align (from frame 0 or at an offset)"},
+    {1, "drift, uncertain, no match, non-alignable pair (e.g., raw stream), check failed, or JSON write error"},
+    {2, "invalid CLI arguments or unusable FFmpeg"},
+    {4, "unreadable video, or " VML_SETTINGS_FILE},
+    {130, "cancelled by Ctrl+C"},
 };
 constexpr ExitCodeFact stills[] = {
-    {0, "every pair saved"},
-    {1, "a pair could not be saved (those before it stay), the folder could not be made, or the videos are not a "
-        "pair or do not line up"},
-    {2, "a wrong command: a time that is not one, past the frames compared or before the test video's first "
-        "frame, an --at-file that cannot be read, leads that leave no frames, or FFmpeg that cannot be used; no "
-        "pair is saved"},
-    {4, "a video could not be read, or " VML_SETTINGS_FILE},
-    {130, "cancelled with Ctrl+C"},
+    {0, "all frame pairs saved"},
+    {1, "save failed (earlier pairs kept), output folder creation failed, or videos are not comparable / do not align"},
+    {2, "invalid timestamp, out-of-range time, unreadable --at-file, leads leaving zero frames, or unusable FFmpeg "
+        "(no pairs saved)"},
+    {4, "unreadable video, or " VML_SETTINGS_FILE},
+    {130, "cancelled by Ctrl+C"},
 };
 constexpr ExitCodeFact inspect[] = {
-    {0, "every video read"},
-    {1, "the facts could not be written"},
-    {2, "a wrong command, or FFmpeg cannot be used"},
-    {4, "a video could not be read (the others are still given), or " VML_SETTINGS_FILE},
-    {130, "cancelled with Ctrl+C"},
+    {0, "all videos inspected"},
+    {1, "output could not be written"},
+    {2, "invalid CLI arguments or unusable FFmpeg"},
+    {4, "unreadable video (others still run), or " VML_SETTINGS_FILE},
+    {130, "cancelled by Ctrl+C"},
 };
 constexpr ExitCodeFact describe[] = {
-    {0, "described"},
-    {1, "the JSON could not be written"},
-    {2, "a wrong command"},
+    {0, "specification printed or written"},
+    {1, "JSON output could not be written"},
+    {2, "invalid CLI arguments"},
 };
 constexpr ExitCodeFact settings[] = {
-    {0, "done"},
-    {1, "a file could not be written; import: the settings could not be saved"},
-    {2, "a wrong command (an option its action does not take, more than one FILE but for profiles, import with "
-        "--no-settings); import: a profile whose name is taken here with other rules, without --on-conflict "
-        "(nothing is imported)"},
-    {4, "FILE cannot be imported, NAME is no profile, or " VML_SETTINGS_FILE},
+    {0, "completed successfully"},
+    {1, "output write error; import: settings could not be saved"},
+    {2, "invalid CLI arguments (incompatible option, extra FILE, import with --no-settings) or profile conflict "
+        "without --on-conflict (nothing imported)"},
+    {4, "unreadable import FILE, unknown profile NAME, or " VML_SETTINGS_FILE},
 };
 
 #undef VML_SETTINGS_FILE
 
-// Each command's order where more than one applies, as its code decides it: a ranking where it collects them,
-// the order it finds them in where it stops at the first.
+// Precedence when multiple conditions apply: ranked for aggregated checks, or
+// first-encountered order for commands that stop on the first error.
 constexpr CommandExitCodes all[] = {
     {"compare", compare, "130, then 124, 4, 1, 3"},
     {"devices", devices, "1, then 2"},
-    {"bitrate", bitrate, "2 (a raw stream without --fps, found once the videos are read), then 4, then 1"},
+    {"bitrate", bitrate, "2 (raw stream without --fps, detected after reading), then 4, then 1"},
     {"bdrate", bdrate, "4, then 2, then 1"},
-    {"saved", saved, "2, then 4, then 1; with no item read, 4"},
-    {"report", report, "2, then 4, then 1; with no run file read, 4"},
+    {"saved", saved, "2, then 4, then 1 (4 if no item could be read)"},
+    {"report", report, "2, then 4, then 1 (4 if no run file could be read)"},
     {"target", target,
-     "the first it finds, in this order: a file not read or no scores of the metric (4), a --by column (2), "
-     "--sequence (4), then 1"},
+     "first error encountered: unreadable file or missing metric (4), missing --by column (2), missing --sequence "
+     "(4), then 1"},
     {"diff", diff, "4, then 2, then 1"},
-    {"align", align, "the first it finds, in this order: FFmpeg (2), a video not read (4), then 1"},
+    {"align", align, "first error encountered: FFmpeg (2), unreadable video (4), then 1"},
     {"stills", stills,
-     "the first it finds, in this order: the times (2), the folder (1), FFmpeg (2), a video not read (4), a time "
-     "past the frames or leads that leave none (2), a pair not saved (1)"},
+     "first error encountered: timestamps (2), output folder (1), FFmpeg (2), unreadable video (4), out-of-range "
+     "time or leads (2), save error (1)"},
     {"inspect", inspect, "4, then 1"},
     {"describe", describe, ""},
     {"settings", settings, "4, then 1"},
